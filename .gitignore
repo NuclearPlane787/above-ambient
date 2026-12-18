@@ -1,0 +1,25 @@
+# Unreal
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+.idea/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+# Harness output
+Tools/harness/out/
+# Secrets: never commit
+.env
+.env.*
+*.pem
+*.key
+steam_appid.txt
+**/Secrets/
+Config/*Secret*.ini
