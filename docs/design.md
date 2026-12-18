@@ -2,6 +2,14 @@
 
 Owner: Shane. Only Shane (or the lead session) edits this file.
 
+## Setting
+An Earth-like world. Ores and minerals are modelled on real Earth minerals.
+
+## Arc
+Cold to hot. The game opens somewhere freezing, where heat keeps machines alive and early bases
+cluster for warmth. Scaling up turns that heat into the main threat. The late game uses heat on
+purpose: temperature differences become power, and cold sinks become resources.
+
 ## Pitch
 A first-person 3D factory game where heat and airflow are actually simulated. Machines make heat,
 heat spreads through air, floors and walls, and a factory has to be designed to shed it.
