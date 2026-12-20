@@ -1,0 +1,250 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AASimLot.h"
+
+class FArchive;
+class FAASimWorld;
+
+/** One fluid. Specific heat is already game-scaled (see Data/fluids.json). */
+struct FAAFluid
+{
+	FString Name;
+	double Density = 1000.0;      // kg/m3
+	double SpecificHeat = 1.0;    // J/(kg K), game-scaled
+};
+
+class AASIM_API FAAFluidTable
+{
+public:
+	bool LoadFromJsonString(const FString& Json, FString& OutError);
+	bool LoadFromFile(const FString& Path, FString& OutError);
+	/** Loads <project>/Data/fluids.json. */
+	bool LoadDefault(FString& OutError);
+
+	int32 Add(const FAAFluid& Fluid);
+	int32 Find(const TCHAR* Name) const;
+	int32 Num() const { return Fluids.Num(); }
+	const FAAFluid& operator[](int32 Index) const { return Fluids[Index]; }
+
+	double SpecificHeatScale = 1.0;
+
+private:
+	TArray<FAAFluid> Fluids;
+};
+
+enum class EAAFluidNodeKind : uint8
+{
+	Junction,  // pipes meet; what flows in flows out
+	Source,    // an extractor: makes up to Rate
+	Sink,      // a consumer: takes up to Rate
+	Buffer,    // a tank: holds up to Capacity
+};
+
+/** A point of a fluid network. Rates are in m3/min, volumes in m3, heights in m, temperatures in kelvin. */
+struct FAAFluidNode
+{
+	EAAFluidNodeKind Kind = EAAFluidNodeKind::Junction;
+	bool bAlive = false;
+	bool bEnabled = true;    // a disabled source makes nothing, a disabled sink takes nothing
+	int32 Fluid = 0;
+	double Elevation = 0.0;
+	double Rate = 0.0;       // Source: most it can make. Sink: what it asks for.
+	double Head = 0.0;       // Source, Buffer: how far above itself it can push the fluid
+	double Capacity = 0.0;   // Buffer: volume it can hold
+	double Volume = 0.0;     // Buffer: volume it holds now
+	double Temperature = 293.15;  // Source: what it makes. Buffer: its content. Others: what last flowed through.
+	FAAComposition Composition;   // Source: what it makes. Buffer: its content. Others: what last flowed through. May be empty.
+
+	// Results of the last step
+	double Flow = 0.0;       // Source: output. Sink: intake. Buffer: net filling (negative when draining).
+	double Drain = 0.0;      // Buffer: drawn from its content
+	double Fill = 0.0;       // Buffer: added to its content
+	int32 Network = -1;
+
+	// Internal: place in its network, and what leaves the node this step.
+	int32 LocalIndex = -1;
+	double OutTemperature = 293.15;
+	FAAComposition OutComposition;
+};
+
+/** A pipe (flows either way) or a pump (flows A to B only and adds head). */
+struct FAAFluidSegment
+{
+	bool bAlive = false;
+	bool bPump = false;
+	int32 A = -1;
+	int32 B = -1;
+	double Capacity = 0.0;   // most it can carry, m3/min
+	double Length = 0.0;     // m
+	double Volume = 0.0;     // fluid it holds, m3 (pipes are always full)
+	double PumpHead = 0.0;   // Pump: it can push fluid this far above its own height
+	double Temperature = 293.15;
+	FAAComposition Composition;
+
+	// Result of the last step: positive from A to B, m3/min.
+	double Flow = 0.0;
+	int32 Network = -1;
+};
+
+/**
+ * Fluid networks: pipes, junctions, sources, sinks, pumps and buffers (spec 002, stage B).
+ *
+ * Not a pressure simulation. Each step, every network (a connected set of nodes) gets the flows
+ * that follow from four rules, worked out exactly, so the same inputs always give the same flows
+ * and a steady network stays steady:
+ *
+ *  1. Head. Head is how high fluid can get, and it belongs to the fluid that has it. Source water
+ *     gets its head from the sources that are making something (own height plus outlet head),
+ *     tank water from the tanks that hold something (own height plus outlet head). A pump lifts
+ *     whatever reaches it to its own height plus its pump head. Each kind of water spreads from
+ *     node to node through every pipe its own head can climb: it goes from A to B only if its
+ *     head at A is at least the height of B, and a node it cannot reach gets none of it. So a tank
+ *     up a hill does not lend its height to water from a source at the bottom. Pipes have no
+ *     friction: head is not used up by distance, and what comes down can go up again to the same
+ *     height. (Within one kind head is shared: a strong source lends its head to water from a
+ *     weak source that meets it.)
+ *  2. Capacity. No pipe or pump carries more than its capacity, whatever kinds of water are in it.
+ *  3. Consumers first, fair shares, sources before tanks. Source water is shared out among the
+ *     sinks first, then tank water on top of it. Each time, if there is not enough for every sink,
+ *     each gets the same total, except that a sink asking for less gets what it asks for, and one
+ *     that this water cannot reach, or can reach only through a bottleneck, gets what gets through
+ *     (max-min fairness). If tanks gave anything, the source water is shared out once more, so
+ *     that it goes first to the sinks only it can reach, and then the tanks again. Whatever the
+ *     sources can still make after that fills the tanks their water can reach. Tanks do not fill
+ *     other tanks.
+ *  4. Pumps circulate. A pump with capacity to spare drives fluid around any closed loop through
+ *     itself, which is what makes a coolant loop turn.
+ *
+ * Pipes are always full. The fluid carries a temperature (and optionally a composition): each
+ * pipe and tank is a mixed volume, junctions mix what flows in, and the flows move heat along.
+ */
+class AASIM_API FAAFluidSystem
+{
+public:
+	/** Empties the system and gives it its fluids. */
+	void Init(const FAAFluidTable& InFluids);
+	const FAAFluidTable& GetFluids() const { return Fluids; }
+
+	// ---- Building. Every Add returns an index, or -1 if the arguments are unusable or outside AALimits. ----
+	int32 AddJunction(int32 Fluid, double Elevation);
+	int32 AddSource(int32 Fluid, double Elevation, double MaxRate, double OutletHead, double Temperature);
+	int32 AddSink(int32 Fluid, double Elevation, double Demand);
+	int32 AddBuffer(int32 Fluid, double Elevation, double Capacity, double InitialVolume, double Temperature, double OutletHead = 0.0);
+
+	/**
+	 * Adds a pipe between two nodes of the same fluid. Its height change is the difference of the
+	 * nodes' elevations. Volume is the fluid it holds; 0 means "work it out": the pipe is as wide
+	 * as it needs to be to carry its capacity at 2 m/s. Refused if capacity, length or the volume
+	 * (given or worked out) is outside AALimits.
+	 */
+	int32 AddPipe(int32 NodeA, int32 NodeB, double Capacity, double Length, double Volume = 0.0);
+	/** Adds a pump that moves fluid from NodeA to NodeB. */
+	int32 AddPump(int32 NodeA, int32 NodeB, double MaxRate, double Head);
+
+	/** Removes a pipe or pump. The fluid in it goes too, and is counted in GetVolumeRemoved and GetEnergyRemoved. */
+	void RemoveSegment(int32 Segment);
+	/** Removes a node and every segment attached to it. What a tank held is counted as removed too. */
+	void RemoveNode(int32 Node);
+
+	void SetNodeRate(int32 Node, double Rate);
+	void SetNodeEnabled(int32 Node, bool bEnabled);
+	/** Refused (false, nothing changes) if the composition is not valid: see FAAComposition::IsValid. An empty one is valid. */
+	bool SetNodeComposition(int32 Node, const FAAComposition& Composition);
+
+	// ---- Stepping ----
+	/** Advances every network by Dt seconds. A Dt that is zero, negative, not a number or above AALimits::MaxStepSeconds is refused: nothing changes. */
+	void Step(float Dt);
+
+	/** With the cache off, every network is solved again on every step even if nothing changed. For benchmarks. */
+	void SetSolveCacheEnabled(bool bEnabled) { bUseCache = bEnabled; }
+	/** Solve networks that need it on several threads. Results are bitwise identical either way. On by default. */
+	void SetParallel(bool bEnabled) { bParallel = bEnabled; }
+
+	// ---- Queries ----
+	int32 NumNodes() const { return Nodes.Num(); }
+	int32 NumSegments() const { return Segments.Num(); }
+	const FAAFluidNode& GetNode(int32 Index) const { return Nodes[Index]; }
+	const FAAFluidSegment& GetSegment(int32 Index) const { return Segments[Index]; }
+	bool IsNode(int32 Index) const { return Nodes.IsValidIndex(Index) && Nodes[Index].bAlive; }
+	bool IsSegment(int32 Index) const { return Segments.IsValidIndex(Index) && Segments[Index].bAlive; }
+	double GetSegmentHeightChange(int32 Segment) const;
+
+	/** Number of networks: connected groups of nodes (a node with no pipes is a network of one). */
+	int32 NumNetworks();
+	/** Network a node belongs to. Network numbers follow the lowest node index in each network. */
+	int32 GetNetworkOf(int32 Node);
+
+	/** Volume held in all pipes and tanks, m3. */
+	double GetTotalVolume() const;
+	/** Heat held in all pipes and tanks, J (density x specific heat x volume x temperature). */
+	double GetTotalEnergy() const;
+	double GetVolumeProduced() const { return VolumeProduced; }   // by sources since Init, m3
+	double GetVolumeConsumed() const { return VolumeConsumed; }   // by sinks since Init, m3
+	double GetEnergyProduced() const { return EnergyProduced; }   // carried in by sources, J
+	double GetEnergyConsumed() const { return EnergyConsumed; }   // carried out by sinks, J
+	/** Heat added to fluid from outside (heat exchangers), J; negative when heat was taken out. */
+	double GetEnergyExchanged() const { return EnergyExchanged; }
+	/** Fluid, and the heat in it, that went with removed pipes and tanks since Init: m3 and J. */
+	double GetVolumeRemoved() const { return VolumeRemoved; }
+	double GetEnergyRemoved() const { return EnergyRemoved; }
+
+	/** Network solves done since Init, and how many steps reused the previous solution instead. */
+	int64 GetSolveCount() const { return SolveCount; }
+	int64 GetCacheHitCount() const { return CacheHitCount; }
+
+	/** Heat capacity of the fluid in a segment, J/K. */
+	double GetSegmentHeatCapacity(int32 Segment) const;
+	/**
+	 * Adds heat (J, may be negative) to the fluid in a segment. The fluid goes no lower than 0 K and
+	 * no higher than AALimits::MaxTemperature: it gives or takes only as far as that. Returns the
+	 * joules it really took. More than AALimits::MaxHeatPerCall joules either way, NaN or infinity
+	 * is refused: 0 is returned and nothing changes.
+	 */
+	double AddSegmentHeat(int32 Segment, double Joules);
+
+	uint64 ComputeStateHash() const;
+	bool Serialize(FArchive& Ar);
+
+private:
+	struct FNetwork
+	{
+		TArray<int32> Nodes;
+		TArray<int32> Segments;
+		TArray<double> PipeRoom;    // per node of the network: sum of the capacities of its pipes
+		TArray<double> LastInputs;  // what the last solve was given
+		TArray<double> PendingInputs;  // what a solve would be given now
+		bool bSolved = false;
+	};
+
+	friend class FAASimWorld;  // heat exchangers move heat with ApplySegmentHeat, which has no limit per call
+	double ApplySegmentHeat(int32 Segment, double Joules);
+	int32 AddNode(const FAAFluidNode& Node);
+	int32 AddSegment(const FAAFluidSegment& Segment);
+	void RebuildNetworks();
+	void GatherInputs(const FNetwork& Network, double DtSeconds, TArray<double>& Inputs,
+		double* Supply, double* Demand, double* DrainCap, double* FillCap) const;
+	void SolveNetwork(FNetwork& Network, double DtSeconds);
+	void Advect(double DtSeconds);
+
+	FAAFluidTable Fluids;
+	TArray<FAAFluidNode> Nodes;
+	TArray<FAAFluidSegment> Segments;
+
+	TArray<FNetwork> Networks;
+	bool bTopologyDirty = true;
+	bool bUseCache = true;
+	bool bParallel = true;
+	TArray<int32> DirtyNetworks;  // scratch: networks to solve this step
+
+	double VolumeProduced = 0.0;
+	double VolumeConsumed = 0.0;
+	double EnergyProduced = 0.0;
+	double EnergyConsumed = 0.0;
+	double EnergyExchanged = 0.0;
+	double VolumeRemoved = 0.0;
+	double EnergyRemoved = 0.0;
+	int64 SolveCount = 0;
+	int64 CacheHitCount = 0;
+	uint64 StepCount = 0;
+};

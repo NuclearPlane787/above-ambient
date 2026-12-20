@@ -1,0 +1,24 @@
+{
+  "placeholder": true,
+  "about": "PLACEHOLDER components for compositions (spec 002, stage D): a handful of real Earth minerals and elements to exercise the purity system. Which components the game has, and the grade bands, come later from Shane. The first component must be 'trace': it stands for unidentified impurities, and is what keeps anything from being exactly 100 % pure.",
+  "components": [
+    { "name": "trace",        "kind": "trace",    "formula": "" },
+    { "name": "hematite",     "kind": "mineral",  "formula": "Fe2O3" },
+    { "name": "magnetite",    "kind": "mineral",  "formula": "Fe3O4" },
+    { "name": "chalcopyrite", "kind": "mineral",  "formula": "CuFeS2" },
+    { "name": "quartz",       "kind": "mineral",  "formula": "SiO2" },
+    { "name": "calcite",      "kind": "mineral",  "formula": "CaCO3" },
+    { "name": "iron",         "kind": "element",  "formula": "Fe" },
+    { "name": "copper",       "kind": "element",  "formula": "Cu" },
+    { "name": "sulfur",       "kind": "element",  "formula": "S" },
+    { "name": "water",        "kind": "compound", "formula": "H2O" }
+  ],
+  "gradeBands": [
+    { "name": "ultra-pure",     "minFraction": 0.9999 },
+    { "name": "refined",        "minFraction": 0.99 },
+    { "name": "concentrate",    "minFraction": 0.6 },
+    { "name": "high-grade ore", "minFraction": 0.3 },
+    { "name": "low-grade ore",  "minFraction": 0.05 },
+    { "name": "waste",          "minFraction": 0.0 }
+  ]
+}

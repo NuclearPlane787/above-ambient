@@ -1,9 +1,14 @@
 # Builds AboveAmbientEditor Win64 Development and prints the build time.
 #   build.ps1                  incremental build
+#   build.ps1 -Target Game     build the non-editor AboveAmbient target instead (log: build-game.log)
+#   build.ps1 -Asan            build with MSVC AddressSanitizer (UnrealBuildTool -EnableASan);
+#                              run test.ps1 afterwards, then build again without -Asan
 #   build.ps1 -Clean           delete this target's build products first (clean build time)
 #   build.ps1 -ProjectFiles    also (re)generate the Visual Studio project files
 # Log: Tools/harness/out/build.log. Exit code 0 only if the build succeeded.
 param(
+    [ValidateSet('Editor', 'Game')][string]$Target = 'Editor',
+    [switch]$Asan,
     [switch]$Clean,
     [switch]$ProjectFiles,
     [int]$TimeoutSec = 3600
@@ -13,10 +18,14 @@ param(
 
 $engine   = Get-AAEngineRoot
 $buildBat = Join-Path $engine 'Engine\Build\BatchFiles\Build.bat'
-$target   = 'AboveAmbientEditor Win64 Development -Project="' + $AAProjectFile + '" -WaitMutex'
+$targetName = if ($Target -eq 'Game') { 'AboveAmbient' } else { 'AboveAmbientEditor' }
+$logSuffix  = if ($Target -eq 'Game') { '-game' } else { '' }
+$ubtArgs    = $targetName + ' Win64 Development -Project="' + $AAProjectFile + '" -WaitMutex'
+if ($Asan) { $ubtArgs += ' -EnableASan'; $logSuffix += '-asan' }
 
 Write-Host "Engine:  $engine"
 Write-Host "Project: $AAProjectFile"
+Write-Host "Target:  $targetName$(if ($Asan) { ' (AddressSanitizer)' })"
 
 if ($ProjectFiles) {
     $log = Join-Path $AAOutDir 'projectfiles.log'
@@ -28,15 +37,15 @@ if ($ProjectFiles) {
 }
 
 if ($Clean) {
-    $log = Join-Path $AAOutDir 'clean.log'
-    $run = Invoke-AAProcess -FilePath $buildBat -LogFile $log -TimeoutSec $TimeoutSec -Arguments ($target + ' -clean')
+    $log = Join-Path $AAOutDir ('clean' + $logSuffix + '.log')
+    $run = Invoke-AAProcess -FilePath $buildBat -LogFile $log -TimeoutSec $TimeoutSec -Arguments ($ubtArgs + ' -clean')
     if ($run.TimedOut)       { Stop-AAHarness "clean timed out after $TimeoutSec s (log: $log)" }
     if ($run.ExitCode -ne 0) { Stop-AAHarness "clean exited with $($run.ExitCode) (log: $log)" }
     Write-Host "Cleaned in $($run.Seconds) s"
 }
 
-$log = Join-Path $AAOutDir 'build.log'
-$run = Invoke-AAProcess -FilePath $buildBat -LogFile $log -TimeoutSec $TimeoutSec -Arguments $target -Echo
+$log = Join-Path $AAOutDir ('build' + $logSuffix + '.log')
+$run = Invoke-AAProcess -FilePath $buildBat -LogFile $log -TimeoutSec $TimeoutSec -Arguments $ubtArgs -Echo
 
 $toolchain = Select-String -Path $log -Pattern 'Using Visual Studio .* toolchain' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($toolchain) {

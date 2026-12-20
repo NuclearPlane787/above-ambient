@@ -1,0 +1,23 @@
+{
+  "placeholder": true,
+  "about": "PLACEHOLDER thermal materials for the heat solver (spec 002). Real game content comes later from Shane. The numbers under 'materials' are real-world values (SI units), so the ratios between materials are true to life. The loader multiplies them by the factors under 'scale' to get the game values.",
+  "scale": {
+    "conductivity": 100.0,
+    "specificHeat": 0.01,
+    "about": "Game scaling (docs/sim-model.md, 'Scaled physics, on purpose'). Every conductivity is multiplied by 'conductivity' and every specific heat by 'specificHeat'; density is left alone. Thermal diffusivity (how fast temperature evens out) is therefore real x 10,000, so heat crosses a few metres in about a minute instead of hours. All materials share the same two factors, so metal >> concrete >> air still holds exactly. With these factors copper allows one conduction substep per 10 Hz tick at 1 m cells and needs three at 0.5 m cells."
+  },
+  "units": {
+    "density": "kg/m3",
+    "specificHeat": "J/(kg K), before scaling",
+    "conductivity": "W/(m K), before scaling"
+  },
+  "materials": [
+    { "name": "air",        "density": 1.2,    "specificHeat": 1005.0, "conductivity": 0.026, "isSolid": false },
+    { "name": "steel",      "density": 7850.0, "specificHeat": 490.0,  "conductivity": 50.0,  "isSolid": true },
+    { "name": "concrete",   "density": 2400.0, "specificHeat": 880.0,  "conductivity": 1.4,   "isSolid": true },
+    { "name": "copper",     "density": 8960.0, "specificHeat": 385.0,  "conductivity": 400.0, "isSolid": true },
+    { "name": "insulation", "density": 100.0,  "specificHeat": 840.0,  "conductivity": 0.04,  "isSolid": true },
+    { "name": "machine_body", "density": 785.0, "specificHeat": 490.0, "conductivity": 5.0, "isSolid": true,
+      "about": "PLACEHOLDER stand-in for a machine: a steel casing and frame that fill a tenth of the box, the rest air. A tenth of steel's density and conductivity. A solid steel block of machine size would take most of an hour to warm up." }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "placeholder": true,
+  "about": "PLACEHOLDER fluids for the fluid networks (spec 002). Real game content comes later from Shane. The numbers under 'fluids' are real-world values (SI units); the loader multiplies every specific heat by the factor under 'scale'.",
+  "scale": {
+    "specificHeat": 0.01,
+    "about": "Must be the same factor as 'specificHeat' in materials.json, so that a cubic metre of coolant holds the right amount of heat next to a cubic metre of steel or air."
+  },
+  "units": {
+    "density": "kg/m3",
+    "specificHeat": "J/(kg K), before scaling"
+  },
+  "fluids": [
+    { "name": "water",       "density": 1000.0, "specificHeat": 4186.0 },
+    { "name": "coolant_oil", "density": 870.0,  "specificHeat": 1900.0 }
+  ]
+}

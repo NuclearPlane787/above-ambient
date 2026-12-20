@@ -1,10 +1,15 @@
 # Runs Unreal automation tests headless and prints pass/fail counts.
 #   test.ps1                  all project tests (names starting with AASim or AboveAmbient)
 #   test.ps1 -Filter AASim    only tests whose name contains "AASim" (join several with +)
+#   test.ps1 -Asan            for a build made with build.ps1 -Asan: puts the AddressSanitizer
+#                             runtime on PATH; any AddressSanitizer report in the log fails the run.
+#                             Limit: the editor keeps Unreal's own allocator, so heap blocks are not
+#                             watched; stack and global memory of the project modules are.
 # Logs: Tools/harness/out/test.log and out/test-report/index.json.
 # Exit code 0 only if at least -MinTests tests ran and none failed.
 param(
     [string]$Filter = 'AASim+AboveAmbient',
+    [switch]$Asan,
     [int]$MinTests = 1,
     [int]$TimeoutSec = 900
 )
@@ -23,9 +28,37 @@ $arguments = '"' + $AAProjectFile + '" ' + $AAHeadlessArgs +
     ' -ExecCmds="Automation RunTests ' + $Filter + '; Quit"' +
     ' -ReportExportPath="' + $reportDir + '"' +
     ' -abslog="' + (Join-Path $AAOutDir 'test-ue.log') + '"'
+$oldPath = $env:PATH
+if ($Asan) {
+    # The project DLLs need the AddressSanitizer runtime DLL, which lives beside the compiler.
+    # The compiler folder is read from the log of the last build.ps1 -Asan.
+    $asanLog = Join-Path $AAOutDir 'build-asan.log'
+    $tool = Select-String -Path $asanLog -Pattern 'toolchain \((.+?)\)' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $tool) { Stop-AAHarness "run build.ps1 -Asan first ($asanLog has no toolchain line)" }
+    $asanBin = Join-Path $tool.Matches[0].Groups[1].Value 'bin\Hostx64\x64'
+    if (-not (Test-Path (Join-Path $asanBin 'clang_rt.asan_dynamic-x86_64.dll'))) {
+        Stop-AAHarness "AddressSanitizer runtime not found in $asanBin"
+    }
+    $env:PATH = $asanBin + ';' + $env:PATH
+    # Not used: -ansimalloc (C runtime allocator, so AddressSanitizer would watch heap blocks too).
+    # With it the editor's start-up allocations run AddressSanitizer's own bookkeeping out of
+    # memory before the first test ("internal allocator is out of memory"), also with
+    # malloc_context_size=0. Leak checking is off: the editor leaks on purpose at exit.
+    $env:ASAN_OPTIONS = 'detect_leaks=0'
+}
 
 Write-Host "Running automation tests matching '$Filter' (headless, time cap $TimeoutSec s)..."
 $run = Invoke-AAProcess -FilePath $editor -Arguments $arguments -LogFile $log -TimeoutSec $TimeoutSec
+
+if ($Asan) {
+    $env:ASAN_OPTIONS = $null
+    $env:PATH = $oldPath
+    $asanHits = @(Select-String -Path $log -Pattern 'AddressSanitizer' -ErrorAction SilentlyContinue)
+    if ($asanHits.Count -gt 0) {
+        Write-Host $asanHits[0].Line
+        Stop-AAHarness "AddressSanitizer reported an error (log: $log)"
+    }
+}
 
 if ($run.TimedOut) { Stop-AAHarness "tests timed out after $TimeoutSec s (log: $log)" }
 if (-not (Test-Path $index)) {

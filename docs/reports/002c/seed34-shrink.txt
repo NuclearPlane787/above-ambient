@@ -1,0 +1,56 @@
+Seed 34, raw numbers from the two temporary probes used to shrink it (spec 002c, 2026-12-20).
+The probes were tests that only logged; they are not in the repo. What they showed is kept as the
+permanent test AASim.Invariants.Seed34ConductionRounding.
+
+1. Seed 34 with parts left out (200 ticks of 0.1 s). "max" is the largest error of the heat world's
+   energy books in joules, "rel" is that over the scale the tolerance is relative to, "at28" the error
+   after tick 28 (where 002b caught it), "signchanges" how often the error changed sign.
+
+PROBE 0 [full] scale=5.6314e+08 max=9.6754e-01 J at tick 199 (rel 1.718e-09) at28=-5.6545e-01 end=-9.6754e-01 maxjump=5.6802e-02 at 2 signchanges=1
+PROBE 1 [no machine heat] scale=5.6287e+08 max=9.7181e-01 J at tick 199 (rel 1.727e-09) at28=-5.6231e-01 end=-9.7181e-01 maxjump=5.4893e-02 at 2 signchanges=1
+PROBE 2 [no exchangers] scale=5.5957e+08 max=8.9972e-01 J at tick 199 (rel 1.608e-09) at28=-5.3067e-01 end=-8.9972e-01 maxjump=5.3169e-02 at 1 signchanges=0
+PROBE 3 [no blocks] scale=4.6126e+07 max=1.2798e-03 J at tick 199 (rel 2.775e-11) at28=1.0579e-04 end=1.2798e-03 maxjump=3.8388e-05 at 127 signchanges=0
+PROBE 4 [no buoyancy] scale=5.6305e+08 max=8.7962e-01 J at tick 199 (rel 1.562e-09) at28=-4.9276e-01 end=-8.7962e-01 maxjump=4.6633e-02 at 2 signchanges=1
+PROBE 5 [no ambient loss] scale=5.6202e+08 max=9.3295e-01 J at tick 199 (rel 1.660e-09) at28=-5.6196e-01 end=-9.3295e-01 maxjump=5.6454e-02 at 2 signchanges=1
+PROBE 6 [no ambient changes] scale=5.6232e+08 max=9.5376e-01 J at tick 197 (rel 1.696e-09) at28=-5.6545e-01 end=-9.5360e-01 maxjump=5.6802e-02 at 2 signchanges=1
+PROBE 7 [no machine bodies] scale=5.7544e+08 max=9.0492e-01 J at tick 199 (rel 1.573e-09) at28=-5.4238e-01 end=-9.0492e-01 maxjump=5.1993e-02 at 2 signchanges=1
+PROBE 8 [no block materials: the blocks keep their temperatures but stay air] scale=4.6125e+07 max=4.6541e-03 J at tick 199 (rel 1.009e-10) at28=3.5472e-03 end=4.6541e-03 maxjump=1.0085e-03 at 5 signchanges=0
+PROBE 9 [no machine heat, no exchangers] scale=5.5898e+08 max=8.9871e-01 J at tick 199 (rel 1.608e-09) at28=-5.2818e-01 end=-8.9871e-01 maxjump=5.3487e-02 at 1 signchanges=0
+PROBE 10 [only blocks, machine bodies, buoyancy] scale=5.5814e+08 max=8.8415e-01 J at tick 199 (rel 1.584e-09) at28=-5.2686e-01 end=-8.8415e-01 maxjump=5.3490e-02 at 1 signchanges=0
+PROBE 11 [only blocks and machine bodies (conduction)] scale=5.5814e+08 max=9.1196e-01 J at tick 199 (rel 1.634e-09) at28=-5.4002e-01 end=-9.1196e-01 maxjump=4.9546e-02 at 1 signchanges=0
+PROBE 12 [only blocks (conduction)] scale=5.5870e+08 max=8.9397e-01 J at tick 199 (rel 1.600e-09) at28=-5.3713e-01 end=-8.9397e-01 maxjump=4.9441e-02 at 1 signchanges=0
+PROBE 13 [only buoyancy: no blocks, no bodies, no machines, no exchangers, no loss] scale=2.7456e+07 max=0.0000e+00 J
+
+2. The blocks seed 34 draws (ambient loss 20, buoyancy on, no chunk at negative x):
+
+block 0: at (23,4,7), size (4,4,2), copper at 338.917694 K
+block 1: at (25,3,7), size (2,4,1), steel at 420.869751 K   <- set into block 0
+block 2: at (7,5,12), size (3,1,4), steel at 212.110275 K   <- far from the others
+
+3. Half a chunk of one material at 500 K against half a chunk of another at 200 K, nothing else,
+   conduction only, 200 ticks of 0.1 s. "Qa" is the heat that crossed into the first material,
+   "predicted mismatch" is (C_a K_ab - C_b K_ba) / (C_a K_ab) with both K rounded to float as the
+   solver rounds them, worked out from the material table alone.
+
+air|steel            stored=1.5768e+10 error=6.161499e-02 J  Qa=-2.138512e+06 J error/Qa=-2.8812e-08 predicted mismatch=-2.9583e-08 predicted error=6.326268e-02
+air|copper           stored=1.4142e+10 error=9.613609e-02 J  Qa=-2.139061e+06 J error/Qa=-4.4943e-08 predicted mismatch=-4.2170e-08 predicted error=9.020494e-02
+air|concrete         stored=8.6631e+09 error=3.471375e-04 J  Qa=-2.128803e+06 J error/Qa=-1.6307e-10 predicted mismatch=-7.7644e-10 predicted error=1.652887e-03
+air|insulation       stored=3.5641e+08 error=-4.207414e-02 J Qa=-1.829515e+06 J error/Qa=2.2997e-08 predicted mismatch=2.1502e-08 predicted error=-3.933797e-02
+air|machine_body     stored=1.5879e+09 error=-4.611707e-02 J Qa=-2.130693e+06 J error/Qa=2.1644e-08 predicted mismatch=2.2706e-08 predicted error=-4.838001e-02
+steel|copper         stored=5.3518e+10 error=-2.097451e+02 J Qa=-3.829032e+09 J error/Qa=5.4778e-08 predicted mismatch=5.3167e-08 predicted error=-2.035763e+02
+steel|concrete       stored=4.8039e+10 error=-9.850021e+00 J Qa=-3.562107e+08 J error/Qa=2.7652e-08 predicted mismatch=3.2686e-08 predicted error=-1.164324e+01
+steel|insulation     stored=3.9732e+10 error=-1.085129e-01 J Qa=-1.120345e+07 J error/Qa=9.6857e-09 predicted mismatch=1.0080e-08 predicted error=-1.129355e-01
+steel|machine_body   stored=4.0964e+10 error=1.107879e+01 J  Qa=-4.766990e+08 J error/Qa=-2.3241e-08 predicted mismatch=-1.9703e-08 predicted error=9.392319e+00
+copper|concrete      stored=4.3975e+10 error=2.261864e+00 J  Qa=-3.712320e+08 J error/Qa=-6.0929e-09 predicted mismatch=-6.7922e-09 predicted error=2.521478e+00
+copper|insulation    stored=3.5668e+10 error=-2.780762e-01 J Qa=-1.121754e+07 J error/Qa=2.4789e-08 predicted mismatch=2.5736e-08 predicted error=-2.886944e-01
+copper|machine_body  stored=3.6899e+10 error=8.354790e+00 J  Qa=-5.057061e+08 J error/Qa=-1.6521e-08 predicted mismatch=-1.1890e-08 predicted error=6.012762e+00
+concrete|insulation  stored=2.1971e+10 error=3.259010e-01 J  Qa=-1.090336e+07 J error/Qa=-2.9890e-08 predicted mismatch=-3.1699e-08 predicted error=3.456282e-01
+concrete|machine_body stored=2.3202e+10 error=1.054971e+01 J Qa=-2.254149e+08 J error/Qa=-4.6801e-08 predicted mismatch=-4.3790e-08 predicted error=9.870997e+00
+insulation|machine_body stored=2.4357e+09 error=-4.330807e-01 J Qa=-1.101027e+07 J error/Qa=3.9334e-08 predicted mismatch=3.7353e-08 predicted error=-4.112698e-01
+
+4. The permanent test (AASim.Invariants.Seed34ConductionRounding), as run at the end:
+
+Seed 34's two blocks: 4.4638e+08 J stored; books off by -5.3775e-01 J after tick 28, -8.9678e-01 J after tick 199, at most 8.9678e-01 J (2.01e-09 of what is stored); first above 1e-9 at tick 21
+One steel cell against one copper cell: 4.0873e+07 J stored; books off by -3.7630e-02 J after tick 28, -5.6985e-02 J after tick 199, at most 5.6985e-02 J (1.39e-09 of what is stored); first above 1e-9 at tick 30
+Steel slab against copper slab: 5.3518e+10 J stored; books off by -8.0575e+01 J after tick 28, -2.0975e+02 J after tick 199, at most 2.0975e+02 J (3.92e-09 of what is stored); first above 1e-9 at tick 15
+Steel slab against copper slab: -3.8290e+09 J crossed; the two float coefficients disagree by 5.317e-08 of that, which predicts -2.0358e+02 J; measured -2.0975e+02 J
