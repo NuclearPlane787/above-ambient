@@ -11,3 +11,13 @@
 - 2026-12-19 — Arc: cold start (heat helps) -> overheat (heat hurts) -> heat engineering (temperature difference is power).
 - 2026-12-19 — Git: .umap/.uasset no longer lockable; one Content owner per spec instead.
 - 2026-12-19 — Machine trips: stop with hysteresis for now; damage undecided.
+- 2026-12-20 — Heat: an energy-based (enthalpy) solver, so things can freeze, melt and boil.
+- 2026-12-20 — Airflow: a room-and-opening network, not per-cell flow.
+- 2026-12-20 — Players: single-player only. The sim stays bitwise deterministic on one machine (the tests rely on it); results need not match across PCs.
+- 2026-12-20 — Build grid: walls sit on cell faces with their own conductance; 1 m snapping; 4 m foundations.
+- 2026-12-20 — Units: the sim tracks mass; belts show kg/min, pipes m3/min; parts are counted.
+- 2026-12-20 — Camera: first-person; the thermal overlay is a visor.
+- 2026-12-20 — First hour (for now): arrive at dusk, get iron going, the night slows every machine, wall them in and let the bloomery heat the room.
+- 2026-12-20 — Throughput (lead's default, reversible): limits come from physics. Belts carry volume and have a temperature rating; pipe flow comes from pump head and friction; machines are limited by the heat their room can remove; power lines trip when overloaded.
+- 2026-12-20 — Sim limits: temperatures stop at 0 K and 1e6 K; negative machine watts are allowed (coolers, heat-absorbing recipes); fluid needs a composition, like lots.
+- 2026-12-20 — Saves: may break until the first build players touch; from then on every update loads older saves.
