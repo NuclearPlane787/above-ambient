@@ -1,0 +1,129 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AABuildTypes.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "AABuildSubsystem.generated.h"
+
+class AAAPieceRenderer;
+
+enum class EAAPieceChange : uint8
+{
+	Added,
+	Removed,
+	DoorToggled,
+};
+
+DECLARE_MULTICAST_DELEGATE_TwoParams(FAAOnPieceChanged, const FAAPiece& /*Piece*/, EAAPieceChange /*Change*/);
+
+/**
+ * The one manager of placed pieces. Pieces are plain data in an array; none of them is an Actor and
+ * none ticks. One renderer actor draws them all as instanced meshes and gives them collision.
+ *
+ * The heat bridge listens to OnPieceChanged and mirrors the pieces into the sim.
+ */
+UCLASS()
+class ABOVEAMBIENT_API UAABuildSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Deinitialize() override;
+
+	/**
+	 * The part of the grid that can be built on: the box the heat sim covers, 128 x 128 m around the
+	 * world origin and 30 m up, plus the top layer of the ground for foundations.
+	 */
+	static FAAGridBox GetBuildArea();
+
+	/** Whether the piece may be placed. If not, OutReason (optional) says why in a few words. */
+	bool CanPlace(const FAAPiece& Piece, FString* OutReason = nullptr) const;
+
+	/** Places a piece if CanPlace allows it. Returns its id (1 and up), or 0 if it was refused. */
+	int32 PlacePiece(const FAAPiece& Piece, FString* OutReason = nullptr);
+
+	bool RemovePiece(int32 Id);
+	void RemoveAllPieces();
+
+	/** Opens or closes the door of a DoorWall. False if the id is not a DoorWall. */
+	bool SetDoorOpen(int32 Id, bool bOpen);
+
+	const TArray<FAAPiece>& GetPieces() const { return Pieces; }
+	const FAAPiece* FindPiece(int32 Id) const;
+	int32 CountPieces(EAAPieceType Type) const;
+
+	/**
+	 * The first piece a ray hits, tested against the pieces' gray-box shapes. Start and direction
+	 * are in world centimetres. Returns the piece id, or 0. OutDistance (optional) is in centimetres.
+	 * With bDoorwaysCount an open doorway counts as part of its wall, so a door can be found by
+	 * pointing through it.
+	 */
+	int32 PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance = nullptr, bool bDoorwaysCount = false) const;
+
+	/**
+	 * The field station hut: 2 x 2 foundations, eight walls (one with a door, on the -X side), a
+	 * roof and a stove. Origin is the lowest corner of its 8 x 8 m footprint. Returns the number of
+	 * pieces placed (17 if nothing was in the way).
+	 */
+	int32 PlaceFieldStation(const FIntVector& Origin);
+
+	/** A small closed hut on one foundation, for tests: 1 foundation, 4 walls (door on -X), 1 roof. Returns pieces placed. */
+	int32 PlaceSmallHut(const FIntVector& Origin, int32* OutDoorId = nullptr);
+
+	// ---- Save and load ----
+
+	/** Version written into save files. Load refuses anything else. */
+	static constexpr int32 SaveVersion = 1;
+
+	/**
+	 * The placed pieces as JSON text: type, grid position, rotation and door state of each, in the
+	 * order they were placed. Temperatures are not saved: after a load the sim starts the pieces at
+	 * ambient.
+	 */
+	FString SavePiecesToString() const;
+
+	/**
+	 * Replaces every placed piece with the ones in the text. The text is checked as a whole first: if
+	 * it is not a save of this version, or any entry is malformed, nothing changes, false is returned
+	 * and OutError says why. A well-formed piece that does not fit (outside the build area, in the
+	 * way of an earlier one) is left out and counted in OutSkipped.
+	 */
+	bool LoadPiecesFromString(const FString& Text, FString& OutError, int32* OutSkipped = nullptr);
+
+	bool SavePiecesToFile(const FString& Path, FString& OutError) const;
+	bool LoadPiecesFromFile(const FString& Path, FString& OutError, int32* OutSkipped = nullptr);
+
+	/** Where F6 saves and F7 loads: <project>/Saved/SaveGames/pieces.json, or the path given with -AAQuickSave= (harness runs). */
+	static FString GetQuickSavePath();
+
+	/** Called after every change, with the piece as it is now (or was, when removed). */
+	FAAOnPieceChanged OnPieceChanged;
+
+	/** Counts up with every change. */
+	uint32 GetRevision() const { return Revision; }
+
+	/** Draws nothing and makes no renderer actor while off. For tests that only need the data. */
+	void SetVisualsEnabled(bool bEnabled);
+
+	/**
+	 * Between Begin and End the drawn pieces are not rebuilt after every change, only once at the
+	 * End: for placing or removing many pieces in one go (loading a save, the field station hut).
+	 * The data, and so the heat sim, change at once as always. Calls may be nested.
+	 */
+	void BeginVisualsBatch();
+	void EndVisualsBatch();
+
+private:
+	void RefreshVisuals();
+
+	TArray<FAAPiece> Pieces;
+	int32 NextId = 1;
+	uint32 Revision = 0;
+	bool bVisualsEnabled = true;
+	int32 VisualsBatchDepth = 0;
+	bool bVisualsDirty = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AAAPieceRenderer> Renderer;
+};

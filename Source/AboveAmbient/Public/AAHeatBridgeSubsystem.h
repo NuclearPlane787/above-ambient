@@ -1,0 +1,175 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AABuildSubsystem.h"
+#include "AABuildTypes.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "AAHeatBridgeSubsystem.generated.h"
+
+class FAASimWorld;
+
+/** Numbers about the sim's stepping, for the HUD and the report. Wall-clock milliseconds. */
+struct FAAHeatBridgeStats
+{
+	uint64 Steps = 0;             // sim steps taken
+	double LastStepMs = 0.0;      // the most recent step
+	double MeanStepMs = 0.0;      // mean over all steps
+	double MaxStepMs = 0.0;       // slowest step
+	uint64 Frames = 0;            // frames in which the bridge ticked
+	uint64 FramesBehind = 0;      // frames in which the sim could not keep up within its budget
+	double SimSecondsDropped = 0.0;  // sim time skipped because of that: the sim ran slow by this much
+	int32 Chunks = 0;
+	int32 ChunksAwake = 0;
+	int32 Machines = 0;
+};
+
+/**
+ * The heat bridge: the ONE place where the game talks to the simulation (module AASim).
+ *
+ * It owns the FAASimWorld for a box around the base: 8 x 8 x 2 chunks of 16 cells at 1 m, that is
+ * 128 x 128 m around the world origin and 32 m of height, of which the lowest 2 m are ground. Sim
+ * cells are the build grid's cells, shifted by a fixed offset.
+ *
+ * It steps the sim at a fixed rate (10 Hz of sim time), separately from rendering and with a time
+ * cap per frame: if the sim cannot keep up it runs slow, and the frame is never held up. It feeds
+ * the ambient temperature from the game clock into the sim before every step, and it mirrors the
+ * placed pieces of UAABuildSubsystem into sim cells and machines.
+ *
+ * Mapping (placeholders, all in the .cpp):
+ *  - foundations, roofs and walls fill their cells with the insulation placeholder (set in config);
+ *  - a wall fills the 1 m cells along its inside face. TEMPORARY: walls move onto cell faces once
+ *    spec 003a (stage C) is merged;
+ *  - a door is an opening: its two cells are air while it is open, wall material while closed;
+ *  - a stove is a machine of 10 kW, a bloomery one of 60 kW.
+ */
+UCLASS()
+class ABOVEAMBIENT_API UAAHeatBridgeSubsystem : public UTickableWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	UAAHeatBridgeSubsystem();
+	virtual ~UAAHeatBridgeSubsystem() override;
+	// Needed because of the TUniquePtr to a forward-declared type.
+	UAAHeatBridgeSubsystem(FVTableHelper& Helper);
+
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+	virtual void Tick(float DeltaTime) override;
+	virtual TStatId GetStatId() const override;
+
+	/** False if the sim could not be set up (Data/materials.json missing or broken). */
+	bool IsReady() const { return bReady; }
+
+	/** The grid cells the sim covers: x and y from -64 to 64, z from -2 (ground) to 30. */
+	static FAAGridBox GetSimBox();
+	/** Grid cells below this z are ground. */
+	static constexpr int32 GroundTopZ = 0;
+
+	/** Seconds of sim time per step (0.1 by default). */
+	double GetStepSeconds() const;
+
+	/**
+	 * Steps the sim right now by this much sim time, ignoring the per-frame budget. For tests and
+	 * for the capture scenarios. If bAdvanceClock is set the game clock moves along, so the ambient
+	 * temperature follows. Caps: MaxSteps steps and MaxWallSeconds of real time. Returns steps taken.
+	 */
+	int32 AdvanceSim(double SimSeconds, bool bAdvanceClock = false, int32 MaxSteps = 200000, double MaxWallSeconds = 120.0);
+
+	/**
+	 * STAND-IN, off by default (bOutdoorAirFollowsAmbient in config). The sim on main couples only the
+	 * outer faces of its box to the ambient temperature, so the air around a base does not follow the
+	 * clock. While this is on, the bridge sets every air cell with open sky above it to the ambient
+	 * temperature every few steps, as wind would. Air under a roof is left to the sim.
+	 */
+	void SetOutdoorAirFollowsAmbient(bool bOn) { bOutdoorAir = bOn; }
+	bool GetOutdoorAirFollowsAmbient() const { return bOutdoorAir; }
+	/** Lowest grid z of a column from which there is only air up to the top of the sim box. */
+	int32 GetSkyFloor(int32 GridX, int32 GridY) const;
+
+	/** Stops and restarts the stepping done by Tick. AdvanceSim works either way. */
+	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
+	bool IsPaused() const { return bPaused; }
+
+	// ---- Reading temperatures (degrees Celsius) ----
+
+	/** Temperature of a grid cell. Cells outside the sim box read as ambient. */
+	double GetCellCelsius(const FIntVector& GridCell) const;
+	/** Temperature at a world position (centimetres). */
+	double GetCelsiusAt(const FVector& WorldCm) const;
+	/**
+	 * Temperature of the surface at a world position with the given outward normal: read 5 cm behind
+	 * the surface, so a wall shows the wall's temperature and not the air's. The thermal visor uses
+	 * the same rule.
+	 */
+	double GetSurfaceCelsius(const FVector& WorldCm, const FVector& Normal) const;
+	/** Mean temperature of the air cells in a box of grid cells. bOutAny is false if it holds no air cell. */
+	double GetMeanAirCelsius(const FAAGridBox& GridBox, bool* bOutAny = nullptr) const;
+	double GetAmbientCelsius() const;
+
+	/** True if the grid cell is air in the sim (false for solids and outside the sim box). */
+	bool IsAirCell(const FIntVector& GridCell) const;
+	/** Name of the sim material in a grid cell ("air" outside the box). */
+	FString GetCellMaterialName(const FIntVector& GridCell) const;
+
+	/** Machine of a placed stove or bloomery: its mean temperature and whether it is running. False if the piece has none. */
+	bool GetMachineState(int32 PieceId, double& OutCelsius, bool& bOutRunning, double& OutSpeed) const;
+
+	/**
+	 * Copies one horizontal layer of the sim box (grid z = GridZ) as kelvin, 128 x 128 values, row by
+	 * row (y outer, x inner), into Out. For the thermal visor.
+	 */
+	void CopyLayerKelvin(int32 GridZ, TArray<float>& Out) const;
+
+	FAAHeatBridgeStats GetStats() const;
+	void ResetStats();
+
+	/** Sim steps taken since the world began (ResetStats does not reset it). The visor uploads when it changes. */
+	uint64 GetStepCount() const;
+
+private:
+	void HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change);
+	/** Sets the sim materials of a box of grid cells from the ground rule and the pieces that touch it. */
+	void RefreshCells(const FAAGridBox& GridBox);
+	void StepOnce(float Dt);
+	void MixOpenings();
+	void UpdateSkyFloor(const FAAGridBox& GridBox);
+	void ApplyOutdoorAir();
+
+	TUniquePtr<FAASimWorld> Sim;
+	bool bReady = false;
+	bool bPaused = false;
+	double Accumulator = 0.0;
+	FAAHeatBridgeStats Stats;
+	double TotalStepMs = 0.0;
+
+	// Sim material indices, looked up by name when the sim is set up.
+	int32 AirMaterial = 0;
+	int32 GroundMaterial = 0;
+	int32 FoundationMaterial = 0;
+	int32 RoofMaterial = 0;
+	int32 WallMaterial = 0;
+	int32 MachineMaterial = 0;
+
+	/** Sim machine index of each placed stove and bloomery. */
+	TMap<int32, int32> MachineOfPiece;
+	/** Open doorways: the grid cells of the opening and the wall's outward normal. */
+	struct FOpening
+	{
+		int32 PieceId = 0;
+		FAAGridBox Cells;
+		FIntVector Normal = FIntVector::ZeroValue;
+	};
+	TArray<FOpening> Openings;
+
+	// Outdoor-air stand-in: per column the lowest z with open sky above, and the same as a short
+	// list of boxes of sim cells, rebuilt when a column changes.
+	bool bOutdoorAir = false;
+	bool bOutdoorBoxesDirty = true;
+	int32 StepsSinceOutdoorPass = 0;
+	TArray<int8> SkyFloor;
+	TArray<FAAGridBox> OutdoorBoxes;
+
+	FDelegateHandle PieceChangedHandle;
+};

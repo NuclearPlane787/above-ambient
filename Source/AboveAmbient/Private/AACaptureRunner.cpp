@@ -1,10 +1,15 @@
 #include "AACaptureRunner.h"
 
+#include "AAFirstNight.h"
+#include "AAHarnessScenario.h"
+#include "AAInputProbe.h"
+#include "AAPerfProbe.h"
 #include "AboveAmbient.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformTime.h"
@@ -29,6 +34,7 @@ namespace
 		double StartSeconds = 0.0;
 		bool bRequested = false;
 		bool bFinished = false;
+		bool bScenarioApplied = false;
 
 		FTSTicker::FDelegateHandle TickHandle;
 		FDelegateHandle CapturedHandle;
@@ -98,13 +104,24 @@ namespace
 
 		// Count only frames where a game world is up and rendering into a viewport.
 		UGameViewportClient* ViewportClient = GEngine ? GEngine->GameViewport.Get() : nullptr;
-		const UWorld* World = ViewportClient ? ViewportClient->GetWorld() : nullptr;
+		UWorld* World = ViewportClient ? ViewportClient->GetWorld() : nullptr;
 		if (ViewportClient == nullptr || ViewportClient->Viewport == nullptr || World == nullptr || !World->HasBegunPlay())
 		{
 			return true;
 		}
 
 		++State.FramesSeen;
+
+		// Scene set-up from the command line (-AAView and friends), once the player is in the world.
+		if (!State.bScenarioApplied && State.FramesSeen >= 5)
+		{
+			const APlayerController* Controller = World->GetFirstPlayerController();
+			if (Controller && Controller->GetPawn())
+			{
+				State.bScenarioApplied = true;
+				FAAHarnessScenario::Apply(World);
+			}
+		}
 		if (State.FramesSeen > State.MaxFrames)
 		{
 			Finish(false, FString::Printf(TEXT("no frame captured after %d frames"), State.FramesSeen));
@@ -113,6 +130,19 @@ namespace
 
 		if (!State.bRequested && State.FramesSeen >= State.WarmupFrames)
 		{
+			// Measurements asked for with -AAPerfOut run first; the picture is taken when they are done.
+			if (!FAAInputProbe::Tick(World))
+			{
+				return true;
+			}
+			if (!FAAFirstNight::Tick(World))
+			{
+				return true;
+			}
+			if (!FAAPerfProbe::Tick(World))
+			{
+				return true;
+			}
 			State.bRequested = true;
 			State.CapturedHandle = UGameViewportClient::OnScreenshotCaptured().AddStatic(&OnCaptured);
 			// The file name is unused (the delegate above receives the pixels) but must not be empty.

@@ -2,7 +2,10 @@
 #   capture.ps1 -Map Sandbox                         writes Tools/harness/out/capture-Sandbox.png
 #   capture.ps1 -Map Sandbox -Out C:\temp\shot.png -Width 1920 -Height 1080
 # -Map is a name under /Game/Maps, or a full package path such as /Game/Maps/Sandbox.
-# Caps: -WarmupFrames (frames rendered before the capture) and -TimeoutSec.
+# -GameArgs passes extra switches to the game, such as '-AAHour=0' (start at midnight); see the README.
+# -MaxKB 500 shrinks the picture (keeping its shape) until the file is at most that many KB, for reports.
+# Caps: -WarmupFrames (frames rendered before the capture), -MaxFrames (frames in all; 0 means
+# the warm-up and 2000 more) and -TimeoutSec.
 # Log: Tools/harness/out/capture.log. Exit code 0 only if a valid PNG was written.
 param(
     [string]$Map = 'Sandbox',
@@ -10,11 +13,15 @@ param(
     [ValidateRange(64, 7680)][int]$Width = 1280,
     [ValidateRange(64, 4320)][int]$Height = 720,
     [ValidateRange(1, 10000)][int]$WarmupFrames = 90,
-    [ValidateRange(60, 3600)][int]$TimeoutSec = 600
+    [ValidateRange(60, 3600)][int]$TimeoutSec = 600,
+    [string]$GameArgs = '',
+    [ValidateRange(0, 100000)][int]$MaxKB = 0,
+    [ValidateRange(0, 200000)][int]$MaxFrames = 0
 )
 
 . "$PSScriptRoot\_common.ps1"
 
+if ($GameArgs -notmatch '^[A-Za-z0-9_=.,:/ -]*$') { Stop-AAHarness "-GameArgs may only contain letters, digits and _ = . , : / - and spaces" }
 if ($Map -notmatch '^[A-Za-z0-9_/]+$') { Stop-AAHarness "-Map may only contain letters, digits, '_' and '/'" }
 $mapPath = if ($Map.StartsWith('/')) { $Map } else { "/Game/Maps/$Map" }
 $mapName = $mapPath.Split('/')[-1]
@@ -33,14 +40,14 @@ $log    = Join-Path $AAOutDir 'capture.log'
 
 # The game gives up by itself a little before the script would kill it.
 $gameSeconds = [math]::Max(30, $TimeoutSec - 30)
-$maxFrames   = $WarmupFrames + 2000
+$maxFrames   = if ($MaxFrames -gt 0) { [math]::Max($MaxFrames, $WarmupFrames + 1) } else { $WarmupFrames + 2000 }
 
 $arguments = '"' + $AAProjectFile + '" ' + $mapPath + ' -game -RenderOffScreen -windowed' +
     ' -ResX=' + $Width + ' -ResY=' + $Height + ' -ForceRes' +
     ' -unattended -nosplash -nopause -nosound -NoLoadingScreen' +
     ' -AACapture="' + $Out + '" -AACaptureWarmupFrames=' + $WarmupFrames +
     ' -AACaptureMaxFrames=' + $maxFrames + ' -AACaptureMaxSeconds=' + $gameSeconds +
-    ' -abslog="' + (Join-Path $AAOutDir 'capture-ue.log') + '"'
+    ' -abslog="' + (Join-Path $AAOutDir 'capture-ue.log') + '"' + $(if ($GameArgs) { ' ' + $GameArgs } else { '' })
 
 Write-Host "Capturing $mapPath at ${Width}x${Height} after $WarmupFrames frames (offscreen, time cap $TimeoutSec s)..."
 $run = Invoke-AAProcess -FilePath $editor -Arguments $arguments -LogFile $log -TimeoutSec $TimeoutSec
@@ -83,6 +90,27 @@ if ($pngWidth -ne $Width -or $pngHeight -ne $Height) {
     Stop-AAHarness "PNG is ${pngWidth}x${pngHeight}, expected ${Width}x${Height}"
 }
 if ($run.ExitCode -ne 0) { Stop-AAHarness "game exited with $($run.ExitCode) (log: $log)" }
+
+# Shrink for a report: scale the picture down until the file fits. Count cap: 8 rounds.
+if ($MaxKB -gt 0) {
+    Add-Type -AssemblyName System.Drawing
+    for ($round = 0; $round -lt 8 -and (Get-Item $Out).Length -gt $MaxKB * 1000; $round++) {
+        $source = New-Object System.Drawing.Bitmap($Out)
+        $factor = [math]::Min(0.9, [math]::Sqrt(($MaxKB * 1000) / (Get-Item $Out).Length) * 0.95)
+        $newWidth  = [math]::Max(64, [int]($source.Width * $factor))
+        $newHeight = [math]::Max(36, [int]($source.Height * $factor))
+        $small = New-Object System.Drawing.Bitmap($newWidth, $newHeight)
+        $graphics = [System.Drawing.Graphics]::FromImage($small)
+        $graphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $graphics.DrawImage($source, 0, 0, $newWidth, $newHeight)
+        $graphics.Dispose()
+        $source.Dispose()
+        $small.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
+        $small.Dispose()
+        Write-Host "Shrunk to ${newWidth}x${newHeight}: $((Get-Item $Out).Length) bytes"
+    }
+    if ((Get-Item $Out).Length -gt $MaxKB * 1000) { Stop-AAHarness "could not shrink $Out below $MaxKB KB" }
+}
 
 Write-Host "CAPTURE OK"
 exit 0

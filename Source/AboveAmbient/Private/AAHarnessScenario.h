@@ -1,0 +1,32 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class UWorld;
+
+/**
+ * Harness support: sets a scene up from command-line switches before capture.ps1 takes its frame,
+ * so captures and measurements can be repeated from the command line. Without any of the switches
+ * it does nothing. They are passed with capture.ps1 -GameArgs and listed in Tools/harness/README.md:
+ *
+ *   -AAView=x,y,z,pitch,yaw   puts the player's feet at x,y,z (metres) and turns the view (degrees)
+ *   -AABuildSlot=N            selects build slot N (1 to 7), so the ghost and the menu show
+ *   -AADoorOpen=1             opens every door
+ *   -AAStove=0                removes every stove (a hut without heat)
+ *   -AAExtraPieces=N          places N more pieces in rows east of the hut (for frame-time numbers)
+ *   -AASimAdvance=S           runs the heat sim S seconds ahead at once (caps: 100,000 steps, 120 s)
+ *   -AAVisor=1                switches the thermal visor on
+ *   -AAOutdoorAir=1           switches the stand-in for wind on (0: off), whatever the config says
+ *   -AAHud=0                  hides the HUD
+ *
+ * (-AAHour and -AAGameSpeed are read by the clock itself.)
+ */
+class FAAHarnessScenario
+{
+public:
+	/** True if any scenario switch is on the command line. */
+	static bool IsRequested();
+
+	/** Applies the switches to a world that has begun play and has its player. Call once. */
+	static void Apply(UWorld* World);
+};

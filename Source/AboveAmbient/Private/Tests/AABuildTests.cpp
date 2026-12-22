@@ -1,0 +1,464 @@
+#include "AATestWorld.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AABuildSubsystem.h"
+#include "AABuildToolComponent.h"
+#include "AAHeatBridgeSubsystem.h"
+#include "AAPlayerCharacter.h"
+#include "AAPlayerController.h"
+
+namespace
+{
+	const FVector BuildTestUp(0.0, 0.0, 1.0);
+
+	/** Snaps a piece for a hit on a level surface and places it. Returns the placed piece's id, or 0. */
+	int32 SnapAndPlace(UAABuildSubsystem* Build, EAAPieceType Type, uint8 Rotation, const FVector& HitCm, FAAPiece& OutPiece)
+	{
+		if (!UAABuildToolComponent::ComputePlacement(Type, Rotation, HitCm, BuildTestUp, Build, OutPiece))
+		{
+			return 0;
+		}
+		return Build->PlacePiece(OutPiece);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABuildSnapsToHeatGridTest, "AboveAmbient.Build.SnapsToTheHeatGrid", AATests::Flags)
+bool FAABuildSnapsToHeatGridTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+	if (!TestNotNull(TEXT("Build subsystem"), Build) || !TestNotNull(TEXT("Heat bridge"), Heat) || !TestTrue(TEXT("Heat bridge ready"), Heat->IsReady()))
+	{
+		return false;
+	}
+	Build->SetVisualsEnabled(false);
+	const FString Air(TEXT("air"));
+	const FString Body(TEXT("machine_body"));
+	const FString Insulation(TEXT("insulation"));
+	const FString Concrete(TEXT("concrete"));
+
+	// A stove goes into the 1 m cell under the crosshair, wherever in that cell the crosshair is,
+	// and the sim cell of the same number becomes the machine.
+	struct FStoveCase
+	{
+		FVector HitCm;
+		FIntVector Cell;
+	};
+	const FStoveCase StoveCases[] = {
+		{ FVector(123.0, -456.0, 0.0), FIntVector(1, -5, 0) },
+		{ FVector(199.9, 0.1, 0.0), FIntVector(1, 0, 0) },
+		{ FVector(-0.1, -0.1, 0.0), FIntVector(-1, -1, 0) },
+		{ FVector(1050.0, 2099.0, 0.0), FIntVector(10, 20, 0) },
+		{ FVector(-6399.0, 6399.0, 0.0), FIntVector(-64, 63, 0) },  // the corner cell of the sim box
+	};
+	for (const FStoveCase& Case : StoveCases)
+	{
+		FAAPiece Piece;
+		const int32 Id = SnapAndPlace(Build, EAAPieceType::Stove, 0, Case.HitCm, Piece);
+		const FString Where = FString::Printf(TEXT("stove aimed at (%.1f, %.1f) cm"), Case.HitCm.X, Case.HitCm.Y);
+		TestTrue(Where + TEXT(": placed"), Id != 0);
+		TestEqual(Where + TEXT(": grid cell"), Piece.Origin, Case.Cell);
+		TestEqual(Where + TEXT(": the same sim cell is the machine"), Heat->GetCellMaterialName(Case.Cell), Body);
+		TestEqual(Where + TEXT(": the cell above is air"), Heat->GetCellMaterialName(Case.Cell + FIntVector(0, 0, 1)), Air);
+		// Its drawn shape lies inside that cell: grid metres times 100 are world centimetres.
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(Piece, Parts);
+		const FVector BodyCenterCm = AABuild::GridToWorld((Parts[0].Min + Parts[0].Max) * 0.5);
+		TestEqual(Where + TEXT(": the drawn stove is in the cell"), AABuild::WorldToCell(BodyCenterCm), Case.Cell);
+		TestEqual(Where + TEXT(": the sim reads the same cell at that world position"), Heat->GetCellMaterialName(AABuild::WorldToCell(BodyCenterCm)), Body);
+	}
+
+	// A foundation: corner on the 1 m grid, centred on the crosshair, filling the ground layer below.
+	FAAPiece Foundation;
+	TestTrue(TEXT("Foundation placed"), SnapAndPlace(Build, EAAPieceType::Foundation, 0, FVector(-2040.0, 1870.0, 0.0), Foundation) != 0);
+	TestEqual(TEXT("Foundation corner"), Foundation.Origin, FIntVector(-22, 17, 0));
+	TestEqual(TEXT("Foundation cell, lowest corner"), Heat->GetCellMaterialName(FIntVector(-22, 17, -1)), Insulation);
+	TestEqual(TEXT("Foundation cell, highest corner"), Heat->GetCellMaterialName(FIntVector(-19, 20, -1)), Insulation);
+	TestEqual(TEXT("Ground west of it"), Heat->GetCellMaterialName(FIntVector(-23, 17, -1)), Concrete);
+	TestEqual(TEXT("Ground north of it"), Heat->GetCellMaterialName(FIntVector(-19, 21, -1)), Concrete);
+	TestEqual(TEXT("Ground under it"), Heat->GetCellMaterialName(FIntVector(-20, 18, -2)), Concrete);
+	TestEqual(TEXT("Air on it"), Heat->GetCellMaterialName(FIntVector(-20, 18, 0)), Air);
+
+	// Moving the crosshair by one metre moves the piece by exactly one metre: 1 m snapping.
+	for (int32 Step = 0; Step < 6; ++Step)
+	{
+		FAAPiece Moved;
+		UAABuildToolComponent::ComputePlacement(EAAPieceType::Foundation, 0, FVector(3040.0 + Step * 100.0, 1870.0, 0.0), BuildTestUp, Build, Moved);
+		TestEqual(TEXT("Foundation follows the crosshair in 1 m steps"), Moved.Origin, FIntVector(28 + Step, 17, 0));
+		// Within a metre nothing moves.
+		FAAPiece Same;
+		UAABuildToolComponent::ComputePlacement(EAAPieceType::Foundation, 0, FVector(3040.0 + Step * 100.0 + 9.0, 1870.0, 0.0), BuildTestUp, Build, Same);
+		TestEqual(TEXT("Foundation stays put within a metre"), Same.Origin, Moved.Origin);
+	}
+
+	// On top of the foundation (its lip is 5 cm high) pieces stand on the foundation's level, z = 0.
+	FAAPiece OnFoundation;
+	TestTrue(TEXT("Stove on the foundation placed"), UAABuildToolComponent::ComputePlacement(EAAPieceType::Stove, 0, FVector(-2040.0, 1870.0, 5.0), BuildTestUp, Build, OnFoundation));
+	TestEqual(TEXT("Stove on the foundation"), OnFoundation.Origin, FIntVector(-21, 18, 0));
+
+	// A bloomery: 2 x 2 cells centred on the crosshair, 3 high.
+	FAAPiece Bloomery;
+	TestTrue(TEXT("Bloomery placed"), SnapAndPlace(Build, EAAPieceType::Bloomery, 0, FVector(3010.0, -3010.0, 0.0), Bloomery) != 0);
+	TestEqual(TEXT("Bloomery corner"), Bloomery.Origin, FIntVector(29, -31, 0));
+	TestEqual(TEXT("Bloomery cell"), Heat->GetCellMaterialName(FIntVector(30, -30, 2)), Body);
+	TestEqual(TEXT("Beside the bloomery"), Heat->GetCellMaterialName(FIntVector(31, -30, 0)), Air);
+
+	// A roof aimed at the top of a wall on a foundation covers exactly that foundation, at the wall's top.
+	FAAPiece Wall;
+	TestTrue(TEXT("Wall placed"), SnapAndPlace(Build, EAAPieceType::Wall, 0, FVector(-1830.0, 1900.0, 5.0), Wall) != 0);
+	FAAPiece Roof;
+	TestTrue(TEXT("Roof snapped"), UAABuildToolComponent::ComputePlacement(EAAPieceType::Roof, 0, FVector(-1810.0, 1905.0, 400.0), BuildTestUp, Build, Roof));
+	TestEqual(TEXT("Roof over the foundation, at the top of the wall"), Roof.Origin, FIntVector(-22, 17, 4));
+	TestTrue(TEXT("Roof placed"), Build->PlacePiece(Roof) != 0);
+	TestEqual(TEXT("Roof cell"), Heat->GetCellMaterialName(FIntVector(-22, 17, 4)), Insulation);
+	TArray<FAAPiecePart> RoofParts;
+	AABuild::GetParts(Roof, RoofParts);
+	TestEqual(TEXT("The drawn roof starts at 4 m"), AABuild::GridToWorld(RoofParts[0].Min).Z, 400.0, 1.0e-6);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABuildWallsOnFacesTest, "AboveAmbient.Build.WallsSitOnCellFaces", AATests::Flags)
+bool FAABuildWallsOnFacesTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+	if (!TestNotNull(TEXT("Build subsystem"), Build) || !TestNotNull(TEXT("Heat bridge"), Heat) || !TestTrue(TEXT("Heat bridge ready"), Heat->IsReady()))
+	{
+		return false;
+	}
+	Build->SetVisualsEnabled(false);
+	const FString Air(TEXT("air"));
+	const FString Insulation(TEXT("insulation"));
+	auto Material = [Heat](int32 X, int32 Y, int32 Z) { return Heat->GetCellMaterialName(FIntVector(X, Y, Z)); };
+
+	// In the open a wall lies on the nearest grid line (a cell face), across the way it faces.
+	// Facing +X: the plane x = 3; the sim cells are the row just inside it, x = 2.
+	FAAPiece Wall;
+	TestTrue(TEXT("Wall facing +X placed"), SnapAndPlace(Build, EAAPieceType::Wall, 0, FVector(310.0, 120.0, 0.0), Wall) != 0);
+	TestEqual(TEXT("Wall facing +X: origin"), Wall.Origin, FIntVector(3, -1, 0));
+	TArray<FAAPiecePart> Parts;
+	AABuild::GetParts(Wall, Parts);
+	TestEqual(TEXT("Wall facing +X: outer face on the plane x = 3"), Parts[0].Max.X, 3.0, 1.0e-9);
+	TestEqual(TEXT("Wall facing +X: 20 cm thick, on the inside"), Parts[0].Min.X, 2.8, 1.0e-9);
+	TestEqual(TEXT("Wall facing +X: 4 m wide"), Parts[0].Max.Y - Parts[0].Min.Y, 4.0, 1.0e-9);
+	TestEqual(TEXT("Wall facing +X: 4 m high"), Parts[0].Max.Z - Parts[0].Min.Z, 4.0, 1.0e-9);
+	TestEqual(TEXT("Wall facing +X: first inside cell"), Material(2, -1, 0), Insulation);
+	TestEqual(TEXT("Wall facing +X: last inside cell"), Material(2, 2, 3), Insulation);
+	TestEqual(TEXT("Wall facing +X: the cell in front of it is air"), Material(3, 0, 0), Air);
+	TestEqual(TEXT("Wall facing +X: the cell behind the row is air"), Material(1, 0, 0), Air);
+	TestEqual(TEXT("Wall facing +X: past its end is air"), Material(2, 3, 0), Air);
+	TestEqual(TEXT("Wall facing +X: above it is air"), Material(2, 0, 4), Air);
+
+	// Facing -X: the plane x = -3; the inside row is x = -3.
+	TestTrue(TEXT("Wall facing -X placed"), SnapAndPlace(Build, EAAPieceType::Wall, 2, FVector(-310.0, 120.0, 0.0), Wall) != 0);
+	TestEqual(TEXT("Wall facing -X: origin"), Wall.Origin, FIntVector(-3, -1, 0));
+	AABuild::GetParts(Wall, Parts);
+	TestEqual(TEXT("Wall facing -X: outer face on the plane x = -3"), Parts[0].Min.X, -3.0, 1.0e-9);
+	TestEqual(TEXT("Wall facing -X: inside cell"), Material(-3, 0, 0), Insulation);
+	TestEqual(TEXT("Wall facing -X: in front of it is air"), Material(-4, 0, 0), Air);
+
+	// Facing +Y and -Y: planes y = 13 and y = -13.
+	TestTrue(TEXT("Wall facing +Y placed"), SnapAndPlace(Build, EAAPieceType::Wall, 1, FVector(120.0, 1310.0, 0.0), Wall) != 0);
+	TestEqual(TEXT("Wall facing +Y: origin"), Wall.Origin, FIntVector(-1, 13, 0));
+	TestEqual(TEXT("Wall facing +Y: inside cell"), Material(-1, 12, 0), Insulation);
+	TestEqual(TEXT("Wall facing +Y: in front of it is air"), Material(-1, 13, 0), Air);
+	TestTrue(TEXT("Wall facing -Y placed"), SnapAndPlace(Build, EAAPieceType::Wall, 3, FVector(120.0, -1310.0, 0.0), Wall) != 0);
+	TestEqual(TEXT("Wall facing -Y: origin"), Wall.Origin, FIntVector(-1, -13, 0));
+	TestEqual(TEXT("Wall facing -Y: inside cell"), Material(-1, -13, 0), Insulation);
+	TestEqual(TEXT("Wall facing -Y: in front of it is air"), Material(-1, -14, 0), Air);
+
+	// At a foundation a wall takes the nearest edge and faces outwards, whatever the rotation.
+	const FIntVector F(20, 20, 0);
+	TestTrue(TEXT("Foundation placed"), Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, F)) != 0);
+	struct FEdgeCase
+	{
+		const TCHAR* Name;
+		FVector HitCm;         // on the foundation's top, near one edge
+		FIntVector Origin;
+		uint8 Rotation;
+		FIntVector InsideCell; // a sim cell of the wall, inside the footprint
+		FIntVector OutsideCell;
+	};
+	const FEdgeCase Edges[] = {
+		{ TEXT("east edge"), FVector(2370.0, 2200.0, 5.0), FIntVector(24, 20, 0), 0, FIntVector(23, 21, 1), FIntVector(24, 21, 1) },
+		{ TEXT("north edge"), FVector(2200.0, 2380.0, 5.0), FIntVector(20, 24, 0), 1, FIntVector(21, 23, 1), FIntVector(21, 24, 1) },
+		{ TEXT("west edge"), FVector(2020.0, 2200.0, 5.0), FIntVector(20, 20, 0), 2, FIntVector(20, 21, 1), FIntVector(19, 21, 1) },
+		{ TEXT("south edge"), FVector(2200.0, 2030.0, 5.0), FIntVector(20, 20, 0), 3, FIntVector(21, 20, 1), FIntVector(21, 19, 1) },
+	};
+	for (const FEdgeCase& Edge : Edges)
+	{
+		for (uint8 Given = 0; Given < 4; ++Given)
+		{
+			FAAPiece Snapped;
+			UAABuildToolComponent::ComputePlacement(EAAPieceType::Wall, Given, Edge.HitCm, BuildTestUp, Build, Snapped);
+			TestEqual(FString::Printf(TEXT("%s: origin (rotation %d given)"), Edge.Name, Given), Snapped.Origin, Edge.Origin);
+			TestEqual(FString::Printf(TEXT("%s: faces outwards (rotation %d given)"), Edge.Name, Given), static_cast<int32>(Snapped.Rotation), static_cast<int32>(Edge.Rotation));
+		}
+		FAAPiece Placed;
+		TestTrue(FString::Printf(TEXT("%s: placed"), Edge.Name), SnapAndPlace(Build, EAAPieceType::Wall, 0, Edge.HitCm, Placed) != 0);
+		TestEqual(FString::Printf(TEXT("%s: wall cell inside the footprint"), Edge.Name), Heat->GetCellMaterialName(Edge.InsideCell), Insulation);
+		TestEqual(FString::Printf(TEXT("%s: air outside the footprint"), Edge.Name), Heat->GetCellMaterialName(Edge.OutsideCell), Air);
+		// The drawn wall's outer face is on the foundation's edge.
+		AABuild::GetParts(Placed, Parts);
+		const FVector Normal(AABuild::WallNormal(Placed.Rotation));
+		const double Face = Normal.X + Normal.Y > 0.0 ? (Parts[0].Max | Normal) : -(Parts[0].Min | Normal);
+		const double EdgeAt = Normal.X + Normal.Y > 0.0 ? (FVector(Placed.Origin) | Normal) : -(FVector(Placed.Origin) | Normal);
+		TestEqual(FString::Printf(TEXT("%s: outer face on the edge"), Edge.Name), Face, EdgeAt, 1.0e-9);
+	}
+	// Four walls around one foundation: the ring of cells is wall, the 2 x 2 in the middle is air.
+	TestEqual(TEXT("Corner cell of the ring"), Material(20, 20, 0), Insulation);
+	TestEqual(TEXT("Opposite corner cell of the ring"), Material(23, 23, 3), Insulation);
+	TestEqual(TEXT("Middle of the room"), Material(21, 21, 0), Air);
+	TestEqual(TEXT("Middle of the room, other corner"), Material(22, 22, 3), Air);
+
+	// From the ground just outside an edge (within half a metre) the wall takes that edge too.
+	FAAPiece FromOutside;
+	UAABuildToolComponent::ComputePlacement(EAAPieceType::Wall, 1, FVector(2430.0, 2200.0, 0.0), BuildTestUp, Build, FromOutside);
+	TestEqual(TEXT("From outside the east edge: origin"), FromOutside.Origin, FIntVector(24, 20, 0));
+	TestEqual(TEXT("From outside the east edge: faces +X"), static_cast<int32>(FromOutside.Rotation), 0);
+
+	// Aimed at the top of a wall, a wall stacks exactly on it.
+	FAAPiece Stacked;
+	UAABuildToolComponent::ComputePlacement(EAAPieceType::Wall, 2, FVector(2390.0, 2150.0, 400.0), BuildTestUp, Build, Stacked);
+	TestEqual(TEXT("Stacked wall: origin"), Stacked.Origin, FIntVector(24, 20, 4));
+	TestEqual(TEXT("Stacked wall: same facing as the wall below"), static_cast<int32>(Stacked.Rotation), 0);
+
+	// A wall with a door: the doorway is the second metre along the wall, 2 m high.
+	FAAPiece DoorWall;
+	const int32 DoorId = SnapAndPlace(Build, EAAPieceType::DoorWall, 0, FVector(-2010.0, -1880.0, 0.0), DoorWall);
+	TestTrue(TEXT("Door wall placed"), DoorId != 0);
+	TestEqual(TEXT("Door wall: origin"), DoorWall.Origin, FIntVector(-20, -21, 0));
+	TestEqual(TEXT("Doorway, closed"), Material(-21, -20, 0), Insulation);
+	Build->SetDoorOpen(DoorId, true);
+	TestEqual(TEXT("Doorway, open, low"), Material(-21, -20, 0), Air);
+	TestEqual(TEXT("Doorway, open, high"), Material(-21, -20, 1), Air);
+	TestEqual(TEXT("Above the doorway"), Material(-21, -20, 2), Insulation);
+	TestEqual(TEXT("Before the doorway"), Material(-21, -21, 0), Insulation);
+	TestEqual(TEXT("After the doorway"), Material(-21, -19, 0), Insulation);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABuildBlockedPlacementTest, "AboveAmbient.Build.BlockedPlacement", AATests::Flags)
+bool FAABuildBlockedPlacementTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	if (!TestNotNull(TEXT("Build subsystem"), Build))
+	{
+		return false;
+	}
+	Build->SetVisualsEnabled(false);
+
+	auto Fits = [Build](EAAPieceType Type, int32 X, int32 Y, int32 Z, uint8 Rotation = 0)
+	{
+		return Build->CanPlace(FAAPiece(Type, FIntVector(X, Y, Z), Rotation));
+	};
+	auto Place = [Build](EAAPieceType Type, int32 X, int32 Y, int32 Z, uint8 Rotation = 0)
+	{
+		return Build->PlacePiece(FAAPiece(Type, FIntVector(X, Y, Z), Rotation));
+	};
+	auto Reason = [Build](EAAPieceType Type, int32 X, int32 Y, int32 Z, uint8 Rotation = 0)
+	{
+		FString Why;
+		Build->CanPlace(FAAPiece(Type, FIntVector(X, Y, Z), Rotation), &Why);
+		return Why;
+	};
+
+	// Foundations may touch but not overlap.
+	TestTrue(TEXT("First foundation"), Place(EAAPieceType::Foundation, 0, 0, 0) != 0);
+	TestEqual(TEXT("The same foundation again is refused"), Place(EAAPieceType::Foundation, 0, 0, 0), 0);
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 0, 0, 0), FString(TEXT("something is in the way")));
+	TestFalse(TEXT("A foundation overlapping by a metre is blocked"), Fits(EAAPieceType::Foundation, 3, 0, 0));
+	TestFalse(TEXT("A foundation overlapping at a corner is blocked"), Fits(EAAPieceType::Foundation, -3, -3, 0));
+	TestTrue(TEXT("A foundation next to it fits"), Place(EAAPieceType::Foundation, 4, 0, 0) != 0);
+	TestTrue(TEXT("A foundation a level up fits"), Fits(EAAPieceType::Foundation, 0, 0, 1));
+
+	// Walls: one per stretch of a cell face, whichever way it faces. Corners and stacking are fine.
+	TestTrue(TEXT("Wall on the face x = 4"), Place(EAAPieceType::Wall, 4, 0, 0, 0) != 0);
+	TestEqual(TEXT("The same wall again is refused"), Place(EAAPieceType::Wall, 4, 0, 0, 0), 0);
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Wall, 4, 0, 0, 0), FString(TEXT("a wall is already there")));
+	TestFalse(TEXT("The same face, facing the other way, is blocked"), Fits(EAAPieceType::Wall, 4, 0, 0, 2));
+	TestFalse(TEXT("The same face, shifted one metre along, is blocked"), Fits(EAAPieceType::Wall, 4, 1, 0, 0));
+	TestFalse(TEXT("A door wall on the same face is blocked"), Fits(EAAPieceType::DoorWall, 4, 0, 0, 0));
+	TestFalse(TEXT("The same face, overlapping in height, is blocked"), Fits(EAAPieceType::Wall, 4, 0, 2, 0));
+	TestTrue(TEXT("The next stretch of the same face fits"), Fits(EAAPieceType::Wall, 4, 4, 0, 0));
+	TestTrue(TEXT("Stacked on top fits"), Fits(EAAPieceType::Wall, 4, 0, 4, 0));
+	TestTrue(TEXT("A wall meeting it at the corner fits"), Place(EAAPieceType::Wall, 0, 4, 0, 1) != 0);
+	TestFalse(TEXT("A wall whose cells are the first wall's cells is blocked"), Fits(EAAPieceType::Wall, 3, 0, 0, 2));
+
+	// Machines need free cells; nothing may be built through a machine.
+	TestFalse(TEXT("A stove in a wall's cell is blocked"), Fits(EAAPieceType::Stove, 3, 1, 0));
+	TestTrue(TEXT("A stove in a free cell"), Place(EAAPieceType::Stove, 1, 1, 0) != 0);
+	TestFalse(TEXT("A second stove in the same cell is blocked"), Fits(EAAPieceType::Stove, 1, 1, 0));
+	TestFalse(TEXT("A bloomery over the stove is blocked"), Fits(EAAPieceType::Bloomery, 0, 0, 0));
+	TestTrue(TEXT("A bloomery on the next foundation fits"), Fits(EAAPieceType::Bloomery, 5, 1, 0));
+	TestFalse(TEXT("A wall through the stove is blocked"), Fits(EAAPieceType::Wall, 2, 0, 0, 0));
+	TestFalse(TEXT("A foundation through the stove is blocked"), Fits(EAAPieceType::Foundation, 0, 0, 1));
+
+	// Roofs: on top of the walls, not through them.
+	TestTrue(TEXT("A roof at the top of the walls"), Place(EAAPieceType::Roof, 0, 0, 4) != 0);
+	TestFalse(TEXT("A roof half way up the walls is blocked"), Fits(EAAPieceType::Roof, 0, 0, 2));
+	TestFalse(TEXT("A second roof in the same place is blocked"), Fits(EAAPieceType::Roof, 0, 0, 4));
+	TestFalse(TEXT("A wall up through the roof is blocked"), Fits(EAAPieceType::Wall, 4, 0, 1, 0));
+
+	// The build area is the box the heat sim covers.
+	TestFalse(TEXT("A foundation sticking out of the area is blocked"), Fits(EAAPieceType::Foundation, 62, 0, 0));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 62, 0, 0), FString(TEXT("outside the build area")));
+	TestTrue(TEXT("A foundation at the edge of the area fits"), Fits(EAAPieceType::Foundation, 60, 60, 0));
+	TestFalse(TEXT("A stove above the area is blocked"), Fits(EAAPieceType::Stove, 10, 10, 30));
+	TestTrue(TEXT("A stove in the top layer fits"), Fits(EAAPieceType::Stove, 10, 10, 29));
+	TestFalse(TEXT("A stove below the ground is blocked"), Fits(EAAPieceType::Stove, 10, 10, -1));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Stove, 10, 10, -1), FString(TEXT("below the ground")));
+	TestFalse(TEXT("A foundation two layers down is blocked"), Fits(EAAPieceType::Foundation, 10, 10, -1));
+	TestFalse(TEXT("A wall across the edge of the area is blocked"), Fits(EAAPieceType::Wall, 64, 62, 0, 2));
+
+	// Asking does not build anything; refusals did not either.
+	TestEqual(TEXT("Pieces so far"), Build->GetPieces().Num(), 6);
+
+	// Remove the stove and the cell is free again.
+	const FAAPiece* Stove = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Stove; });
+	if (TestNotNull(TEXT("Stove"), Stove))
+	{
+		TestTrue(TEXT("Stove removed"), Build->RemovePiece(Stove->Id));
+		TestTrue(TEXT("The cell is free again"), Fits(EAAPieceType::Stove, 1, 1, 0));
+		TestTrue(TEXT("A bloomery fits there now"), Fits(EAAPieceType::Bloomery, 0, 0, 0));
+	}
+	TestFalse(TEXT("Removing something that is not there fails"), Build->RemovePiece(987654));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABuildToolTest, "AboveAmbient.Build.ToolPlacesRotatesAndRemoves", AATests::Flags)
+bool FAABuildToolTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World;
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	FString Error;
+	AAAPlayerController* Controller = Cast<AAAPlayerController>(World.LogInPlayer(Error, FVector(50.0, 0.0, 200.0)));
+	AAAPlayerCharacter* Player = Controller ? Cast<AAAPlayerCharacter>(Controller->GetPawn()) : nullptr;
+	UAABuildToolComponent* Tool = Controller ? Controller->GetBuildTool() : nullptr;
+	if (!TestNotNull(TEXT("Build subsystem"), Build) || !TestNotNull(TEXT("Player"), Player) || !TestNotNull(TEXT("Build tool"), Tool))
+	{
+		return false;
+	}
+	World.Tick(90);  // land
+
+	// The menu: seven slots.
+	const TCHAR* Names[] = { TEXT("Foundation"), TEXT("Wall"), TEXT("Wall with door"), TEXT("Roof"), TEXT("Stove"), TEXT("Bloomery"), TEXT("Remove") };
+	for (int32 Slot = 1; Slot <= UAABuildToolComponent::NumSlots; ++Slot)
+	{
+		TestEqual(FString::Printf(TEXT("Slot %d"), Slot), FString(UAABuildToolComponent::SlotName(Slot)), FString(Names[Slot - 1]));
+	}
+	TestEqual(TEXT("Nothing selected at the start"), Tool->GetSlot(), 0);
+	Tool->SelectSlot(9);
+	TestEqual(TEXT("An unknown slot selects nothing"), Tool->GetSlot(), 0);
+
+	// R turns the piece a quarter at a time.
+	for (int32 Turn = 1; Turn <= 4; ++Turn)
+	{
+		Tool->Rotate();
+		TestEqual(TEXT("Rotation after a turn"), static_cast<int32>(Tool->GetRotation()), Turn & 3);
+	}
+
+	// Slot 1, looking down at the floor ahead: a green ghost of a foundation.
+	Tool->SelectSlot(1);
+	Controller->SetControlRotation(FRotator(-45.0, 0.0, 0.0));
+	World.Tick(2);
+	TestTrue(TEXT("Foundation: there is a candidate"), Tool->HasCandidate());
+	TestTrue(TEXT("Foundation: it fits"), Tool->IsCandidateValid());
+	TestTrue(TEXT("Foundation: the ghost is shown"), Tool->GetVisibleGhostParts() == 1);
+	TestTrue(TEXT("Foundation: the ghost is green"), Tool->IsGhostGreen());
+	TestEqual(TEXT("Foundation: at ground level"), Tool->GetCandidate().Origin.Z, 0);
+	const FIntVector FoundationOrigin = Tool->GetCandidate().Origin;
+	AddInfo(FString::Printf(TEXT("Foundation candidate at grid (%d, %d, %d)"), FoundationOrigin.X, FoundationOrigin.Y, FoundationOrigin.Z));
+
+	// Left mouse places it. Then the same spot is blocked and the ghost turns red.
+	TestTrue(TEXT("Foundation: placed"), Tool->PrimaryAction());
+	TestEqual(TEXT("One piece"), Build->GetPieces().Num(), 1);
+	World.Tick(2);
+	TestTrue(TEXT("The same spot: still a candidate"), Tool->HasCandidate());
+	TestFalse(TEXT("The same spot: blocked"), Tool->IsCandidateValid());
+	TestFalse(TEXT("The same spot: the ghost is red"), Tool->IsGhostGreen());
+	TestFalse(TEXT("The same spot: the reason is given"), Tool->GetBlockedReason().IsEmpty());
+	TestFalse(TEXT("The same spot: left mouse places nothing"), Tool->PrimaryAction());
+	TestEqual(TEXT("Still one piece"), Build->GetPieces().Num(), 1);
+
+	// Stand in the middle of the foundation.
+	const FVector Middle = AABuild::GridToWorld(FVector(FoundationOrigin) + FVector(2.0, 2.0, 0.0)) + FVector(0.0, 0.0, 100.0);
+	Player->SetActorLocation(Middle);
+	World.Tick(30);
+
+	// Slot 2, looking down towards the east edge: a wall on that edge, facing out.
+	Tool->SelectSlot(2);
+	Controller->SetControlRotation(FRotator(-45.0, 0.0, 0.0));
+	World.Tick(2);
+	TestTrue(TEXT("Wall: it fits"), Tool->IsCandidateValid());
+	TestEqual(TEXT("Wall: on the east edge"), Tool->GetCandidate().Origin, FoundationOrigin + FIntVector(4, 0, 0));
+	TestEqual(TEXT("Wall: faces east"), static_cast<int32>(Tool->GetCandidate().Rotation), 0);
+	TestTrue(TEXT("Wall: placed"), Tool->PrimaryAction());
+	const FAAPiece* EastWall = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Wall; });
+	const int32 EastWallId = EastWall ? EastWall->Id : 0;
+
+	// A piece that would stand where the player stands is blocked.
+	Tool->SelectSlot(5);
+	Controller->SetControlRotation(FRotator(-89.0, 0.0, 0.0));  // straight down at the player's own feet
+	World.Tick(2);
+	TestTrue(TEXT("Stove at the player's feet: a candidate"), Tool->HasCandidate());
+	TestFalse(TEXT("Stove at the player's feet: blocked"), Tool->IsCandidateValid());
+	TestEqual(TEXT("Stove at the player's feet: reason"), Tool->GetBlockedReason(), FString(TEXT("you are standing there")));
+
+	// Slot 3, looking north: a wall with a door on the north edge.
+	Tool->SelectSlot(3);
+	Controller->SetControlRotation(FRotator(-45.0, 90.0, 0.0));
+	World.Tick(2);
+	TestTrue(TEXT("Door wall: it fits"), Tool->IsCandidateValid());
+	TestEqual(TEXT("Door wall: on the north edge"), Tool->GetCandidate().Origin, FoundationOrigin + FIntVector(0, 4, 0));
+	TestEqual(TEXT("Door wall: faces north"), static_cast<int32>(Tool->GetCandidate().Rotation), 1);
+	TestTrue(TEXT("Door wall: placed"), Tool->PrimaryAction());
+	TestEqual(TEXT("Three pieces"), Build->GetPieces().Num(), 3);
+	const FAAPiece* Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
+
+	// E opens and closes the door under the crosshair. The doorway is the second metre of the wall,
+	// just left of straight ahead.
+	if (TestNotNull(TEXT("Door piece"), Door))
+	{
+		const int32 DoorId = Door->Id;
+		FVector Start;
+		FVector Direction;
+		Controller->SetControlRotation(FRotator(-10.0, 100.0, 0.0));
+		Player->GetAim(Start, Direction);
+		TestTrue(TEXT("E on the door toggles it"), Tool->Interact(Start, Direction));
+		TestTrue(TEXT("The door is open"), Build->FindPiece(DoorId)->bDoorOpen);
+		TestTrue(TEXT("E again toggles it"), Tool->Interact(Start, Direction));
+		TestFalse(TEXT("The door is closed"), Build->FindPiece(DoorId)->bDoorOpen);
+		// E on a plain wall does nothing.
+		Controller->SetControlRotation(FRotator(0.0, 0.0, 0.0));
+		Player->GetAim(Start, Direction);
+		TestFalse(TEXT("E on a plain wall does nothing"), Tool->Interact(Start, Direction));
+	}
+
+	// Slot 7, looking at the east wall: it is marked in red, and left mouse removes it.
+	Tool->SelectSlot(UAABuildToolComponent::RemoveSlot);
+	Controller->SetControlRotation(FRotator(0.0, 0.0, 0.0));
+	World.Tick(2);
+	if (TestTrue(TEXT("East wall piece"), EastWallId != 0))
+	{
+		TestEqual(TEXT("Remove: points at the east wall"), Tool->GetRemoveTargetId(), EastWallId);
+	}
+	TestTrue(TEXT("Remove: the target is marked"), Tool->GetVisibleGhostParts() >= 1);
+	TestFalse(TEXT("Remove: the mark is red"), Tool->IsGhostGreen());
+	TestTrue(TEXT("Remove: left mouse removes it"), Tool->PrimaryAction());
+	TestEqual(TEXT("Two pieces left"), Build->GetPieces().Num(), 2);
+	TestEqual(TEXT("No plain wall left"), Build->CountPieces(EAAPieceType::Wall), 0);
+
+	// Selecting the current slot again puts the tool away and hides the ghost.
+	Tool->SelectSlot(UAABuildToolComponent::RemoveSlot);
+	World.Tick(2);
+	TestEqual(TEXT("Put away"), Tool->GetSlot(), 0);
+	TestEqual(TEXT("No ghost"), Tool->GetVisibleGhostParts(), 0);
+	return true;
+}
+
+#endif
