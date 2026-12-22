@@ -123,6 +123,64 @@ bool AAScenarios::BuildLarge(FAAHeatWorld& World, const FAAMaterialTable& Materi
 	return World.NumMachines() == 1000;
 }
 
+bool AAScenarios::BuildBuilding(FAAHeatWorld& World, const FAAMaterialTable& Materials, const FAAWallTable& Walls, const FAAHeatParams& Params, FAAScenarioInfo* OutInfo)
+{
+	FAAHeatParams Night = Params;
+	Night.AmbientTemperature = NightAmbient;
+	FBuilder B{ World };
+	if (!Begin(World, Materials, Night, B) || !World.SetWallTypes(Walls))
+	{
+		return false;
+	}
+	const int32 Brick = Walls.Find(TEXT("brick"));
+	const int32 Panel = Walls.Find(TEXT("insulated_panel"));
+	const int32 Timber = Walls.Find(TEXT("timber_plank"));
+	if (Brick < 0 || Panel < 0 || Timber < 0)
+	{
+		return false;
+	}
+
+	World.EnsureChunks(B.Box(0, 0, 0, 48, 48, 16));
+	World.SetMaterial(B.Box(0, 0, 0, 48, 48, 1), B.Concrete);  // ground slab
+
+	// The building: 16 x 12 m, 4 m high, standing on the slab.
+	const double X0 = 16.0, Y0 = 18.0, Z0 = 1.0, X1 = 32.0, Y1 = 30.0, Z1 = 5.0;
+	World.SetWallsAround(B.Box(X0, Y0, Z0, X1, Y1, Z1), Brick);
+	const int32 OneCell = 1;  // a rectangle of faces is one cell thick along its axis
+	// The roof is an insulated panel, not brick.
+	World.SetWalls(FAACellBox(FIntVector(B.C(X0), B.C(Y0), B.C(Z1)), FIntVector(B.C(X1), B.C(Y1), B.C(Z1) + OneCell)), EAAAxis::Z, Panel);
+	// A timber partition across the middle, with a doorway 1 m wide and 2 m high.
+	World.SetWalls(FAACellBox(FIntVector(B.C(24.0), B.C(Y0), B.C(Z0)), FIntVector(B.C(24.0) + OneCell, B.C(Y1), B.C(Z1))), EAAAxis::X, Timber);
+	World.ClearWalls(FAACellBox(FIntVector(B.C(24.0), B.C(23.0), B.C(Z0)), FIntVector(B.C(24.0) + OneCell, B.C(24.0), B.C(3.0))), EAAAxis::X);
+	// The outside door, left open: 1 m wide, 2 m high, in the wall at y = Y0.
+	World.ClearWalls(FAACellBox(FIntVector(B.C(20.0), B.C(Y0), B.C(Z0)), FIntVector(B.C(21.0), B.C(Y0) + OneCell, B.C(3.0))), EAAAxis::Y);
+
+	// Two machines in each room.
+	B.Machine(18.0, 20.0, PlaceholderWatts(0));
+	B.Machine(18.0, 26.0, PlaceholderWatts(1));
+	B.Machine(27.0, 20.0, PlaceholderWatts(2));
+	B.Machine(27.0, 26.0, PlaceholderWatts(3));
+
+	if (OutInfo)
+	{
+		OutInfo->Name = TEXT("building");
+		OutInfo->SizeCells = FIntVector(B.C(48), B.C(48), B.C(16));
+		OutInfo->SliceZ = B.C(2);
+		OutInfo->NumMachines = World.NumMachines();
+		OutInfo->NumWallFaces = World.NumWallFaces();
+	}
+	return World.NumMachines() == 4 && World.NumWallFaces() > 0;
+}
+
+bool AAScenarios::Build(const FString& Name, FAAHeatWorld& World, const FAAMaterialTable& Materials, const FAAWallTable& Walls, const FAAHeatParams& Params, FAAScenarioInfo* OutInfo)
+{
+	if (Name.Equals(TEXT("building"), ESearchCase::IgnoreCase))
+	{
+		return BuildBuilding(World, Materials, Walls, Params, OutInfo);
+	}
+	return Build(Name, World, Materials, Params, OutInfo);
+}
+
 bool AAScenarios::Build(const FString& Name, FAAHeatWorld& World, const FAAMaterialTable& Materials, const FAAHeatParams& Params, FAAScenarioInfo* OutInfo)
 {
 	if (Name.Equals(TEXT("hall"), ESearchCase::IgnoreCase))

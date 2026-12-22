@@ -4,6 +4,7 @@
 #include "AASimBelt.h"
 #include "AASimFluid.h"
 #include "AASimHeat.h"
+#include "AASimProcess.h"
 
 class FArchive;
 
@@ -35,7 +36,7 @@ struct FAAHeatExchanger
  * The simulated world. Plain data: no UObjects, no Actors, no engine or editor types.
  *
  * It owns the parts of the simulation and advances them together: the fluid networks, the heat
- * exchangers that tie fluids to the heat world, the heat solver of docs/sim-model.md, and the
+ * exchangers that tie fluids to the heat world, the heat solver of docs/sim-model.md, the process machines, and the
  * belts, in that
  * order. The world is advanced only by Step(), which the caller invokes on a fixed tick that is
  * separate from rendering. It never ticks itself.
@@ -66,6 +67,9 @@ public:
 	/** Belts carrying lots. */
 	FAABeltSystem Belts;
 
+	/** Process machines running recipes (spec 003a). Empty until Processes.Init() is called. Stepped after the heat solver. */
+	FAAProcessSystem Processes;
+
 	/** Pipes, pumps, tanks. Empty until Fluids.Init() is called. */
 	FAAFluidSystem Fluids;
 
@@ -85,13 +89,20 @@ public:
 	/** Heat given to the outside air by radiators since Reset, J (negative if they took heat in). */
 	double GetEnergyRadiated() const { return EnergyRadiated; }
 
+	/**
+	 * Tells the belts and the fluid networks how many components the component table has, so that
+	 * they refuse a composition that names a component outside it. False, and nothing changes, if
+	 * either of them refuses (see their SetComponentCount).
+	 */
+	bool SetComponentTable(const FAAComponentTable& Components);
+
 	/** Hash of the whole state, for determinism checks. */
 	uint64 ComputeStateHash() const;
 
 	// ---- Save and load ----
 
 	/** Version written by Save. Load refuses anything else. */
-	static constexpr uint32 SaveVersion = 2;
+	static constexpr uint32 SaveVersion = 9;
 
 	/**
 	 * Writes the whole world (heat cells, machines, fluid networks, exchangers, belts and the lots

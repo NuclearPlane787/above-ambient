@@ -64,7 +64,8 @@ namespace
 	/**
 	 * Closed insulated box, no losses: total energy is conserved.
 	 * Tolerances: with no sources, |E_end - E_start| <= 1e-9 * E_start. With a machine,
-	 * |E_end - E_start - E_machine| <= 1e-5 * E_machine.
+	 * |E_end - E_start - E_machine| <= 1e-8 * E_machine. (Was 1e-5 with float cells. What is left is the
+	 * rounding of reading a 600 kJ change off a total of 2e10 J: measured 1e-10.)
 	 */
 	bool RunEnergyConserved(FAutomationTestBase& Test, float CellSize)
 	{
@@ -124,10 +125,10 @@ namespace
 			const double After = World.GetTotalEnergy();
 			const double Added = World.GetEnergyFromMachines();
 			const double Relative = FMath::Abs(After - Before - Added) / Added;
-			Test.AddInfo(FString::Printf(TEXT("cell %.1f m, machine: added %.6e J, stored energy rose by %.6e J, relative mismatch %.3e (tolerance 1e-5)"),
+			Test.AddInfo(FString::Printf(TEXT("cell %.1f m, machine: added %.6e J, stored energy rose by %.6e J, relative mismatch %.3e (tolerance 1e-8)"),
 				CellSize, Added, After - Before, Relative));
 			Test.TestEqual(TEXT("The machine reports 3 kW for 200 s"), Added, 600000.0, 1.0);
-			Test.TestTrue(TEXT("Stored energy rose by what the machine put in (mismatch <= 1e-5 of it)"), Relative <= 1.0e-5);
+			Test.TestTrue(TEXT("Stored energy rose by what the machine put in (mismatch <= 1e-8 of it)"), Relative <= 1.0e-8);
 		}
 		return true;
 	}

@@ -5,11 +5,16 @@
 #                             runtime on PATH; any AddressSanitizer report in the log fails the run.
 #                             Limit: the editor keeps Unreal's own allocator, so heap blocks are not
 #                             watched; stack and global memory of the project modules are.
+#   test.ps1 -Stomp           runs the editor with Unreal's stomp allocator (-stompmalloc): every heap
+#                             block gets its own pages with a guard page after it, so writing past
+#                             the end of a heap block, or using one after it is freed, crashes the
+#                             run at once. Slower and hungry for memory; use it with -Filter.
 # Logs: Tools/harness/out/test.log and out/test-report/index.json.
 # Exit code 0 only if at least -MinTests tests ran and none failed.
 param(
     [string]$Filter = 'AASim+AboveAmbient',
     [switch]$Asan,
+    [switch]$Stomp,
     [int]$MinTests = 1,
     [int]$TimeoutSec = 900
 )
@@ -28,6 +33,7 @@ $arguments = '"' + $AAProjectFile + '" ' + $AAHeadlessArgs +
     ' -ExecCmds="Automation RunTests ' + $Filter + '; Quit"' +
     ' -ReportExportPath="' + $reportDir + '"' +
     ' -abslog="' + (Join-Path $AAOutDir 'test-ue.log') + '"'
+if ($Stomp) { $arguments += ' -stompmalloc' }
 $oldPath = $env:PATH
 if ($Asan) {
     # The project DLLs need the AddressSanitizer runtime DLL, which lives beside the compiler.

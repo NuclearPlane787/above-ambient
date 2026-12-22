@@ -9,10 +9,10 @@ namespace
 {
 	using FPartArray = TArray<FAACompositionPart, TInlineAllocator<4>>;
 
-	/** Sorts by component, adds up repeats, drops amounts that are not positive and finite and components below 0. */
+	/** Sorts by component, adds up repeats, drops amounts that are not positive and finite and components outside 0 .. AALimits::MaxComponents - 1. */
 	void Canonicalise(FPartArray& Parts)
 	{
-		Parts.RemoveAll([](const FAACompositionPart& Part) { return !(Part.Fraction > 0.0) || !FMath::IsFinite(Part.Fraction) || Part.Component < 0; });
+		Parts.RemoveAll([](const FAACompositionPart& Part) { return !(Part.Fraction > 0.0) || !FMath::IsFinite(Part.Fraction) || Part.Component < 0 || Part.Component >= AALimits::MaxComponents; });
 		Parts.Sort([](const FAACompositionPart& A, const FAACompositionPart& B) { return A.Component < B.Component; });
 		int32 Write = 0;
 		for (int32 Read = 0; Read < Parts.Num(); ++Read)
@@ -318,9 +318,9 @@ FAAComposition FAAComposition::Mix(const FAAComposition& A, double QuantityA, co
 	return Result;
 }
 
-bool FAAComposition::IsValid() const
+bool FAAComposition::IsValid(int32 NumComponents) const
 {
-	if (Parts.Num() > AALimits::MaxCompositionParts)
+	if (Parts.Num() > AALimits::MaxCompositionParts || NumComponents > AALimits::MaxComponents)
 	{
 		return false;
 	}
@@ -329,7 +329,7 @@ bool FAAComposition::IsValid() const
 	{
 		const FAACompositionPart& Part = Parts[Index];
 		// Written so that a NaN fraction fails.
-		if (Part.Component < 0 || (Index > 0 && Part.Component <= Parts[Index - 1].Component) || !(Part.Fraction > 0.0) || !(Part.Fraction <= 1.0))
+		if (Part.Component < 0 || Part.Component >= NumComponents || (Index > 0 && Part.Component <= Parts[Index - 1].Component) || !(Part.Fraction > 0.0) || !(Part.Fraction <= 1.0))
 		{
 			return false;
 		}
@@ -361,7 +361,7 @@ void FAAComposition::Serialize(FArchive& Ar)
 	if (Ar.IsLoading())
 	{
 		Parts.Reset();
-		if (Ar.IsError() || Count < 0 || Count > 4096)
+		if (Ar.IsError() || Count < 0 || Count > AALimits::MaxCompositionParts)
 		{
 			Ar.SetError();
 			return;
@@ -401,12 +401,47 @@ void FAAComposition::AppendHash(uint64& Hash) const
 bool AALots::IsValid(const FAALot& Lot)
 {
 	return AALimits::InRange(Lot.Quantity, 0.0, AALimits::MaxLotQuantity) && Lot.Composition.IsValid() &&
-		(Lot.Quantity == 0.0 || !Lot.Composition.IsEmpty());
+		(Lot.Quantity == 0.0 || !Lot.Composition.IsEmpty()) && Lot.Item >= -1 && Lot.Energy >= 0.0 && FMath::IsFinite(Lot.Energy);
+}
+
+bool AALots::IsValid(const FAALot& Lot, int32 NumComponents)
+{
+	return AALimits::InRange(Lot.Quantity, 0.0, AALimits::MaxLotQuantity) && Lot.Composition.IsValid(NumComponents) &&
+		(Lot.Quantity == 0.0 || !Lot.Composition.IsEmpty()) && Lot.Item >= -1 && Lot.Energy >= 0.0 && FMath::IsFinite(Lot.Energy);
+}
+
+bool AALots::TryMerge(const FAALot& A, const FAALot& B, FAALot& Out)
+{
+	if (!CanMerge(A, B))
+	{
+		return false;  // refused: Out is untouched, the caller still has both lots
+	}
+	// A lot with quantity 0 is nothing: the result is the other lot, unchanged.
+	if (B.Quantity == 0.0)
+	{
+		FAALot Result = A;
+		Out = MoveTemp(Result);
+		return true;
+	}
+	if (A.Quantity == 0.0)
+	{
+		FAALot Result = B;
+		Out = MoveTemp(Result);
+		return true;
+	}
+	FAALot Result;
+	Result.Quantity = A.Quantity + B.Quantity;
+	Result.Item = A.Item;
+	Result.Energy = A.Energy + B.Energy;
+	Result.Composition = FAAComposition::Mix(A.Composition, A.Quantity, B.Composition, B.Quantity);
+	Out = MoveTemp(Result);
+	return true;
 }
 
 bool AALots::CanMerge(const FAALot& A, const FAALot& B)
 {
-	return IsValid(A) && IsValid(B) && A.Quantity + B.Quantity <= AALimits::MaxLotQuantity;
+	return IsValid(A) && IsValid(B) && A.Quantity + B.Quantity <= AALimits::MaxLotQuantity &&
+		(A.Item == B.Item || A.Quantity == 0.0 || B.Quantity == 0.0);
 }
 
 FAALot AALots::Merge(const FAALot& A, const FAALot& B)
@@ -427,12 +462,14 @@ FAALot AALots::Merge(const FAALot& A, const FAALot& B)
 	{
 		return B;
 	}
-	if (A.Quantity + B.Quantity > AALimits::MaxLotQuantity)
+	if (A.Quantity + B.Quantity > AALimits::MaxLotQuantity || A.Item != B.Item)
 	{
-		return A;  // too much for one lot: B is refused
+		return A;  // too much for one lot, or another item: B is refused
 	}
 	FAALot Result;
 	Result.Quantity = A.Quantity + B.Quantity;
+	Result.Item = A.Item;
+	Result.Energy = A.Energy + B.Energy;
 	Result.Composition = FAAComposition::Mix(A.Composition, A.Quantity, B.Composition, B.Quantity);
 	return Result;
 }
@@ -446,8 +483,38 @@ FAALot AALots::Split(FAALot& Lot, double Quantity)
 	}
 	Taken.Quantity = FMath::Min(Quantity, Lot.Quantity);
 	Taken.Composition = Lot.Composition;
+	Taken.Item = Lot.Item;
+	// The heat goes with the material, in proportion; all of it if all is taken.
+	Taken.Energy = Taken.Quantity >= Lot.Quantity ? Lot.Energy : Lot.Energy * (Taken.Quantity / Lot.Quantity);
+	Lot.Energy = FMath::Max(Lot.Energy - Taken.Energy, 0.0);
 	Lot.Quantity -= Taken.Quantity;
 	return Taken;
+}
+
+void AALots::Serialize(FArchive& Ar, FAALot& Lot)
+{
+	Ar << Lot.Quantity << Lot.Item << Lot.Energy;
+	Lot.Composition.Serialize(Ar);
+}
+
+void AALots::AppendHash(const FAALot& Lot, uint64& Hash)
+{
+	const auto Bytes = [&Hash](const void* Data, int32 Num)
+	{
+		const uint8* P = static_cast<const uint8*>(Data);
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			Hash ^= P[Index];
+			Hash *= 1099511628211ull;
+		}
+	};
+	Bytes(&Lot.Quantity, sizeof(double));
+	Lot.Composition.AppendHash(Hash);
+	if (Lot.Item >= 0)
+	{
+		Bytes(&Lot.Item, sizeof(int32));
+		Bytes(&Lot.Energy, sizeof(double));
+	}
 }
 
 bool AALots::Separate(const FAALot& Input, TConstArrayView<FAACompositionPart> Recovery, double DefaultRecovery,
@@ -540,6 +607,11 @@ bool FAAComponentTable::LoadFromJsonString(const FString& Json, FString& OutErro
 		return false;
 	}
 	const FAAJsonValue* List = Root.Find(TEXT("components"));
+	if (List != nullptr && List->IsArray() && List->Items.Num() > AALimits::MaxComponents)
+	{
+		OutError = FString::Printf(TEXT("components: the table holds at most %d components (this one has %d)"), AALimits::MaxComponents, List->Items.Num());
+		return false;
+	}
 	if (List == nullptr || !List->IsArray() || List->Items.Num() == 0)
 	{
 		OutError = TEXT("components: 'components' must be a non-empty array");

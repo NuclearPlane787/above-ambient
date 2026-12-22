@@ -18,8 +18,10 @@ namespace AALimits
 {
 	// ---- Time ----
 
-	/** Seconds. The longest single step: a day. The game ticks at 0.1 s; a fast-forward may take seconds at a time. */
-	constexpr float MaxStepSeconds = 86400.0f;
+	/** Seconds. The longest single step: a minute (spec 003a). The game ticks at 0.1 s; a fast-forward may take seconds at a time. */
+	constexpr float MaxStepSeconds = 60.0f;
+	/** Conduction substeps one step may need. A step that would need more is refused and changes nothing. */
+	constexpr int32 MaxConductionSubsteps = 1024;
 
 	// ---- Heat ----
 
@@ -48,6 +50,10 @@ namespace AALimits
 	/** J/(kg K), game-scaled, for materials and fluids. */
 	constexpr double MinSpecificHeat = 1.0e-3;
 	constexpr double MaxSpecificHeat = 1.0e9;
+	/** Kelvin. Lowest melting or boiling point a material or fluid may have (0 means it has none). */
+	constexpr double MinMeltingPoint = 1.0;
+	/** J/kg, game-scaled. Latent heat of fusion or of vaporisation. */
+	constexpr double MaxLatentHeat = 1.0e9;
 	/** W/(m K), game-scaled. Zero is allowed: a perfect insulator. */
 	constexpr double MaxConductivity = 1.0e9;
 	/** W/(m2 K). Ambient loss coefficient of the heat world, and U of a heat exchanger or radiator. */
@@ -56,6 +62,42 @@ namespace AALimits
 	constexpr double MaxExchangerArea = 1.0e6;
 	/** m2/s. Buoyancy diffusivity of the heat world. */
 	constexpr float MaxBuoyancyDiffusivity = 1.0e9f;
+	// ---- Items, recipes and process machines (spec 003a) ----
+	constexpr int32 MaxItems = 4096;
+	constexpr int32 MaxBuildingTypes = 256;
+	constexpr int32 MaxRecipes = 4096;
+	/** Inputs, outputs or reactions of one recipe. */
+	constexpr int32 MaxRecipeParts = 16;
+	constexpr int32 MaxProcessMachines = 1 << 20;
+	/** Batches an input or output buffer of a process machine holds. */
+	constexpr int32 MaxBufferBatches = 1024;
+	/** Batches one machine may finish in one step (a step is at most 60 s). */
+	constexpr int32 MaxBatchesPerStep = 64;
+	/** kg/m3 of a loose pile: from aerogel dust to solid osmium. */
+	constexpr double MinBulkDensity = 1.0e-3;
+	constexpr double MaxBulkDensity = 1.0e5;
+	/** kg and m3 of one piece of a part. */
+	constexpr double MinPieceMass = 1.0e-9;
+	constexpr double MaxPieceMass = 1.0e9;
+	constexpr double MinPieceVolume = 1.0e-12;
+	constexpr double MaxPieceVolume = 1.0e6;
+	/** J/(kg K), game-scaled. Specific heat of an item. */
+	constexpr double MinItemSpecificHeat = 1.0e-6;
+	constexpr double MaxItemSpecificHeat = 1.0e6;
+	/** Seconds a batch takes at full speed. */
+	constexpr double MinBatchSeconds = 1.0e-3;
+	constexpr double MaxBatchSeconds = 1.0e7;
+	/** kg or pieces of one input or output per batch. */
+	constexpr double MinBatchAmount = 1.0e-9;
+	constexpr double MaxBatchAmount = 1.0e9;
+	/** Joules a batch gives or takes (game-scaled). */
+	constexpr double MaxBatchJoules = 1.0e15;
+
+	/** Kinds of wall a world may have (walls on cell faces, spec 003a). */
+	constexpr int32 MaxWallTypes = 64;
+	/** Metres. Thickness of a wall: from foil to a rampart. */
+	constexpr double MinWallThickness = 1.0e-5;
+	constexpr double MaxWallThickness = 100.0;
 	/** Cells. Most cells one CopySlice call returns: a 4096 x 4096 picture, 64 MB of floats. */
 	constexpr int64 MaxSliceCells = 4096 * 4096;
 
@@ -84,7 +126,18 @@ namespace AALimits
 
 	// ---- Belts and lots ----
 
-	/** Lots per minute. Speed of a belt. */
+	// A belt carries load by volume (spec 003a): a tier has a cross-section and a speed, and its
+	// capacity is their product in m3 per minute.
+	/** m3 of load per metre of belt. */
+	constexpr double MinBeltCrossSection = 1.0e-6;
+	constexpr double MaxBeltCrossSection = 1.0e3;
+	/** m/min. Speed of a belt. */
+	constexpr double MinBeltMetresPerMinute = 1.0e-3;
+	constexpr double MaxBeltMetresPerMinute = 1.0e5;
+	/** W/K per metre of belt, game-scaled: heat exchange between a lot and the cell it is passing. */
+	constexpr double MaxBeltHeatUAPerMetre = 1.0e9;
+	constexpr int32 MaxBeltTiers = 256;
+	/** Lots per minute: speed / slot length. Also the unit of the old AddBelt call, which gives it directly. */
 	constexpr double MinBeltSpeed = 1.0e-3;
 	constexpr double MaxBeltSpeed = 1.0e6;
 	/** Metres. Length of belt one lot takes up. */
@@ -98,8 +151,10 @@ namespace AALimits
 	constexpr int32 MaxBufferCapacity = 1 << 16;
 	/** Quantity of one lot (kg or m3). A trillion: more than a year's output of a whole mining industry. */
 	constexpr double MaxLotQuantity = 1.0e12;
-	/** Parts in one composition (the placeholder data has 10 components in all). */
-	constexpr int32 MaxCompositionParts = 4096;
+	/** Components the component table may hold; a composition may name only components 0 .. count - 1. */
+	constexpr int32 MaxComponents = 1024;
+	/** Parts in one composition: one per component at most. */
+	constexpr int32 MaxCompositionParts = MaxComponents;
 	/** How far the fractions of a composition may be from summing to 1 (rounding is about 1e-15). */
 	constexpr double FractionSumTolerance = 1.0e-9;
 

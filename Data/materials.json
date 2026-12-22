@@ -4,12 +4,15 @@
   "scale": {
     "conductivity": 100.0,
     "specificHeat": 0.01,
-    "about": "Game scaling (docs/sim-model.md, 'Scaled physics, on purpose'). Every conductivity is multiplied by 'conductivity' and every specific heat by 'specificHeat'; density is left alone. Thermal diffusivity (how fast temperature evens out) is therefore real x 10,000, so heat crosses a few metres in about a minute instead of hours. All materials share the same two factors, so metal >> concrete >> air still holds exactly. With these factors copper allows one conduction substep per 10 Hz tick at 1 m cells and needs three at 0.5 m cells."
+    "about": "Game scaling (docs/sim-model.md, 'Scaled physics, on purpose'). Every conductivity is multiplied by 'conductivity' and every specific heat by 'specificHeat'; density is left alone. Thermal diffusivity (how fast temperature evens out) is therefore real x 10,000, so heat crosses a few metres in about a minute instead of hours. All materials share the same two factors, so metal >> concrete >> air still holds exactly. With these factors copper allows one conduction substep per 10 Hz tick at 1 m cells and needs four at 0.5 m cells (a substep is kept 0.9 under the stability limit since spec 003a; it was three without the margin)."
   },
   "units": {
     "density": "kg/m3",
     "specificHeat": "J/(kg K), before scaling",
-    "conductivity": "W/(m K), before scaling"
+    "conductivity": "W/(m K), before scaling",
+    "meltingPoint": "K (optional: a material that has one melts and freezes there)",
+    "latentHeatFusion": "J/kg, before scaling: it uses the specificHeat factor",
+    "solidSpecificHeat": "J/(kg K), before scaling: below the melting point (specificHeat is then the liquid's)"
   },
   "materials": [
     { "name": "air",        "density": 1.2,    "specificHeat": 1005.0, "conductivity": 0.026, "isSolid": false },
@@ -18,6 +21,9 @@
     { "name": "copper",     "density": 8960.0, "specificHeat": 385.0,  "conductivity": 400.0, "isSolid": true },
     { "name": "insulation", "density": 100.0,  "specificHeat": 840.0,  "conductivity": 0.04,  "isSolid": true },
     { "name": "machine_body", "density": 785.0, "specificHeat": 490.0, "conductivity": 5.0, "isSolid": true,
-      "about": "PLACEHOLDER stand-in for a machine: a steel casing and frame that fill a tenth of the box, the rest air. A tenth of steel's density and conductivity. A solid steel block of machine size would take most of an hour to warm up." }
+      "about": "PLACEHOLDER stand-in for a machine: a steel casing and frame that fill a tenth of the box, the rest air. A tenth of steel's density and conductivity. A solid steel block of machine size would take most of an hour to warm up." },
+    { "name": "water", "density": 1000.0, "specificHeat": 4186.0, "conductivity": 0.6, "isSolid": true,
+      "meltingPoint": 273.15, "latentHeatFusion": 334000.0, "solidSpecificHeat": 2100.0,
+      "about": "PLACEHOLDER. Water as a cell material (spec 003a, stage G): ice below 0 C, water above, and the latent heat of fusion at 0 C. One density and one conductivity (liquid water's) for both phases, and no convection inside it (isSolid), in this version." }
   ]
 }

@@ -12,16 +12,33 @@ struct FAAFluid
 	FString Name;
 	double Density = 1000.0;      // kg/m3
 	double SpecificHeat = 1.0;    // J/(kg K), game-scaled
+	// Phase change (spec 003a, stage G). 0 = the fluid has no such point. Latent heats are game-scaled
+	// by the same factor as specific heat.
+	double MeltingPoint = 0.0;            // kelvin: below this it freezes as heat leaves
+	double LatentHeatFusion = 0.0;        // J/kg
+	double BoilingPoint = 0.0;            // kelvin: in a tank, above this it boils off as heat enters
+	double LatentHeatVaporisation = 0.0;  // J/kg
+	/**
+	 * What the fluid is made of unless a source says otherwise. Fluid above zero volume must have a
+	 * composition, like a lot (spec 003a), so a fluid without one cannot be added to a table.
+	 */
+	FAAComposition Composition;
 };
 
 class AASIM_API FAAFluidTable
 {
 public:
-	bool LoadFromJsonString(const FString& Json, FString& OutError);
-	bool LoadFromFile(const FString& Path, FString& OutError);
+	/**
+	 * Reads Data/fluids.json style text. Every fluid names its composition by component name
+	 * ("composition": { "water": 1.0 }); the names are looked up in Components, or in
+	 * Data/components.json if none is given. A fluid without a composition is refused.
+	 */
+	bool LoadFromJsonString(const FString& Json, FString& OutError, const FAAComponentTable* Components = nullptr);
+	bool LoadFromFile(const FString& Path, FString& OutError, const FAAComponentTable* Components = nullptr);
 	/** Loads <project>/Data/fluids.json. */
 	bool LoadDefault(FString& OutError);
 
+	/** Returns the fluid's index, or -1 if a value is outside AALimits or the composition is empty or not valid. */
 	int32 Add(const FAAFluid& Fluid);
 	int32 Find(const TCHAR* Name) const;
 	int32 Num() const { return Fluids.Num(); }
@@ -54,7 +71,8 @@ struct FAAFluidNode
 	double Capacity = 0.0;   // Buffer: volume it can hold
 	double Volume = 0.0;     // Buffer: volume it holds now
 	double Temperature = 293.15;  // Source: what it makes. Buffer: its content. Others: what last flowed through.
-	FAAComposition Composition;   // Source: what it makes. Buffer: its content. Others: what last flowed through. May be empty.
+	double Frozen = 0.0;          // Buffer: the part of its content that is frozen, 0..1. A tank more than half frozen gives nothing.
+	FAAComposition Composition;   // Source: what it makes. Buffer: its content. Others: what last flowed through. Never empty.
 
 	// Results of the last step
 	double Flow = 0.0;       // Source: output. Sink: intake. Buffer: net filling (negative when draining).
@@ -80,6 +98,10 @@ struct FAAFluidSegment
 	double Volume = 0.0;     // fluid it holds, m3 (pipes are always full)
 	double PumpHead = 0.0;   // Pump: it can push fluid this far above its own height
 	double Temperature = 293.15;
+	double Frozen = 0.0;     // the part of the fluid in it that is frozen, 0..1. More than half: the segment is blocked and carries nothing.
+	double TraceWatts = 0.0;      // heat tracing: up to this much heat goes into the fluid...
+	double TraceSetpoint = 0.0;   // ...while it is below this temperature (kelvin)
+	bool IsBlocked() const { return Frozen > 0.5; }
 	FAAComposition Composition;
 
 	// Result of the last step: positive from A to B, m3/min.
@@ -118,12 +140,31 @@ struct FAAFluidSegment
  *
  * Pipes are always full. The fluid carries a temperature (and optionally a composition): each
  * pipe and tank is a mixed volume, junctions mix what flows in, and the flows move heat along.
+ *
+ * Phase change (spec 003a, stage G). A fluid with a melting point freezes in a pipe or tank as
+ * heat leaves it: at the melting point the temperature holds while the frozen part grows, and
+ * only fully frozen fluid gets colder. A segment more than half frozen is blocked (it carries
+ * nothing, and no head) until it thaws; a tank more than half frozen gives nothing. Heat tracing
+ * on a segment puts heat into it while it is below a set temperature. A fluid with a boiling
+ * point boils in a tank as heat enters: the temperature holds at the boiling point and the tank
+ * loses volume as steam, which is vented and booked (there are no steam networks yet). In a
+ * pipe, fluid may be hotter than its boiling point (it is under pressure). Slush that is less
+ * than half frozen flows, and takes its ice with it.
  */
 class AASIM_API FAAFluidSystem
 {
 public:
 	/** Empties the system and gives it its fluids. */
 	void Init(const FAAFluidTable& InFluids);
+
+	/**
+	 * How many components the component table has: compositions may name only components
+	 * 0 .. Count - 1. AALimits::MaxComponents until told otherwise. Refused (false, nothing changes)
+	 * if Count is not 1 .. AALimits::MaxComponents or something in the system already names a
+	 * component at or above it.
+	 */
+	bool SetComponentCount(int32 Count);
+	int32 GetComponentCount() const { return ComponentCount; }
 	const FAAFluidTable& GetFluids() const { return Fluids; }
 
 	// ---- Building. Every Add returns an index, or -1 if the arguments are unusable or outside AALimits. ----
@@ -149,7 +190,11 @@ public:
 
 	void SetNodeRate(int32 Node, double Rate);
 	void SetNodeEnabled(int32 Node, bool bEnabled);
-	/** Refused (false, nothing changes) if the composition is not valid: see FAAComposition::IsValid. An empty one is valid. */
+	/**
+	 * What a source makes, or what a tank holds. Refused (false, nothing changes) if the composition
+	 * is empty, is not valid (FAAComposition::IsValid) or names a component outside the component
+	 * table: fluid always has a composition.
+	 */
 	bool SetNodeComposition(int32 Node, const FAAComposition& Composition);
 
 	// ---- Stepping ----
@@ -177,7 +222,7 @@ public:
 
 	/** Volume held in all pipes and tanks, m3. */
 	double GetTotalVolume() const;
-	/** Heat held in all pipes and tanks, J (density x specific heat x volume x temperature). */
+	/** Heat held in all pipes and tanks, J: density x volume x (specific heat x temperature - latent heat of fusion x the part frozen). */
 	double GetTotalEnergy() const;
 	double GetVolumeProduced() const { return VolumeProduced; }   // by sources since Init, m3
 	double GetVolumeConsumed() const { return VolumeConsumed; }   // by sinks since Init, m3
@@ -202,6 +247,25 @@ public:
 	 * is refused: 0 is returned and nothing changes.
 	 */
 	double AddSegmentHeat(int32 Segment, double Joules);
+	/**
+	 * The same for the content of a tank. An empty tank takes nothing. Heat that would take a fluid
+	 * with a boiling point above it boils some of it off instead (see GetVolumeVented).
+	 */
+	double AddNodeHeat(int32 Node, double Joules);
+	/** Heat capacity of what a tank holds, J/K. */
+	double GetNodeHeatCapacity(int32 Node) const;
+
+	/**
+	 * Heat tracing on a segment: each step, up to Watts of heat goes into the fluid in it, but no
+	 * more than brings it to SetpointKelvin (melting any ice first). Watts 0 turns it off. Refused
+	 * (false) for a segment that does not exist or values outside AALimits.
+	 */
+	bool SetSegmentHeatTrace(int32 Segment, double Watts, double SetpointKelvin);
+	/** Heat put into fluid by heat tracing since Init, J. */
+	double GetEnergyTraced() const { return EnergyTraced; }
+	/** Liquid boiled off from tanks since Init, m3, and the heat the steam carried away, J. */
+	double GetVolumeVented() const { return VolumeVented; }
+	double GetEnergyVented() const { return EnergyVented; }
 
 	uint64 ComputeStateHash() const;
 	bool Serialize(FArchive& Ar);
@@ -219,6 +283,8 @@ private:
 
 	friend class FAASimWorld;  // heat exchangers move heat with ApplySegmentHeat, which has no limit per call
 	double ApplySegmentHeat(int32 Segment, double Joules);
+	double HeatSegment(int32 Segment, double Joules);  // the same without booking it
+	void BoilOff(FAAFluidNode& Node);
 	int32 AddNode(const FAAFluidNode& Node);
 	int32 AddSegment(const FAAFluidSegment& Segment);
 	void RebuildNetworks();
@@ -235,6 +301,11 @@ private:
 	bool bTopologyDirty = true;
 	bool bUseCache = true;
 	bool bParallel = true;
+	int32 ComponentCount = AALimits::MaxComponents;
+	// Whether any node or pipe holds something other than its fluid's own composition. While none
+	// does, moving the fluid cannot change any composition and that work is skipped. Not saved:
+	// found again on load. The results are the same bits either way.
+	bool bCustomCompositions = false;
 	TArray<int32> DirtyNetworks;  // scratch: networks to solve this step
 
 	double VolumeProduced = 0.0;
@@ -244,6 +315,15 @@ private:
 	double EnergyExchanged = 0.0;
 	double VolumeRemoved = 0.0;
 	double EnergyRemoved = 0.0;
+	double EnergyTraced = 0.0;
+	double VolumeVented = 0.0;
+	double EnergyVented = 0.0;
+
+	// Worked out from the above, to leave out passes that have nothing to do. Not saved, not hashed.
+	double HighestMeltingPoint = 0.0;        // of any fluid in the table; 0 if none freezes
+	double LowestBoilingPoint = 1.0e300;     // of any fluid in the table; out of reach if none boils
+	bool bAnyTrace = false;                  // some segment may have heat tracing
+	bool bAnyBlocked = false;                // some segment may be more than half frozen
 	int64 SolveCount = 0;
 	int64 CacheHitCount = 0;
 	uint64 StepCount = 0;

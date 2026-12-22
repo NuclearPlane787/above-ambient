@@ -120,6 +120,7 @@ namespace
 		int32 FullSpeed = 0;
 		int32 Slowed = 0;
 		int32 Tripped = 0;
+		int32 Frozen = 0;
 		double Sum = 0.0;
 		float Min = TNumericLimits<float>::Max();
 		float Max = -TNumericLimits<float>::Max();
@@ -129,6 +130,10 @@ namespace
 			if (Machine.State == EAAMachineState::Tripped)
 			{
 				++Tripped;
+			}
+			else if (Machine.State == EAAMachineState::Frozen)
+			{
+				++Frozen;
 			}
 			else if (Machine.Speed < 1.0f)
 			{
@@ -147,12 +152,13 @@ namespace
 		Json.Integer(TEXT("machines_full_speed"), FullSpeed);
 		Json.Integer(TEXT("machines_slowed"), Slowed);
 		Json.Integer(TEXT("machines_tripped"), Tripped);
+		Json.Integer(TEXT("machines_frozen"), Frozen);
 		Json.Number(TEXT("machine_temp_min_k"), Count > 0 ? Min : 0.0);
 		Json.Number(TEXT("machine_temp_mean_k"), Count > 0 ? Sum / Count : 0.0);
 		Json.Number(TEXT("machine_temp_max_k"), Count > 0 ? Max : 0.0);
 	}
 
-	bool RunHeat(const FString& Scenario, const FAAMaterialTable& Materials, float CellSize, bool bParallel, bool bSleep,
+	bool RunHeat(const FString& Scenario, const FAAMaterialTable& Materials, const FAAWallTable& Walls, float CellSize, bool bParallel, bool bSleep,
 		const FRunSettings& Settings, FJsonFields& Json)
 	{
 		FAAHeatParams Params;
@@ -164,7 +170,7 @@ namespace
 		const double BuildStart = FPlatformTime::Seconds();
 		FAAHeatWorld World;
 		FAAScenarioInfo Info;
-		if (!AAScenarios::Build(Scenario, World, Materials, Params, &Info))
+		if (!AAScenarios::Build(Scenario, World, Materials, Walls, Params, &Info))
 		{
 			UE_LOG(LogAboveAmbient, Error, TEXT("AASimRun: scenario '%s' did not build."), *Scenario);
 			return false;
@@ -199,6 +205,8 @@ namespace
 		Json.Integer(TEXT("chunks_awake_end"), Stats.NumAwake);
 		Json.Integer(TEXT("chunks_asleep_end"), Stats.NumAsleep);
 		Json.Number(TEXT("sim_memory_mb"), static_cast<double>(Stats.AllocatedBytes) / (1024.0 * 1024.0));
+		Json.Integer(TEXT("bytes_per_cell"), FAAHeatWorld::GetBytesPerCell());
+		Json.Integer(TEXT("wall_faces"), World.NumWallFaces());
 		Json.Number(TEXT("process_memory_delta_mb"), (static_cast<double>(MemoryAfter) - static_cast<double>(MemoryBefore)) / (1024.0 * 1024.0));
 		Json.Number(TEXT("build_ms"), BuildMs);
 		WriteMachineSummary(World, Json);
@@ -492,6 +500,7 @@ int32 UAASimRunCommandlet::Main(const FString& Params)
 	const bool bAll = Scenario.Equals(TEXT("all"), ESearchCase::IgnoreCase);
 	const bool bKnown = bAll || Scenario.Equals(TEXT("stub"), ESearchCase::IgnoreCase) ||
 		Scenario.Equals(TEXT("hall"), ESearchCase::IgnoreCase) || Scenario.Equals(TEXT("large"), ESearchCase::IgnoreCase) ||
+		Scenario.Equals(TEXT("building"), ESearchCase::IgnoreCase) ||
 		Scenario.Equals(TEXT("fluid"), ESearchCase::IgnoreCase) || Scenario.Equals(TEXT("belt"), ESearchCase::IgnoreCase);
 	if (!bKnown)
 	{
@@ -502,6 +511,13 @@ int32 UAASimRunCommandlet::Main(const FString& Params)
 	FAAMaterialTable Materials;
 	FString Error;
 	if (!Materials.LoadDefault(Error))
+	{
+		UE_LOG(LogAboveAmbient, Error, TEXT("AASimRun: %s"), *Error);
+		return 1;
+	}
+
+	FAAWallTable Walls;
+	if (!Walls.LoadDefault(Error))
 	{
 		UE_LOG(LogAboveAmbient, Error, TEXT("AASimRun: %s"), *Error);
 		return 1;
@@ -521,7 +537,7 @@ int32 UAASimRunCommandlet::Main(const FString& Params)
 		Finish(RunStub(Settings, Json), Json);
 	}
 
-	for (const TCHAR* Name : { TEXT("hall"), TEXT("large") })
+	for (const TCHAR* Name : { TEXT("hall"), TEXT("large"), TEXT("building") })
 	{
 		if (!bAll && !Scenario.Equals(Name, ESearchCase::IgnoreCase))
 		{
@@ -540,7 +556,7 @@ int32 UAASimRunCommandlet::Main(const FString& Params)
 					continue;
 				}
 				FJsonFields Json;
-				Finish(RunHeat(Name, Materials, Size, Parallel != 0, SleepMode != 0, Settings, Json), Json);
+				Finish(RunHeat(Name, Materials, Walls, Size, Parallel != 0, SleepMode != 0, Settings, Json), Json);
 			}
 		}
 	}

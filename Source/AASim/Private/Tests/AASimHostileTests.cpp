@@ -79,12 +79,40 @@ namespace
 		Number(TEXT("heat total energy"), 0, World.Heat.GetTotalEnergy());
 		Number(TEXT("heat energy from machines"), 0, World.Heat.GetEnergyFromMachines());
 		Number(TEXT("heat energy lost"), 0, World.Heat.GetEnergyLostToAmbient());
+		Number(TEXT("heat energy from bodies"), 0, World.Heat.GetEnergyFromBodies());
+		if (World.Heat.IsInitialized())
+		{
+			// The tables a save carries: every material and wall type is one the sim could have been given.
+			Number(TEXT("heat stability limit"), 0, World.Heat.GetStabilityLimit() > 0.0 ? World.Heat.GetStabilityLimit() : HostileNaN);
+			const FAAMaterialTable& Table = World.Heat.GetMaterials();
+			for (int32 Index = 0; Index < Table.Num(); ++Index)
+			{
+				const FAAMaterial& Material = Table[Index];
+				Number(TEXT("material density"), Index, Material.Density > 0.0f ? Material.Density : HostileNaN);
+				Number(TEXT("material specific heat"), Index, Material.SpecificHeat > 0.0f ? Material.SpecificHeat : HostileNaN);
+				Number(TEXT("material conductivity"), Index, Material.Conductivity >= 0.0f ? Material.Conductivity : HostileNaN);
+				Number(TEXT("material melting point"), Index, Material.MeltingPoint >= 0.0f ? Material.MeltingPoint : HostileNaN);
+				Number(TEXT("material latent heat"), Index, Material.LatentHeatFusion >= 0.0f ? Material.LatentHeatFusion : HostileNaN);
+				Number(TEXT("material solid specific heat"), Index, Material.SolidSpecificHeat >= 0.0f ? Material.SolidSpecificHeat : HostileNaN);
+			}
+			for (int32 Index = 0; Index < World.Heat.GetWallTypes().Num(); ++Index)
+			{
+				const FAAWallType& Wall = World.Heat.GetWallTypes()[Index];
+				Number(TEXT("wall thickness"), Index, Wall.Thickness > 0.0 ? Wall.Thickness : HostileNaN);
+				Number(TEXT("wall conductivity"), Index, Wall.Conductivity >= 0.0 ? Wall.Conductivity : HostileNaN);
+			}
+		}
 		for (int32 Index = 0; Index < World.Heat.NumMachines(); ++Index)
 		{
 			const FAAMachine& Machine = World.Heat.GetMachine(Index);
 			Number(TEXT("machine mean temperature"), Index, Machine.MeanTemperature);
 			Number(TEXT("machine speed"), Index, Machine.Speed);
 			Number(TEXT("machine carry"), Index, Machine.CarryJoules);
+			Number(TEXT("machine cold start"), Index, Machine.TCold >= 0.0f ? Machine.TCold : HostileNaN);
+			Number(TEXT("machine freezing point"), Index, Machine.TFreeze >= 0.0f ? Machine.TFreeze : HostileNaN);
+			Number(TEXT("machine thaw point"), Index, Machine.TFreezeReset >= 0.0f ? Machine.TFreezeReset : HostileNaN);
+			Number(TEXT("machine hot factor"), Index, (Machine.HotFactor >= 0.0f && Machine.HotFactor <= 1.0f) ? Machine.HotFactor : HostileNaN);
+			Number(TEXT("machine cold factor"), Index, (Machine.ColdFactor >= 0.0f && Machine.ColdFactor <= 1.0f) ? Machine.ColdFactor : HostileNaN);
 		}
 
 		Number(TEXT("fluid total volume"), 0, World.Fluids.GetTotalVolume());
@@ -94,6 +122,9 @@ namespace
 		Number(TEXT("fluid energy produced"), 0, World.Fluids.GetEnergyProduced());
 		Number(TEXT("fluid energy consumed"), 0, World.Fluids.GetEnergyConsumed());
 		Number(TEXT("fluid energy exchanged"), 0, World.Fluids.GetEnergyExchanged());
+		Number(TEXT("fluid energy traced"), 0, World.Fluids.GetEnergyTraced());
+		Number(TEXT("fluid volume vented"), 0, World.Fluids.GetVolumeVented());
+		Number(TEXT("fluid energy vented"), 0, World.Fluids.GetEnergyVented());
 		for (int32 Index = 0; Index < World.Fluids.NumNodes(); ++Index)
 		{
 			const FAAFluidNode& Node = World.Fluids.GetNode(Index);
@@ -104,7 +135,9 @@ namespace
 				Number(TEXT("fluid node flow"), Index, Node.Flow);
 				Number(TEXT("fluid node drain"), Index, Node.Drain);
 				Number(TEXT("fluid node fill"), Index, Node.Fill);
+				Number(TEXT("fluid node frozen part"), Index, (Node.Frozen >= 0.0 && Node.Frozen <= 1.0) ? Node.Frozen : HostileNaN);
 				Mix(TEXT("fluid node"), Index, Node.Composition);
+				Number(TEXT("fluid node has a composition"), Index, Node.Composition.IsEmpty() ? HostileNaN : 1.0);
 			}
 		}
 		for (int32 Index = 0; Index < World.Fluids.NumSegments(); ++Index)
@@ -115,7 +148,11 @@ namespace
 				Number(TEXT("fluid segment volume"), Index, Segment.Volume);
 				Number(TEXT("fluid segment temperature"), Index, Segment.Temperature);
 				Number(TEXT("fluid segment flow"), Index, Segment.Flow);
+				Number(TEXT("fluid segment frozen part"), Index, (Segment.Frozen >= 0.0 && Segment.Frozen <= 1.0) ? Segment.Frozen : HostileNaN);
+				Number(TEXT("fluid segment trace watts"), Index, Segment.TraceWatts);
+				Number(TEXT("fluid segment trace temperature"), Index, Segment.TraceSetpoint);
 				Mix(TEXT("fluid segment"), Index, Segment.Composition);
+				Number(TEXT("fluid segment has a composition"), Index, Segment.Composition.IsEmpty() ? HostileNaN : 1.0);
 			}
 		}
 
@@ -127,6 +164,36 @@ namespace
 		Number(TEXT("energy radiated"), 0, World.GetEnergyRadiated());
 		Number(TEXT("sim time"), 0, World.GetSimTimeSeconds());
 
+		if (World.Processes.IsInitialized())
+		{
+			Number(TEXT("process mass in"), 0, World.Processes.GetMassIn());
+			Number(TEXT("process mass out"), 0, World.Processes.GetMassOut());
+			Number(TEXT("process mass vented"), 0, World.Processes.GetMassVented());
+			Number(TEXT("process mass in buffers"), 0, World.Processes.GetMassInBuffers());
+			Number(TEXT("process energy in buffers"), 0, World.Processes.GetEnergyInBuffers());
+			Number(TEXT("process energy vented"), 0, World.Processes.GetEnergyVented());
+			for (int32 Index = 0; Index < World.Processes.NumMachines(); ++Index)
+			{
+				const FAAProcessMachine& Machine = World.Processes.GetMachine(Index);
+				Number(TEXT("process machine progress"), Index, (Machine.Progress >= 0.0 && Machine.Progress <= 1.0) ? Machine.Progress : HostileNaN);
+				Number(TEXT("process machine mass in"), Index, Machine.MassIn);
+				Number(TEXT("process machine mass out"), Index, Machine.MassOut);
+				Number(TEXT("process machine mass vented"), Index, Machine.MassVented);
+				Number(TEXT("process machine heat"), Index, Machine.HeatJoules);
+				Number(TEXT("process machine lot heat"), Index, Machine.LotHeatJoules);
+				Number(TEXT("process machine energy vented"), Index, Machine.EnergyVented);
+				for (const TArray<FAALot>* Buffers : { &Machine.Inputs, &Machine.Outputs })
+				{
+					for (const FAALot& Lot : *Buffers)
+					{
+						Number(TEXT("process buffer lot quantity"), Index, Lot.Quantity);
+						Number(TEXT("process buffer lot energy"), Index, Lot.Energy);
+						Mix(TEXT("process buffer lot"), Index, Lot.Composition);
+					}
+				}
+			}
+		}
+
 		Number(TEXT("belt time"), 0, World.Belts.GetTime());
 		Number(TEXT("belt quantity held"), 0, World.Belts.GetQuantityHeld());
 		Number(TEXT("belt quantity pushed"), 0, World.Belts.GetQuantityPushed());
@@ -137,6 +204,7 @@ namespace
 			for (const FAABeltItem& Item : Node.Buffer)
 			{
 				Number(TEXT("belt node lot quantity"), Index, Item.Lot.Quantity);
+				Number(TEXT("belt node lot energy"), Index, Item.Lot.Energy);
 				Mix(TEXT("belt node lot"), Index, Item.Lot.Composition);
 			}
 		}
@@ -146,9 +214,16 @@ namespace
 			if (Belt.bAlive && Belt.Items.Num() == Belt.NumSlots)
 			{
 				Number(TEXT("belt transit time"), Index, Belt.GetTransitTime());
+				// A belt by volume (spec 003a): its tier's numbers are real, and none is below nothing.
+				Number(TEXT("belt cross-section"), Index, Belt.CrossSection >= 0.0 ? Belt.CrossSection : HostileNaN);
+				Number(TEXT("belt speed"), Index, Belt.MetresPerMinute >= 0.0 ? Belt.MetresPerMinute : HostileNaN);
+				Number(TEXT("belt highest lot temperature"), Index, Belt.MaxLotTemperature >= 0.0 ? Belt.MaxLotTemperature : HostileNaN);
+				Number(TEXT("belt heat exchange"), Index, Belt.HeatUAPerMetre >= 0.0 ? Belt.HeatUAPerMetre : HostileNaN);
+				Number(TEXT("belt slot volume"), Index, Belt.MaxLotVolume >= 0.0 ? Belt.MaxLotVolume : HostileNaN);
 				for (int32 Slot = 0; Slot < Belt.Count && Slot < Belt.NumSlots; ++Slot)
 				{
 					Number(TEXT("belt lot quantity"), Index, Belt.GetItem(Slot).Lot.Quantity);
+					Number(TEXT("belt lot energy"), Index, Belt.GetItem(Slot).Lot.Energy);
 					Mix(TEXT("belt lot"), Index, Belt.GetItem(Slot).Lot.Composition);
 				}
 			}
@@ -277,7 +352,7 @@ namespace
 	{
 		const bool bEmpty = !Error.IsEmpty() && World.GetTickCount() == 0 && !World.Heat.IsInitialized() &&
 			World.Heat.GetStats().NumChunks == 0 && World.Fluids.NumNodes() == 0 && World.Belts.NumBelts() == 0 &&
-			World.NumExchangers() == 0;
+			World.NumExchangers() == 0 && !World.Processes.IsInitialized() && World.Processes.NumMachines() == 0;
 		World.Step(0.1f);
 		return bEmpty && World.GetTickCount() == 1;
 	}
@@ -738,7 +813,9 @@ bool FAAHostileBadBeltAndLotInputsTest::RunTest(const FString& Parameters)
 		FAALot LotB;
 		LotB.Quantity = Finite[Random.RandHelper(UE_ARRAY_COUNT(Finite))];
 		LotB.Composition = Other;
-		const FAALot Merged = AALots::Merge(LotA, LotB);
+		FAALot Merged;  // stays nothing if the merge is refused
+		const bool bMerged = AALots::TryMerge(LotA, LotB, Merged);
+		bOk &= bMerged == AALots::CanMerge(LotA, LotB) && (bMerged || (Merged.Quantity == 0.0 && Merged.Composition.IsEmpty()));
 		FAALot Rest = Merged;
 		const FAALot Part = AALots::Split(Rest, Amounts[Random.RandHelper(UE_ARRAY_COUNT(Amounts))]);
 		FAALot Product;
@@ -1603,7 +1680,517 @@ bool FAAHostileSaveFieldSweepTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-/** A save whose cell temperatures are NaN, infinite or below zero kelvin, behind a correct checksum. */
+
+namespace
+{
+	/**
+	 * A small world with what spec 003a added in it: walls, a machine with a cold band, a block of ice
+	 * part melted, a process machine with lots in its buffers and the item, building and recipe
+	 * tables, a belt of a tier with a path and hot lots on it, a water pipe frozen by a radiator, a
+	 * heat-traced pipe, a tank that has boiled and one part frozen. All of it in one heat chunk.
+	 */
+	struct FHostileFirstHour
+	{
+		FAAMaterialTable Materials;
+		FAAWallTable Walls;
+		FAAFluidTable Fluids;
+		FAAComponentTable Components;
+		FAAItemTable Items;
+		FAABuildingTable Buildings;
+		FAARecipeTable Recipes;
+		FAABeltTierTable Tiers;
+		FAAMachineThresholds Thresholds;
+
+		FAACellBox Ice;
+		int32 ColdMachine = -1;
+		int32 Crusher = -1;
+		int32 WaterSink = -1;
+		int32 Exposed = -1;
+		int32 Traced = -1;
+		int32 Boiler = -1;
+		int32 Slush = -1;
+		int32 OilPipe = -1;
+		int32 BeltIn = -1;
+		int32 BeltOut = -1;
+		int32 Belt = -1;
+		int32 HotTier = -1;
+		int32 Bloom = -1;
+		FAALot Ore;
+
+		bool Load(FAutomationTestBase& Test)
+		{
+			FString Error;
+			if (!Materials.LoadDefault(Error) || !Walls.LoadDefault(Error) || !Fluids.LoadDefault(Error) || !Components.LoadDefault(Error) ||
+				!Items.LoadDefault(Components, Error) || !Buildings.LoadDefault(Error) || !Recipes.LoadDefault(Components, Items, Buildings, Error) ||
+				!Tiers.LoadDefault(Error) || !Thresholds.LoadDefault(Error))
+			{
+				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
+				return false;
+			}
+			return true;
+		}
+
+		bool Build(FAutomationTestBase& Test, FAASimWorld& World)
+		{
+			FAAHeatWorld& Heat = World.Heat;
+			Heat.Init(Materials, FAAHeatParams());
+			Heat.EnsureChunks(HostileBox(0, 0, 0, 16, 16, 16));
+			Heat.SetMaterial(HostileBox(0, 0, 0, 16, 16, 1), Materials.Find(TEXT("concrete")));
+			const bool bWalls = Heat.SetWallTypes(Walls) && Heat.SetWallsAround(HostileBox(2, 2, 1, 11, 11, 5), Walls.Find(TEXT("brick"))) > 0;
+			Ice = HostileBox(12, 12, 1, 14, 14, 3);
+			Heat.SetMaterial(Ice, Materials.Find(TEXT("water")));
+			Heat.SetTemperature(Ice, 272.0f);
+			Heat.AddHeat(Ice, 1.2e7);  // to the melting point and part of the way through
+			ColdMachine = Heat.AddMachine(HostileBox(8, 8, 1, 10, 10, 3), 3000.0f, Thresholds, Body(Materials));
+
+			const bool bTables = World.Processes.Init(Components, Items, Buildings, Recipes);
+			const FAACellBox CrusherBox = HostileBox(4, 4, 1, 6, 6, 3);
+			Crusher = World.Processes.AddMachine(Heat, Recipes.Find(TEXT("crushed_ore")), CrusherBox, Body(Materials));
+			Heat.SetTemperature(CrusherBox, 293.15f);
+
+			FAAFluidSystem& F = World.Fluids;
+			F.Init(Fluids);
+			const int32 Water = Fluids.Find(TEXT("water"));
+			const int32 Oil = Fluids.Find(TEXT("coolant_oil"));
+			const int32 WaterSource = F.AddSource(Water, 0.0, 2.0, 10.0, 283.15);
+			const int32 Join = F.AddJunction(Water, 0.0);
+			WaterSink = F.AddSink(Water, 0.0, 0.6);
+			F.AddPipe(WaterSource, Join, 2.0, 10.0, 0.05);
+			Exposed = F.AddPipe(Join, WaterSink, 2.0, 20.0, 0.1);
+			World.AddRadiator(Exposed, 400.0, 5.0);
+			const int32 TracedSource = F.AddSource(Water, 0.0, 2.0, 10.0, 283.15);
+			const int32 TracedSink = F.AddSink(Water, 0.0, 0.6);
+			Traced = F.AddPipe(TracedSource, TracedSink, 2.0, 20.0, 0.1);
+			World.AddRadiator(Traced, 20.0, 5.0);
+			F.SetNodeEnabled(TracedSink, false);  // standing water: only the tracing keeps it from freezing
+			const bool bTrace = F.SetSegmentHeatTrace(Traced, 3000.0, 278.15);
+			Boiler = F.AddBuffer(Water, 0.0, 2.0, 1.0, 363.15);
+			F.AddNodeHeat(Boiler, 1.0e6);
+			Slush = F.AddBuffer(Water, 0.0, 2.0, 1.0, 275.15);
+			F.AddNodeHeat(Slush, -1.0e6);
+			const int32 OilA = F.AddJunction(Oil, 0.0);
+			const int32 OilB = F.AddJunction(Oil, 2.0);
+			F.AddPump(OilA, OilB, 30.0, 10.0);
+			OilPipe = F.AddPipe(OilB, OilA, 60.0, 10.0);
+			World.AddHeatExchanger(OilPipe, Ice, 150.0, 2.0);
+
+			FAABeltSystem& Belts = World.Belts;
+			Belts.Init(1.0);
+			Belts.SetItemTable(Items);
+			const bool bComponents = World.SetComponentTable(Components);
+			BeltIn = Belts.AddInput(2);
+			BeltOut = Belts.AddOutput(2);
+			HotTier = Tiers.Find(TEXT("hot_belt"));
+			Belt = HotTier >= 0 ? Belts.AddBelt(BeltIn, BeltOut, Tiers[HotTier], 8.0) : -1;
+			const bool bPath = Belts.SetBeltPath(Belt, FIntVector(3, 13, 2), FIntVector(10, 13, 2));
+			Bloom = Items.Find(TEXT("iron_bloom"));
+			Ore = Items.MakeLot(Items.Find(TEXT("hematite_ore")), 400.0);
+			return Test.TestTrue(TEXT("The first-hour world is built"), bWalls && bTables && bComponents && bTrace && bPath && ColdMachine >= 0 && Crusher >= 0 &&
+				Exposed >= 0 && Traced >= 0 && Boiler >= 0 && Slush >= 0 && OilPipe >= 0 && Belt >= 0 && Bloom >= 0);
+		}
+
+		/** One second of the outside world, then a step. */
+		bool Drive(FAASimWorld& World, int32 Tick, float Dt = 1.0f)
+		{
+			if (Tick % 4 == 0)
+			{
+				World.Belts.PushInput(BeltIn, Items.MakeLot(Bloom, 1.0, 900.0));
+			}
+			World.Processes.OfferInput(Crusher, Ore);
+			if (Tick == 5)
+			{
+				World.Fluids.SetNodeEnabled(WaterSink, false);  // the water stands in the exposed pipe and freezes
+			}
+			if (Tick % 3 == 0)
+			{
+				FAALot Taken;
+				World.Belts.PopOutput(BeltOut, Taken);
+			}
+			return World.Step(Dt);
+		}
+	};
+}
+
+/**
+ * The same sweep on a world with what spec 003a added in it (see FHostileFirstHour).
+ * Every byte outside the heat cells and wall faces is overwritten (those are sampled, every 97th).
+ * Caps: one pass over the bytes, three values each, and 150 seconds.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileSaveFieldSweepFirstHourTest, "AASim.Hostile.SaveFieldSweepFirstHour", AASimTests::Flags)
+bool FAAHostileSaveFieldSweepFirstHourTest::RunTest(const FString& Parameters)
+{
+	HostileExpectEngineLoadErrors(*this);
+	FHostileFirstHour S;
+	FAASimWorld Source;
+	if (!S.Load(*this) || !S.Build(*this, Source))
+	{
+		return false;
+	}
+	FAAHeatWorld& Heat = Source.Heat;
+	FAAFluidSystem& F = Source.Fluids;
+	FAABeltSystem& Belts = Source.Belts;
+	for (int32 Tick = 0; Tick < 40; ++Tick)
+	{
+		if (!S.Drive(Source, Tick))
+		{
+			AddError(TEXT("the first-hour world did not step"));
+			return false;
+		}
+	}
+	// The world has in it what the sweep is meant to cover.
+	const FAAProcessMachine& Made = Source.Processes.GetMachine(S.Crusher);
+	AddInfo(FString::Printf(TEXT("first-hour world after 40 s: %lld wall faces; ice %.0f %% melted; cold machine state %d speed %.2f; crusher %lld batches, progress %.2f; exposed pipe %.0f %% frozen at %.2f K; traced pipe %.2f K; %.4f m3 boiled off; slush tank %.0f %% frozen; belt holds %.1f, lots on it carry heat"),
+		Heat.NumWallFaces(), 100.0 * Heat.GetMeltedFraction(FIntVector(12, 12, 1)), static_cast<int32>(Heat.GetMachine(S.ColdMachine).State), Heat.GetMachine(S.ColdMachine).Speed,
+		Made.Batches, Made.Progress, 100.0 * F.GetSegment(S.Exposed).Frozen, F.GetSegment(S.Exposed).Temperature, F.GetSegment(S.Traced).Temperature,
+		F.GetVolumeVented(), 100.0 * F.GetNode(S.Slush).Frozen, Belts.GetQuantityHeld()));
+	TestTrue(TEXT("It has walls, ice part melted and a pipe part frozen"), Heat.NumWallFaces() > 0 && Heat.GetMeltedFraction(FIntVector(12, 12, 1)) > 0.0 &&
+		Heat.GetMeltedFraction(FIntVector(12, 12, 1)) < 1.0 && F.GetSegment(S.Exposed).Frozen > 0.0);
+	TestTrue(TEXT("It has a process machine at work with lots in its buffers"), (Made.Batches > 0 || Made.Progress > 0.0) && Source.Processes.GetMassInBuffers() > 0.0);
+	TestTrue(TEXT("It has steam vented, heat traced, a tank part frozen and lots on a belt"), F.GetVolumeVented() > 0.0 && F.GetEnergyTraced() > 0.0 &&
+		F.GetNode(S.Slush).Frozen > 0.0 && F.GetNode(S.Slush).Frozen < 1.0 && Belts.GetQuantityHeld() > 0.0);
+
+	TArray<uint8> Good;
+	TestTrue(TEXT("Save succeeds"), Source.Save(Good));
+	FString WhyGood;
+	if (!TestEqual(FString::Printf(TEXT("The save as it is loads into a finite world (%s)"), *WhyGood), HostileLoadOutcome(Good, WhyGood), 2))
+	{
+		return false;
+	}
+	const int32 BodyBytes = Good.Num() - HostileHeaderBytes - HostileTrailerBytes;
+	// The heat world follows three numbers of the world (24 bytes). Its cells and wall faces are
+	// sampled; its settings, materials and wall types (the first 2 KB) and its machines (the last
+	// 1 KB) are swept whole, as is everything after it.
+	TArray<uint8> HeatAlone;
+	{
+		FMemoryWriter Writer(HeatAlone);
+		Source.Heat.Serialize(Writer);
+	}
+	const int32 SampledFrom = 24 + 2048;
+	const int32 SampledTo = 24 + HeatAlone.Num() - 1024;
+	if (!TestTrue(TEXT("The heat world is where the sweep expects it"), HeatAlone.Num() > 8192 && SampledTo < BodyBytes &&
+		FMemory::Memcmp(Good.GetData() + HostileHeaderBytes + 24, HeatAlone.GetData(), 64) == 0))
+	{
+		return false;
+	}
+
+	const int32 Values[] = { -1, MAX_int32, 1 << 24 };
+	const int32 CellStride = 97;
+	const double TimeCap = 150.0;
+	const double StartSeconds = FPlatformTime::Seconds();
+	int32 Outcomes[4] = { 0, 0, 0, 0 };
+	int32 Reported = 0;
+	bool bInTime = true;
+	int32 Tried = 0;
+	for (int32 Offset = 0; Offset + 4 <= BodyBytes && bInTime; ++Offset)
+	{
+		if (Offset >= SampledFrom && Offset < SampledTo && Offset % CellStride != 0)
+		{
+			continue;
+		}
+		for (const int32 Value : Values)
+		{
+			TArray<uint8> Bytes = Good;
+			FMemory::Memcpy(Bytes.GetData() + HostileHeaderBytes + Offset, &Value, sizeof(int32));
+			if (Bytes == Good)
+			{
+				continue;
+			}
+			HostileReseal(Bytes);
+			FString Why;
+			const int32 Outcome = HostileLoadOutcome(Bytes, Why);
+			++Outcomes[Outcome];
+			++Tried;
+			if ((Outcome == 1 || Outcome == 3) && Reported < 20)
+			{
+				++Reported;
+				AddInfo(FString::Printf(TEXT("first hour: body offset %d of %d set to %d: %s"), Offset, BodyBytes, Value, Outcome == 1 ? TEXT("refused, but not cleanly") : *Why));
+			}
+		}
+		bInTime = FPlatformTime::Seconds() - StartSeconds < TimeCap;
+	}
+	AddInfo(FString::Printf(TEXT("first hour: save of %d bytes (heat world %d), %d changed saves in %.1f s: %d refused, %d loaded and finite, %d loaded and not finite"),
+		Good.Num(), HeatAlone.Num(), Tried, FPlatformTime::Seconds() - StartSeconds, Outcomes[0], Outcomes[2], Outcomes[3]));
+	TestTrue(TEXT("first hour: the sweep finished within its time cap"), bInTime);
+	TestTrue(FString::Printf(TEXT("first hour: the sweep tried many saves (%d)"), Tried), Tried > 5000);
+	TestEqual(TEXT("first hour: every refusal gave a reason and left an empty world"), Outcomes[1], 0);
+	TestEqual(TEXT("first hour: no damaged save loads into a world with NaN, infinity or a bad composition"), Outcomes[3], 0);
+	return true;
+}
+
+/**
+ * Bad inputs to the calls spec 003a added, at random, on the first-hour world while it runs.
+ *
+ * Each seed builds the world and runs it for 60 ticks. Before every step, four calls picked at
+ * random are made with arguments picked at random from a list of the worst there are: NaN,
+ * infinities, negatives, zero, a denormal, 1e300, the largest double, indices that do not exist,
+ * boxes that are empty or inside out, cells at the ends of the int32 range, lots with a bad
+ * quantity, a bad energy or a hand-built composition. Whatever each call answers, afterwards every
+ * number the world shows is finite and every composition is one that could have been made; and at
+ * the end the world saves, loads, and the loaded copy hashes the same.
+ * Caps: 300 seeds, 60 ticks and 4 calls each, and 60 seconds.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileFirstHourBadInputsTest, "AASim.Hostile.FirstHourBadInputs", AASimTests::Flags)
+bool FAAHostileFirstHourBadInputsTest::RunTest(const FString& Parameters)
+{
+	HostileExpectEngineLoadErrors(*this);
+	FHostileFirstHour S;
+	if (!S.Load(*this))
+	{
+		return false;
+	}
+	const double BadDoubles[] = { HostileNaN, HostileInf, -HostileInf, -1.0, 0.0, -0.0, 4.9e-324, 1.0e-310, 1.0e300, -1.0e300,
+		std::numeric_limits<double>::max(), 1.0e15, 1.0e6, 1.0e7, 293.15, 1.0, 900.0, 0.5 };
+	const int32 BadInts[] = { -1, 0, 1, 2, 3, 7, 99, 4096, MAX_int32, MIN_int32 };
+	const FAACellBox BadBoxes[] = { FAACellBox(), HostileBox(3, 3, 3, 3, 9, 9), HostileBox(9, 9, 9, 3, 3, 3), HostileBox(1, 1, 1, 3, 3, 3), HostileBox(12, 12, 1, 14, 14, 3),
+		HostileBox(-2, -2, -2, 2, 2, 2), HostileBox(14, 14, 14, 18, 18, 18), FAACellBox(FIntVector(MAX_int32 - 2, 0, 0), FIntVector(MAX_int32, 2, 2)),
+		FAACellBox(FIntVector(MIN_int32, MIN_int32, MIN_int32), FIntVector(MAX_int32, MAX_int32, MAX_int32)) };
+	const FIntVector BadCells[] = { FIntVector(5, 5, 5), FIntVector(12, 12, 1), FIntVector(0, 0, 0), FIntVector(-1, 5, 5), FIntVector(16, 5, 5), FIntVector(1000, 1000, 1000),
+		FIntVector(MAX_int32, MAX_int32, MAX_int32), FIntVector(MIN_int32, 0, MAX_int32) };
+
+	const int32 NumSeeds = 300;
+	const double TimeCap = 60.0;
+	const double StartSeconds = FPlatformTime::Seconds();
+	int64 Calls = 0;
+	int64 Refused = 0;
+	int32 SeedsDone = 0;
+	int32 Reported = 0;
+	bool bAllOk = true;
+	for (int32 Seed = 0; Seed < NumSeeds && FPlatformTime::Seconds() - StartSeconds < TimeCap; ++Seed)
+	{
+		FRandomStream Random(7001 + Seed);
+		const auto D = [&]() { return BadDoubles[Random.RandRange(0, UE_ARRAY_COUNT(BadDoubles) - 1)]; };
+		const auto I = [&]() { return BadInts[Random.RandRange(0, UE_ARRAY_COUNT(BadInts) - 1)]; };
+		const auto B = [&]() { return BadBoxes[Random.RandRange(0, UE_ARRAY_COUNT(BadBoxes) - 1)]; };
+		const auto C = [&]() { return BadCells[Random.RandRange(0, UE_ARRAY_COUNT(BadCells) - 1)]; };
+		const auto Fl = [&]() { return static_cast<float>(D()); };
+		const auto Lot = [&]()
+		{
+			// Half of them start as a lot the item table made, then one thing is spoiled (or nothing).
+			FAALot Made = Random.RandRange(0, 1) == 0 ? S.Items.MakeLot(Random.RandRange(0, S.Items.Num() - 1), 1.0 + Random.RandRange(0, 40), 250.0 + 50.0 * Random.RandRange(0, 20)) : FAALot();
+			switch (Random.RandRange(0, 5))
+			{
+			case 0: Made.Quantity = D(); break;
+			case 1: Made.Energy = D(); break;
+			case 2: Made.Item = I(); break;
+			case 3: Made.Composition.Parts.Reset(); break;
+			case 4:
+			{
+				FAACompositionPart Part;
+				Part.Component = I();
+				Part.Fraction = D();
+				Made.Composition.Parts.Add(Part);
+				break;
+			}
+			default: break;
+			}
+			return Made;
+		};
+
+		FAASimWorld World;
+		if (!S.Build(*this, World))
+		{
+			return false;
+		}
+		FString Why;
+		bool bSeedOk = true;
+		int32 LastCall = -1;
+		for (int32 Tick = 0; Tick < 60 && bSeedOk; ++Tick)
+		{
+			for (int32 Call = 0; Call < 4 && bSeedOk; ++Call)
+			{
+				LastCall = Random.RandRange(0, 21);
+				double Answer = 0.0;   // what the call returned, where it returns a number: must be finite
+				bool bTook = false;    // the call said it did something
+				switch (LastCall)
+				{
+				case 0:
+				{
+					// Now and then the right item for the crusher, good or spoiled, so that some are taken.
+					FAALot L = Lot();
+					if (Random.RandRange(0, 2) == 0)
+					{
+						L = S.Items.MakeLot(S.Ore.Item, 5.0, 250.0 + 100.0 * Random.RandRange(0, 9));
+						if (Random.RandRange(0, 2) == 0)
+						{
+							L.Energy = D();
+						}
+					}
+					Answer = World.Processes.OfferInput(Random.RandRange(0, 1) == 0 ? S.Crusher : I(), L);
+					bTook = Answer > 0.0;
+					break;
+				}
+				case 1:
+				{
+					const FAALot L = World.Processes.TakeOutput(Random.RandRange(0, 1) == 0 ? S.Crusher : I(), Random.RandRange(0, 1) == 0 ? 0 : I(), D());
+					Answer = L.Quantity + L.Energy;
+					bTook = L.Quantity > 0.0;
+					if (!AALots::IsValid(L, S.Components.Num()))
+					{
+						Answer = HostileNaN;  // what a machine hands out is a valid lot, or nothing
+					}
+					break;
+				}
+				case 2: bTook = World.Processes.AddMachine(World.Heat, I(), B(), I()) >= 0; break;
+				case 3: Answer = World.Processes.GetInputRoom(I(), I()); break;
+				case 4: bTook = World.Belts.PushInput(Random.RandRange(0, 1) == 0 ? S.BeltIn : I(), Lot()); break;
+				case 5: { FAALot L = Lot(); Answer = World.Belts.PushInputUpTo(Random.RandRange(0, 1) == 0 ? S.BeltIn : I(), L); bTook = Answer > 0.0; break; }
+				case 6:
+				{
+					FAABeltTier Tier = S.Tiers[S.HotTier];
+					switch (Random.RandRange(0, 3))
+					{
+					case 0: Tier.CrossSection = D(); break;
+					case 1: Tier.Speed = D(); break;
+					case 2: Tier.MaxLotTemperature = D(); break;
+					default: Tier.HeatUAPerMetre = D(); break;
+					}
+					const double Lengths[] = { 3.0, HostileNaN, HostileInf, -1.0, 0.0, 1.0e300 };
+					bTook = World.Belts.AddBelt(I(), I(), Tier, Lengths[Random.RandRange(0, UE_ARRAY_COUNT(Lengths) - 1)]) >= 0;
+					break;
+				}
+				case 7: bTook = World.Belts.SetBeltPath(Random.RandRange(0, 1) == 0 ? S.Belt : I(), C(), C()); break;
+				case 8: bTook = World.Belts.BeltTakes(Random.RandRange(0, 1) == 0 ? S.Belt : I(), Lot()); break;
+				case 9: bTook = World.Heat.SetWalls(B(), static_cast<EAAAxis>(Random.RandRange(-1, 4)), I()) > 0; break;
+				case 10: bTook = World.Heat.ClearWalls(B(), static_cast<EAAAxis>(Random.RandRange(-1, 4))) > 0; break;
+				case 11: bTook = World.Heat.SetWallsAround(B(), I()) > 0; break;
+				case 12:
+				{
+					FAAMachineThresholds T = S.Thresholds;
+					switch (Random.RandRange(0, 5))
+					{
+					case 0: T.TWarn = Fl(); break;
+					case 1: T.TTrip = Fl(); break;
+					case 2: T.TReset = Fl(); break;
+					case 3: T.TCold = Fl(); break;
+					case 4: T.TFreeze = Fl(); break;
+					default: T.FreezeResetMargin = Fl(); break;
+					}
+					bTook = World.Heat.AddMachine(B(), Fl(), T, I()) >= 0;
+					break;
+				}
+				case 13: bTook = World.Heat.SetMachineColdBand(I(), Fl(), Fl(), Fl()); break;
+				case 14: Answer = World.Heat.AddMachineHeat(I(), D()); bTook = Answer != 0.0; break;
+				case 15:
+				{
+					double BodyEnergy = D();
+					const bool bEnergyWasUsable = FMath::IsFinite(BodyEnergy) && BodyEnergy >= 0.0;
+					Answer = World.Heat.ExchangeWithCell(C(), D(), BodyEnergy, D(), D());
+					bTook = Answer != 0.0;
+					if (bEnergyWasUsable && !(FMath::IsFinite(BodyEnergy) && BodyEnergy >= 0.0))
+					{
+						Answer = HostileNaN;  // a body that held a real amount of heat must still hold one
+					}
+					break;
+				}
+				case 16: Answer = World.Fluids.AddNodeHeat(Random.RandRange(0, 2) == 0 ? I() : Random.RandRange(0, World.Fluids.NumNodes() - 1), D()); bTook = Answer != 0.0; break;
+				case 17: bTook = World.Fluids.SetSegmentHeatTrace(Random.RandRange(0, 2) == 0 ? I() : Random.RandRange(0, World.Fluids.NumSegments() - 1), D(), D()); break;
+				case 18:
+				{
+					const FAALot L = S.Items.MakeLot(I(), D(), D());
+					Answer = L.Quantity + L.Energy + S.Items.TemperatureOf(L) + S.Items.HeatCapacityOf(L) + S.Items.VolumeOf(L) + S.Items.MassOf(L);
+					if (!AALots::IsValid(L, S.Components.Num()))
+					{
+						Answer = HostileNaN;  // the item table only ever makes a valid lot (an empty one if it refuses)
+					}
+					break;
+				}
+				case 19: Answer = World.Heat.GetMeltedFraction(C()) + World.Heat.GetFaceConductance(C(), static_cast<EAAAxis>(Random.RandRange(0, 2))); break;
+				case 20:
+				{
+					FAALot L = Lot();
+					const bool bWasValid = AALots::IsValid(L, S.Components.Num());
+					S.Items.SetTemperature(L, D());
+					Answer = (bWasValid && !AALots::IsValid(L, S.Components.Num())) ? HostileNaN : 0.0;  // a valid lot stays one
+					break;
+				}
+				default: { FAALot Taken; World.Belts.PopOutput(Random.RandRange(0, 1) == 0 ? S.BeltOut : I(), Taken); break; }
+				}
+				if (bTook)
+				{
+					// A call that did something: the world must still be one that saves and loads.
+					TArray<uint8> Bytes;
+					FAASimWorld Loaded;
+					FString Error;
+					if (!World.Save(Bytes) || !Loaded.Load(Bytes, Error))
+					{
+						bSeedOk = false;
+						Why = FString::Printf(TEXT("after this call the world no longer saves and loads (%s)"), *Error);
+					}
+				}
+				++Calls;
+				Refused += bTook ? 0 : 1;
+				if (!FMath::IsFinite(Answer))
+				{
+					bSeedOk = false;
+					Why = TEXT("the call answered with a number that is not finite, or broke a lot");
+				}
+			}
+			const float Dt = Tick % 7 == 3 ? 0.1f : 1.0f;
+			if (bSeedOk && !S.Drive(World, Tick, Dt))
+			{
+				bSeedOk = false;
+				Why = TEXT("the world did not step");
+			}
+			if (bSeedOk && !HostileWorldOk(World, Why))
+			{
+				bSeedOk = false;
+			}
+		}
+		if (bSeedOk)
+		{
+			TArray<uint8> Bytes;
+			FAASimWorld Loaded;
+			FString Error;
+			if (!World.Save(Bytes) || !Loaded.Load(Bytes, Error))
+			{
+				bSeedOk = false;
+				Why = FString::Printf(TEXT("the world did not save and load (%s)"), *Error);
+			}
+			else if (Loaded.ComputeStateHash() != World.ComputeStateHash())
+			{
+				bSeedOk = false;
+				Why = TEXT("the loaded world hashes differently");
+			}
+		}
+		if (!bSeedOk && Reported < 12)
+		{
+			++Reported;
+			AddError(FString::Printf(TEXT("seed %d, after call kind %d: %s"), Seed, LastCall, *Why));
+		}
+		bAllOk &= bSeedOk;
+		++SeedsDone;
+	}
+	// What the seeds found (spec 003a, stage H): a belt with an item table took a lot of an item the
+	// table does not have, and a save holding that lot did not load. Such a lot is refused.
+	{
+		FAASimWorld World;
+		if (!S.Build(*this, World))
+		{
+			return false;
+		}
+		FAALot Unknown = S.Items.MakeLot(S.Bloom, 1.0, 300.0);
+		Unknown.Item = S.Items.Num();  // the first item the table does not have
+		FAALot NoItem = Unknown;
+		NoItem.Item = -1;
+		NoItem.Energy = 0.0;
+		TestFalse(TEXT("A belt with an item table refuses a lot of an item the table does not have"), World.Belts.PushInput(S.BeltIn, Unknown));
+		FAALot Copy = Unknown;
+		TestEqual(TEXT("...by part as well"), World.Belts.PushInputUpTo(S.BeltIn, Copy), 0.0);
+		TestEqual(TEXT("...and the lot offered is left as it was"), Copy.Quantity, Unknown.Quantity);
+		TestTrue(TEXT("A lot of no item at all is still taken"), World.Belts.PushInput(S.BeltIn, NoItem));
+		TArray<uint8> Bytes;
+		FAASimWorld Loaded;
+		FString Error;
+		TestTrue(FString::Printf(TEXT("...and the world saves and loads (%s)"), *Error), World.Save(Bytes) && Loaded.Load(Bytes, Error));
+	}
+	AddInfo(FString::Printf(TEXT("first-hour bad inputs: %d seeds, %lld calls, %lld of them refused or without effect, in %.1f s"),
+		SeedsDone, Calls, Refused, FPlatformTime::Seconds() - StartSeconds));
+	TestTrue(TEXT("Every seed left a world of finite numbers that saves and loads to the same hash"), bAllOk);
+	TestTrue(FString::Printf(TEXT("Enough seeds ran within the time cap (%d)"), SeedsDone), SeedsDone >= 50);
+	return true;
+}
+
+/** A save in which a cell's energy is NaN, infinite or below nothing (under 0 K), behind a correct checksum. */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileSaveBadCellsTest, "AASim.Hostile.SaveNonFiniteCells", AASimTests::Flags)
 bool FAAHostileSaveBadCellsTest::RunTest(const FString& Parameters)
 {
@@ -1618,37 +2205,40 @@ bool FAAHostileSaveBadCellsTest::RunTest(const FString& Parameters)
 	{
 		HostileDrive(Source, S, Tick);
 	}
-	const float Marker = 311.625f;  // exact in a float; found again in the save's bytes
+	const float Marker = 311.625f;  // the cell's energy at this temperature is found again in the save's bytes
 	const FIntVector MarkedCell(11, 3, 9);
 	Source.Heat.SetTemperature(FAACellBox(MarkedCell, MarkedCell + FIntVector(1, 1, 1)), Marker);
 	TArray<uint8> Good;
 	TestTrue(TEXT("Save succeeds"), Source.Save(Good));
+	const double MarkerEnergy = Source.Heat.GetEnergy(MarkedCell);  // cells are saved as energy (joules, double)
+	TestTrue(TEXT("The marked cell holds energy and reads back its temperature"), MarkerEnergy > 0.0 && Source.Heat.GetTemperature(MarkedCell) == Marker);
 
 	int32 MarkerOffset = -1;
-	for (int32 Offset = HostileHeaderBytes; Offset + 4 <= Good.Num() - HostileTrailerBytes && MarkerOffset < 0; ++Offset)
+	for (int32 Offset = HostileHeaderBytes; Offset + 8 <= Good.Num() - HostileTrailerBytes && MarkerOffset < 0; ++Offset)
 	{
-		if (FMemory::Memcmp(Good.GetData() + Offset, &Marker, sizeof(float)) == 0)
+		if (FMemory::Memcmp(Good.GetData() + Offset, &MarkerEnergy, sizeof(double)) == 0)
 		{
 			MarkerOffset = Offset;
 		}
 	}
-	if (!TestTrue(TEXT("The marked cell's temperature is found in the save"), MarkerOffset >= 0))
+	if (!TestTrue(TEXT("The marked cell's energy is found in the save"), MarkerOffset >= 0))
 	{
 		return false;
 	}
 
-	// A cell below 0 K cannot exist (removing heat stops at 0 K), so a save with one is refused.
-	for (const float Bad : { HostileNaNf, HostileInff, -HostileInff, -1.0e30f, -1.0f })
+	// A cell holding less than nothing cannot exist (removing heat stops at 0 K), nor one hotter than the
+	// highest temperature, so a save with one is refused.
+	for (const double Bad : { HostileNaN, HostileInf, -HostileInf, -1.0e30, -1.0, 1.0e300 })
 	{
 		TArray<uint8> Bytes = Good;
-		FMemory::Memcpy(Bytes.GetData() + MarkerOffset, &Bad, sizeof(float));
+		FMemory::Memcpy(Bytes.GetData() + MarkerOffset, &Bad, sizeof(double));
 		HostileReseal(Bytes);
 		FAASimWorld World;
 		FString Error;
 		if (World.Load(Bytes, Error))
 		{
 			const float Read = World.Heat.GetTemperature(MarkedCell);
-			TestTrue(FString::Printf(TEXT("cell set to %g: the loaded cell is a real temperature (it reads %g)"), Bad, Read), FMath::IsFinite(Read) && Read >= 0.0f);
+			TestTrue(FString::Printf(TEXT("cell set to %g J: the loaded cell is a real temperature (it reads %g)"), Bad, Read), FMath::IsFinite(Read) && Read >= 0.0f && Read <= AALimits::MaxLoadedTemperature);
 			World.Step(0.1f);
 			World.Step(0.1f);
 			FString Why;
@@ -2026,7 +2616,8 @@ bool FAAHostileHugeBeltAndLotTest::RunTest(const FString& Parameters)
 		Lot.Composition = FAAComposition::MakePure(1);
 		TestFalse(TEXT("Huge lots: a lot of 1.7e308 is refused"), Belts.PushInput(In, Lot));
 		FAALot Invalid = Lot;
-		TestTrue(TEXT("Huge lots: merging two that are not valid gives nothing"), AALots::Merge(Invalid, Lot).Quantity == 0.0 && AALots::Merge(Invalid, Lot).Composition.IsEmpty());
+		FAALot Untouched;
+		TestTrue(TEXT("Huge lots: merging two that are not valid is refused and gives nothing"), !AALots::TryMerge(Invalid, Lot, Untouched) && Untouched.Quantity == 0.0 && Untouched.Composition.IsEmpty());
 		Lot.Quantity = AALimits::MaxLotQuantity;
 		for (int32 Tick = 0; Tick < 20; ++Tick)
 		{
@@ -2037,9 +2628,10 @@ bool FAAHostileHugeBeltAndLotTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("Huge lots: the quantity pushed is finite"), FMath::IsFinite(Belts.GetQuantityPushed()));
 		TestTrue(TEXT("Huge lots: the largest lots allowed were carried"), Belts.GetLotsPushed() > 0 && Belts.GetQuantityPushed() == Belts.GetLotsPushed() * AALimits::MaxLotQuantity);
 		FAALot A = Lot;
-		const FAALot Merged = AALots::Merge(A, Lot);
+		FAALot Merged = A;
+		const bool bMergedTwoLargest = AALots::TryMerge(A, Lot, Merged);
 		TestTrue(TEXT("Huge lots: two of the largest lots are too much for one, so the second is refused"),
-			!AALots::CanMerge(A, Lot) && Merged.Quantity == AALimits::MaxLotQuantity && Merged.Composition.Equals(A.Composition));
+			!AALots::CanMerge(A, Lot) && !bMergedTwoLargest && Merged.Quantity == AALimits::MaxLotQuantity && Merged.Composition.Equals(A.Composition));
 		TestTrue(TEXT("Huge lots: ...and keeps a good composition"), HostileCompositionOk(Merged.Composition) && !Merged.Composition.IsEmpty());
 	}
 
@@ -2053,8 +2645,9 @@ bool FAAHostileHugeBeltAndLotTest::RunTest(const FString& Parameters)
 		Plain.Quantity = 2.0;
 		Plain.Composition = FAAComposition::MakePure(3);
 
-		const FAALot Merged = AALots::Merge(Endless, Plain);
-		TestTrue(FString::Printf(TEXT("Infinite lot: Merge gives a finite quantity (%g)"), Merged.Quantity), FMath::IsFinite(Merged.Quantity));
+		FAALot Merged = Plain;
+		TestFalse(TEXT("Infinite lot: TryMerge refuses it"), AALots::TryMerge(Endless, Plain, Merged));
+		TestTrue(FString::Printf(TEXT("Infinite lot: the refused merge left the result alone (%g)"), Merged.Quantity), Merged.Quantity == 2.0);
 		TestTrue(TEXT("Infinite lot: Merge gives a good composition"), HostileCompositionOk(Merged.Composition));
 
 		FAALot Rest = Endless;

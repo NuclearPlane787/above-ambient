@@ -8,6 +8,8 @@
 # Scenarios (all content in them is placeholder):
 #   hall    64 x 64 x 16 m hall, concrete floor, steel walls, 50 machines        (heat)
 #   large   256 x 256 x 32 m, 1,000 machines in clusters, open sky               (heat)
+#   building  48 x 48 x 16 m of ground at -15 C with a small walled building: brick
+#           walls, insulated roof, a partition, an open door, four machines      (heat, walls on cell faces)
 #   fluid   100 fluid networks of 200 pipe segments each
 #   belt    10,000 belt segments carrying lots
 #   all     every scenario above; heat scenarios at 1.0 m and 0.5 m cells, serial and parallel
@@ -17,7 +19,7 @@
 # Exit code 0 only if every run completed all its ticks and the JSON was written.
 param(
     [ValidateRange(1, 10000000)][int]$Ticks = 300,
-    [ValidateSet('all', 'hall', 'large', 'fluid', 'belt', 'stub')][string]$Scenario = 'all',
+    [ValidateSet('all', 'hall', 'large', 'building', 'fluid', 'belt', 'stub')][string]$Scenario = 'all',
     [double]$Dt = 0.1,
     [double]$CellSize = 0,                       # heat: 1.0 or 0.5; 0 = both
     [ValidateSet(0, 1, 2)][int]$Parallel = 2,    # heat: 0 serial, 1 parallel, 2 both

@@ -8,6 +8,8 @@
 #include "Misc/Paths.h"
 #include "Serialization/Archive.h"
 
+#include <cmath>
+
 // ---------------------------------------------------------------------------------------------
 // Materials
 // ---------------------------------------------------------------------------------------------
@@ -61,6 +63,18 @@ bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError
 		Material.Density = static_cast<float>(Density);
 		Material.SpecificHeat = static_cast<float>(SpecificHeat * SpecificHeatScale);
 		Material.Conductivity = static_cast<float>(Conductivity * ConductivityScale);
+		// Optional: a melting point, with the latent heat and the solid's specific heat (both scaled like specific heat).
+		double MeltingPoint = 0.0;
+		double LatentHeatFusion = 0.0;
+		double SolidSpecificHeat = SpecificHeat;
+		if (Entry.GetNumber(TEXT("meltingPoint"), MeltingPoint))
+		{
+			Entry.GetNumber(TEXT("latentHeatFusion"), LatentHeatFusion);
+			Entry.GetNumber(TEXT("solidSpecificHeat"), SolidSpecificHeat);
+			Material.MeltingPoint = static_cast<float>(MeltingPoint);
+			Material.LatentHeatFusion = static_cast<float>(LatentHeatFusion * SpecificHeatScale);
+			Material.SolidSpecificHeat = static_cast<float>(SolidSpecificHeat * SpecificHeatScale);
+		}
 		if (Find(*Material.Name) >= 0 || Add(Material) < 0)
 		{
 			OutError = FString::Printf(TEXT("materials: '%s' is a duplicate, has unusable values, or the table is full"), *Material.Name);
@@ -96,7 +110,14 @@ int32 FAAMaterialTable::Add(const FAAMaterial& Material)
 {
 	const bool bUsable = AALimits::InRange(Material.Density, AALimits::MinDensity, AALimits::MaxDensity) &&
 		AALimits::InRange(Material.SpecificHeat, AALimits::MinSpecificHeat, AALimits::MaxSpecificHeat) &&
-		AALimits::InRange(Material.Conductivity, 0.0, AALimits::MaxConductivity);
+		AALimits::InRange(Material.Conductivity, 0.0, AALimits::MaxConductivity) &&
+		// No melting point and nothing else about melting, or a melting point with a latent heat (0 is allowed)
+		// and a solid specific heat (0 = the same as the liquid's).
+		(Material.MeltingPoint == 0.0f
+			? (Material.LatentHeatFusion == 0.0f && Material.SolidSpecificHeat == 0.0f)
+			: (AALimits::InRange(Material.MeltingPoint, AALimits::MinMeltingPoint, AALimits::MaxTemperature) &&
+				AALimits::InRange(Material.LatentHeatFusion, 0.0, AALimits::MaxLatentHeat) &&
+				(Material.SolidSpecificHeat == 0.0f || AALimits::InRange(Material.SolidSpecificHeat, AALimits::MinSpecificHeat, AALimits::MaxSpecificHeat))));
 	if (!bUsable || Materials.Num() >= MaxMaterials)
 	{
 		return -1;
@@ -117,6 +138,174 @@ int32 FAAMaterialTable::Find(const TCHAR* Name) const
 }
 
 // ---------------------------------------------------------------------------------------------
+// Wall types
+// ---------------------------------------------------------------------------------------------
+
+bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError)
+{
+	Types.Reset();
+	ConductivityScale = 1.0;
+
+	FAAJsonValue Root;
+	if (!FAAJsonValue::Parse(Json, Root, OutError))
+	{
+		return false;
+	}
+	if (!Root.IsObject())
+	{
+		OutError = TEXT("walls: the top level must be an object");
+		return false;
+	}
+	if (const FAAJsonValue* Scale = Root.Find(TEXT("scale")))
+	{
+		Scale->GetNumber(TEXT("conductivity"), ConductivityScale);
+	}
+	if (!(ConductivityScale > 0.0) || !FMath::IsFinite(ConductivityScale))
+	{
+		OutError = TEXT("walls: the conductivity scale must be positive");
+		return false;
+	}
+	const FAAJsonValue* List = Root.Find(TEXT("walls"));
+	if (List == nullptr || !List->IsArray() || List->Items.Num() == 0)
+	{
+		OutError = TEXT("walls: 'walls' must be a non-empty array");
+		return false;
+	}
+	for (const FAAJsonValue& Entry : List->Items)
+	{
+		FAAWallType Type;
+		if (!Entry.GetString(TEXT("name"), Type.Name) || !Entry.GetNumber(TEXT("thickness"), Type.Thickness) ||
+			!Entry.GetNumber(TEXT("conductivity"), Type.Conductivity))
+		{
+			OutError = FString::Printf(TEXT("walls: entry %d needs name, thickness and conductivity"), Types.Num());
+			Types.Reset();
+			return false;
+		}
+		Type.Conductivity *= ConductivityScale;
+		if (Find(*Type.Name) >= 0 || Add(Type) < 0)
+		{
+			OutError = FString::Printf(TEXT("walls: '%s' is a duplicate, has unusable values, or the table is full"), *Type.Name);
+			Types.Reset();
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FAAWallTable::LoadFromFile(const FString& Path, FString& OutError)
+{
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
+		return false;
+	}
+	if (!LoadFromJsonString(Text, OutError))
+	{
+		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
+		return false;
+	}
+	return true;
+}
+
+bool FAAWallTable::LoadDefault(FString& OutError)
+{
+	return LoadFromFile(FPaths::Combine(AASim::GetDataDir(), TEXT("walls.json")), OutError);
+}
+
+int32 FAAWallTable::Add(const FAAWallType& Type)
+{
+	const bool bUsable = AALimits::InRange(Type.Thickness, AALimits::MinWallThickness, AALimits::MaxWallThickness) &&
+		AALimits::InRange(Type.Conductivity, 0.0, AALimits::MaxConductivity);
+	if (!bUsable || Types.Num() >= AALimits::MaxWallTypes)
+	{
+		return -1;
+	}
+	return Types.Add(Type);
+}
+
+int32 FAAWallTable::Find(const TCHAR* Name) const
+{
+	for (int32 Index = 0; Index < Types.Num(); ++Index)
+	{
+		if (Types[Index].Name.Equals(Name, ESearchCase::IgnoreCase))
+		{
+			return Index;
+		}
+	}
+	return -1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Machine thresholds
+// ---------------------------------------------------------------------------------------------
+
+bool FAAMachineThresholds::IsUsable() const
+{
+	const auto Usable = [](float Kelvin) { return AALimits::InRange(Kelvin, 0.0, AALimits::MaxTemperature); };
+	return Usable(TWarn) && Usable(TTrip) && Usable(TReset) && Usable(TCold) && Usable(TFreeze) && Usable(FreezeResetMargin) &&
+		TWarn <= TTrip && TReset <= TTrip && TFreeze <= TCold &&
+		(TCold > 0.0f ? TFreeze + FreezeResetMargin < TTrip : (TFreeze == 0.0f && FreezeResetMargin == 0.0f));
+}
+
+bool FAAMachineThresholds::LoadFromJsonString(const FString& Json, FString& OutError)
+{
+	FAAJsonValue Root;
+	if (!FAAJsonValue::Parse(Json, Root, OutError))
+	{
+		return false;
+	}
+	const FAAJsonValue* Defaults = Root.IsObject() ? Root.Find(TEXT("defaults")) : nullptr;
+	if (Defaults == nullptr || !Defaults->IsObject())
+	{
+		OutError = TEXT("machines: 'defaults' must be an object");
+		return false;
+	}
+	FAAMachineThresholds Loaded;
+	double Warn = 0.0, Trip = 0.0, Reset = 0.0, Cold = 0.0, Freeze = 0.0, Margin = 0.0;
+	if (!Defaults->GetNumber(TEXT("t_warn"), Warn) || !Defaults->GetNumber(TEXT("t_trip"), Trip) || !Defaults->GetNumber(TEXT("t_reset"), Reset) ||
+		!Defaults->GetNumber(TEXT("t_cold"), Cold) || !Defaults->GetNumber(TEXT("t_freeze"), Freeze) || !Defaults->GetNumber(TEXT("freeze_reset_margin"), Margin))
+	{
+		OutError = TEXT("machines: 'defaults' needs t_warn, t_trip, t_reset, t_cold, t_freeze and freeze_reset_margin");
+		return false;
+	}
+	Loaded.TWarn = static_cast<float>(Warn);
+	Loaded.TTrip = static_cast<float>(Trip);
+	Loaded.TReset = static_cast<float>(Reset);
+	Loaded.TCold = static_cast<float>(Cold);
+	Loaded.TFreeze = static_cast<float>(Freeze);
+	Loaded.FreezeResetMargin = static_cast<float>(Margin);
+	if (!Loaded.IsUsable())
+	{
+		OutError = TEXT("machines: the default thresholds are out of range or out of order");
+		return false;
+	}
+	*this = Loaded;
+	return true;
+}
+
+bool FAAMachineThresholds::LoadFromFile(const FString& Path, FString& OutError)
+{
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
+		return false;
+	}
+	if (!LoadFromJsonString(Text, OutError))
+	{
+		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
+		return false;
+	}
+	return true;
+}
+
+bool FAAMachineThresholds::LoadDefault(FString& OutError)
+{
+	return LoadFromFile(FPaths::Combine(AASim::GetDataDir(), TEXT("machines.json")), OutError);
+}
+
+// ---------------------------------------------------------------------------------------------
 // Chunk
 // ---------------------------------------------------------------------------------------------
 
@@ -129,7 +318,7 @@ namespace
 	constexpr int32 PS2 = PS * PS;                         // 324
 	constexpr int32 PS3 = PS * PS * PS;                    // 5832
 	constexpr int32 MM = FAAMaterialTable::MaxMaterials;   // row stride of the per-pair tables
-	constexpr int32 MaxSubsteps = 4096;
+	constexpr int32 MaxSubsteps = AALimits::MaxConductionSubsteps;
 	constexpr int32 MaxChunksOnLoad = 1 << 20;
 	/** A single box may make at most this many chunks (the `large` benchmark has 512 at 1 m cells). */
 	constexpr int64 MaxChunksPerBox = 1 << 20;
@@ -145,15 +334,6 @@ namespace
 		FIntVector(0, -1, 0), FIntVector(0, 1, 0),
 		FIntVector(0, 0, -1), FIntVector(0, 0, 1) };
 
-	/** Sum = A + B rounded to float, Error = what the rounding dropped, exactly (Knuth's two-sum). Needs precise float semantics. */
-	FORCEINLINE void AddCompensated(float A, float B, float& Sum, float& Error)
-	{
-		const float S = A + B;
-		const float Bv = S - A;
-		Error = (A - (S - Bv)) + (B - Bv);
-		Sum = S;
-	}
-
 	/** V if it is above zero, else zero. Written out so the scalar and the 4-wide code agree in every case. */
 	FORCEINLINE float PositivePart(float V)
 	{
@@ -161,59 +341,101 @@ namespace
 	}
 
 	/**
-	 * Conduction for one row of 16 cells in which every cell and every neighbour is the same
-	 * material, four cells at a time. T points into the padded temperatures. The sums are the same
-	 * and in the same order as in the one-cell-at-a-time code, and multiply and add stay separate
-	 * (no fused multiply-add), so the result is the same bit for bit.
+	 * One step for Count cells along x (a multiple of four) that are all one material, with the cell
+	 * before and after them, and where the cells beside, below and above them are one material each,
+	 * four cells at a time.
+	 *
+	 * T points into the padded temperatures, E at the cells' energies (changed in place), O at their
+	 * new temperatures. The G are joules per kelvin of difference for this step: conduction
+	 * along x and to the rows at -y, +y, -z and +z, and buoyancy from below and to above.
+	 *
+	 * Differences are taken in float, where a - b is exactly -(b - a), then everything is done in
+	 * double: the same operations in the same order as the one-cell-at-a-time code, with multiply and
+	 * add kept apart (no fused multiply-add), so the result is the same bit for bit.
 	 */
-	FORCEINLINE void ConductRowUniform(const float* T, float Kx, float KyMinus, float KyPlus, float KzMinus, float KzPlus, float* O, float* R)
+#if PLATFORM_ENABLE_VECTORINTRINSICS && PLATFORM_CPU_X86_FAMILY
+	// Written with the SSE2 intrinsics themselves: floats four at a time for the differences, doubles
+	// two at a time for everything after. (The engine's four-double type is a pair of registers in a
+	// struct here, which the compiler keeps going through memory.)
+	FORCEINLINE void StepCellsUniform(const float* T, int32 Count, double Gx, double GyMinus, double GyPlus, double GzMinus, double GzPlus,
+		double BuoyancyIn, double BuoyancyOut, double InvCapacity, double* E, float* O)
 	{
-		const VectorRegister4Float Kxv = VectorSetFloat1(Kx);
-		const VectorRegister4Float Kym = VectorSetFloat1(KyMinus);
-		const VectorRegister4Float Kyp = VectorSetFloat1(KyPlus);
-		const VectorRegister4Float Kzm = VectorSetFloat1(KzMinus);
-		const VectorRegister4Float Kzp = VectorSetFloat1(KzPlus);
-		for (int32 X = 0; X < CS; X += 4)
+		const __m128d Gxv = _mm_set1_pd(Gx);
+		const __m128d Gym = _mm_set1_pd(GyMinus);
+		const __m128d Gyp = _mm_set1_pd(GyPlus);
+		const __m128d Gzm = _mm_set1_pd(GzMinus);
+		const __m128d Gzp = _mm_set1_pd(GzPlus);
+		const __m128d Bin = _mm_set1_pd(BuoyancyIn);
+		const __m128d Bout = _mm_set1_pd(BuoyancyOut);
+		const __m128d InvC = _mm_set1_pd(InvCapacity);
+		const __m128 Zero = _mm_setzero_ps();
+		for (int32 X = 0; X < Count; X += 4)
 		{
-			const VectorRegister4Float C = VectorLoad(T + X);
-			const VectorRegister4Float Fx = VectorAdd(
-				VectorMultiply(Kxv, VectorSubtract(VectorLoad(T + X - 1), C)),
-				VectorMultiply(Kxv, VectorSubtract(VectorLoad(T + X + 1), C)));
-			const VectorRegister4Float Fy = VectorAdd(
-				VectorMultiply(Kym, VectorSubtract(VectorLoad(T + X - PS), C)),
-				VectorMultiply(Kyp, VectorSubtract(VectorLoad(T + X + PS), C)));
-			const VectorRegister4Float Fz = VectorAdd(
-				VectorMultiply(Kzm, VectorSubtract(VectorLoad(T + X - PS2), C)),
-				VectorMultiply(Kzp, VectorSubtract(VectorLoad(T + X + PS2), C)));
-			const VectorRegister4Float Change = VectorAdd(VectorAdd(VectorAdd(Fx, Fy), Fz), VectorLoad(R + X));
-			// The two-sum of AddCompensated.
-			const VectorRegister4Float S = VectorAdd(C, Change);
-			const VectorRegister4Float Bv = VectorSubtract(S, C);
-			const VectorRegister4Float Error = VectorAdd(VectorSubtract(C, VectorSubtract(S, Bv)), VectorSubtract(Change, Bv));
-			VectorStore(S, O + X);
-			VectorStore(Error, R + X);
-		}
-	}
+			const __m128 C = _mm_loadu_ps(T + X);
+			const __m128 DxMinus = _mm_sub_ps(_mm_loadu_ps(T + X - 1), C);
+			const __m128 DxPlus = _mm_sub_ps(_mm_loadu_ps(T + X + 1), C);
+			const __m128 DyMinus = _mm_sub_ps(_mm_loadu_ps(T + X - PS), C);
+			const __m128 DyPlus = _mm_sub_ps(_mm_loadu_ps(T + X + PS), C);
+			const __m128 DzMinus = _mm_sub_ps(_mm_loadu_ps(T + X - PS2), C);
+			const __m128 DzPlus = _mm_sub_ps(_mm_loadu_ps(T + X + PS2), C);
+			const __m128 Rising = _mm_max_ps(DzMinus, Zero);
+			const __m128 Leaving = _mm_max_ps(_mm_sub_ps(Zero, DzPlus), Zero);
 
-	/** Buoyancy for one row of 16 cells where the row and the rows below and above are one fluid. */
-	FORCEINLINE void BuoyancyRowUniform(const float* T, const float* Tb, const float* Ta, float FractionIn, float FractionOut, float* O, float* R)
-	{
-		const VectorRegister4Float Fin = VectorSetFloat1(FractionIn);
-		const VectorRegister4Float Fout = VectorSetFloat1(FractionOut);
-		const VectorRegister4Float Zero = VectorZeroFloat();
-		for (int32 X = 0; X < CS; X += 4)
-		{
-			const VectorRegister4Float C = VectorLoad(T + X);
-			const VectorRegister4Float In = VectorMultiply(Fin, VectorMax(VectorSubtract(VectorLoad(Tb + X), C), Zero));
-			const VectorRegister4Float OutFlow = VectorMultiply(Fout, VectorMax(VectorSubtract(C, VectorLoad(Ta + X)), Zero));
-			const VectorRegister4Float Change = VectorAdd(VectorSubtract(In, OutFlow), VectorLoad(R + X));
-			const VectorRegister4Float S = VectorAdd(C, Change);
-			const VectorRegister4Float Bv = VectorSubtract(S, C);
-			const VectorRegister4Float Error = VectorAdd(VectorSubtract(C, VectorSubtract(S, Bv)), VectorSubtract(Change, Bv));
-			VectorStore(S, O + X);
-			VectorStore(Error, R + X);
+			// Cells 0 and 1 of the four.
+			const __m128d FxLo = _mm_add_pd(_mm_mul_pd(Gxv, _mm_cvtps_pd(DxMinus)), _mm_mul_pd(Gxv, _mm_cvtps_pd(DxPlus)));
+			const __m128d FyLo = _mm_add_pd(_mm_mul_pd(Gym, _mm_cvtps_pd(DyMinus)), _mm_mul_pd(Gyp, _mm_cvtps_pd(DyPlus)));
+			const __m128d FzLo = _mm_add_pd(_mm_mul_pd(Gzm, _mm_cvtps_pd(DzMinus)), _mm_mul_pd(Gzp, _mm_cvtps_pd(DzPlus)));
+			const __m128d BuoyLo = _mm_sub_pd(_mm_mul_pd(Bin, _mm_cvtps_pd(Rising)), _mm_mul_pd(Bout, _mm_cvtps_pd(Leaving)));
+			const __m128d NewLo = _mm_add_pd(_mm_loadu_pd(E + X), _mm_add_pd(_mm_add_pd(_mm_add_pd(FxLo, FyLo), FzLo), BuoyLo));
+
+			// Cells 2 and 3.
+			const __m128d FxHi = _mm_add_pd(_mm_mul_pd(Gxv, _mm_cvtps_pd(_mm_movehl_ps(DxMinus, DxMinus))), _mm_mul_pd(Gxv, _mm_cvtps_pd(_mm_movehl_ps(DxPlus, DxPlus))));
+			const __m128d FyHi = _mm_add_pd(_mm_mul_pd(Gym, _mm_cvtps_pd(_mm_movehl_ps(DyMinus, DyMinus))), _mm_mul_pd(Gyp, _mm_cvtps_pd(_mm_movehl_ps(DyPlus, DyPlus))));
+			const __m128d FzHi = _mm_add_pd(_mm_mul_pd(Gzm, _mm_cvtps_pd(_mm_movehl_ps(DzMinus, DzMinus))), _mm_mul_pd(Gzp, _mm_cvtps_pd(_mm_movehl_ps(DzPlus, DzPlus))));
+			const __m128d BuoyHi = _mm_sub_pd(_mm_mul_pd(Bin, _mm_cvtps_pd(_mm_movehl_ps(Rising, Rising))), _mm_mul_pd(Bout, _mm_cvtps_pd(_mm_movehl_ps(Leaving, Leaving))));
+			const __m128d NewHi = _mm_add_pd(_mm_loadu_pd(E + X + 2), _mm_add_pd(_mm_add_pd(_mm_add_pd(FxHi, FyHi), FzHi), BuoyHi));
+
+			_mm_storeu_pd(E + X, NewLo);
+			_mm_storeu_pd(E + X + 2, NewHi);
+			_mm_storeu_ps(O + X, _mm_movelh_ps(_mm_cvtpd_ps(_mm_mul_pd(NewLo, InvC)), _mm_cvtpd_ps(_mm_mul_pd(NewHi, InvC))));
 		}
 	}
+#else
+	FORCEINLINE void StepCellsUniform(const float* T, int32 Count, double Gx, double GyMinus, double GyPlus, double GzMinus, double GzPlus,
+		double BuoyancyIn, double BuoyancyOut, double InvCapacity, double* E, float* O)
+	{
+		const VectorRegister4Double Gxv = VectorSetFloat1(Gx);
+		const VectorRegister4Double Gym = VectorSetFloat1(GyMinus);
+		const VectorRegister4Double Gyp = VectorSetFloat1(GyPlus);
+		const VectorRegister4Double Gzm = VectorSetFloat1(GzMinus);
+		const VectorRegister4Double Gzp = VectorSetFloat1(GzPlus);
+		const VectorRegister4Double Bin = VectorSetFloat1(BuoyancyIn);
+		const VectorRegister4Double Bout = VectorSetFloat1(BuoyancyOut);
+		const VectorRegister4Double InvC = VectorSetFloat1(InvCapacity);
+		const VectorRegister4Float Zero = VectorZeroFloat();
+		for (int32 X = 0; X < Count; X += 4)
+		{
+			const VectorRegister4Float C = VectorLoad(T + X);
+			const VectorRegister4Float DzMinus = VectorSubtract(VectorLoad(T + X - PS2), C);
+			const VectorRegister4Float DzPlus = VectorSubtract(VectorLoad(T + X + PS2), C);
+			const VectorRegister4Double Fx = VectorAdd(
+				VectorMultiply(Gxv, MakeVectorRegisterDouble(VectorSubtract(VectorLoad(T + X - 1), C))),
+				VectorMultiply(Gxv, MakeVectorRegisterDouble(VectorSubtract(VectorLoad(T + X + 1), C))));
+			const VectorRegister4Double Fy = VectorAdd(
+				VectorMultiply(Gym, MakeVectorRegisterDouble(VectorSubtract(VectorLoad(T + X - PS), C))),
+				VectorMultiply(Gyp, MakeVectorRegisterDouble(VectorSubtract(VectorLoad(T + X + PS), C))));
+			const VectorRegister4Double Fz = VectorAdd(
+				VectorMultiply(Gzm, MakeVectorRegisterDouble(DzMinus)),
+				VectorMultiply(Gzp, MakeVectorRegisterDouble(DzPlus)));
+			const VectorRegister4Double In = VectorMultiply(Bin, MakeVectorRegisterDouble(VectorMax(DzMinus, Zero)));
+			const VectorRegister4Double Out = VectorMultiply(Bout, MakeVectorRegisterDouble(VectorMax(VectorSubtract(Zero, DzPlus), Zero)));
+			const VectorRegister4Double Change = VectorAdd(VectorAdd(VectorAdd(Fx, Fy), Fz), VectorSubtract(In, Out));
+			const VectorRegister4Double NewE = VectorAdd(VectorLoad(E + X), Change);
+			VectorStore(NewE, E + X);
+			VectorStore(MakeVectorRegisterFloatFromDouble(VectorMultiply(NewE, InvC)), O + X);
+		}
+	}
+#endif
 
 	/** Largest |A - B| over one chunk. bOutFinite is cleared if any difference is NaN. */
 	float MaxAbsDifference(const float* A, const float* B, bool& bOutFinite)
@@ -233,35 +455,30 @@ namespace
 	}
 
 	/**
-	 * Adds Change (kelvin) to one cell and keeps the rounding remainder, as AddCompensated does, but
-	 * never takes the cell below 0 K or above AALimits::MaxTemperature: it stops there and sets
-	 * bLimited. Returns the kelvin the cell really changed by (exact, in double).
+	 * Adds Joules to one cell's energy, but never takes the cell below nothing (0 K) and never adds
+	 * heat past EnergyMax (the cell at AALimits::MaxTemperature): it stops there and sets bLimited.
+	 * Returns the joules the cell really took (negative: gave).
 	 */
-	FORCEINLINE double AddKelvinWithinLimits(float& Cur, float& Res, double Change, bool& bLimited)
+	FORCEINLINE double AddJoulesWithinLimits(double& Energy, double Joules, double EnergyMax, bool& bLimited)
 	{
-		const float Before = Cur;
-		const float OldRes = Res;
-		// A change of more than the whole range ends at a limit anyway; cut here, it also fits a float.
-		const double Range = 2.0 * static_cast<double>(AALimits::MaxTemperature);
-		const float ChangeF = static_cast<float>(Change > Range ? Range : (Change < -Range ? -Range : Change));
-		float After;
-		float NewRes;
-		AddCompensated(Before, ChangeF + OldRes, After, NewRes);
-		if (!(After > 0.0f) && !(After == 0.0f && NewRes >= 0.0f))
+		const double Before = Energy;
+		const double After = Before + Joules;
+		if (!(After >= 0.0))
 		{
-			After = 0.0f;  // a cell holds no less than nothing
-			NewRes = 0.0f;
+			Energy = 0.0;  // a cell holds no less than nothing
 			bLimited = true;
+			return -Before;
 		}
-		else if (After > AALimits::MaxTemperature)
+		if (Joules > 0.0 && After > EnergyMax)
 		{
-			After = AALimits::MaxTemperature;
-			NewRes = 0.0f;
+			// Up to the highest temperature there is, and no further. (A cell already there takes nothing.)
+			const double Stop = FMath::Max(Before, EnergyMax);
+			Energy = Stop;
 			bLimited = true;
+			return Stop - Before;
 		}
-		Cur = After;
-		Res = NewRes;
-		return (static_cast<double>(After) + NewRes) - (static_cast<double>(Before) + OldRes);
+		Energy = After;
+		return Joules;
 	}
 
 	/** The settings a heat world accepts: used by Init and when loading a save. */
@@ -300,26 +517,45 @@ struct FAAHeatWorld::FChunk
 	FIntVector Coord = FIntVector::ZeroValue;
 	int32 Neighbor[6] = { -1, -1, -1, -1, -1, -1 };  // -X, +X, -Y, +Y, -Z, +Z
 
+	// The state: the heat energy of every cell, in joules above 0 K (spec 003a). A step changes it
+	// in place: a cell's new energy is its own old energy plus what crossed its faces, and what
+	// crosses a face depends on temperatures only.
+	double Energy[CS3];
+	// Temperatures, derived from the energies (kelvin). Double-buffered: a pass reads Cur of this
+	// chunk and of its neighbours and writes Next, so the order of cells and chunks does not matter.
 	float* Cur = BufA;    // temperatures now
 	float* Next = BufB;   // written by the pass in progress
 	float BufA[CS3];
 	float BufB[CS3];
 	float Start[CS3];     // reference temperatures for the sleep test: taken when the chunk last counted as changed
-	// What float rounding left over, per cell, in kelvin: the cell's exact temperature is Cur + Res.
-	// Every update adds its change to Cur and keeps the rounding error here (an error-free
-	// "two-sum"), so heat too small to move a float temperature is not lost but saved up.
-	float Res[CS3];
 	uint8 Mat[CS3];
 
 	// Materials of this chunk plus one layer of its neighbours, so the conduction loop has no
 	// branches. Where there is no neighbour the layer repeats this chunk's own edge cells.
 	uint8 PadMat[PS3];
 	bool bPadDirty = true;
-	uint16 RowUniform[CS] = {};  // per layer z, bit y: the row (y, z) and all its neighbours are one material
+	uint64 BlockUniform[CS] = {};  // per layer z, bit 4 y + b: block b (four cells along x) of row y and all its neighbours are one material each
 	bool bExposedDirty = true;
 
 	// Cells with faces on the edge of the simulated region: cell index | (face count << 16).
 	TArray<uint32> Exposed;
+
+	// Walls on cell faces (spec 003a). Low[axis][cell] is the wall type + 1 on the low face of the
+	// cell on that axis (the face it shares with the cell before it), 0 for an open face. Only
+	// chunks that have walls carry this.
+	struct FWallFaces
+	{
+		uint8 Low[3][CS3];
+		int32 Count = 0;  // faces that carry a wall
+	};
+	TUniquePtr<FWallFaces> Walls;
+	// Derived from the above and from the neighbours: for every cell the wall type + 1 on each of
+	// its six faces, in the order -X, +X, -Y, +Y, -Z, +Z. Only chunks whose cells touch a wall.
+	struct FWallPad
+	{
+		uint8 Around[CS3][6];
+	};
+	TUniquePtr<FWallPad> WallPad;
 
 	bool bAsleep = false;
 	bool bNeedSnapshot = true;  // take a new reference (Start) before the next step
@@ -341,8 +577,11 @@ bool FAAHeatWorld::Init(const FAAMaterialTable& InMaterials, const FAAHeatParams
 	ChunkMap.Reset();
 	Machines.Reset();
 	ActiveChunks.Reset();
+	WallTypes = FAAWallTable();
+	WallResistance.Reset();
 	StepCount = 0;
 	EnergyFromMachines = 0.0;
+	EnergyFromBodies = 0.0;
 	EnergyLostToAmbient = 0.0;
 	CoefDt = -1.0f;
 	Substeps = 1;
@@ -364,24 +603,96 @@ void FAAHeatWorld::RebuildDerived()
 {
 	const double Dx = Params.CellSize;
 	CellHeatCapacity.SetNumUninitialized(NumMaterials);
+	InvCellHeatCapacity.SetNumUninitialized(NumMaterials);
+	CellEnergyMax.SetNumUninitialized(NumMaterials);
 	SolidFlags.SetNumUninitialized(NumMaterials);
+	StableCellHeatCapacity.SetNumUninitialized(NumMaterials);
+	InvStableCellHeatCapacity.SetNumUninitialized(NumMaterials);
+	PhaseFlags.SetNumZeroed(NumMaterials);
+	SolidCellHeatCapacity.SetNumZeroed(NumMaterials);
+	MeltKelvin.SetNumZeroed(NumMaterials);
+	MeltStartEnergy.SetNumZeroed(NumMaterials);
+	MeltEndEnergy.SetNumZeroed(NumMaterials);
+	// Conductance of a face between two cells, W/K: the two half-cells in series. Each half is
+	// k * area / (dx / 2) = 2 k dx, so the pair is 2 dx ki kj / (ki + kj): one number per pair of
+	// materials, the same whichever side asks.
+	FaceConductance.SetNumZeroed(MM * MM);
+	MaxFaceConductance.SetNumZeroed(NumMaterials);
+	HalfCellResistance.SetNumUninitialized(NumMaterials);
 	MaxDiffusivity = 0.0;
 	for (int32 I = 0; I < NumMaterials; ++I)
 	{
 		const FAAMaterial& A = Materials[I];
 		const double RhoC = static_cast<double>(A.Density) * A.SpecificHeat;
+		// Half a cell across one face: length dx / 2 over area dx^2, K/W. Used where a wall stands.
+		HalfCellResistance[I] = A.Conductivity > 0.0f ? 1.0 / (2.0 * static_cast<double>(A.Conductivity) * Dx) : TNumericLimits<double>::Max();
 		CellHeatCapacity[I] = RhoC * Dx * Dx * Dx;
+		InvCellHeatCapacity[I] = 1.0 / CellHeatCapacity[I];
+		StableCellHeatCapacity[I] = CellHeatCapacity[I];
+		InvStableCellHeatCapacity[I] = InvCellHeatCapacity[I];
+		PhaseFlags[I] = 0;
+		if (A.MeltingPoint > 0.0f)
+		{
+			// A material that melts: solid below the melting point, the latent heat at it, liquid above.
+			const double Mass = static_cast<double>(A.Density) * Dx * Dx * Dx;
+			const double SolidC = static_cast<double>(A.SolidSpecificHeat > 0.0f ? A.SolidSpecificHeat : A.SpecificHeat);
+			PhaseFlags[I] = 1;
+			SolidCellHeatCapacity[I] = Mass * SolidC;
+			MeltKelvin[I] = A.MeltingPoint;
+			MeltStartEnergy[I] = SolidCellHeatCapacity[I] * MeltKelvin[I];
+			MeltEndEnergy[I] = MeltStartEnergy[I] + Mass * static_cast<double>(A.LatentHeatFusion);
+			StableCellHeatCapacity[I] = FMath::Min(CellHeatCapacity[I], SolidCellHeatCapacity[I]);
+			InvStableCellHeatCapacity[I] = 1.0 / StableCellHeatCapacity[I];
+		}
+		CellEnergyMax[I] = EnergyAt(I, static_cast<double>(AALimits::MaxTemperature));
 		SolidFlags[I] = A.bIsSolid ? 1 : 0;
-		for (int32 J = 0; J < NumMaterials; ++J)
+		for (int32 J = 0; J <= I; ++J)
 		{
 			const double Ki = A.Conductivity;
 			const double Kj = Materials[J].Conductivity;
 			const double Harmonic = (Ki + Kj) > 0.0 ? 2.0 * Ki * Kj / (Ki + Kj) : 0.0;
-			MaxDiffusivity = FMath::Max(MaxDiffusivity, Harmonic / RhoC);
+			FaceConductance[I * MM + J] = FaceConductance[J * MM + I] = Harmonic * Dx;
 		}
 	}
-	MaxStableDt = MaxDiffusivity > 0.0 ? Dx * Dx / (6.0 * MaxDiffusivity) : TNumericLimits<double>::Max();
+	for (int32 I = 0; I < NumMaterials; ++I)
+	{
+		for (int32 J = 0; J < NumMaterials; ++J)
+		{
+			MaxFaceConductance[I] = FMath::Max(MaxFaceConductance[I], FaceConductance[I * MM + J]);
+		}
+		// A cell's effective diffusivity: its best face over its own heat capacity, as m2/s.
+		MaxDiffusivity = FMath::Max(MaxDiffusivity, MaxFaceConductance[I] / StableCellHeatCapacity[I] * Dx * Dx);
+	}
+	// With six faces at its best conductance and every neighbour at 0 K, a cell gives away the
+	// fraction 6 G dt / C of its energy in a step. At the stability limit that is all of it; a
+	// substep is kept StabilityMargin (0.9) under the limit, so conduction alone leaves at least a
+	// tenth and can never take a cell below 0 K.
+	StabilityLimit = MaxDiffusivity > 0.0 ? Dx * Dx / (6.0 * MaxDiffusivity) : TNumericLimits<double>::Max();
+	MaxStableDt = MaxDiffusivity > 0.0 ? StabilityMargin * StabilityLimit : TNumericLimits<double>::Max();
 	CoefDt = -1.0f;
+	RebuildWallDerived();
+}
+
+void FAAHeatWorld::RebuildWallDerived()
+{
+	// A wall across one face: its thickness over its conductivity and the face's area, K/W.
+	const double Dx = Params.CellSize;
+	WallResistance.SetNumUninitialized(WallTypes.Num());
+	for (int32 W = 0; W < WallTypes.Num(); ++W)
+	{
+		const FAAWallType& Type = WallTypes[W];
+		WallResistance[W] = Type.Conductivity > 0.0 ? Type.Thickness / (Type.Conductivity * Dx * Dx) : TNumericLimits<double>::Max();
+	}
+	CoefDt = -1.0f;
+}
+
+double FAAHeatWorld::WallFaceConductance(int32 MaterialA, int32 MaterialB, int32 WallType) const
+{
+	// The two half-cells and the wall in series. The halves are added first, so the number is the
+	// same whichever of the two cells asks. A perfect insulator anywhere in the row passes nothing.
+	const double Halves = HalfCellResistance[MaterialA] + HalfCellResistance[MaterialB];
+	const double Total = Halves + WallResistance[WallType];
+	return (FMath::IsFinite(Total) && Total < TNumericLimits<double>::Max()) ? 1.0 / Total : 0.0;
 }
 
 void FAAHeatWorld::UpdateCoefficients(float Dt)
@@ -397,33 +708,59 @@ void FAAHeatWorld::UpdateCoefficients(float Dt)
 	Substeps = Ratio > 1.0 ? static_cast<int32>(FMath::Min(FMath::CeilToDouble(Ratio), static_cast<double>(MaxSubsteps + 1))) : 1;
 	const double DtSub = static_cast<double>(Dt) / Substeps;
 
-	const double BuoyancyFraction = FMath::Min(0.5, static_cast<double>(Params.BuoyancyDiffusivity) * Dt / (Dx * Dx));
+	// Everything below is for one substep, and in joules per kelvin of temperature difference, so
+	// that what one cell loses through a face is the very number its neighbour gains.
+	//
+	// How much of its energy can a cell lose in one substep? Conduction takes at most
+	// ConductFraction (0.9 for the most diffusive material, by the choice of the substep, less for
+	// every other). Buoyancy and ambient loss share what is left up to 0.95: each is capped at half
+	// of that. So a cell always keeps at least a twentieth of its energy and no setting, however
+	// extreme, can take it below 0 K. With the placeholder data the caps are far from being reached.
+	const double BuoyancyFraction = static_cast<double>(Params.BuoyancyDiffusivity) * DtSub / (Dx * Dx);
+	const double LossPerFace = static_cast<double>(Params.AmbientLossCoefficient) * Dx * Dx * DtSub;
+	TArray<double, TInlineAllocator<FAAMaterialTable::MaxMaterials>> SpareFraction;
+	SpareFraction.SetNumUninitialized(NumMaterials);
 
 	ConductCoef.SetNumZeroed(MM * MM);
 	BuoyancyCoef.SetNumZeroed(MM * MM);
 	LossCoef.SetNumZeroed(MM);
 	for (int32 I = 0; I < NumMaterials; ++I)
 	{
-		const FAAMaterial& A = Materials[I];
-		const double RhoCi = static_cast<double>(A.Density) * A.SpecificHeat;
-		LossCoef[I] = static_cast<float>(static_cast<double>(Params.AmbientLossCoefficient) * Dt / (RhoCi * Dx));
-		for (int32 J = 0; J < NumMaterials; ++J)
+		const double ConductFraction = 6.0 * MaxFaceConductance[I] * DtSub * InvStableCellHeatCapacity[I];
+		SpareFraction[I] = 0.5 * FMath::Max(0.95 - ConductFraction, 0.0);
+		// Ambient loss through one exposed face; a cell has at most six.
+		LossCoef[I] = FMath::Min(LossPerFace, SpareFraction[I] * StableCellHeatCapacity[I] / 6.0);
+	}
+	for (int32 I = 0; I < NumMaterials; ++I)
+	{
+		for (int32 J = 0; J <= I; ++J)
 		{
-			const FAAMaterial& B = Materials[J];
-			const double Ki = A.Conductivity;
-			const double Kj = B.Conductivity;
-			const double Harmonic = (Ki + Kj) > 0.0 ? 2.0 * Ki * Kj / (Ki + Kj) : 0.0;
-			ConductCoef[I * MM + J] = static_cast<float>(DtSub * Harmonic / (RhoCi * Dx * Dx));
+			ConductCoef[I * MM + J] = ConductCoef[J * MM + I] = FaceConductance[I * MM + J] * DtSub;
 
-			float Buoyancy = 0.0f;
-			if (!A.bIsSolid && !B.bIsSolid)
+			double Buoyancy = 0.0;
+			if (SolidFlags[I] == 0 && SolidFlags[J] == 0)
 			{
 				// The same energy leaves the lower cell as enters the upper one, whatever their
 				// heat capacities: the smaller capacity sets how much can move.
-				const double RhoCj = static_cast<double>(B.Density) * B.SpecificHeat;
-				Buoyancy = static_cast<float>(BuoyancyFraction * FMath::Min(RhoCi, RhoCj) / RhoCi);
+				const double Fraction = FMath::Min(BuoyancyFraction, FMath::Min(SpareFraction[I], SpareFraction[J]));
+				Buoyancy = Fraction * FMath::Min(StableCellHeatCapacity[I], StableCellHeatCapacity[J]);
 			}
-			BuoyancyCoef[I * MM + J] = Buoyancy;
+			BuoyancyCoef[I * MM + J] = BuoyancyCoef[J * MM + I] = Buoyancy;
+		}
+	}
+
+	// A face with a wall: per wall type and pair of materials. A wall only adds resistance, so such a
+	// face never passes more than the open face would, and the substep chosen for open faces is safe.
+	WallConductCoef.SetNumUninitialized(WallTypes.Num() * MM * MM);
+	for (int32 W = 0; W < WallTypes.Num(); ++W)
+	{
+		for (int32 I = 0; I < NumMaterials; ++I)
+		{
+			for (int32 J = 0; J <= I; ++J)
+			{
+				const double Coef = WallFaceConductance(I, J, W) * DtSub;
+				WallConductCoef[(W * MM + I) * MM + J] = WallConductCoef[(W * MM + J) * MM + I] = Coef;
+			}
 		}
 	}
 }
@@ -496,14 +833,17 @@ int32 FAAHeatWorld::GetOrCreateChunk(const FIntVector& ChunkCoord)
 	}
 	TUniquePtr<FChunk> Chunk = MakeUnique<FChunk>();
 	Chunk->Coord = ChunkCoord;
+	// Material 0 (air in the data file) at the ambient temperature.
+	const double AmbientEnergy = EnergyAt(0, Params.AmbientTemperature);
+	const float AmbientKelvin = TemperatureOf(0, AmbientEnergy);
 	for (int32 Cell = 0; Cell < CS3; ++Cell)
 	{
-		Chunk->BufA[Cell] = Params.AmbientTemperature;
+		Chunk->Energy[Cell] = AmbientEnergy;
+		Chunk->BufA[Cell] = AmbientKelvin;
 	}
 	FMemory::Memcpy(Chunk->BufB, Chunk->BufA, sizeof(Chunk->BufA));
 	FMemory::Memcpy(Chunk->Start, Chunk->BufA, sizeof(Chunk->BufA));
 	FMemory::Memzero(Chunk->Mat, sizeof(Chunk->Mat));
-	FMemory::Memzero(Chunk->Res, sizeof(Chunk->Res));
 	FMemory::Memzero(Chunk->PadMat, sizeof(Chunk->PadMat));
 
 	const int32 Index = Chunks.Add(MoveTemp(Chunk));
@@ -651,7 +991,21 @@ void FAAHeatWorld::SetMaterial(const FAACellBox& Box, int32 MaterialIndex)
 		{
 			for (int32 Y = Lo.Y; Y < Hi.Y; ++Y)
 			{
-				FMemory::Memset(Chunk.Mat + Lo.X + CS * Y + CS2 * Z, Material, Hi.X - Lo.X);
+				// A cell that becomes another material keeps its temperature, so its energy becomes
+				// what the new material holds at that temperature. (This is an edit of the world, not
+				// physics: the heat that appears or disappears with it is not booked anywhere.)
+				const int32 RowBase = CS * Y + CS2 * Z;
+				for (int32 X = Lo.X; X < Hi.X; ++X)
+				{
+					const int32 Cell = RowBase + X;
+					if (Chunk.Mat[Cell] != Material)
+					{
+						const double Kelvin = TemperatureOfExact(Chunk.Mat[Cell], Chunk.Energy[Cell]);
+						Chunk.Mat[Cell] = Material;
+						Chunk.Energy[Cell] = EnergyAt(Material, Kelvin);
+						Chunk.Cur[Cell] = TemperatureOf(Material, Chunk.Energy[Cell]);
+					}
+				}
 			}
 		}
 		Chunk.bPadDirty = true;
@@ -678,11 +1032,12 @@ void FAAHeatWorld::SetTemperature(const FAACellBox& Box, float Kelvin)
 		{
 			for (int32 Y = Lo.Y; Y < Hi.Y; ++Y)
 			{
-				float* Row = Chunk.Cur + CS * Y + CS2 * Z;
+				const int32 RowBase = CS * Y + CS2 * Z;
 				for (int32 X = Lo.X; X < Hi.X; ++X)
 				{
-					Row[X] = Kelvin;
-					Chunk.Res[CS * Y + CS2 * Z + X] = 0.0f;
+					const int32 Cell = RowBase + X;
+					Chunk.Energy[Cell] = EnergyAt(Chunk.Mat[Cell], Kelvin);
+					Chunk.Cur[Cell] = TemperatureOf(Chunk.Mat[Cell], Chunk.Energy[Cell]);
 				}
 			}
 		}
@@ -710,8 +1065,9 @@ double FAAHeatWorld::DepositHeat(const FAACellBox& Box, double Joules, bool bCre
 				for (int32 X = Lo.X; X < Hi.X; ++X)
 				{
 					const int32 Cell = RowBase + X;
-					const double Capacity = CellHeatCapacity[Chunk.Mat[Cell]];
-					Delivered += Capacity * AddKelvinWithinLimits(Chunk.Cur[Cell], Chunk.Res[Cell], PerCell / Capacity, bLimited);
+					const uint8 Material = Chunk.Mat[Cell];
+					Delivered += AddJoulesWithinLimits(Chunk.Energy[Cell], PerCell, CellEnergyMax[Material], bLimited);
+					Chunk.Cur[Cell] = TemperatureOf(Material, Chunk.Energy[Cell]);
 				}
 			}
 		}
@@ -744,6 +1100,23 @@ float FAAHeatWorld::GetTemperature(const FIntVector& Cell) const
 		return Params.AmbientTemperature;
 	}
 	return Chunk->Cur[LocalOf(Cell.X) + CS * LocalOf(Cell.Y) + CS2 * LocalOf(Cell.Z)];
+}
+
+double FAAHeatWorld::GetEnergy(const FIntVector& Cell) const
+{
+	const FChunk* Chunk = FindChunk(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z)));
+	if (Chunk == nullptr)
+	{
+		return 0.0;
+	}
+	return Chunk->Energy[LocalOf(Cell.X) + CS * LocalOf(Cell.Y) + CS2 * LocalOf(Cell.Z)];
+}
+
+int32 FAAHeatWorld::GetBytesPerCell()
+{
+	// A chunk is all there is per cell: energy (8 bytes), two temperature buffers and the sleep
+	// reference (4 each), the material (1) and the padded copy of the materials (1.4). Rounded up.
+	return static_cast<int32>((sizeof(FChunk) + CS3 - 1) / CS3);
 }
 
 int32 FAAHeatWorld::GetMaterial(const FIntVector& Cell) const
@@ -799,14 +1172,209 @@ double FAAHeatWorld::GetHeatCapacity(const FAACellBox& Box) const
 			for (int32 Y = Lo.Y; Y < Hi.Y; ++Y)
 			{
 				const uint8* Row = Chunk.Mat + CS * Y + CS2 * Z;
+				const double* EnergyRow = Chunk.Energy + CS * Y + CS2 * Z;
 				for (int32 X = Lo.X; X < Hi.X; ++X)
 				{
-					Sum += CellHeatCapacity[Row[X]];
+					Sum += CellCapacityNow(Row[X], EnergyRow[X]);
 				}
 			}
 		}
 	});
 	return Sum;
+}
+
+// ---------------------------------------------------------------------------------------------
+// World: walls on cell faces
+// ---------------------------------------------------------------------------------------------
+
+bool FAAHeatWorld::SetWallTypes(const FAAWallTable& InWalls)
+{
+	if (!IsInitialized() || InWalls.Num() > AALimits::MaxWallTypes)
+	{
+		return false;
+	}
+	// A wall that stands must still be of a known type.
+	int32 Highest = 0;  // type + 1
+	for (const TUniquePtr<FChunk>& Chunk : Chunks)
+	{
+		if (Chunk->Walls.IsValid())
+		{
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				for (int32 Cell = 0; Cell < CS3; ++Cell)
+				{
+					Highest = FMath::Max<int32>(Highest, Chunk->Walls->Low[Axis][Cell]);
+				}
+			}
+		}
+	}
+	if (Highest > InWalls.Num())
+	{
+		return false;
+	}
+	WallTypes = InWalls;
+	RebuildWallDerived();
+	// Standing walls may conduct differently now.
+	for (int32 Index = 0; Index < Chunks.Num(); ++Index)
+	{
+		WakeChunk(Index);
+	}
+	return true;
+}
+
+int32 FAAHeatWorld::SetWalls(const FAACellBox& Cells, EAAAxis Axis, int32 WallType)
+{
+	const int32 AxisIndex = static_cast<int32>(Axis);
+	if (WallType < 0 || WallType >= WallTypes.Num() || AxisIndex < 0 || AxisIndex > 2 || Cells.IsEmpty() || Cells.NumCells() > MAX_int32)
+	{
+		return 0;
+	}
+	const uint8 Stored = static_cast<uint8>(WallType + 1);
+	int32 Faces = 0;
+	ForEachChunkSpan(Cells, true, [this, AxisIndex, Stored, &Faces](int32 Index, FChunk& Chunk, const FIntVector& Lo, const FIntVector& Hi)
+	{
+		if (!Chunk.Walls.IsValid())
+		{
+			Chunk.Walls = MakeUnique<FChunk::FWallFaces>();
+			FMemory::Memzero(Chunk.Walls->Low, sizeof(Chunk.Walls->Low));
+		}
+		uint8* Low = Chunk.Walls->Low[AxisIndex];
+		for (int32 Z = Lo.Z; Z < Hi.Z; ++Z)
+		{
+			for (int32 Y = Lo.Y; Y < Hi.Y; ++Y)
+			{
+				for (int32 X = Lo.X; X < Hi.X; ++X)
+				{
+					uint8& Face = Low[X + CS * Y + CS2 * Z];
+					Chunk.Walls->Count += Face == 0 ? 1 : 0;
+					Face = Stored;
+					++Faces;
+				}
+			}
+		}
+		// The cells on the other side of these faces may be in the chunk before this one.
+		Chunk.bPadDirty = true;
+		for (const int32 Other : Chunk.Neighbor)
+		{
+			if (Other >= 0)
+			{
+				Chunks[Other]->bPadDirty = true;
+			}
+		}
+		WakeChunkAndNeighbours(Index);
+	});
+	return Faces;
+}
+
+int32 FAAHeatWorld::ClearWalls(const FAACellBox& Cells, EAAAxis Axis)
+{
+	const int32 AxisIndex = static_cast<int32>(Axis);
+	if (AxisIndex < 0 || AxisIndex > 2 || Cells.IsEmpty())
+	{
+		return 0;
+	}
+	int32 Faces = 0;
+	ForEachChunkSpan(Cells, false, [this, AxisIndex, &Faces](int32 Index, FChunk& Chunk, const FIntVector& Lo, const FIntVector& Hi)
+	{
+		if (!Chunk.Walls.IsValid())
+		{
+			return;
+		}
+		uint8* Low = Chunk.Walls->Low[AxisIndex];
+		int32 Cleared = 0;
+		for (int32 Z = Lo.Z; Z < Hi.Z; ++Z)
+		{
+			for (int32 Y = Lo.Y; Y < Hi.Y; ++Y)
+			{
+				for (int32 X = Lo.X; X < Hi.X; ++X)
+				{
+					uint8& Face = Low[X + CS * Y + CS2 * Z];
+					Cleared += Face != 0 ? 1 : 0;
+					Face = 0;
+				}
+			}
+		}
+		if (Cleared == 0)
+		{
+			return;
+		}
+		Faces += Cleared;
+		Chunk.Walls->Count -= Cleared;
+		if (Chunk.Walls->Count <= 0)
+		{
+			Chunk.Walls.Reset();
+		}
+		Chunk.bPadDirty = true;
+		for (const int32 Other : Chunk.Neighbor)
+		{
+			if (Other >= 0)
+			{
+				Chunks[Other]->bPadDirty = true;
+			}
+		}
+		WakeChunkAndNeighbours(Index);
+	});
+	return Faces;
+}
+
+int32 FAAHeatWorld::GetWall(const FIntVector& Cell, EAAAxis Axis) const
+{
+	const int32 AxisIndex = static_cast<int32>(Axis);
+	const FChunk* Chunk = FindChunk(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z)));
+	if (Chunk == nullptr || !Chunk->Walls.IsValid() || AxisIndex < 0 || AxisIndex > 2)
+	{
+		return -1;
+	}
+	return static_cast<int32>(Chunk->Walls->Low[AxisIndex][LocalOf(Cell.X) + CS * LocalOf(Cell.Y) + CS2 * LocalOf(Cell.Z)]) - 1;
+}
+
+int32 FAAHeatWorld::SetWallsAround(const FAACellBox& Room, int32 WallType)
+{
+	// The room must leave space for the cells on the far side of its high faces.
+	if (WallType < 0 || WallType >= WallTypes.Num() || Room.IsEmpty() || Room.NumCells() > MAX_int32 ||
+		Room.Max.X == MAX_int32 || Room.Max.Y == MAX_int32 || Room.Max.Z == MAX_int32)
+	{
+		return 0;
+	}
+	const FIntVector& A = Room.Min;
+	const FIntVector& B = Room.Max;
+	int32 Faces = 0;
+	Faces += SetWalls(FAACellBox(FIntVector(A.X, A.Y, A.Z), FIntVector(A.X + 1, B.Y, B.Z)), EAAAxis::X, WallType);
+	Faces += SetWalls(FAACellBox(FIntVector(B.X, A.Y, A.Z), FIntVector(B.X + 1, B.Y, B.Z)), EAAAxis::X, WallType);
+	Faces += SetWalls(FAACellBox(FIntVector(A.X, A.Y, A.Z), FIntVector(B.X, A.Y + 1, B.Z)), EAAAxis::Y, WallType);
+	Faces += SetWalls(FAACellBox(FIntVector(A.X, B.Y, A.Z), FIntVector(B.X, B.Y + 1, B.Z)), EAAAxis::Y, WallType);
+	Faces += SetWalls(FAACellBox(FIntVector(A.X, A.Y, A.Z), FIntVector(B.X, B.Y, A.Z + 1)), EAAAxis::Z, WallType);  // floor
+	Faces += SetWalls(FAACellBox(FIntVector(A.X, A.Y, B.Z), FIntVector(B.X, B.Y, B.Z + 1)), EAAAxis::Z, WallType);  // roof
+	return Faces;
+}
+
+int64 FAAHeatWorld::NumWallFaces() const
+{
+	int64 Total = 0;
+	for (const TUniquePtr<FChunk>& Chunk : Chunks)
+	{
+		Total += Chunk->Walls.IsValid() ? Chunk->Walls->Count : 0;
+	}
+	return Total;
+}
+
+double FAAHeatWorld::GetFaceConductance(const FIntVector& Cell, EAAAxis Axis) const
+{
+	const int32 AxisIndex = static_cast<int32>(Axis);
+	if (AxisIndex < 0 || AxisIndex > 2 || Cell[AxisIndex] == MIN_int32)
+	{
+		return 0.0;
+	}
+	FIntVector Before = Cell;
+	Before[AxisIndex] -= 1;
+	if (!HasChunkAt(Cell) || !HasChunkAt(Before))
+	{
+		return 0.0;
+	}
+	const int32 MaterialA = GetMaterial(Cell);
+	const int32 MaterialB = GetMaterial(Before);
+	const int32 Wall = GetWall(Cell, Axis);
+	return Wall >= 0 ? WallFaceConductance(MaterialA, MaterialB, Wall) : FaceConductance[MaterialA * MM + MaterialB];
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -850,6 +1418,110 @@ int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, floa
 		WakeChunk(Index);
 	}
 	return Machines.Add(MoveTemp(Machine));
+}
+
+int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, const FAAMachineThresholds& Thresholds, int32 BodyMaterial)
+{
+	if (!Thresholds.IsUsable())
+	{
+		return -1;
+	}
+	const int32 Index = AddMachine(Box, WasteHeatWatts, Thresholds.TWarn, Thresholds.TTrip, Thresholds.TReset, BodyMaterial);
+	if (Index >= 0 && Thresholds.TCold > 0.0f && !SetMachineColdBand(Index, Thresholds.TCold, Thresholds.TFreeze, Thresholds.FreezeResetMargin))
+	{
+		Machines.RemoveAt(Index);  // cannot happen after IsUsable; kept so a refusal never leaves half a machine
+		return -1;
+	}
+	return Index;
+}
+
+bool FAAHeatWorld::SetMachineColdBand(int32 Index, float TCold, float TFreeze, float ResetMargin)
+{
+	if (!Machines.IsValidIndex(Index))
+	{
+		return false;
+	}
+	FAAMachine& Machine = Machines[Index];
+	FAAMachineThresholds Wanted;
+	Wanted.TWarn = Machine.TWarn;
+	Wanted.TTrip = Machine.TTrip;
+	Wanted.TReset = Machine.TReset;
+	Wanted.TCold = TCold;
+	Wanted.TFreeze = TFreeze;
+	Wanted.FreezeResetMargin = ResetMargin;
+	if (!Wanted.IsUsable())
+	{
+		return false;
+	}
+	Machine.TCold = TCold;
+	Machine.TFreeze = TFreeze;
+	Machine.TFreezeReset = TFreeze + ResetMargin;
+	if (!Machine.HasColdBand() && Machine.State == EAAMachineState::Frozen)
+	{
+		Machine.State = EAAMachineState::Running;  // nothing holds it any more
+	}
+	RespondToTemperature(Machine, static_cast<float>(GetMeanTemperature(Machine.Box)));
+	return true;
+}
+
+double FAAHeatWorld::AddMachineHeat(int32 Index, double Joules)
+{
+	const double Most = static_cast<double>(AALimits::MaxMachineWatts) * AALimits::MaxStepSeconds;
+	if (!Machines.IsValidIndex(Index) || !FMath::IsFinite(Joules) || FMath::Abs(Joules) > Most || Joules == 0.0)
+	{
+		return 0.0;
+	}
+	const double Taken = DepositHeat(Machines[Index].Box, Joules, false, true);
+	EnergyFromMachines += Taken;
+	return Taken;
+}
+
+double FAAHeatWorld::GetMeltedFraction(const FIntVector& Cell) const
+{
+	if (!HasChunkAt(Cell))
+	{
+		return 0.0;
+	}
+	const int32 Material = GetMaterial(Cell);
+	if (PhaseFlags[Material] == 0)
+	{
+		return 0.0;
+	}
+	const double Energy = GetEnergy(Cell);
+	const double Latent = MeltEndEnergy[Material] - MeltStartEnergy[Material];
+	if (!(Latent > 0.0))
+	{
+		return Energy > MeltStartEnergy[Material] ? 1.0 : 0.0;
+	}
+	return FMath::Clamp((Energy - MeltStartEnergy[Material]) / Latent, 0.0, 1.0);
+}
+
+double FAAHeatWorld::ExchangeWithCell(const FIntVector& Cell, double BodyHeatCapacity, double& BodyEnergy, double UA, double Dt)
+{
+	if (!(BodyHeatCapacity > 0.0) || !FMath::IsFinite(BodyHeatCapacity) || !(BodyEnergy >= 0.0) || !FMath::IsFinite(BodyEnergy) ||
+		!(UA > 0.0) || !FMath::IsFinite(UA) || !(Dt > 0.0) || !FMath::IsFinite(Dt) || !HasChunkAt(Cell))
+	{
+		return 0.0;
+	}
+	// For a material that melts, its smallest heat capacity: the exchange is then never too large.
+	const double CellCapacity = StableCellHeatCapacity[GetMaterial(Cell)];
+	const double CellKelvin = TemperatureOfExact(GetMaterial(Cell), GetEnergy(Cell));
+	const double BodyKelvin = BodyEnergy / BodyHeatCapacity;
+	// Two bodies joined by UA: their difference dies away as exp(-UA dt (1/Ca + 1/Cb)), and the
+	// heat that has crossed by then is the reduced capacity times the part of the difference gone.
+	const double Reduced = (CellCapacity * BodyHeatCapacity) / (CellCapacity + BodyHeatCapacity);
+	const double Gone = -std::expm1(-UA * Dt / Reduced);  // 0..1
+	const double Wanted = Reduced * (BodyKelvin - CellKelvin) * Gone;  // to the cell
+	if (!FMath::IsFinite(Wanted) || Wanted == 0.0)
+	{
+		return 0.0;
+	}
+	// The body cannot give more than it has; the cell takes what its limits allow.
+	const double Asked = FMath::Min(Wanted, BodyEnergy);
+	const double Taken = DepositHeat(FAACellBox(Cell, Cell + FIntVector(1, 1, 1)), Asked, false, true);
+	BodyEnergy = FMath::Max(BodyEnergy - Taken, 0.0);
+	EnergyFromBodies += Taken;
+	return Taken;
 }
 
 void FAAHeatWorld::SetMachineEnabled(int32 Index, bool bEnabled)
@@ -915,29 +1587,82 @@ void FAAHeatWorld::RebuildPadMat(FChunk& Chunk) const
 		}
 	}
 
-	// For every row of 16 cells: is the row, with the cell before and after it, all one material,
-	// and is each of the four rows beside, below and above it one material too (not necessarily
-	// the same one)? Then every cell of the row has the same coefficient in each direction, and
-	// the row can be stepped four cells at a time. A row of air lying on a concrete floor counts.
+	// Walls: for every cell, what stands on each of its six faces. A cell's low faces are its own;
+	// its high faces are the low faces of the next cell, which may be in the next chunk.
+	const FChunk::FWallFaces* Own = Chunk.Walls.Get();
+	const FChunk::FWallFaces* NextX = N[1] ? N[1]->Walls.Get() : nullptr;
+	const FChunk::FWallFaces* NextY = N[3] ? N[3]->Walls.Get() : nullptr;
+	const FChunk::FWallFaces* NextZ = N[5] ? N[5]->Walls.Get() : nullptr;
+	if (Own == nullptr && NextX == nullptr && NextY == nullptr && NextZ == nullptr)
+	{
+		Chunk.WallPad.Reset();
+	}
+	else
+	{
+		if (!Chunk.WallPad.IsValid())
+		{
+			Chunk.WallPad = MakeUnique<FChunk::FWallPad>();
+		}
+		bool bAnyWall = false;
+		for (int32 Z = 0; Z < CS; ++Z)
+		{
+			for (int32 Y = 0; Y < CS; ++Y)
+			{
+				for (int32 X = 0; X < CS; ++X)
+				{
+					const int32 Cell = X + CS * Y + CS2 * Z;
+					uint8* Around = Chunk.WallPad->Around[Cell];
+					Around[0] = Own ? Own->Low[0][Cell] : 0;
+					Around[1] = X < CS - 1 ? (Own ? Own->Low[0][Cell + 1] : 0) : (NextX ? NextX->Low[0][Cell - (CS - 1)] : 0);
+					Around[2] = Own ? Own->Low[1][Cell] : 0;
+					Around[3] = Y < CS - 1 ? (Own ? Own->Low[1][Cell + CS] : 0) : (NextY ? NextY->Low[1][Cell - CS * (CS - 1)] : 0);
+					Around[4] = Own ? Own->Low[2][Cell] : 0;
+					Around[5] = Z < CS - 1 ? (Own ? Own->Low[2][Cell + CS2] : 0) : (NextZ ? NextZ->Low[2][Cell - CS2 * (CS - 1)] : 0);
+					bAnyWall |= (Around[0] | Around[1] | Around[2] | Around[3] | Around[4] | Around[5]) != 0;
+				}
+			}
+		}
+		if (!bAnyWall)
+		{
+			Chunk.WallPad.Reset();  // the neighbours' walls are not on this chunk's side
+		}
+	}
+	const FChunk::FWallPad* WallPad = Chunk.WallPad.Get();
+
+	// For every block of four cells along x: are the four, with the cell before and the cell after
+	// them, all one material, and are the four cells beside, below and above them one material each
+	// (not necessarily the same one)? Then every cell of the block has the same coefficient in each
+	// direction, and the block can be stepped four cells at a time. Air lying on a concrete floor
+	// counts; so does the air in the middle of a row that ends in a wall. A block with a wall on any
+	// face of any of its cells does not: those cells are stepped one at a time.
 	for (int32 Z = 0; Z < CS; ++Z)
 	{
-		uint16 Mask = 0;
+		uint64 Mask = 0;
 		for (int32 Y = 0; Y < CS; ++Y)
 		{
 			const uint8* Row = Pad + PS * (Y + 1) + PS2 * (Z + 1);  // Row[0] is the cell before the row
-			const uint8 Material = Row[1];
-			bool bSame = true;
-			for (int32 X = 0; X < PS && bSame; ++X)
+			for (int32 Block = 0; Block < CS / 4; ++Block)
 			{
-				bSame = Row[X] == Material;
+				const uint8* Cells = Row + 1 + 4 * Block;  // Cells[0] is the block's first cell
+				const uint8 Material = Cells[0];
+				bool bSame = PhaseFlags[Material] == 0;  // a material that melts is stepped one cell at a time
+				for (int32 X = -1; X <= 4 && bSame; ++X)
+				{
+					bSame = Cells[X] == Material;
+				}
+				for (int32 X = 1; X < 4 && bSame; ++X)
+				{
+					bSame = Cells[X - PS] == Cells[-PS] && Cells[X + PS] == Cells[PS] && Cells[X - PS2] == Cells[-PS2] && Cells[X + PS2] == Cells[PS2];
+				}
+				for (int32 X = 0; X < 4 && bSame && WallPad != nullptr; ++X)
+				{
+					const uint8* Around = WallPad->Around[4 * Block + X + CS * Y + CS2 * Z];
+					bSame = (Around[0] | Around[1] | Around[2] | Around[3] | Around[4] | Around[5]) == 0;
+				}
+				Mask |= bSame ? (1ull << (4 * Y + Block)) : 0ull;
 			}
-			for (int32 X = 1; X <= CS && bSame; ++X)
-			{
-				bSame = Row[X - PS] == Row[1 - PS] && Row[X + PS] == Row[1 + PS] && Row[X - PS2] == Row[1 - PS2] && Row[X + PS2] == Row[1 + PS2];
-			}
-			Mask |= bSame ? static_cast<uint16>(1u << Y) : 0;
 		}
-		Chunk.RowUniform[Z] = Mask;
+		Chunk.BlockUniform[Z] = Mask;
 	}
 	Chunk.bPadDirty = false;
 }
@@ -1010,7 +1735,7 @@ void FAAHeatWorld::RefreshDirtyChunks()
 // World: the step
 // ---------------------------------------------------------------------------------------------
 
-void FAAHeatWorld::ConductChunk(FChunk& Chunk) const
+void FAAHeatWorld::StepChunk(FChunk& Chunk, bool bMeasureDelta) const
 {
 	// Temperatures of this chunk plus one layer of its neighbours. Where there is no neighbour
 	// the layer repeats this chunk's own edge, which makes the flux through that face zero.
@@ -1046,120 +1771,131 @@ void FAAHeatWorld::ConductChunk(FChunk& Chunk) const
 			N[5] ? N[5]->Cur + CS * Y : Src + CS * Y + CS2 * (CS - 1), CS * sizeof(float));
 	}
 
-	// The three axis pairs are summed pair by pair, so mirroring the scene along any axis, or
-	// swapping x and y, gives exactly mirrored results.
+	// One pass does conduction and buoyancy together, both worked out from the temperatures at the
+	// start of the substep.
+	//
+	// Conduction: heat crosses each face in joules, G x (T_other - T_mine), with G the same number
+	// for both cells of the face (one coefficient per pair of materials) and the difference taken
+	// in float, where a - b is exactly -(b - a). So what one cell books as lost through a face is,
+	// to the last bit, what its neighbour books as gained.
+	//
+	// Buoyancy: where a fluid cell is warmer than the fluid cell above it, part of the excess moves
+	// up; again one number per pair of materials and one difference per face.
+	//
+	// The three axis pairs are summed pair by pair, so mirroring the scene along x or y, or swapping
+	// x and y, gives exactly mirrored results.
 	float* Out = Chunk.Next;
-	const float* Coef = ConductCoef.GetData();
+	double* Energy = Chunk.Energy;
+	const double* Conduct = ConductCoef.GetData();
+	const double* Buoyancy = BuoyancyCoef.GetData();
+	const double* InvCapacity = InvCellHeatCapacity.GetData();
+	const uint8* Phase = PhaseFlags.GetData();
+	const double* WallCoef = WallConductCoef.GetData();
+	const FChunk::FWallPad* WallPad = Chunk.WallPad.Get();
 	const uint8* PadMat = Chunk.PadMat;
 	const bool bFast = Params.bUseFastKernels;
 	for (int32 Z = 0; Z < CS; ++Z)
 	{
-		const uint32 UniformRows = bFast ? Chunk.RowUniform[Z] : 0u;
+		const uint64 UniformBlocks = bFast ? Chunk.BlockUniform[Z] : 0ull;
 		for (int32 Y = 0; Y < CS; ++Y)
 		{
 			const int32 Base = 1 + PS * (Y + 1) + PS2 * (Z + 1);
 			const float* T = Pad + Base;
 			const uint8* M = PadMat + Base;
 			float* O = Out + CS * Y + CS2 * Z;
-			float* R = Chunk.Res + CS * Y + CS2 * Z;
-			if (UniformRows & (1u << Y))
-			{
-				// The row is one material and so is each row next to it:
-				// one coefficient per direction, four cells at a time. Same sums in the same order as below.
-				const float* Row = Coef + M[0] * MM;
-				ConductRowUniform(T, Row[M[0]], Row[M[-PS]], Row[M[PS]], Row[M[-PS2]], Row[M[PS2]], O, R);
-				continue;
-			}
+			double* E = Energy + CS * Y + CS2 * Z;
+			const uint32 Blocks = static_cast<uint32>(UniformBlocks >> (4 * Y)) & 0xFu;
 			for (int32 X = 0; X < CS; ++X)
 			{
-				const float C = T[X];
-				const float* Row = Coef + M[X] * MM;
-				const float Fx = Row[M[X - 1]] * (T[X - 1] - C) + Row[M[X + 1]] * (T[X + 1] - C);
-				const float Fy = Row[M[X - PS]] * (T[X - PS] - C) + Row[M[X + PS]] * (T[X + PS] - C);
-				const float Fz = Row[M[X - PS2]] * (T[X - PS2] - C) + Row[M[X + PS2]] * (T[X + PS2] - C);
-				AddCompensated(C, ((Fx + Fy) + Fz) + R[X], O[X], R[X]);
-			}
-		}
-	}
-}
-
-void FAAHeatWorld::BuoyancyAndLossChunk(FChunk& Chunk, bool bMeasureDelta) const
-{
-	const float* Src = Chunk.Cur;
-	float* Out = Chunk.Next;
-	const float* Coef = BuoyancyCoef.GetData();
-	const uint8* PadMat = Chunk.PadMat;
-
-	// Buoyancy: where a fluid cell is warmer than the fluid cell above it, part of the excess moves up.
-	// Where there is no chunk below or above, the layer pointer is this chunk's own edge layer,
-	// so the difference, and with it the flux, is zero.
-	const FChunk* Below = Chunk.Neighbor[4] >= 0 ? Chunks[Chunk.Neighbor[4]].Get() : nullptr;
-	const FChunk* Above = Chunk.Neighbor[5] >= 0 ? Chunks[Chunk.Neighbor[5]].Get() : nullptr;
-	const bool bFast = Params.bUseFastKernels;
-	for (int32 Z = 0; Z < CS; ++Z)
-	{
-		const float* Layer = Src + CS2 * Z;
-		const float* LayerBelow = Z > 0 ? Layer - CS2 : (Below ? Below->Cur + CS2 * (CS - 1) : Layer);
-		const float* LayerAbove = Z < CS - 1 ? Layer + CS2 : (Above ? Above->Cur : Layer);
-		const uint32 UniformRows = bFast ? Chunk.RowUniform[Z] : 0u;
-		for (int32 Y = 0; Y < CS; ++Y)
-		{
-			const uint8* M = PadMat + 1 + PS * (Y + 1) + PS2 * (Z + 1);
-			const float* T = Layer + CS * Y;
-			const float* Tb = LayerBelow + CS * Y;
-			const float* Ta = LayerAbove + CS * Y;
-			float* O = Out + CS * Y + CS2 * Z;
-			float* R = Chunk.Res + CS * Y + CS2 * Z;
-			if (UniformRows & (1u << Y))
-			{
-				const float FractionIn = Coef[M[0] * MM + M[-PS2]];
-				const float FractionOut = Coef[M[0] * MM + M[PS2]];
-				if (FractionIn == 0.0f && FractionOut == 0.0f)
+				if ((X & 3) == 0 && (Blocks & (1u << (X >> 2))) != 0)
 				{
-					// A row inside a solid: nothing moves. The general code below would add the
-					// kept rounding remainder back and get the same temperature and the same
-					// remainder again, so copying is the same thing.
-					FMemory::Memcpy(O, T, CS * sizeof(float));
+					// These four cells are one material and so are the four on each side of them: one
+					// coefficient per direction, four cells at a time. Same sums in the same order as
+					// below. If the blocks after this one are uniform and of the same materials, they
+					// go in the same call.
+					int32 Count = 4;
+					while (X + Count < CS && (Blocks & (1u << ((X + Count) >> 2))) != 0 && M[X + Count] == M[X] &&
+						M[X + Count - PS] == M[X - PS] && M[X + Count + PS] == M[X + PS] &&
+						M[X + Count - PS2] == M[X - PS2] && M[X + Count + PS2] == M[X + PS2])
+					{
+						Count += 4;
+					}
+					const double* G = Conduct + M[X] * MM;
+					const double* B = Buoyancy + M[X] * MM;
+					StepCellsUniform(T + X, Count, G[M[X]], G[M[X - PS]], G[M[X + PS]], G[M[X - PS2]], G[M[X + PS2]], B[M[X - PS2]], B[M[X + PS2]], InvCapacity[M[X]], E + X, O + X);
+					X += Count - 1;
+					continue;
 				}
-				else
-				{
-					BuoyancyRowUniform(T, Tb, Ta, FractionIn, FractionOut, O, R);
-				}
-				continue;
-			}
-			for (int32 X = 0; X < CS; ++X)
-			{
 				const float C = T[X];
-				const float* Row = Coef + M[X] * MM;
-				const float In = Row[M[X - PS2]] * PositivePart(Tb[X] - C);
-				const float OutFlow = Row[M[X + PS2]] * PositivePart(C - Ta[X]);
-				AddCompensated(C, (In - OutFlow) + R[X], O[X], R[X]);
+				const int32 Mine = M[X];
+				const double* G = Conduct + Mine * MM;
+				const double* B = Buoyancy + Mine * MM;
+				double GxMinus = G[M[X - 1]];
+				double GxPlus = G[M[X + 1]];
+				double GyMinus = G[M[X - PS]];
+				double GyPlus = G[M[X + PS]];
+				double GzMinus = G[M[X - PS2]];
+				double GzPlus = G[M[X + PS2]];
+				double BuoyancyIn = B[M[X - PS2]];
+				double BuoyancyOut = B[M[X + PS2]];
+				if (WallPad != nullptr)
+				{
+					// A face with a wall conducts through the wall in series with the two half-cells
+					// (one number per wall type and pair of materials, the same from either side),
+					// and a wall on a z face lets no warm air through.
+					const uint8* Around = WallPad->Around[X + CS * Y + CS2 * Z];
+					if ((Around[0] | Around[1] | Around[2] | Around[3] | Around[4] | Around[5]) != 0)
+					{
+						const auto Through = [WallCoef, Mine](uint8 Wall, int32 Other) { return WallCoef[((Wall - 1) * MM + Mine) * MM + Other]; };
+						GxMinus = Around[0] ? Through(Around[0], M[X - 1]) : GxMinus;
+						GxPlus = Around[1] ? Through(Around[1], M[X + 1]) : GxPlus;
+						GyMinus = Around[2] ? Through(Around[2], M[X - PS]) : GyMinus;
+						GyPlus = Around[3] ? Through(Around[3], M[X + PS]) : GyPlus;
+						if (Around[4])
+						{
+							GzMinus = Through(Around[4], M[X - PS2]);
+							BuoyancyIn = 0.0;
+						}
+						if (Around[5])
+						{
+							GzPlus = Through(Around[5], M[X + PS2]);
+							BuoyancyOut = 0.0;
+						}
+					}
+				}
+				const float DzMinus = T[X - PS2] - C;
+				const float DzPlus = T[X + PS2] - C;
+				const double Fx = GxMinus * static_cast<double>(T[X - 1] - C) + GxPlus * static_cast<double>(T[X + 1] - C);
+				const double Fy = GyMinus * static_cast<double>(T[X - PS] - C) + GyPlus * static_cast<double>(T[X + PS] - C);
+				const double Fz = GzMinus * static_cast<double>(DzMinus) + GzPlus * static_cast<double>(DzPlus);
+				const double In = BuoyancyIn * static_cast<double>(PositivePart(DzMinus));
+				const double OutFlow = BuoyancyOut * static_cast<double>(PositivePart(0.0f - DzPlus));
+				const double NewE = E[X] + (((Fx + Fy) + Fz) + (In - OutFlow));
+				E[X] = NewE;
+				O[X] = Phase[M[X]] ? static_cast<float>(PhaseTemperature(M[X], NewE)) : static_cast<float>(NewE * InvCapacity[M[X]]);
 			}
 		}
 	}
 
-	// Loss to ambient through faces on the edge of the simulated region.
+	// Loss to ambient through faces on the edge of the simulated region, from the temperatures at
+	// the start of the substep as well. What the cells lose is exactly what is booked as lost.
 	double Loss = 0.0;
 	if (Chunk.Exposed.Num() > 0 && Params.AmbientLossCoefficient > 0.0f)
 	{
 		const float Ambient = Params.AmbientTemperature;
 		for (const uint32 Packed : Chunk.Exposed)
 		{
-			const int32 Cell = static_cast<int32>(Packed & 0xFFFF);
-			const float Faces = static_cast<float>(Packed >> 16);
+			const int32 Cell = static_cast<int32>(Packed & (CS3 - 1));  // RebuildExposed packs a cell index, always below CS3, in the low 16 bits
+			const double Faces = static_cast<double>(Packed >> 16);
 			const uint8 Material = Chunk.Mat[Cell];
-			const float Factor = FMath::Min(Faces * LossCoef[Material], 1.0f);
-			const float Before = Out[Cell];
-			const float OldRes = Chunk.Res[Cell];
-			float After;
-			float NewRes;
-			AddCompensated(Before, OldRes - Factor * (Before - Ambient), After, NewRes);
-			Chunk.Res[Cell] = NewRes;
-			Out[Cell] = After;
-			Loss += CellHeatCapacity[Material] * ((static_cast<double>(Before) + OldRes) - (static_cast<double>(After) + NewRes));
+			const double Lost = (LossCoef[Material] * Faces) * static_cast<double>(Src[Cell] - Ambient);
+			const double NewE = Energy[Cell] - Lost;
+			Energy[Cell] = NewE;
+			Out[Cell] = Phase[Material] ? static_cast<float>(PhaseTemperature(Material, NewE)) : static_cast<float>(NewE * InvCapacity[Material]);
+			Loss += Lost;
 		}
 	}
-	Chunk.TickLoss = Loss;
+	Chunk.TickLoss += Loss;
 
 	if (bMeasureDelta)
 	{
@@ -1188,20 +1924,9 @@ void FAAHeatWorld::ApplySources(float Dt)
 			continue;  // frozen in a steady state: its heat is exactly what the frozen cells pass on
 		}
 		const double Joules = static_cast<double>(Machine.WasteHeatWatts) * Machine.Speed * Dt;
-		// What rounding kept back last tick is owed now, so the heat delivered over time is exact.
-		const double Owed = Joules + Machine.CarryJoules;
-		bool bLimited = false;
-		const double Delivered = DepositHeat(Machine.Box, Owed, false, false, &bLimited);
-		if (bLimited)
-		{
-			// A cell stopped at 0 K or at the highest temperature there is. What it could not take is
-			// not owed for later: the machine made (or removed) only what was delivered.
-			EnergyFromMachines += Delivered - Machine.CarryJoules;
-			Machine.CarryJoules = 0.0;
-			continue;
-		}
-		Machine.CarryJoules = Owed - Delivered;
-		EnergyFromMachines += Joules;
+		// The books count what the cells took. That is all of it, unless a cell stopped at 0 K or at
+		// the highest temperature there is: what it could not take is not owed for later.
+		EnergyFromMachines += DepositHeat(Machine.Box, Joules, false, false);
 	}
 }
 
@@ -1218,46 +1943,72 @@ void FAAHeatWorld::UpdateMachines()
 		{
 			continue;  // its cells did not change, so neither can its state
 		}
+		RespondToTemperature(Machine, static_cast<float>(GetMeanTemperature(Machine.Box)));
+	}
+}
 
-		const float Mean = static_cast<float>(GetMeanTemperature(Machine.Box));
-		Machine.MeanTemperature = Mean;
+void FAAHeatWorld::RespondToTemperature(FAAMachine& Machine, float Mean)
+{
+	Machine.MeanTemperature = Mean;
+	const bool bColdBand = Machine.HasColdBand();
+	const EAAMachineState OldState = Machine.State;
 
-		const EAAMachineState OldState = Machine.State;
-		if (Machine.State == EAAMachineState::Tripped && Mean < Machine.TReset)
+	// Leave a stopped state only on the far side of its reset temperature (hysteresis).
+	if (Machine.State == EAAMachineState::Tripped && Mean < Machine.TReset)
+	{
+		Machine.State = EAAMachineState::Running;
+	}
+	if (Machine.State == EAAMachineState::Frozen && (!bColdBand || Mean > Machine.TFreezeReset))
+	{
+		Machine.State = EAAMachineState::Running;
+	}
+	if (Machine.State == EAAMachineState::Running)
+	{
+		// !(Mean < TTrip) also trips on NaN, which is the safe side.
+		if (!(Mean < Machine.TTrip))
 		{
-			Machine.State = EAAMachineState::Running;
+			Machine.State = EAAMachineState::Tripped;
+			++Machine.TripCount;
 		}
-		if (Machine.State == EAAMachineState::Running)
+		else if (bColdBand && !(Mean > Machine.TFreeze))
 		{
-			// !(Mean < TTrip) also trips on NaN, which is the safe side.
-			if (!(Mean < Machine.TTrip))
-			{
-				Machine.State = EAAMachineState::Tripped;
-				Machine.Speed = 0.0f;
-				++Machine.TripCount;
-			}
-			else if (Machine.TWarn < Machine.TTrip)
-			{
-				Machine.Speed = FMath::Clamp((Machine.TTrip - Mean) / (Machine.TTrip - Machine.TWarn), 0.0f, 1.0f);
-			}
-			else
-			{
-				Machine.Speed = 1.0f;
-			}
+			Machine.State = EAAMachineState::Frozen;
+			++Machine.FreezeCount;
 		}
-		else
-		{
-			Machine.Speed = 0.0f;
-		}
+	}
 
-		// "Wakes when a machine in it changes."
-		if (Machine.State != OldState || FMath::Abs(Machine.Speed - Machine.WakeSpeed) > 1.0e-4f)
+	// Speed = hot factor x cold factor. Each falls linearly across its band and is 0 while the
+	// machine is stopped on that side. Without a cold band the cold factor is exactly 1, so the
+	// speed is the hot factor to the bit, as it was before the cold band existed.
+	float Hot = 1.0f;
+	if (Machine.State == EAAMachineState::Tripped)
+	{
+		Hot = 0.0f;
+	}
+	else if (Machine.TWarn < Machine.TTrip)
+	{
+		Hot = FMath::Clamp((Machine.TTrip - Mean) / (Machine.TTrip - Machine.TWarn), 0.0f, 1.0f);
+	}
+	float Cold = 1.0f;
+	if (Machine.State == EAAMachineState::Frozen)
+	{
+		Cold = 0.0f;
+	}
+	else if (bColdBand && Machine.TFreeze < Machine.TCold)
+	{
+		Cold = FMath::Clamp((Mean - Machine.TFreeze) / (Machine.TCold - Machine.TFreeze), 0.0f, 1.0f);
+	}
+	Machine.HotFactor = Hot;
+	Machine.ColdFactor = Cold;
+	Machine.Speed = Machine.State == EAAMachineState::Running ? Hot * Cold : 0.0f;
+
+	// "Wakes when a machine in it changes."
+	if (Machine.State != OldState || FMath::Abs(Machine.Speed - Machine.WakeSpeed) > 1.0e-4f)
+	{
+		Machine.WakeSpeed = Machine.Speed;
+		for (const int32 Index : Machine.Chunks)
 		{
-			Machine.WakeSpeed = Machine.Speed;
-			for (const int32 Index : Machine.Chunks)
-			{
-				WakeChunk(Index);
-			}
+			WakeChunk(Index);
 		}
 	}
 }
@@ -1432,33 +2183,31 @@ void FAAHeatWorld::Step(float Dt)
 	ApplySources(Dt);
 
 	const uint64 T2 = FPlatformTime::Cycles64();
-	// 2. Conduction, in as many substeps as stability needs
+	// 2. Conduction, 3. buoyancy and 4. loss to ambient, together, in as many substeps as stability
+	// needs. Each substep works from the temperatures the one before left.
+	for (const int32 Index : ActiveChunks)
+	{
+		Chunks[Index]->TickLoss = 0.0;
+	}
 	for (int32 Sub = 0; Sub < Substeps; ++Sub)
 	{
-		ParallelFor(NumActive, [this](int32 Slot)
+		const bool bMeasureDelta = bSleep && Sub == Substeps - 1;
+		ParallelFor(NumActive, [this, bMeasureDelta](int32 Slot)
 		{
-			ConductChunk(*Chunks[ActiveChunks[Slot]]);
+			StepChunk(*Chunks[ActiveChunks[Slot]], bMeasureDelta);
 		}, Flags);
 		for (const int32 Index : ActiveChunks)
 		{
 			Swap(Chunks[Index]->Cur, Chunks[Index]->Next);
 		}
 	}
-
-	const uint64 T3 = FPlatformTime::Cycles64();
-	// 3. Buoyancy and 4. loss to ambient
-	ParallelFor(NumActive, [this, bSleep](int32 Slot)
-	{
-		BuoyancyAndLossChunk(*Chunks[ActiveChunks[Slot]], bSleep);
-	}, Flags);
 	for (const int32 Index : ActiveChunks)
 	{
-		FChunk& Chunk = *Chunks[Index];
-		Swap(Chunk.Cur, Chunk.Next);
-		EnergyLostToAmbient += Chunk.TickLoss;  // summed in chunk order, so the total is deterministic
+		EnergyLostToAmbient += Chunks[Index]->TickLoss;  // summed in chunk order, so the total is deterministic
 	}
 
-	const uint64 T4 = FPlatformTime::Cycles64();
+	const uint64 T3 = FPlatformTime::Cycles64();
+	const uint64 T4 = T3;  // buoyancy and loss are part of the pass above now
 	// 5. Machine response
 	UpdateMachines();
 
@@ -1488,7 +2237,7 @@ double FAAHeatWorld::GetTotalEnergy() const
 		double Sum = 0.0;
 		for (int32 Cell = 0; Cell < CS3; ++Cell)
 		{
-			Sum += CellHeatCapacity[Chunk->Mat[Cell]] * (static_cast<double>(Chunk->Cur[Cell]) + Chunk->Res[Cell]);
+			Sum += Chunk->Energy[Cell];
 		}
 		Total += Sum;
 	}
@@ -1503,12 +2252,14 @@ FAAHeatStats FAAHeatWorld::GetStats() const
 	{
 		Stats.NumAsleep += Chunk->bAsleep ? 1 : 0;
 		Stats.AllocatedBytes += Chunk->Exposed.GetAllocatedSize();
+		Stats.AllocatedBytes += (Chunk->Walls.IsValid() ? sizeof(FChunk::FWallFaces) : 0) + (Chunk->WallPad.IsValid() ? sizeof(FChunk::FWallPad) : 0);
 	}
 	Stats.NumAwake = Stats.NumChunks - Stats.NumAsleep;
 	Stats.NumMachines = Machines.Num();
 	for (const FAAMachine& Machine : Machines)
 	{
 		Stats.NumTripped += Machine.State == EAAMachineState::Tripped ? 1 : 0;
+		Stats.NumFrozen += Machine.State == EAAMachineState::Frozen ? 1 : 0;
 		Stats.AllocatedBytes += Machine.Chunks.GetAllocatedSize();
 	}
 	Stats.Substeps = Substeps;
@@ -1525,9 +2276,13 @@ uint64 FAAHeatWorld::ComputeStateHash() const
 	for (const TUniquePtr<FChunk>& Chunk : Chunks)
 	{
 		HashBytes(Hash, &Chunk->Coord, sizeof(FIntVector));
-		HashBytes(Hash, Chunk->Cur, sizeof(float) * CS3);
-		HashBytes(Hash, Chunk->Res, sizeof(float) * CS3);
+		HashBytes(Hash, Chunk->Energy, sizeof(double) * CS3);
 		HashBytes(Hash, Chunk->Mat, CS3);
+		// Only chunks with walls add to the hash, so a world without walls hashes as it did before walls existed.
+		if (Chunk->Walls.IsValid())
+		{
+			HashBytes(Hash, Chunk->Walls->Low, sizeof(Chunk->Walls->Low));
+		}
 		const uint8 Asleep = Chunk->bAsleep ? 1 : 0;
 		HashBytes(Hash, &Asleep, 1);
 		HashBytes(Hash, &Chunk->QuietSteps, sizeof(int32));
@@ -1539,9 +2294,27 @@ uint64 FAAHeatWorld::ComputeStateHash() const
 		HashBytes(Hash, &Machine.Speed, sizeof(float));
 		HashBytes(Hash, &Machine.MeanTemperature, sizeof(float));
 		HashBytes(Hash, &Machine.TripCount, sizeof(int32));
+		if (Machine.HasColdBand())  // so a world without cold bands hashes as it did before they existed
+		{
+			HashBytes(Hash, &Machine.TCold, sizeof(float));
+			HashBytes(Hash, &Machine.TFreeze, sizeof(float));
+			HashBytes(Hash, &Machine.TFreezeReset, sizeof(float));
+			HashBytes(Hash, &Machine.FreezeCount, sizeof(int32));
+			const uint8 StateByte = static_cast<uint8>(Machine.State);
+			HashBytes(Hash, &StateByte, 1);
+		}
+	}
+	for (int32 Index = 0; Index < WallTypes.Num(); ++Index)
+	{
+		HashBytes(Hash, &WallTypes[Index].Thickness, sizeof(double));
+		HashBytes(Hash, &WallTypes[Index].Conductivity, sizeof(double));
 	}
 	HashBytes(Hash, &StepCount, sizeof(uint64));
 	HashBytes(Hash, &EnergyFromMachines, sizeof(double));
+	if (EnergyFromBodies != 0.0)  // so a world where no lot ever met a cell hashes as it did before
+	{
+		HashBytes(Hash, &EnergyFromBodies, sizeof(double));
+	}
 	HashBytes(Hash, &EnergyLostToAmbient, sizeof(double));
 	return Hash;
 }
@@ -1598,6 +2371,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	{
 		FAAMaterial Material = bLoading ? FAAMaterial() : Materials[Index];
 		Ar << Material.Name << Material.Density << Material.SpecificHeat << Material.Conductivity << Material.bIsSolid;
+		Ar << Material.MeltingPoint << Material.LatentHeatFusion << Material.SolidSpecificHeat;
 		if (bLoading && (Ar.IsError() || Table.Add(Material) < 0))
 		{
 			Init(FAAMaterialTable(), FAAHeatParams());
@@ -1625,11 +2399,39 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 		}
 	}
 
-	Ar << StepCount << EnergyFromMachines << EnergyLostToAmbient;
-	if (bLoading && (Ar.IsError() || !FMath::IsFinite(EnergyFromMachines) || !FMath::IsFinite(EnergyLostToAmbient)))
+	Ar << StepCount << EnergyFromMachines << EnergyLostToAmbient << EnergyFromBodies;
+	if (bLoading && (Ar.IsError() || !FMath::IsFinite(EnergyFromMachines) || !FMath::IsFinite(EnergyLostToAmbient) || !FMath::IsFinite(EnergyFromBodies)))
 	{
 		Init(FAAMaterialTable(), FAAHeatParams());
 		return false;
+	}
+
+	// Wall types
+	int32 WallTypeCount = WallTypes.Num();
+	double WallScale = WallTypes.ConductivityScale;
+	Ar << WallTypeCount << WallScale;
+	if (bLoading && (Ar.IsError() || WallTypeCount < 0 || WallTypeCount > AALimits::MaxWallTypes || !(WallScale > 0.0) || !FMath::IsFinite(WallScale) ||
+		(WallTypeCount > 0 && NumMaterials == 0)))
+	{
+		Init(FAAMaterialTable(), FAAHeatParams());
+		return false;
+	}
+	FAAWallTable LoadedWalls;
+	LoadedWalls.ConductivityScale = WallScale;
+	for (int32 Index = 0; Index < WallTypeCount; ++Index)
+	{
+		FAAWallType Type = bLoading ? FAAWallType() : WallTypes[Index];
+		Ar << Type.Name << Type.Thickness << Type.Conductivity;
+		if (bLoading && (Ar.IsError() || LoadedWalls.Add(Type) < 0))  // Add holds it to the rules of any wall type
+		{
+			Init(FAAMaterialTable(), FAAHeatParams());
+			return false;
+		}
+	}
+	if (bLoading)
+	{
+		WallTypes = LoadedWalls;
+		RebuildWallDerived();
 	}
 
 	// Chunks
@@ -1652,14 +2454,45 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 		}
 		FChunk& Chunk = *Chunks[Index];
 		Ar << Chunk.Coord;
-		Ar.Serialize(Chunk.Cur, sizeof(float) * CS3);
-		Ar.Serialize(Chunk.Res, sizeof(float) * CS3);
+		Ar.Serialize(Chunk.Energy, sizeof(double) * CS3);
 		Ar.Serialize(Chunk.Mat, CS3);
 		Ar << Chunk.bAsleep << Chunk.QuietSteps << Chunk.bNeedSnapshot;
 		const bool bHasReference = !Chunk.bAsleep && !Chunk.bNeedSnapshot;
 		if (bHasReference)
 		{
 			Ar.Serialize(Chunk.Start, sizeof(float) * CS3);  // the sleep test continues from the same reference
+		}
+		// Walls on this chunk's cell faces, if it has any.
+		bool bHasWalls = Chunk.Walls.IsValid();
+		Ar << bHasWalls;
+		if (bHasWalls)
+		{
+			if (bLoading)
+			{
+				Chunk.Walls = MakeUnique<FChunk::FWallFaces>();
+			}
+			Ar.Serialize(Chunk.Walls->Low, sizeof(Chunk.Walls->Low));
+			if (bLoading)
+			{
+				// Every wall is of a known type, and a chunk that says it has walls has at least one.
+				int32 Standing = 0;
+				bool bKnown = !Ar.IsError();
+				for (int32 Axis = 0; bKnown && Axis < 3; ++Axis)
+				{
+					for (int32 Cell = 0; Cell < CS3; ++Cell)
+					{
+						const uint8 Face = Chunk.Walls->Low[Axis][Cell];
+						bKnown &= Face <= WallTypes.Num();
+						Standing += Face != 0 ? 1 : 0;
+					}
+				}
+				Chunk.Walls->Count = Standing;
+				if (!bKnown || Standing == 0)
+				{
+					Init(FAAMaterialTable(), FAAHeatParams());
+					return false;
+				}
+			}
 		}
 		if (bLoading)
 		{
@@ -1670,12 +2503,16 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 			for (int32 Cell = 0; bOk && Cell < CS3; ++Cell)
 			{
 				// NaN or infinity in one cell spreads to the whole world within a few steps, and no
-				// cell is below 0 K or above the highest temperature. Written so that NaN fails.
-				const float T = Chunk.Cur[Cell];
-				const float R = Chunk.Res[Cell];
-				bOk = Chunk.Mat[Cell] < NumMaterials && T >= 0.0f && T <= AALimits::MaxLoadedTemperature &&
-					FMath::Abs(R) <= 1.0e-6f * T + 1.0e-30f && (T > 0.0f || R >= 0.0f) &&
+				// cell holds less than nothing (0 K) or more than it does at the highest temperature.
+				// Written so that NaN fails.
+				const uint8 Material = Chunk.Mat[Cell];
+				const double E = Chunk.Energy[Cell];
+				bOk = Material < NumMaterials && E >= 0.0 && E <= EnergyAt(Material, AALimits::MaxLoadedTemperature) &&
 					(!bHasReference || (Chunk.Start[Cell] >= 0.0f && Chunk.Start[Cell] <= AALimits::MaxLoadedTemperature));
+				if (bOk)
+				{
+					Chunk.Cur[Cell] = TemperatureOf(Material, E);  // temperatures are derived, not saved
+				}
 			}
 			if (!bOk)
 			{
@@ -1703,7 +2540,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	Ar << MachineCount;
 	if (bLoading)
 	{
-		if (Ar.IsError() || MachineCount < 0 || MachineCount > (1 << 24) || !AASim::CountFitsInArchive(Ar, MachineCount, 64) ||
+		if (Ar.IsError() || MachineCount < 0 || MachineCount > (1 << 24) || !AASim::CountFitsInArchive(Ar, MachineCount, 85) ||  // a machine is 85 bytes in a save
 			(MachineCount > 0 && NumMaterials == 0))
 		{
 			Init(FAAMaterialTable(), FAAHeatParams());
@@ -1715,7 +2552,8 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	{
 		uint8 State = static_cast<uint8>(Machine.State);
 		Ar << Machine.Box.Min << Machine.Box.Max << Machine.WasteHeatWatts << Machine.TWarn << Machine.TTrip << Machine.TReset;
-		Ar << State << Machine.Speed << Machine.MeanTemperature << Machine.bEnabled << Machine.TripCount << Machine.WakeSpeed << Machine.CarryJoules;
+		Ar << State << Machine.Speed << Machine.MeanTemperature << Machine.bEnabled << Machine.TripCount << Machine.WakeSpeed;
+		Ar << Machine.TCold << Machine.TFreeze << Machine.TFreezeReset << Machine.HotFactor << Machine.ColdFactor << Machine.FreezeCount;
 		if (bLoading)
 		{
 			// The same rules as AddMachine and SetMachineWatts, and what the sim itself keeps true.
@@ -1724,8 +2562,12 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 				Machine.TWarn <= Machine.TTrip && Machine.TReset <= Machine.TTrip &&
 				AALimits::InRange(Machine.Speed, 0.0, 1.0) && AALimits::InRange(Machine.WakeSpeed, 0.0, 1.0) &&
 				AALimits::InRange(Machine.MeanTemperature, 0.0, AALimits::MaxLoadedTemperature) &&
-				AALimits::InRange(Machine.CarryJoules, -AALimits::MaxHeatPerCall, AALimits::MaxHeatPerCall) && Machine.TripCount >= 0;
-			if (Ar.IsError() || State > static_cast<uint8>(EAAMachineState::Tripped) || Machine.Box.IsEmpty() || !bNumbersOk ||
+				Machine.TripCount >= 0 && Machine.FreezeCount >= 0 &&
+				MachineThresholdIsUsable(Machine.TCold) && MachineThresholdIsUsable(Machine.TFreeze) && MachineThresholdIsUsable(Machine.TFreezeReset) &&
+				Machine.TFreeze <= Machine.TCold && Machine.TFreeze <= Machine.TFreezeReset &&
+				(Machine.HasColdBand() ? Machine.TFreezeReset < Machine.TTrip : (Machine.TFreeze == 0.0f && Machine.TFreezeReset == 0.0f && State != static_cast<uint8>(EAAMachineState::Frozen))) &&
+				AALimits::InRange(Machine.HotFactor, 0.0, 1.0) && AALimits::InRange(Machine.ColdFactor, 0.0, 1.0);
+			if (Ar.IsError() || State > static_cast<uint8>(EAAMachineState::Frozen) || Machine.Box.IsEmpty() || !bNumbersOk ||
 				!BoxSpansAtMost(Machine.Box, MaxDeviceChunks))
 			{
 				Init(FAAMaterialTable(), FAAHeatParams());
@@ -1763,8 +2605,9 @@ double FAAHeatWorld::GetLumpTemperature(const FAACellBox& Box) const
 				const int32 RowBase = CS * Y + CS2 * Z;
 				for (int32 X = Lo.X; X < Hi.X; ++X)
 				{
-					const double CellCapacity = CellHeatCapacity[Chunk.Mat[RowBase + X]];
-					Heat += CellCapacity * (static_cast<double>(Chunk.Cur[RowBase + X]) + Chunk.Res[RowBase + X]);
+					const uint8 Material = Chunk.Mat[RowBase + X];
+					const double CellCapacity = CellCapacityNow(Material, Chunk.Energy[RowBase + X]);
+					Heat += CellCapacity * TemperatureOfExact(Material, Chunk.Energy[RowBase + X]);
 					Capacity += CellCapacity;
 				}
 			}
@@ -1802,7 +2645,18 @@ double FAAHeatWorld::DepositLump(const FAACellBox& Box, double Joules)
 				for (int32 X = Lo.X; X < Hi.X; ++X)
 				{
 					const int32 Cell = RowBase + X;
-					Delivered += CellHeatCapacity[Chunk.Mat[Cell]] * AddKelvinWithinLimits(Chunk.Cur[Cell], Chunk.Res[Cell], Change, bLimited);
+					const uint8 Material = Chunk.Mat[Cell];
+					double CellJoules = CellCapacityNow(Material, Chunk.Energy[Cell]) * Change;
+					if (PhaseFlags[Material])
+					{
+						// A cell that melts or freezes on the way has another heat capacity beyond that point:
+						// it gets no more than takes its temperature Change kelvin from where it is.
+						const double Energy = Chunk.Energy[Cell];
+						const double Bound = PhaseEnergy(Material, PhaseTemperature(Material, Energy) + Change) - Energy;
+						CellJoules = Change > 0.0 ? FMath::Min(CellJoules, FMath::Max(Bound, 0.0)) : FMath::Max(CellJoules, FMath::Min(Bound, 0.0));
+					}
+					Delivered += AddJoulesWithinLimits(Chunk.Energy[Cell], CellJoules, CellEnergyMax[Material], bLimited);
+					Chunk.Cur[Cell] = TemperatureOf(Material, Chunk.Energy[Cell]);
 				}
 			}
 		}

@@ -1,6 +1,9 @@
 #include "AASimBelt.h"
 
 #include "AASimArchive.h"
+#include "AASimJson.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Serialization/Archive.h"
 
 namespace
@@ -34,16 +37,15 @@ namespace
 	{
 		HashValue(Hash, &Item.Serial, sizeof(uint64));
 		HashValue(Hash, &Item.ReadyTime, sizeof(double));
-		HashValue(Hash, &Item.Lot.Quantity, sizeof(double));
-		Item.Lot.Composition.AppendHash(Hash);
+		AALots::AppendHash(Item.Lot, Hash);
 	}
 
 	/** Saves or loads one lot on a belt. False if a loaded one breaks a rule the sim keeps: see PushInput. */
-	bool SerializeItem(FArchive& Ar, FAABeltItem& Item, uint64 NextSerial)
+	bool SerializeItem(FArchive& Ar, FAABeltItem& Item, uint64 NextSerial, int32 ComponentCount, int32 NumItems)
 	{
-		Ar << Item.Serial << Item.ReadyTime << Item.Lot.Quantity;
-		Item.Lot.Composition.Serialize(Ar);
-		return !Ar.IsLoading() || (!Ar.IsError() && FMath::IsFinite(Item.ReadyTime) && Item.Serial < NextSerial && AALots::IsValid(Item.Lot));
+		Ar << Item.Serial << Item.ReadyTime;
+		AALots::Serialize(Ar, Item.Lot);
+		return !Ar.IsLoading() || (!Ar.IsError() && FMath::IsFinite(Item.ReadyTime) && Item.Serial < NextSerial && AALots::IsValid(Item.Lot, ComponentCount) && (NumItems == 0 || Item.Lot.Item < NumItems));
 	}
 
 	template <typename ArrayType>
@@ -72,6 +74,89 @@ namespace
 }
 
 // ---------------------------------------------------------------------------------------------
+// Belt tiers
+// ---------------------------------------------------------------------------------------------
+
+bool FAABeltTier::IsUsable() const
+{
+	return AALimits::InRange(CrossSection, AALimits::MinBeltCrossSection, AALimits::MaxBeltCrossSection) &&
+		AALimits::InRange(Speed, AALimits::MinBeltMetresPerMinute, AALimits::MaxBeltMetresPerMinute) &&
+		AALimits::InRange(MaxLotTemperature, 0.0, AALimits::MaxTemperature) &&
+		AALimits::InRange(HeatUAPerMetre, 0.0, AALimits::MaxBeltHeatUAPerMetre);
+}
+
+bool FAABeltTierTable::LoadFromJsonString(const FString& Json, FString& OutError)
+{
+	Tiers.Reset();
+	FAAJsonValue Root;
+	if (!FAAJsonValue::Parse(Json, Root, OutError))
+	{
+		return false;
+	}
+	const FAAJsonValue* List = Root.IsObject() ? Root.Find(TEXT("tiers")) : nullptr;
+	if (List == nullptr || !List->IsArray() || List->Items.Num() == 0)
+	{
+		OutError = TEXT("belts: 'tiers' must be a non-empty array");
+		return false;
+	}
+	for (const FAAJsonValue& Entry : List->Items)
+	{
+		FAABeltTier Tier;
+		if (!Entry.GetString(TEXT("name"), Tier.Name) || !Entry.GetNumber(TEXT("cross_section"), Tier.CrossSection) ||
+			!Entry.GetNumber(TEXT("speed"), Tier.Speed) || !Entry.GetNumber(TEXT("max_lot_temperature"), Tier.MaxLotTemperature) ||
+			!Entry.GetNumber(TEXT("heat_ua_per_metre"), Tier.HeatUAPerMetre) || Add(Tier) < 0)
+		{
+			OutError = FString::Printf(TEXT("belts: tier %d ('%s') needs a unique name and cross_section, speed, max_lot_temperature and heat_ua_per_metre within limits"), Tiers.Num(), *Tier.Name);
+			Tiers.Reset();
+			return false;
+		}
+	}
+	return true;
+}
+
+bool FAABeltTierTable::LoadFromFile(const FString& Path, FString& OutError)
+{
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
+		return false;
+	}
+	if (!LoadFromJsonString(Text, OutError))
+	{
+		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
+		return false;
+	}
+	return true;
+}
+
+bool FAABeltTierTable::LoadDefault(FString& OutError)
+{
+	return LoadFromFile(FPaths::Combine(AASim::GetDataDir(), TEXT("belts.json")), OutError);
+}
+
+int32 FAABeltTierTable::Add(const FAABeltTier& Tier)
+{
+	if (Tier.Name.IsEmpty() || Find(*Tier.Name) >= 0 || Tiers.Num() >= AALimits::MaxBeltTiers || !Tier.IsUsable())
+	{
+		return -1;
+	}
+	return Tiers.Add(Tier);
+}
+
+int32 FAABeltTierTable::Find(const TCHAR* Name) const
+{
+	for (int32 Index = 0; Index < Tiers.Num(); ++Index)
+	{
+		if (Tiers[Index].Name.Equals(Name, ESearchCase::IgnoreCase))
+		{
+			return Index;
+		}
+	}
+	return -1;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Building
 // ---------------------------------------------------------------------------------------------
 
@@ -86,11 +171,43 @@ bool FAABeltSystem::Init(double InSlotLength)
 	Order.Reset();
 	bOrderDirty = true;
 	TotalSlots = 0;
+	ComponentCount = AALimits::MaxComponents;
+	ItemTable = FAAItemTable();
 	Time = 0.0;
 	NextSerial = 0;
 	LotsPushed = LotsPopped = LotsRemoved = 0;
 	QuantityPushed = QuantityPopped = QuantityRemoved = 0.0;
 	return bTaken;
+}
+
+bool FAABeltSystem::SetComponentCount(int32 Count)
+{
+	if (Count < 1 || Count > AALimits::MaxComponents)
+	{
+		return false;
+	}
+	for (const FAABeltNode& Node : Nodes)
+	{
+		for (const FAABeltItem& Item : Node.Buffer)
+		{
+			if (!Item.Lot.Composition.IsValid(Count))
+			{
+				return false;
+			}
+		}
+	}
+	for (const FAABelt& Belt : Belts)
+	{
+		for (int32 Index = 0; Belt.bAlive && Index < Belt.Count; ++Index)
+		{
+			if (!Belt.GetItem(Index).Lot.Composition.IsValid(Count))
+			{
+				return false;
+			}
+		}
+	}
+	ComponentCount = Count;
+	return true;
 }
 
 int32 FAABeltSystem::AddNode(EAABeltNodeKind Kind, int32 BufferCapacity)
@@ -193,6 +310,195 @@ void FAABeltSystem::RemoveBelt(int32 BeltIndex, TArray<FAALot>* OutLots)
 }
 
 // ---------------------------------------------------------------------------------------------
+// Belts by volume, and hot lots
+// ---------------------------------------------------------------------------------------------
+
+bool FAABeltSystem::SetItemTable(const FAAItemTable& InItems)
+{
+	const auto Known = [&InItems](const FAALot& Lot) { return Lot.Item < InItems.Num(); };
+	for (const FAABeltNode& Node : Nodes)
+	{
+		for (const FAABeltItem& Item : Node.Buffer)
+		{
+			if (!Known(Item.Lot))
+			{
+				return false;
+			}
+		}
+	}
+	for (const FAABelt& Belt : Belts)
+	{
+		for (int32 Index = 0; Belt.bAlive && Index < Belt.Count; ++Index)
+		{
+			if (!Known(Belt.GetItem(Index).Lot))
+			{
+				return false;
+			}
+		}
+	}
+	ItemTable = InItems;
+	return true;
+}
+
+int32 FAABeltSystem::AddBelt(int32 FromNode, int32 ToNode, const FAABeltTier& Tier, double Length)
+{
+	if (!Tier.IsUsable())
+	{
+		return -1;
+	}
+	const int32 Index = AddBelt(FromNode, ToNode, Tier.Speed / SlotLength, Length);
+	if (Index >= 0)
+	{
+		FAABelt& Belt = Belts[Index];
+		Belt.CrossSection = Tier.CrossSection;
+		Belt.MetresPerMinute = Tier.Speed;
+		Belt.MaxLotVolume = Tier.CrossSection * SlotLength;
+		Belt.MaxLotTemperature = Tier.MaxLotTemperature;
+		Belt.HeatUAPerMetre = Tier.HeatUAPerMetre;
+	}
+	return Index;
+}
+
+bool FAABeltSystem::SetBeltPath(int32 BeltIndex, const FIntVector& FromCell, const FIntVector& ToCell)
+{
+	if (!IsBelt(BeltIndex))
+	{
+		return false;
+	}
+	// Far apart is fine, but the difference must fit an int32 on every axis.
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		const int64 Span = static_cast<int64>(ToCell[Axis]) - FromCell[Axis];
+		if (Span > MAX_int32 || Span < -MAX_int32)
+		{
+			return false;
+		}
+	}
+	Belts[BeltIndex].bHasPath = true;
+	Belts[BeltIndex].PathFrom = FromCell;
+	Belts[BeltIndex].PathTo = ToCell;
+	return true;
+}
+
+bool FAABeltSystem::GetLotCell(int32 BeltIndex, int32 Index, FIntVector& OutCell) const
+{
+	if (!IsBelt(BeltIndex) || !Belts[BeltIndex].bHasPath || Index < 0 || Index >= Belts[BeltIndex].Count)
+	{
+		return false;
+	}
+	const FAABelt& Belt = Belts[BeltIndex];
+	// How far along it is: by the time it still needs, but never further than its place in the queue.
+	const double Remaining = FMath::Max(Belt.GetItem(Index).ReadyTime - Time, 0.0);
+	const double ByTime = 1.0 - Remaining / Belt.GetTransitTime();
+	const double ByQueue = (Belt.NumSlots - Index - 0.5) / Belt.NumSlots;
+	const double Fraction = FMath::Clamp(FMath::Min(ByTime, ByQueue), 0.0, 1.0);
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		const double Span = static_cast<double>(Belt.PathTo[Axis]) - Belt.PathFrom[Axis];
+		OutCell[Axis] = Belt.PathFrom[Axis] + static_cast<int32>(FMath::RoundToDouble(Span * Fraction));
+	}
+	return true;
+}
+
+double FAABeltSystem::GetBeltCapacity(int32 BeltIndex) const
+{
+	return IsBelt(BeltIndex) ? Belts[BeltIndex].CrossSection * Belts[BeltIndex].MetresPerMinute : 0.0;
+}
+
+double FAABeltSystem::GetBeltCapacityKgPerMinute(int32 BeltIndex, int32 Item) const
+{
+	if (!IsBelt(BeltIndex) || Item < 0 || Item >= ItemTable.Num())
+	{
+		return 0.0;
+	}
+	// kg in a m3 of load: the bulk density, or the pieces that fit times what one weighs.
+	const FAAItem& Kind = ItemTable[Item];
+	return GetBeltCapacity(BeltIndex) * Kind.MassOf(1.0) / Kind.VolumeOf(1.0);
+}
+
+double FAABeltSystem::GetBeltSlotVolume(int32 BeltIndex) const
+{
+	return IsBelt(BeltIndex) ? Belts[BeltIndex].MaxLotVolume : 0.0;
+}
+
+bool FAABeltSystem::ItemIsKnown(const FAALot& Lot) const
+{
+	// No item at all (-1) is always fine. With an item table, an item must be one of its.
+	return Lot.Item < 0 || ItemTable.Num() == 0 || Lot.Item < ItemTable.Num();
+}
+
+bool FAABeltSystem::Takes(const FAABelt& Belt, const FAALot& Lot) const
+{
+	if (Lot.Item < 0 || Lot.Item >= ItemTable.Num())
+	{
+		return true;  // a lot with no item takes no room and has no temperature
+	}
+	if (Belt.MaxLotVolume > 0.0 && ItemTable.VolumeOf(Lot) > Belt.MaxLotVolume * (1.0 + 1.0e-9))
+	{
+		return false;
+	}
+	return !(ItemTable.TemperatureOf(Lot) > Belt.MaxLotTemperature);
+}
+
+bool FAABeltSystem::BeltTakes(int32 BeltIndex, const FAALot& Lot) const
+{
+	return IsBelt(BeltIndex) && Takes(Belts[BeltIndex], Lot);
+}
+
+double FAABeltSystem::PushInputUpTo(int32 Node, FAALot& Lot)
+{
+	if (!CanPushInput(Node) || !AALots::IsValid(Lot, ComponentCount) || !ItemIsKnown(Lot) || !(Lot.Quantity > 0.0))
+	{
+		return 0.0;
+	}
+	double Quantity = Lot.Quantity;
+	if (Nodes[Node].Out.Num() > 0 && Lot.Item >= 0 && Lot.Item < ItemTable.Num())
+	{
+		const FAABelt& Belt = Belts[Nodes[Node].Out[0]];
+		if (Belt.MaxLotVolume > 0.0)
+		{
+			Quantity = FMath::Min(Quantity, Belt.MaxLotVolume / ItemTable[Lot.Item].VolumeOf(1.0));
+		}
+	}
+	FAALot Rest = Lot;
+	const FAALot Part = AALots::Split(Rest, Quantity);
+	if (!(Part.Quantity > 0.0) || !PushInput(Node, Part))
+	{
+		return 0.0;
+	}
+	Lot = Rest;
+	return Part.Quantity;
+}
+
+void FAABeltSystem::ExchangeHeat(float Dt, FAAHeatWorld& Heat)
+{
+	if (!(Dt > 0.0f) || Dt > AALimits::MaxStepSeconds || ItemTable.Num() == 0)
+	{
+		return;
+	}
+	for (int32 BeltIndex = 0; BeltIndex < Belts.Num(); ++BeltIndex)
+	{
+		FAABelt& Belt = Belts[BeltIndex];
+		if (!Belt.bAlive || !Belt.bHasPath || !(Belt.HeatUAPerMetre > 0.0))
+		{
+			continue;
+		}
+		// A lot takes up one slot of belt, so that is the length it exchanges heat over.
+		const double UA = Belt.HeatUAPerMetre * SlotLength;
+		for (int32 Index = 0; Index < Belt.Count; ++Index)
+		{
+			FAALot& Lot = Belt.Items[(Belt.First + Index) % Belt.NumSlots].Lot;
+			const double Capacity = ItemTable.HeatCapacityOf(Lot);
+			FIntVector Cell;
+			if (Capacity > 0.0 && GetLotCell(BeltIndex, Index, Cell))
+			{
+				Heat.ExchangeWithCell(Cell, Capacity, Lot.Energy, UA, static_cast<double>(Dt));
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
 // Using
 // ---------------------------------------------------------------------------------------------
 
@@ -203,8 +509,9 @@ bool FAABeltSystem::CanPushInput(int32 Node) const
 
 bool FAABeltSystem::PushInput(int32 Node, const FAALot& Lot)
 {
-	// A lot that is not valid (a bad quantity, a bad composition, or something with no composition) is refused.
-	if (!CanPushInput(Node) || !AALots::IsValid(Lot))
+	// A lot that is not valid (a bad quantity, a bad composition, or something with no composition) is refused,
+	// and so is a lot of an item the item table does not have (a save holding one would not load).
+	if (!CanPushInput(Node) || !AALots::IsValid(Lot, ComponentCount) || !ItemIsKnown(Lot) || (Nodes[Node].Out.Num() > 0 && !Takes(Belts[Nodes[Node].Out[0]], Lot)))
 	{
 		return false;
 	}
@@ -337,6 +644,10 @@ void FAABeltSystem::ProcessNode(int32 NodeIndex)
 			}
 		}
 
+		// The lot that is next to move, where it is now.
+		FAABeltItem& Candidate = SourceBelt != nullptr ? SourceBelt->Items[SourceBelt->First] : Node.Buffer[0];
+		bool bRefused = false;  // a belt had its turn but would not take this lot (too big for a slot, or too hot)
+
 		// ---- Where it can go: the output's own buffer, or the first belt with room, taking turns ----
 		FAABelt* TargetBelt = nullptr;
 		int32 TargetSlot = -1;
@@ -356,6 +667,11 @@ void FAABeltSystem::ProcessNode(int32 NodeIndex)
 			{
 				const int32 Slot = (Node.NextOut + Offset) % NumOut;
 				FAABelt& Belt = Belts[Node.Out[Slot]];
+				if (!Takes(Belt, Candidate.Lot))
+				{
+					bRefused = true;
+					continue;
+				}
 				if (Belt.Count < Belt.NumSlots)
 				{
 					// A lot may follow the previous one no closer than one headway, and may not
@@ -372,6 +688,11 @@ void FAABeltSystem::ProcessNode(int32 NodeIndex)
 			}
 			if (TargetBelt == nullptr)
 			{
+				if (bRefused)
+				{
+					// It could not have gone before now: when it does go, that is no earlier than this.
+					Candidate.ReadyTime = FMath::Max(Candidate.ReadyTime, Time);
+				}
 				return;
 			}
 		}
@@ -539,6 +860,17 @@ uint64 FAABeltSystem::ComputeStateHash() const
 		HashValue(Hash, &Belt.Count, sizeof(int32));
 		HashValue(Hash, &Belt.LastEntryTime, sizeof(double));
 		HashValue(Hash, &Belt.FullUntil, sizeof(double));
+		if (Belt.CrossSection > 0.0 || Belt.bHasPath)  // so belts added the old way hash as they did before
+		{
+			HashValue(Hash, &Belt.CrossSection, sizeof(double));
+			HashValue(Hash, &Belt.MetresPerMinute, sizeof(double));
+			HashValue(Hash, &Belt.MaxLotTemperature, sizeof(double));
+			HashValue(Hash, &Belt.HeatUAPerMetre, sizeof(double));
+			const uint8 HasPath = Belt.bHasPath ? 1 : 0;
+			HashValue(Hash, &HasPath, 1);
+			HashValue(Hash, &Belt.PathFrom, sizeof(FIntVector));
+			HashValue(Hash, &Belt.PathTo, sizeof(FIntVector));
+		}
 		for (int32 Index = 0; Index < Belt.Count; ++Index)
 		{
 			HashItem(Hash, Belt.GetItem(Index));
@@ -561,14 +893,26 @@ bool FAABeltSystem::Serialize(FArchive& Ar)
 	};
 
 	double SavedSlotLength = SlotLength;
-	Ar << SavedSlotLength;
+	int32 SavedComponentCount = ComponentCount;
+	Ar << SavedSlotLength << SavedComponentCount;
 	if (bLoading)
 	{
-		if (Ar.IsError() || !AALimits::InRange(SavedSlotLength, AALimits::MinSlotLength, AALimits::MaxSlotLength))
+		if (Ar.IsError() || !AALimits::InRange(SavedSlotLength, AALimits::MinSlotLength, AALimits::MaxSlotLength) ||
+			SavedComponentCount < 1 || SavedComponentCount > AALimits::MaxComponents)
 		{
 			return Fail();
 		}
 		Init(SavedSlotLength);
+		ComponentCount = SavedComponentCount;
+	}
+	// The item table, if the belts were given one (it may be empty).
+	{
+		bool bItemsOk = true;
+		ItemTable.Serialize(Ar, ComponentCount, bItemsOk);
+		if (bLoading && (!bItemsOk || Ar.IsError()))
+		{
+			return Fail();
+		}
 	}
 	Ar << Time << NextSerial << LotsPushed << LotsPopped << LotsRemoved << QuantityPushed << QuantityPopped << QuantityRemoved;
 	if (bLoading && (Ar.IsError() || !(Time >= 0.0) || !FMath::IsFinite(Time) || LotsPushed < 0 || LotsPopped < 0 || LotsRemoved < 0 ||
@@ -618,7 +962,7 @@ bool FAABeltSystem::Serialize(FArchive& Ar)
 		}
 		for (FAABeltItem& Item : Node.Buffer)
 		{
-			if (!SerializeItem(Ar, Item, NextSerial) && bLoading)
+			if (!SerializeItem(Ar, Item, NextSerial, ComponentCount, ItemTable.Num()) && bLoading)
 			{
 				return Fail();
 			}
@@ -630,10 +974,29 @@ bool FAABeltSystem::Serialize(FArchive& Ar)
 	{
 		Ar << Belt.bAlive << Belt.From << Belt.To << Belt.ItemsPerMinute << Belt.Length << Belt.NumSlots << Belt.Count;
 		Ar << Belt.LastEntryTime << Belt.FullUntil;
+		Ar << Belt.CrossSection << Belt.MetresPerMinute << Belt.MaxLotTemperature << Belt.HeatUAPerMetre << Belt.bHasPath << Belt.PathFrom << Belt.PathTo;
 		if (bLoading)
 		{
 			const bool bEndsOk = !Belt.bAlive || (Nodes.IsValidIndex(Belt.From) && Nodes.IsValidIndex(Belt.To));
-			if (Ar.IsError() || !bEndsOk || Belt.NumSlots < 1 || Belt.NumSlots > MaxSlotsPerBelt || Belt.Count < 0 || Belt.Count > Belt.NumSlots ||
+			// A belt by volume has a usable tier and the speed its tier gives; one added the old way has none of it.
+			FAABeltTier Tier;
+			Tier.CrossSection = Belt.CrossSection;
+			Tier.Speed = Belt.MetresPerMinute;
+			Tier.MaxLotTemperature = Belt.MaxLotTemperature;
+			Tier.HeatUAPerMetre = Belt.HeatUAPerMetre;
+			const bool bTierOk = Belt.CrossSection == 0.0
+				? (Belt.MetresPerMinute == 0.0 && Belt.HeatUAPerMetre == 0.0 && AALimits::InRange(Belt.MaxLotTemperature, 0.0, AALimits::MaxTemperature))
+				: (Tier.IsUsable() && Belt.ItemsPerMinute == Belt.MetresPerMinute / SlotLength);
+			Belt.MaxLotVolume = Belt.CrossSection * SlotLength;
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				const int64 Span = static_cast<int64>(Belt.PathTo[Axis]) - Belt.PathFrom[Axis];
+				if (Span > MAX_int32 || Span < -MAX_int32)
+				{
+					return Fail();
+				}
+			}
+			if (Ar.IsError() || !bEndsOk || !bTierOk || Belt.NumSlots < 1 || Belt.NumSlots > MaxSlotsPerBelt || Belt.Count < 0 || Belt.Count > Belt.NumSlots ||
 				!AALimits::InRange(Belt.ItemsPerMinute, AALimits::MinBeltSpeed, AALimits::MaxBeltSpeed) || !(Belt.Length > 0.0) || !FMath::IsFinite(Belt.Length) ||
 				!FMath::IsFinite(Belt.LastEntryTime) || !FMath::IsFinite(Belt.FullUntil) ||
 				// A live belt has the slots its length gives it, and all belts together stay within the limit,
@@ -657,7 +1020,7 @@ bool FAABeltSystem::Serialize(FArchive& Ar)
 		for (int32 Index = 0; Index < Belt.Count; ++Index)
 		{
 			FAABeltItem& Item = Belt.Items[(Belt.First + Index) % Belt.NumSlots];
-			if (!SerializeItem(Ar, Item, NextSerial) && bLoading)
+			if (!SerializeItem(Ar, Item, NextSerial, ComponentCount, ItemTable.Num()) && bLoading)
 			{
 				return Fail();
 			}

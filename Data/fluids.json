@@ -7,10 +7,16 @@
   },
   "units": {
     "density": "kg/m3",
-    "specificHeat": "J/(kg K), before scaling"
+    "specificHeat": "J/(kg K), before scaling",
+    "meltingPoint": "K (optional). Below it the fluid freezes in pipes and tanks as heat leaves; a pipe more than half frozen is blocked.",
+    "latentHeatFusion": "J/kg, before scaling: it uses the specificHeat factor",
+    "boilingPoint": "K (optional). In a tank, heat above it boils the fluid off as steam, which is vented.",
+    "latentHeatVaporisation": "J/kg, before scaling: it uses the specificHeat factor",
+    "composition": "component names from components.json with amounts in any one unit (they are normalised). Required: fluid always has a composition (spec 003a)."
   },
   "fluids": [
-    { "name": "water",       "density": 1000.0, "specificHeat": 4186.0 },
-    { "name": "coolant_oil", "density": 870.0,  "specificHeat": 1900.0 }
+    { "name": "water",       "density": 1000.0, "specificHeat": 4186.0, "composition": { "water": 1.0 },
+      "meltingPoint": 273.15, "latentHeatFusion": 334000.0, "boilingPoint": 373.15, "latentHeatVaporisation": 2257000.0 },
+    { "name": "coolant_oil", "density": 870.0,  "specificHeat": 1900.0, "composition": { "mineral_oil": 1.0 } }
   ]
 }

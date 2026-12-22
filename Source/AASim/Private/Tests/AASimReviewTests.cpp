@@ -335,6 +335,29 @@ bool FAAReviewLongStepTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A normal step afterwards works, and says so"), World.Step(0.1f));
 	TestEqual(TEXT("The tick count moved by one"), World.GetTickCount(), TicksBefore + 1);
 
+	// Since spec 003a no step may be longer than 60 s, which refuses the step above before the heat
+	// solver is asked. So also: a step under that limit which still needs more substeps than the heat
+	// solver does (finer cells). The heat part refuses it, so the whole world must, fluids included.
+	{
+		FAASimWorld Fine;
+		Fine.Heat.Init(Materials, TestParams(0.5f));
+		Fine.Heat.EnsureChunks(RBox(0, 0, 0, 16, 16, 16));
+		Fine.Fluids.Init(Fluids);
+		const int32 FineSource = Fine.Fluids.AddSource(Water, 0.0, 60.0, 5.0, 350.0);
+		const int32 FineSink = Fine.Fluids.AddSink(Water, 0.0, 60.0);
+		Fine.Fluids.AddPipe(FineSource, FineSink, 100.0, 10.0);
+		TestTrue(TEXT("The fine world steps"), Fine.Step(0.1f));
+		const float MostForHeat = static_cast<float>(Fine.Heat.GetMaxStableDt()) * static_cast<float>(AALimits::MaxConductionSubsteps);
+		const float Between = 0.5f * (MostForHeat + AALimits::MaxStepSeconds);
+		const uint64 FineBefore = Fine.ComputeStateHash();
+		const uint64 FineTicks = Fine.GetTickCount();
+		TestTrue(FString::Printf(TEXT("There is a step the world's own limit allows and the heat solver does not (%.1f s)"), Between),
+			Between < AALimits::MaxStepSeconds && !Fine.Heat.CanStep(Between));
+		TestFalse(TEXT("The world refuses it"), Fine.Step(Between));
+		TestEqual(TEXT("...its tick count did not move"), Fine.GetTickCount(), FineTicks);
+		TestEqual(TEXT("...and nothing changed, the fluids included"), Fine.ComputeStateHash(), FineBefore);
+	}
+
 	// The hash covers what an exchanger is set up as, not only what it did last step: two worlds that
 	// differ only in an exchanger must not hash the same.
 	const auto HashWith = [&Materials, &Fluids, Water](double U, double Area, const FAACellBox& Box, bool bSecondPipe)

@@ -1,0 +1,110 @@
+{
+  "placeholder": true,
+  "about": "PLACEHOLDER recipes for Era 1 (spec 003a, stage E). Which recipes the game has and every number come later from Shane. A recipe is one process step in one kind of building (machines.json). Per batch it takes its 'inputs' (kg of a bulk item, pieces of a part), needs the machine's own temperature inside 'window' (kelvin; no window means any temperature), takes 'batch_seconds' at full speed, and gives or takes 'heat' (joules per batch; negative takes heat from the machine). 'reactions' change components into others by mass: 'from' and 'to' are in any one unit (molar mass x coefficient here) and must weigh the same; 'extent' is the share of what could react that does. Then the batch is shared out: each output and the 'vent' take a share (0 to 1) of each component, 'default' for the components not named, and exactly one of them has 'rest': true and gets what the others leave. That makes mass conserved for every component. What the vent takes leaves as gas and is booked. An output's 'amount' is nominal (it sizes the output buffer); the real amount follows from what went in. Burned fuel is booked as carbon leaving by the vent: the oxygen it takes from the air is not booked.",
+  "scale": {
+    "heat": 0.01,
+    "about": "Game scaling: every 'heat' below is a real-world value and is multiplied by this. It must be the same factor as 'specificHeat' in materials.json, so that a recipe warms a machine by a true-to-life number of kelvin."
+  },
+  "vent_specific_heat": 1000.0,
+  "units": {
+    "vent_specific_heat": "J/(kg K), before scaling (it uses the heat factor): the specific heat of whatever leaves by the vent, which leaves at the machine's temperature",
+    "amount": "kg (bulk) or pieces (part), per batch",
+    "window": "K",
+    "batch_seconds": "s at full speed",
+    "heat": "J per batch, before scaling"
+  },
+  "recipes": [
+    { "name": "charcoal", "building": "kiln",
+      "inputs": [ { "item": "timber", "amount": 100.0 } ],
+      "window": { "min": 573.15, "max": 973.15 },
+      "batch_seconds": 120.0,
+      "heat": 5.0e7,
+      "reactions": [ { "extent": 1.0, "from": { "wood": 1.0 }, "to": { "carbon": 0.30, "wood_gas": 0.70 } } ],
+      "outputs": [ { "item": "charcoal", "amount": 25.0, "rest": true } ],
+      "vent": { "takes": { "wood_gas": 1.0, "water": 1.0 } },
+      "about": "Gives off heat. Wood gas and the timber's water leave by the vent." },
+
+    { "name": "bricks", "building": "kiln",
+      "inputs": [ { "item": "clay", "amount": 30.0 } ],
+      "window": { "min": 1173.15, "max": 1473.15 },
+      "batch_seconds": 300.0,
+      "heat": -3.0e7,
+      "reactions": [ { "extent": 1.0, "from": { "kaolinite": 258.157 }, "to": { "fired_clay": 222.127, "water": 36.030 } } ],
+      "outputs": [ { "item": "brick", "amount": 9.0, "rest": true } ],
+      "vent": { "takes": { "water": 1.0 } },
+      "about": "A long, steady firing that takes heat. Water leaves by the vent." },
+
+    { "name": "quicklime", "building": "kiln",
+      "inputs": [ { "item": "limestone", "amount": 50.0 } ],
+      "window": { "min": 1173.15, "max": 1473.15 },
+      "batch_seconds": 180.0,
+      "heat": -8.5e7,
+      "reactions": [ { "extent": 0.95, "from": { "calcite": 100.086 }, "to": { "lime": 56.077, "carbon_dioxide": 44.009 } } ],
+      "outputs": [ { "item": "quicklime", "amount": 29.0, "rest": true } ],
+      "vent": { "takes": { "carbon_dioxide": 1.0 } },
+      "about": "Takes heat: the kiln has to be kept hot from outside (fuel is not simulated yet)." },
+
+    { "name": "crushed_ore", "building": "crusher",
+      "inputs": [ { "item": "hematite_ore", "amount": 50.0 } ],
+      "batch_seconds": 20.0,
+      "heat": 9.0e5,
+      "outputs": [ { "item": "crushed_hematite", "amount": 50.0, "rest": true } ],
+      "about": "The work of crushing ends up as a little heat." },
+
+    { "name": "iron_bloom", "building": "shaft_furnace",
+      "inputs": [ { "item": "crushed_hematite", "amount": 40.0 }, { "item": "charcoal", "amount": 20.0 } ],
+      "window": { "min": 1373.15, "max": 1773.15 },
+      "batch_seconds": 240.0,
+      "heat": 4.6e8,
+      "reactions": [ { "extent": 0.8, "from": { "hematite": 319.374, "carbon": 36.033 }, "to": { "iron": 223.380, "carbon_dioxide": 132.027 } } ],
+      "outputs": [
+        { "item": "iron_bloom", "amount": 0.9, "takes": { "iron": 1.0, "carbon": 0.02, "carbon_dioxide": 0.0 }, "default": 0.12 },
+        { "item": "slag", "amount": 17.0, "rest": true } ],
+      "vent": { "takes": { "carbon_dioxide": 1.0, "carbon": 0.98 } },
+      "about": "The biggest heat source of the era; works around 1,200 C. 2 Fe2O3 + 3 C -> 4 Fe + 3 CO2 for four fifths of the hematite; the rest of the charcoal burns and leaves by the vent. The bloom keeps all the iron and an eighth of everything else; the rest is slag." },
+
+    { "name": "wrought_iron", "building": "press",
+      "inputs": [ { "item": "iron_bloom", "amount": 1.0 } ],
+      "batch_seconds": 30.0,
+      "heat": 2.0e6,
+      "outputs": [
+        { "item": "wrought_iron_bar", "amount": 1.8, "takes": { "iron": 1.0, "carbon": 1.0 }, "default": 0.2 },
+        { "item": "slag", "amount": 2.0, "rest": true } ],
+      "about": "Hammering squeezes out four fifths of the slag: the first purity step." },
+
+    { "name": "iron_plate_and_rod", "building": "press",
+      "inputs": [ { "item": "wrought_iron_bar", "amount": 1.0 } ],
+      "batch_seconds": 20.0,
+      "heat": 1.0e6,
+      "outputs": [
+        { "item": "iron_plate", "amount": 1.0, "default": 0.5 },
+        { "item": "iron_rod", "amount": 5.0, "rest": true } ],
+      "about": "Half of the bar becomes a plate, half five rods. Slower when cold: the press has the default cold band." },
+
+    { "name": "annealed_copper", "building": "kiln",
+      "inputs": [ { "item": "native_copper", "amount": 20.0 } ],
+      "window": { "min": 673.15, "max": 1073.15 },
+      "batch_seconds": 90.0,
+      "heat": 0.0,
+      "outputs": [ { "item": "soft_copper", "amount": 4.0, "rest": true } ] },
+
+    { "name": "copper_wire", "building": "press",
+      "inputs": [ { "item": "soft_copper", "amount": 1.0 } ],
+      "batch_seconds": 20.0,
+      "heat": 1.0e6,
+      "outputs": [ { "item": "copper_wire", "amount": 5.0, "rest": true } ],
+      "about": "Drawing hardens the copper again (an anneal loop). Hardness is not simulated yet." },
+
+    { "name": "frame", "building": "assembler",
+      "inputs": [ { "item": "iron_plate", "amount": 2.0 }, { "item": "iron_rod", "amount": 4.0 } ],
+      "batch_seconds": 30.0,
+      "heat": 2.0e5,
+      "outputs": [ { "item": "frame", "amount": 1.0, "rest": true } ] },
+
+    { "name": "coil", "building": "assembler",
+      "inputs": [ { "item": "copper_wire", "amount": 3.0 }, { "item": "iron_plate", "amount": 1.0 } ],
+      "batch_seconds": 30.0,
+      "heat": 2.0e5,
+      "outputs": [ { "item": "coil", "amount": 1.0, "rest": true } ] }
+  ]
+}

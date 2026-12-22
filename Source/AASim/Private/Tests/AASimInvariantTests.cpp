@@ -42,21 +42,17 @@ namespace AASimInvariant
 	constexpr double EnergyTolerance = 1.0e-9;
 	/**
 	 * Energy books of the heat world, and of the whole world (which contains it), relative to the
-	 * energy involved. Not 1e-9: that was what spec 002b assumed, and seed 34 broke it.
+	 * energy involved. 1e-9 again (spec 003a): it was 1e-6 while cells held float temperatures.
 	 *
-	 * Cell temperatures are float32. Adding heat to a cell is exact (every cell keeps the rounding
-	 * remainder, GetTotalEnergy counts it, and what a machine still owes is counted here). Conduction
-	 * between two cells of one material is exact too. Conduction between two different materials is
-	 * not: each side of the face has its own float coefficient, and the two agree only to float
-	 * precision, so up to 2 x 2^-24 = 1.2e-7 of the heat that crosses such a face is made or lost.
-	 * (Measured on the placeholder materials: 0.8e-9 to 5.3e-8. See the Seed34 test below.)
-	 * Heat that leaves a machine crosses a few such faces on its way out (body to air, air to wall),
-	 * and the scale used here counts that heat only once, so the bound is a few times 1.2e-7 of the
-	 * scale. 1e-6 gives that room. What it costs: in these worlds 1e-6 is a few hundred joules, so a
-	 * single lost tick of one machine's heat (100 J to 3 kJ) can hide under it. A leak that repeats
-	 * every tick cannot: over the 200 ticks of a seed it adds up to far more.
+	 * Cells hold energy in double, and heat crosses a face as one number of joules, taken from one
+	 * cell and given to the other. What is left is the rounding of adding to a double: about 1e-16
+	 * of a cell's energy per step, in either direction. Over the 200 ticks of a seed that is of the
+	 * order of 1e-14 of the stored energy; 1e-9 leaves five orders of magnitude. (Measured: see the
+	 * Seed34 test below, where the float solver was off by 2e-9 and this one is off by about 1e-15.)
+	 * What 1e-9 can hide: in these worlds it is well under a joule, less than a thousandth of one
+	 * tick of the smallest machine.
 	 */
-	constexpr double HeatEnergyTolerance = 1.0e-6;
+	constexpr double HeatEnergyTolerance = 1.0e-9;
 	/** Fluid volume books: volumes are doubles and only sums round; same form and size as AASim.Fluid tests (1e-9). */
 	constexpr double VolumeTolerance = 1.0e-9;
 	/**
@@ -498,8 +494,10 @@ namespace AASimInvariant
 								ComponentA, RecoveryA, ComponentB, RecoveryB, DefaultRecovery, Lot.Quantity));
 						}
 					}
-					ProductBin = AALots::Merge(ProductBin, Product);
-					TailingsBin = AALots::Merge(TailingsBin, Tailings);
+					if (!AALots::TryMerge(ProductBin, Product, ProductBin) || !AALots::TryMerge(TailingsBin, Tailings, TailingsBin))
+					{
+						return Fail(TEXT("lot merge"), TEXT("TryMerge refused two valid lots"));
+					}
 				}
 			}
 			// Some of the product goes round again.
@@ -508,7 +506,10 @@ namespace AASimInvariant
 				FAALot Part = AALots::Split(ProductBin, Rng.FRandRange(0.1f, 1.0f));
 				if (!World.Belts.PushInput(Inputs[0], Part))
 				{
-					ProductBin = AALots::Merge(ProductBin, Part);
+					if (!AALots::TryMerge(ProductBin, Part, ProductBin))
+					{
+						return Fail(TEXT("lot merge"), TEXT("TryMerge refused to put back a part that was just split off"));
+					}
 				}
 			}
 
@@ -861,17 +862,16 @@ bool FAAInvariantRandomWorldTest::RunTest(const FString& Parameters)
  * ambient loss have nothing to do with it. What is left is two of its three blocks, which overlap:
  * steel at 420.87 K set into copper at 338.92 K, in air. Conduction alone, between two materials.
  *
- * The cause is float32 rounding, not a leak. For a face between materials i and j the solver holds
- * two float coefficients, one per side: K_ij = dt k / (rho_i c_i dx2) and K_ji = dt k / (rho_j c_j dx2).
- * The heat that leaves one cell is C_j K_ji dT and the heat that enters the other is C_i K_ij dT.
- * In exact arithmetic C_i K_ij = C_j K_ji; rounded to float, each K is off by up to 2^-24 (6e-8) of
- * itself, so the two sides disagree by up to 1.2e-7 of the heat that crossed. Cells of one material
- * share one coefficient and agree exactly, which is why the tests that came before never saw it.
+ * The cause was float32 rounding, not a leak. For a face between materials i and j the old solver
+ * held two float coefficients, one per side, and the heat that left one cell and the heat that
+ * entered the other agreed only to float precision: up to 1.2e-7 of the heat that crossed a face
+ * between two materials was made or lost (measured then: -209.7 J of 3.83e9 J on the two slabs of
+ * part 3, against -203.6 J predicted from the coefficients).
  *
- * Part 3 shows it by number: for two slabs, the error in the books is the heat that crossed times
- * the mismatch of the two coefficients, worked out here from the material table alone.
- * So the books of the heat world are held to 1e-6 of the energy involved, not 1e-9: see
- * AASimInvariant::HeatEnergyTolerance.
+ * Since spec 003a (stage B) a face has one coefficient, in joules per kelvin, and cells hold energy
+ * in double, so the same number is taken from one cell and given to the other. This test now holds
+ * the three cases to 1e-9 of the stored energy, and part 3 holds the two slabs to 1e-11 of the heat
+ * that crossed (measured: under 1e-12), against the 5e-8 that the float coefficients lost.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAInvariantSeed34Test, "AASim.Invariants.Seed34ConductionRounding", AASimTests::Flags)
 bool FAAInvariantSeed34Test::RunTest(const FString& Parameters)
@@ -950,7 +950,7 @@ bool FAAInvariantSeed34Test::RunTest(const FString& Parameters)
 		Run(Heat, TEXT("One steel cell against one copper cell"), End);
 	}
 
-	// 3. The cause, by number: half a chunk of steel against half a chunk of copper and nothing else.
+	// 3. Where the float solver lost the most: half a chunk of steel against half a chunk of copper and nothing else.
 	{
 		FAAHeatWorld Heat;
 		Heat.Init(Materials, Params);
@@ -966,26 +966,13 @@ bool FAAInvariantSeed34Test::RunTest(const FString& Parameters)
 		Run(Heat, TEXT("Steel slab against copper slab"), Error);
 		const double IntoSteel = SteelCapacity * (Heat.GetLumpTemperature(SteelHalf) - SteelBefore);  // negative: the steel is the hot side
 
-		// The two coefficients of a steel-copper face, formed as the solver forms them (cell size 1 m).
-		const FAAMaterial& S = Materials[Steel];
-		const FAAMaterial& C = Materials[Copper];
-		const double Ks = S.Conductivity;
-		const double Kc = C.Conductivity;
-		const double Harmonic = 2.0 * Ks * Kc / (Ks + Kc);
-		const double RhoCSteel = static_cast<double>(S.Density) * S.SpecificHeat;
-		const double RhoCCopper = static_cast<double>(C.Density) * C.SpecificHeat;
-		const double DtSub = static_cast<double>(TickSeconds) / Heat.GetStats().Substeps;
-		const float SteelSide = static_cast<float>(DtSub * Harmonic / RhoCSteel);
-		const float CopperSide = static_cast<float>(DtSub * Harmonic / RhoCCopper);
-		// Heat into the steel is C_s K_sc dT, heat into the copper is -C_c K_cs dT: the sum is this share of the first.
-		const double Mismatch = (RhoCSteel * SteelSide - RhoCCopper * CopperSide) / (RhoCSteel * SteelSide);
-		const double Predicted = Mismatch * IntoSteel;
-		AddInfo(FString::Printf(TEXT("Steel slab against copper slab: %.4e J crossed; the two float coefficients disagree by %.3e of that, which predicts %.4e J; measured %.4e J"),
-			IntoSteel, Mismatch, Predicted, Error));
+		// What the old float coefficients lost on this case, for comparison: 5.32e-8 of the heat that crossed.
+		const double OldMismatch = 5.32e-8;
+		AddInfo(FString::Printf(TEXT("Steel slab against copper slab: %.4e J crossed; books off by %.4e J (%.2e of what crossed; the float solver lost %.2e of it, about %.1f J)"),
+			IntoSteel, Error, FMath::Abs(Error / IntoSteel), OldMismatch, FMath::Abs(OldMismatch * IntoSteel)));
 		TestTrue(TEXT("Heat did cross"), FMath::Abs(IntoSteel) > 1.0e8);
-		TestTrue(FString::Printf(TEXT("Two float coefficients disagree by no more than two float steps (%.3e)"), Mismatch), FMath::Abs(Mismatch) <= 1.2e-7);
-		TestTrue(FString::Printf(TEXT("The error in the books is what the float coefficients predict (%.4e J against %.4e J)"), Error, Predicted),
-			FMath::Abs(Error - Predicted) <= 0.25 * FMath::Abs(Predicted));
+		TestTrue(FString::Printf(TEXT("The books are off by no more than 1e-11 of the heat that crossed (%.4e J of %.4e J)"), Error, IntoSteel),
+			FMath::Abs(Error) <= 1.0e-11 * FMath::Abs(IntoSteel));
 	}
 	return true;
 }

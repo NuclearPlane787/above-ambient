@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AASimHeat.h"
+#include "AASimLot.h"
 #include "AASimScenarios.h"
 #include "Misc/AutomationTest.h"
 
@@ -39,6 +40,17 @@ namespace AASimTests
 	inline int32 Body(const FAAMaterialTable& Table)
 	{
 		return AAScenarios::FindMachineBody(Table);
+	}
+
+	/** AALots::TryMerge where the merge must succeed: a refusal is a test error and gives A back. */
+	inline FAALot MergeMust(FAutomationTestBase& Test, const FAALot& A, const FAALot& B)
+	{
+		FAALot Result = A;
+		if (!AALots::TryMerge(A, B, Result))
+		{
+			Test.AddError(FString::Printf(TEXT("TryMerge refused lots of %g and %g"), A.Quantity, B.Quantity));
+		}
+		return Result;
 	}
 
 	/** The largest float that is not above Value. */

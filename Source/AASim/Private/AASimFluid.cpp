@@ -11,10 +11,21 @@
 // Fluid table
 // ---------------------------------------------------------------------------------------------
 
-bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError)
+bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError, const FAAComponentTable* Components)
 {
 	Fluids.Reset();
 	SpecificHeatScale = 1.0;
+
+	// Compositions are written with component names; they are looked up here.
+	FAAComponentTable DefaultComponents;
+	if (Components == nullptr)
+	{
+		if (!DefaultComponents.LoadDefault(OutError))
+		{
+			return false;
+		}
+		Components = &DefaultComponents;
+	}
 
 	FAAJsonValue Root;
 	if (!FAAJsonValue::Parse(Json, Root, OutError))
@@ -47,6 +58,37 @@ bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError)
 			return false;
 		}
 		Fluid.SpecificHeat *= SpecificHeatScale;
+		// Optional: melting and boiling points with their latent heats (scaled like specific heat).
+		if (Entry.GetNumber(TEXT("meltingPoint"), Fluid.MeltingPoint))
+		{
+			Entry.GetNumber(TEXT("latentHeatFusion"), Fluid.LatentHeatFusion);
+			Fluid.LatentHeatFusion *= SpecificHeatScale;
+		}
+		if (Entry.GetNumber(TEXT("boilingPoint"), Fluid.BoilingPoint))
+		{
+			Entry.GetNumber(TEXT("latentHeatVaporisation"), Fluid.LatentHeatVaporisation);
+			Fluid.LatentHeatVaporisation *= SpecificHeatScale;
+		}
+
+		// "composition": { "<component name>": amount, ... }. Fluid always has one (spec 003a).
+		TArray<FAACompositionPart, TInlineAllocator<4>> Amounts;
+		const FAAJsonValue* Composition = Entry.Find(TEXT("composition"));
+		bool bCompositionOk = Composition != nullptr && Composition->IsObject() && Composition->Items.Num() > 0;
+		for (int32 Index = 0; bCompositionOk && Index < Composition->Items.Num(); ++Index)
+		{
+			const int32 Component = Components->Find(*Composition->Keys[Index]);
+			const FAAJsonValue& Amount = Composition->Items[Index];
+			bCompositionOk = Component >= 0 && Amount.IsNumber() && Amount.Number > 0.0 && FMath::IsFinite(Amount.Number);
+			Amounts.Add(FAACompositionPart{ Component, Amount.Number });
+		}
+		if (!bCompositionOk)
+		{
+			OutError = FString::Printf(TEXT("fluids: '%s' needs a 'composition' of known components with positive amounts"), *Fluid.Name);
+			Fluids.Reset();
+			return false;
+		}
+		Fluid.Composition = FAAComposition::Make(Amounts);
+
 		if (Find(*Fluid.Name) >= 0 || Add(Fluid) < 0)
 		{
 			OutError = FString::Printf(TEXT("fluids: '%s' is a duplicate or has unusable values"), *Fluid.Name);
@@ -57,7 +99,7 @@ bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError)
 	return true;
 }
 
-bool FAAFluidTable::LoadFromFile(const FString& Path, FString& OutError)
+bool FAAFluidTable::LoadFromFile(const FString& Path, FString& OutError, const FAAComponentTable* Components)
 {
 	FString Text;
 	if (!FFileHelper::LoadFileToString(Text, *Path))
@@ -65,7 +107,7 @@ bool FAAFluidTable::LoadFromFile(const FString& Path, FString& OutError)
 		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
 		return false;
 	}
-	if (!LoadFromJsonString(Text, OutError))
+	if (!LoadFromJsonString(Text, OutError, Components))
 	{
 		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
 		return false;
@@ -81,7 +123,16 @@ bool FAAFluidTable::LoadDefault(FString& OutError)
 int32 FAAFluidTable::Add(const FAAFluid& Fluid)
 {
 	const bool bUsable = AALimits::InRange(Fluid.Density, AALimits::MinDensity, AALimits::MaxDensity) &&
-		AALimits::InRange(Fluid.SpecificHeat, AALimits::MinSpecificHeat, AALimits::MaxSpecificHeat);
+		AALimits::InRange(Fluid.SpecificHeat, AALimits::MinSpecificHeat, AALimits::MaxSpecificHeat) &&
+		// No melting point and no latent heat of fusion, or a melting point with a latent heat above 0;
+		// the same for boiling; and a fluid that has both boils above where it melts.
+		(Fluid.MeltingPoint == 0.0 ? Fluid.LatentHeatFusion == 0.0
+			: (AALimits::InRange(Fluid.MeltingPoint, AALimits::MinMeltingPoint, AALimits::MaxTemperature) && Fluid.LatentHeatFusion > 0.0 && Fluid.LatentHeatFusion <= AALimits::MaxLatentHeat)) &&
+		(Fluid.BoilingPoint == 0.0 ? Fluid.LatentHeatVaporisation == 0.0
+			: (AALimits::InRange(Fluid.BoilingPoint, AALimits::MinMeltingPoint, AALimits::MaxTemperature) && Fluid.LatentHeatVaporisation > 0.0 && Fluid.LatentHeatVaporisation <= AALimits::MaxLatentHeat)) &&
+		(Fluid.MeltingPoint == 0.0 || Fluid.BoilingPoint == 0.0 || Fluid.BoilingPoint > Fluid.MeltingPoint) &&
+		// Fluid above zero volume must have a valid composition, so a fluid must come with one.
+		!Fluid.Composition.IsEmpty() && Fluid.Composition.IsValid();
 	return bUsable ? Fluids.Add(Fluid) : -1;
 }
 
@@ -112,6 +163,59 @@ namespace
 	constexpr int32 MaxAdvectSubsteps = 4096;
 
 	bool IsUsable(double Value) { return FMath::IsFinite(Value); }
+
+	// ---- Phase change (spec 003a, stage G) ----
+	// The fluid's heat is counted as an "equivalent temperature": its enthalpy over its specific
+	// heat, which is the true temperature less L/c for the part that is frozen. Mixing and moving
+	// fluid is linear in it, so the flows work with it and it is turned back into a temperature and
+	// a frozen part afterwards. For liquid at or above the melting point it IS the temperature.
+
+	/** Kelvin-equivalents of the whole latent heat of fusion: L / c. 0 for a fluid that does not freeze. */
+	double FreezeSpan(const FAAFluid& Fluid)
+	{
+		return Fluid.MeltingPoint > 0.0 ? Fluid.LatentHeatFusion / Fluid.SpecificHeat : 0.0;
+	}
+
+	double ToEquivalent(const FAAFluid& Fluid, double Temperature, double Frozen)
+	{
+		return (Fluid.MeltingPoint > 0.0 && Frozen > 0.0) ? Temperature - Frozen * FreezeSpan(Fluid) : Temperature;
+	}
+
+	void FromEquivalent(const FAAFluid& Fluid, double Equivalent, double& OutTemperature, double& OutFrozen)
+	{
+		OutTemperature = Equivalent;
+		OutFrozen = 0.0;
+		if (!(Fluid.MeltingPoint > 0.0) || Equivalent >= Fluid.MeltingPoint)
+		{
+			return;  // liquid
+		}
+		const double Span = FreezeSpan(Fluid);
+		if (Equivalent <= Fluid.MeltingPoint - Span)
+		{
+			OutTemperature = Equivalent + Span;  // all frozen, and colder than the melting point
+			OutFrozen = 1.0;
+		}
+		else
+		{
+			OutTemperature = Fluid.MeltingPoint;  // freezing or thawing: the temperature holds
+			OutFrozen = (Fluid.MeltingPoint - Equivalent) / Span;
+		}
+	}
+
+	/** The state a fluid may be in: frozen part 0..1, none above the melting point, all of it below. */
+	bool PhaseIsConsistent(const FAAFluid& Fluid, double Temperature, double Frozen)
+	{
+		if (!(Frozen >= 0.0 && Frozen <= 1.0))
+		{
+			return false;
+		}
+		if (!(Fluid.MeltingPoint > 0.0))
+		{
+			return Frozen == 0.0;
+		}
+		return Temperature > Fluid.MeltingPoint ? Frozen == 0.0 : (Temperature < Fluid.MeltingPoint ? Frozen == 1.0 : true);
+	}
+
 
 	/** The numbers a node may have: used when one is added and when a save is loaded. */
 	bool NodeNumbersAreUsable(const FAAFluidNode& Node, double MaxTemperature = AALimits::MaxTemperature)
@@ -449,6 +553,20 @@ namespace
 			Hash *= 1099511628211ull;
 		}
 	}
+
+	/**
+	 * FAAComposition::Mix for fluid, with one rule on top: the same thing poured into the same thing
+	 * is still exactly that thing. (The weighted average of two equal compositions can differ from
+	 * both in the last bit.) Most networks carry one composition throughout, and this keeps it fixed.
+	 */
+	FAAComposition MixFluid(const FAAComposition& A, double QuantityA, const FAAComposition& B, double QuantityB)
+	{
+		if (A.Equals(B))
+		{
+			return A;
+		}
+		return FAAComposition::Mix(A, QuantityA, B, QuantityB);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -465,8 +583,53 @@ void FAAFluidSystem::Init(const FAAFluidTable& InFluids)
 	VolumeProduced = VolumeConsumed = 0.0;
 	EnergyProduced = EnergyConsumed = EnergyExchanged = 0.0;
 	VolumeRemoved = EnergyRemoved = 0.0;
+	EnergyTraced = VolumeVented = EnergyVented = 0.0;
+	HighestMeltingPoint = 0.0;
+	LowestBoilingPoint = 1.0e300;
+	for (int32 Index = 0; Index < Fluids.Num(); ++Index)
+	{
+		HighestMeltingPoint = FMath::Max(HighestMeltingPoint, Fluids[Index].MeltingPoint);
+		if (Fluids[Index].BoilingPoint > 0.0)
+		{
+			LowestBoilingPoint = FMath::Min(LowestBoilingPoint, Fluids[Index].BoilingPoint);
+		}
+	}
+	bAnyTrace = bAnyBlocked = false;
 	SolveCount = CacheHitCount = 0;
 	StepCount = 0;
+	bCustomCompositions = false;
+	ComponentCount = AALimits::MaxComponents;  // as everything else: back to the start
+}
+
+bool FAAFluidSystem::SetComponentCount(int32 Count)
+{
+	if (Count < 1 || Count > AALimits::MaxComponents)
+	{
+		return false;
+	}
+	for (int32 Index = 0; Index < Fluids.Num(); ++Index)
+	{
+		if (!Fluids[Index].Composition.IsValid(Count))
+		{
+			return false;
+		}
+	}
+	for (const FAAFluidNode& Node : Nodes)
+	{
+		if (!Node.Composition.IsValid(Count) || !Node.OutComposition.IsValid(Count))
+		{
+			return false;
+		}
+	}
+	for (const FAAFluidSegment& Segment : Segments)
+	{
+		if (!Segment.Composition.IsValid(Count))
+		{
+			return false;
+		}
+	}
+	ComponentCount = Count;
+	return true;
 }
 
 int32 FAAFluidSystem::AddNode(const FAAFluidNode& Node)
@@ -477,7 +640,12 @@ int32 FAAFluidSystem::AddNode(const FAAFluidNode& Node)
 	}
 	FAAFluidNode Copy = Node;
 	Copy.bAlive = true;
+	// A tank filled below its fluid's melting point holds ice at that temperature.
+	Copy.Frozen = (Copy.Kind == EAAFluidNodeKind::Buffer && Fluids[Copy.Fluid].MeltingPoint > 0.0 && Copy.Temperature < Fluids[Copy.Fluid].MeltingPoint) ? 1.0 : 0.0;
 	Copy.OutTemperature = Copy.Temperature;
+	// Fluid always has a composition: its own, until SetNodeComposition says otherwise.
+	Copy.Composition = Fluids[Node.Fluid].Composition;
+	Copy.OutComposition = Copy.Composition;
 	bTopologyDirty = true;
 	return Nodes.Add(MoveTemp(Copy));
 }
@@ -546,6 +714,10 @@ int32 FAAFluidSystem::AddSegment(const FAAFluidSegment& Segment)
 	}
 	// New pipe is filled with fluid at the temperature of the end it was attached to first.
 	Copy.Temperature = Nodes[Copy.A].Temperature;
+	Copy.Frozen = (Fluids[Nodes[Copy.A].Fluid].MeltingPoint > 0.0 && Copy.Temperature < Fluids[Nodes[Copy.A].Fluid].MeltingPoint) ? 1.0 : 0.0;
+	Copy.TraceWatts = 0.0;
+	Copy.TraceSetpoint = 0.0;
+	bAnyBlocked |= Copy.IsBlocked();
 	Copy.Composition = Nodes[Copy.A].Composition;
 	bTopologyDirty = true;
 	return Segments.Add(MoveTemp(Copy));
@@ -581,7 +753,7 @@ void FAAFluidSystem::RemoveSegment(int32 Segment)
 		// The fluid in the pipe goes with it, and is booked as removed.
 		const FAAFluid& Fluid = Fluids[Nodes[Segments[Segment].A].Fluid];
 		VolumeRemoved += Segments[Segment].Volume;
-		EnergyRemoved += Fluid.Density * Fluid.SpecificHeat * Segments[Segment].Volume * Segments[Segment].Temperature;
+		EnergyRemoved += Fluid.Density * Fluid.SpecificHeat * Segments[Segment].Volume * ToEquivalent(Fluid, Segments[Segment].Temperature, Segments[Segment].Frozen);
 		Segments[Segment].bAlive = false;
 		Segments[Segment].Flow = 0.0;
 		bTopologyDirty = true;
@@ -606,7 +778,7 @@ void FAAFluidSystem::RemoveNode(int32 Node)
 		// What the tank held goes with it.
 		const FAAFluid& Fluid = Fluids[Nodes[Node].Fluid];
 		VolumeRemoved += Nodes[Node].Volume;
-		EnergyRemoved += Fluid.Density * Fluid.SpecificHeat * Nodes[Node].Volume * Nodes[Node].Temperature;
+		EnergyRemoved += Fluid.Density * Fluid.SpecificHeat * Nodes[Node].Volume * ToEquivalent(Fluid, Nodes[Node].Temperature, Nodes[Node].Frozen);
 	}
 	Nodes[Node].bAlive = false;
 	Nodes[Node].Flow = Nodes[Node].Drain = Nodes[Node].Fill = 0.0;
@@ -631,11 +803,14 @@ void FAAFluidSystem::SetNodeEnabled(int32 Node, bool bEnabled)
 
 bool FAAFluidSystem::SetNodeComposition(int32 Node, const FAAComposition& Composition)
 {
-	if (!IsNode(Node) || !Composition.IsValid())
+	// Fluid above zero volume must have a valid composition (the rule for lots), so a node can be
+	// given another composition but never none.
+	if (!IsNode(Node) || Composition.IsEmpty() || !Composition.IsValid(ComponentCount))
 	{
 		return false;
 	}
 	Nodes[Node].Composition = Composition;
+	bCustomCompositions |= !Composition.Equals(Fluids[Nodes[Node].Fluid].Composition);
 	return true;
 }
 
@@ -772,7 +947,7 @@ void FAAFluidSystem::GatherInputs(const FNetwork& Network, double DtSeconds, TAr
 			NodeDemand = Node.bEnabled ? FMath::Min(Node.Rate, Network.PipeRoom[Local]) : 0.0;
 			break;
 		case EAAFluidNodeKind::Buffer:
-			NodeDrain = FMath::Min(Node.Volume * PerMinute, Network.PipeRoom[Local]);
+			NodeDrain = Node.Frozen > 0.5 ? 0.0 : FMath::Min(Node.Volume * PerMinute, Network.PipeRoom[Local]);  // more than half frozen: it gives nothing
 			NodeFill = FMath::Min(FMath::Max(Node.Capacity - Node.Volume, 0.0) * PerMinute, Network.PipeRoom[Local]);
 			break;
 		default:
@@ -788,6 +963,14 @@ void FAAFluidSystem::GatherInputs(const FNetwork& Network, double DtSeconds, TAr
 		Inputs.Add(NodeSupply + NodeDemand + NodeDrain);
 		// A source that is switched on gives head even while it makes nothing, so the switch is an input too.
 		Inputs.Add(Node.Kind == EAAFluidNodeKind::Source ? (Node.bEnabled ? 1.0 : 0.0) : NodeFill);
+	}
+	// A segment that is blocked by ice carries nothing, so which ones are blocked is an input too.
+	for (int32 Slot = 0; bAnyBlocked && Slot < Network.Segments.Num(); ++Slot)
+	{
+		if (Segments[Network.Segments[Slot]].IsBlocked())
+		{
+			Inputs.Add(-(Slot + 1.0));
+		}
 	}
 }
 
@@ -859,6 +1042,10 @@ void FAAFluidSystem::SolveNetwork(FNetwork& Network, double DtSeconds)
 			for (const int32 SegmentIndex : Network.Segments)
 			{
 				const FAAFluidSegment& Segment = Segments[SegmentIndex];
+				if (Segment.IsBlocked())
+				{
+					continue;  // frozen shut: no head passes
+				}
 				const int32 A = Nodes[Segment.A].LocalIndex;
 				const int32 B = Nodes[Segment.B].LocalIndex;
 				const double FromA = HeadFromA(Segment, A, Head[A], bPumpsAlwaysPush);
@@ -906,11 +1093,11 @@ void FAAFluidSystem::SolveNetwork(FNetwork& Network, double DtSeconds)
 		Forward |= HeadFromA(Segment, A, HeadOfSources[A], false) >= Elevation[B] - HeadEpsilon ? KindSource : 0;
 		Forward |= HeadFromA(Segment, A, HeadOfTanks[A], false) >= Elevation[B] - HeadEpsilon ? KindTank : 0;
 		Forward |= HeadFromA(Segment, A, HeadOfLoops[A], true) >= Elevation[B] - HeadEpsilon ? KindLoop : 0;
-		if (Forward != 0)
+		if (Forward != 0 && !Segment.IsBlocked())
 		{
 			SegmentArcs[Slot].Forward = Graph.AddArc(A, B, Segment.Capacity, Forward);
 		}
-		if (!Segment.bPump)
+		if (!Segment.bPump && !Segment.IsBlocked())
 		{
 			uint8 Backward = 0;
 			Backward |= HeadOfSources[B] >= Elevation[A] - HeadEpsilon ? KindSource : 0;
@@ -1196,21 +1383,33 @@ void FAAFluidSystem::Advect(double DtSeconds)
 	// A pipe is a mixed volume, so no more than its own volume may pass through it in one go.
 	// If the flow is faster than that, the tick is cut into equal parts.
 	double MostTurnover = 0.0;
-	bool bAnyComposition = false;
-	for (const FAAFluidSegment& Segment : Segments)
+	const bool bAnyComposition = bCustomCompositions;  // otherwise every composition is its fluid's own and stays so
+	// Fluid that is partly or wholly frozen: from here to the end of the function its Temperature
+	// holds the equivalent temperature (see ToEquivalent), which mixes and moves like a temperature.
+	// Segments are turned here, tanks where they are first mixed below.
+	bool bSegmentsBelowAtStart = false;
+	for (FAAFluidSegment& Segment : Segments)
 	{
 		if (Segment.bAlive)
 		{
 			MostTurnover = FMath::Max(MostTurnover, FMath::Abs(Segment.Flow) * DtSeconds / 60.0 / Segment.Volume);
-			bAnyComposition |= !Segment.Composition.IsEmpty();
+			if (Segment.Frozen > 0.0)
+			{
+				Segment.Temperature = ToEquivalent(Fluids[Nodes[Segment.A].Fluid], Segment.Temperature, Segment.Frozen);
+				Segment.Frozen = 0.0;
+			}
+			bSegmentsBelowAtStart |= Segment.Temperature < HighestMeltingPoint;
 		}
 	}
-	for (const FAAFluidNode& Node : Nodes)
-	{
-		bAnyComposition |= Node.bAlive && !Node.Composition.IsEmpty();
-	}
 	const int32 Parts = FMath::Clamp(FMath::CeilToInt32(MostTurnover), 1, MaxAdvectSubsteps);
+
 	const double Minutes = DtSeconds / 60.0 / Parts;
+	// Whether anything ends colder than the highest melting point of any fluid (so it may have to
+	// freeze), and whether a tank or a junction needs its phase looked at. Noted where the values
+	// are read or written anyway, so that fluid which is nowhere near freezing or boiling costs
+	// no pass of its own.
+	bool bSegmentsBelow = bSegmentsBelowAtStart;
+	bool bNodesNeedBack = false;
 
 	TArray<double> InVolume;
 	TArray<double> InHeat;      // volume x temperature
@@ -1247,7 +1446,7 @@ void FAAFluidSystem::Advect(double DtSeconds)
 			const int32 Up = Segment.Flow > 0.0 ? Segment.A : Segment.B;
 			if (bAnyComposition)
 			{
-				InComposition[Down] = FAAComposition::Mix(InComposition[Down], InVolume[Down], Segment.Composition, Moved);
+				InComposition[Down] = MixFluid(InComposition[Down], InVolume[Down], Segment.Composition, Moved);
 			}
 			InVolume[Down] += Moved;
 			InHeat[Down] += Moved * Segment.Temperature;
@@ -1270,7 +1469,7 @@ void FAAFluidSystem::Advect(double DtSeconds)
 				{
 					if (bAnyComposition)
 					{
-						InComposition[Index] = FAAComposition::Mix(InComposition[Index], InVolume[Index], Node.Composition, Made);
+						InComposition[Index] = MixFluid(InComposition[Index], InVolume[Index], Node.Composition, Made);
 					}
 					InVolume[Index] += Made;
 					InHeat[Index] += Made * Node.Temperature;
@@ -1288,6 +1487,12 @@ void FAAFluidSystem::Advect(double DtSeconds)
 			}
 			else if (Node.Kind == EAAFluidNodeKind::Buffer)
 			{
+				if (Node.Frozen > 0.0)
+				{
+					// A tank with ice in it: to its equivalent temperature, as the segments above.
+					Node.Temperature = ToEquivalent(Fluids[Node.Fluid], Node.Temperature, Node.Frozen);
+					Node.Frozen = 0.0;
+				}
 				// Mix what arrives into the tank, then draw what leaves from the mix.
 				const double Total = Node.Volume + InVolume[Index];
 				if (Total > 0.0)
@@ -1295,9 +1500,10 @@ void FAAFluidSystem::Advect(double DtSeconds)
 					Node.Temperature = (Node.Volume * Node.Temperature + InHeat[Index]) / Total;
 					if (bAnyComposition)
 					{
-						Node.Composition = FAAComposition::Mix(Node.Composition, Node.Volume, InComposition[Index], InVolume[Index]);
+						Node.Composition = MixFluid(Node.Composition, Node.Volume, InComposition[Index], InVolume[Index]);
 					}
 				}
+				bNodesNeedBack |= Node.Temperature < HighestMeltingPoint || Node.Temperature > LowestBoilingPoint;
 				Node.OutTemperature = Node.Temperature;
 				if (bAnyComposition)
 				{
@@ -1311,6 +1517,7 @@ void FAAFluidSystem::Advect(double DtSeconds)
 				{
 					Node.OutTemperature = InHeat[Index] / InVolume[Index];
 					Node.Temperature = Node.OutTemperature;
+					bNodesNeedBack |= Node.OutTemperature < HighestMeltingPoint;
 					if (bAnyComposition)
 					{
 						Node.OutComposition = InComposition[Index];
@@ -1337,9 +1544,52 @@ void FAAFluidSystem::Advect(double DtSeconds)
 			const FAAFluidNode& Up = Nodes[Segment.Flow > 0.0 ? Segment.A : Segment.B];
 			if (bAnyComposition)
 			{
-				Segment.Composition = FAAComposition::Mix(Segment.Composition, Segment.Volume - Moved, Up.OutComposition, Moved);
+				Segment.Composition = MixFluid(Segment.Composition, Segment.Volume - Moved, Up.OutComposition, Moved);
 			}
 			Segment.Temperature = (Segment.Temperature * (Segment.Volume - Moved) + Moved * Up.OutTemperature) / Segment.Volume;
+			bSegmentsBelow |= Segment.Temperature < HighestMeltingPoint;
+		}
+	}
+
+	// Back from equivalent temperatures to a temperature and a frozen part; tanks boil off what is
+	// above their fluid's boiling point. Fluid that does not freeze or boil is not touched, and the
+	// passes are left out when nothing is cold or hot enough.
+	bAnyBlocked = false;  // every frozen part was taken out above, so only what is put back here counts
+	if (bSegmentsBelow)
+	{
+		for (FAAFluidSegment& Segment : Segments)
+		{
+			if (Segment.bAlive && Segment.Temperature < Fluids[Nodes[Segment.A].Fluid].MeltingPoint)
+			{
+				FromEquivalent(Fluids[Nodes[Segment.A].Fluid], Segment.Temperature, Segment.Temperature, Segment.Frozen);
+				bAnyBlocked |= Segment.IsBlocked();
+			}
+		}
+	}
+	if (bNodesNeedBack)
+	{
+		for (FAAFluidNode& Node : Nodes)
+		{
+			if (!Node.bAlive || Node.Kind == EAAFluidNodeKind::Source)
+			{
+				continue;  // a source's temperature is what it is set to make
+			}
+			const FAAFluid& Fluid = Fluids[Node.Fluid];
+			if (Node.Kind == EAAFluidNodeKind::Buffer)
+			{
+				if (Node.Temperature < Fluid.MeltingPoint)
+				{
+					FromEquivalent(Fluid, Node.Temperature, Node.Temperature, Node.Frozen);
+				}
+				BoilOff(Node);
+			}
+			else if (Node.OutTemperature < Fluid.MeltingPoint)
+			{
+				// A junction or sink shows what last flowed through it. That is kept in OutTemperature
+				// as an equivalent temperature; what is shown is worked out from it afresh each time.
+				double Frozen = 0.0;
+				FromEquivalent(Fluid, Node.OutTemperature, Node.Temperature, Frozen);
+			}
 		}
 	}
 }
@@ -1355,6 +1605,27 @@ void FAAFluidSystem::Step(float Dt)
 		RebuildNetworks();
 	}
 	const double DtSeconds = static_cast<double>(Dt);
+
+	// Heat tracing: up to its watts into each traced segment, but no more than brings the fluid to
+	// the set temperature (thawing it first). Before the flows are worked out, so a pipe that
+	// thaws in this step carries fluid in this step.
+	bool bStillTraced = false;
+	for (int32 Index = 0; bAnyTrace && Index < Segments.Num(); ++Index)
+	{
+		FAAFluidSegment& Segment = Segments[Index];
+		if (Segment.bAlive && Segment.TraceWatts > 0.0)
+		{
+			bStillTraced = true;
+			const FAAFluid& Fluid = Fluids[Nodes[Segment.A].Fluid];
+			const double Needed = GetSegmentHeatCapacity(Index) * (Segment.TraceSetpoint - ToEquivalent(Fluid, Segment.Temperature, Segment.Frozen));
+			if (Needed > 0.0)
+			{
+				EnergyTraced += HeatSegment(Index, FMath::Min(Needed, Segment.TraceWatts * DtSeconds));
+			}
+		}
+	}
+
+	bAnyTrace = bStillTraced;
 
 	// Which networks have new inputs since their last solve? The others keep their flows.
 	DirtyNetworks.Reset();
@@ -1416,7 +1687,7 @@ double FAAFluidSystem::GetTotalEnergy() const
 		if (Segment.bAlive)
 		{
 			const FAAFluid& Fluid = Fluids[Nodes[Segment.A].Fluid];
-			Total += Fluid.Density * Fluid.SpecificHeat * Segment.Volume * Segment.Temperature;
+			Total += Fluid.Density * Fluid.SpecificHeat * Segment.Volume * ToEquivalent(Fluid, Segment.Temperature, Segment.Frozen);
 		}
 	}
 	for (const FAAFluidNode& Node : Nodes)
@@ -1424,7 +1695,7 @@ double FAAFluidSystem::GetTotalEnergy() const
 		if (Node.bAlive && Node.Kind == EAAFluidNodeKind::Buffer)
 		{
 			const FAAFluid& Fluid = Fluids[Node.Fluid];
-			Total += Fluid.Density * Fluid.SpecificHeat * Node.Volume * Node.Temperature;
+			Total += Fluid.Density * Fluid.SpecificHeat * Node.Volume * ToEquivalent(Fluid, Node.Temperature, Node.Frozen);
 		}
 	}
 	return Total;
@@ -1451,6 +1722,13 @@ double FAAFluidSystem::AddSegmentHeat(int32 Segment, double Joules)
 
 double FAAFluidSystem::ApplySegmentHeat(int32 Segment, double Joules)
 {
+	const FAAFluid* Fluid = IsSegment(Segment) ? &Fluids[Nodes[Segments[Segment].A].Fluid] : nullptr;
+	if (Fluid != nullptr && Fluid->MeltingPoint > 0.0)
+	{
+		const double Given = HeatSegment(Segment, Joules);
+		EnergyExchanged += Given;
+		return Given;
+	}
 	const double Capacity = GetSegmentHeatCapacity(Segment);
 	if (!(Capacity > 0.0) || !FMath::IsFinite(Joules))
 	{
@@ -1479,6 +1757,85 @@ double FAAFluidSystem::ApplySegmentHeat(int32 Segment, double Joules)
 	return Taken;
 }
 
+double FAAFluidSystem::HeatSegment(int32 Segment, double Joules)
+{
+	const double Capacity = GetSegmentHeatCapacity(Segment);
+	if (!(Capacity > 0.0) || !FMath::IsFinite(Joules))
+	{
+		return 0.0;
+	}
+	FAAFluidSegment& Pipe = Segments[Segment];
+	const FAAFluid& Fluid = Fluids[Nodes[Pipe.A].Fluid];
+	// A fluid that freezes: the heat goes into (or comes out of) the ice first. No lower than all
+	// frozen at 0 K, no higher than the highest temperature.
+	const double Before = ToEquivalent(Fluid, Pipe.Temperature, Pipe.Frozen);
+	const double After = FMath::Clamp(Before + Joules / Capacity, -FreezeSpan(Fluid), static_cast<double>(AALimits::MaxTemperature));
+	FromEquivalent(Fluid, After, Pipe.Temperature, Pipe.Frozen);
+	bAnyBlocked |= Pipe.IsBlocked();
+	return Capacity * (After - Before);
+}
+
+double FAAFluidSystem::GetNodeHeatCapacity(int32 Node) const
+{
+	if (!IsNode(Node) || Nodes[Node].Kind != EAAFluidNodeKind::Buffer)
+	{
+		return 0.0;
+	}
+	const FAAFluid& Fluid = Fluids[Nodes[Node].Fluid];
+	return Fluid.Density * Fluid.SpecificHeat * Nodes[Node].Volume;
+}
+
+double FAAFluidSystem::AddNodeHeat(int32 NodeIndex, double Joules)
+{
+	const double Capacity = GetNodeHeatCapacity(NodeIndex);
+	if (!AALimits::InRange(Joules, -AALimits::MaxHeatPerCall, AALimits::MaxHeatPerCall) || !(Capacity > 0.0))
+	{
+		return 0.0;  // refused, or an empty tank: nothing changes
+	}
+	FAAFluidNode& Node = Nodes[NodeIndex];
+	const FAAFluid& Fluid = Fluids[Node.Fluid];
+	const double Before = ToEquivalent(Fluid, Node.Temperature, Node.Frozen);
+	const double After = FMath::Clamp(Before + Joules / Capacity, -FreezeSpan(Fluid), static_cast<double>(AALimits::MaxTemperature));
+	FromEquivalent(Fluid, After, Node.Temperature, Node.Frozen);
+	const double Taken = Capacity * (After - Before);
+	EnergyExchanged += Taken;
+	BoilOff(Node);
+	return Taken;
+}
+
+void FAAFluidSystem::BoilOff(FAAFluidNode& Node)
+{
+	const FAAFluid& Fluid = Fluids[Node.Fluid];
+	if (Node.Kind != EAAFluidNodeKind::Buffer || !(Fluid.BoilingPoint > 0.0) || !(Node.Temperature > Fluid.BoilingPoint) || !(Node.Volume > 0.0))
+	{
+		return;
+	}
+	// Everything above the boiling point turns liquid into steam: so many joules boil so many
+	// cubic metres. The steam leaves at the boiling point, taking its own heat and the latent heat
+	// (and, if the tank boils dry, whatever heat is left over).
+	const double PerVolume = Fluid.Density * Fluid.SpecificHeat;
+	const double Excess = PerVolume * Node.Volume * (Node.Temperature - Fluid.BoilingPoint);
+	const double LatentPerVolume = Fluid.Density * Fluid.LatentHeatVaporisation;
+	const double Boiled = LatentPerVolume > 0.0 ? FMath::Min(Excess / LatentPerVolume, Node.Volume) : Node.Volume;
+	Node.Volume -= Boiled;
+	Node.Temperature = Fluid.BoilingPoint;
+	VolumeVented += Boiled;
+	EnergyVented += PerVolume * Boiled * Fluid.BoilingPoint + Excess;
+}
+
+bool FAAFluidSystem::SetSegmentHeatTrace(int32 Segment, double Watts, double SetpointKelvin)
+{
+	if (!IsSegment(Segment) || !AALimits::InRange(Watts, 0.0, static_cast<double>(AALimits::MaxMachineWatts)) ||
+		!AALimits::InRange(SetpointKelvin, 0.0, static_cast<double>(AALimits::MaxTemperature)))
+	{
+		return false;
+	}
+	Segments[Segment].TraceWatts = Watts;
+	Segments[Segment].TraceSetpoint = Watts > 0.0 ? SetpointKelvin : 0.0;
+	bAnyTrace |= Watts > 0.0;
+	return true;
+}
+
 uint64 FAAFluidSystem::ComputeStateHash() const
 {
 	uint64 Hash = 14695981039346656037ull;
@@ -1491,6 +1848,10 @@ uint64 FAAFluidSystem::ComputeStateHash() const
 		HashValue(Hash, &Node.Flow, sizeof(double));
 		HashValue(Hash, &Node.Drain, sizeof(double));
 		HashValue(Hash, &Node.Fill, sizeof(double));
+		if (Node.Frozen != 0.0)  // so fluid that never froze hashes as it did before it could
+		{
+			HashValue(Hash, &Node.Frozen, sizeof(double));
+		}
 		Node.Composition.AppendHash(Hash);
 	}
 	for (const FAAFluidSegment& Segment : Segments)
@@ -1499,6 +1860,15 @@ uint64 FAAFluidSystem::ComputeStateHash() const
 		HashValue(Hash, &Flags, 1);
 		HashValue(Hash, &Segment.Temperature, sizeof(double));
 		HashValue(Hash, &Segment.Flow, sizeof(double));
+		if (Segment.Frozen != 0.0)
+		{
+			HashValue(Hash, &Segment.Frozen, sizeof(double));
+		}
+		if (Segment.TraceWatts != 0.0)
+		{
+			HashValue(Hash, &Segment.TraceWatts, sizeof(double));
+			HashValue(Hash, &Segment.TraceSetpoint, sizeof(double));
+		}
 		Segment.Composition.AppendHash(Hash);
 	}
 	HashValue(Hash, &VolumeProduced, sizeof(double));
@@ -1508,6 +1878,12 @@ uint64 FAAFluidSystem::ComputeStateHash() const
 	HashValue(Hash, &EnergyExchanged, sizeof(double));
 	HashValue(Hash, &VolumeRemoved, sizeof(double));
 	HashValue(Hash, &EnergyRemoved, sizeof(double));
+	if (EnergyTraced != 0.0 || VolumeVented != 0.0 || EnergyVented != 0.0)
+	{
+		HashValue(Hash, &EnergyTraced, sizeof(double));
+		HashValue(Hash, &VolumeVented, sizeof(double));
+		HashValue(Hash, &EnergyVented, sizeof(double));
+	}
 	HashValue(Hash, &StepCount, sizeof(uint64));
 	return Hash;
 }
@@ -1527,8 +1903,10 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 
 	int32 FluidCount = Fluids.Num();
 	double Scale = Fluids.SpecificHeatScale;
-	Ar << FluidCount << Scale;
-	if (bLoading && (Ar.IsError() || FluidCount < 0 || FluidCount > 4096 || !(Scale > 0.0) || !FMath::IsFinite(Scale)))
+	int32 SavedComponentCount = ComponentCount;
+	Ar << FluidCount << Scale << SavedComponentCount;
+	if (bLoading && (Ar.IsError() || FluidCount < 0 || FluidCount > 4096 || !(Scale > 0.0) || !FMath::IsFinite(Scale) ||
+		SavedComponentCount < 1 || SavedComponentCount > AALimits::MaxComponents))
 	{
 		return Fail();
 	}
@@ -1537,8 +1915,10 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 	for (int32 Index = 0; Index < FluidCount; ++Index)
 	{
 		FAAFluid Fluid = bLoading ? FAAFluid() : Fluids[Index];
-		Ar << Fluid.Name << Fluid.Density << Fluid.SpecificHeat;
-		if (bLoading && (Ar.IsError() || Table.Add(Fluid) < 0))
+		Ar << Fluid.Name << Fluid.Density << Fluid.SpecificHeat << Fluid.MeltingPoint << Fluid.LatentHeatFusion << Fluid.BoilingPoint << Fluid.LatentHeatVaporisation;
+		Fluid.Composition.Serialize(Ar);
+		// Add refuses a fluid with no composition; the component table's size is checked here.
+		if (bLoading && (Ar.IsError() || !Fluid.Composition.IsValid(SavedComponentCount) || Table.Add(Fluid) < 0))
 		{
 			return Fail();
 		}
@@ -1546,9 +1926,16 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 	if (bLoading)
 	{
 		Init(Table);
+		ComponentCount = SavedComponentCount;
 	}
 
 	Ar << VolumeProduced << VolumeConsumed << EnergyProduced << EnergyConsumed << EnergyExchanged << StepCount << VolumeRemoved << EnergyRemoved;
+	Ar << EnergyTraced << VolumeVented << EnergyVented;
+	if (bLoading && (Ar.IsError() || !(EnergyTraced >= 0.0) || !FMath::IsFinite(EnergyTraced) || !(VolumeVented >= 0.0) || !FMath::IsFinite(VolumeVented) ||
+		!(EnergyVented >= 0.0) || !FMath::IsFinite(EnergyVented)))
+	{
+		return Fail();
+	}
 	if (bLoading && (Ar.IsError() || !(VolumeProduced >= 0.0) || !FMath::IsFinite(VolumeProduced) || !(VolumeConsumed >= 0.0) || !FMath::IsFinite(VolumeConsumed) ||
 		!FMath::IsFinite(EnergyProduced) || !FMath::IsFinite(EnergyConsumed) || !FMath::IsFinite(EnergyExchanged) ||
 		!(VolumeRemoved >= 0.0) || !FMath::IsFinite(VolumeRemoved) || !(EnergyRemoved >= 0.0) || !FMath::IsFinite(EnergyRemoved)))
@@ -1570,7 +1957,7 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 	{
 		uint8 Kind = static_cast<uint8>(Node.Kind);
 		Ar << Kind << Node.bAlive << Node.bEnabled << Node.Fluid << Node.Elevation << Node.Rate << Node.Head << Node.Capacity;
-		Ar << Node.Volume << Node.Temperature << Node.Flow << Node.Drain << Node.Fill << Node.OutTemperature;
+		Ar << Node.Volume << Node.Temperature << Node.Flow << Node.Drain << Node.Fill << Node.OutTemperature << Node.Frozen;
 		Node.Composition.Serialize(Ar);
 		Node.OutComposition.Serialize(Ar);
 		if (bLoading)
@@ -1580,13 +1967,23 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 				AALimits::InRange(Node.Flow, -AALimits::MaxNodeFlow, AALimits::MaxNodeFlow) &&
 				AALimits::InRange(Node.Drain, -AALimits::MaxNodeFlow, AALimits::MaxNodeFlow) &&
 				AALimits::InRange(Node.Fill, -AALimits::MaxNodeFlow, AALimits::MaxNodeFlow) &&
-				AALimits::InRange(Node.OutTemperature, 0.0, AALimits::MaxLoadedTemperature) &&
-				Node.Composition.IsValid() && Node.OutComposition.IsValid();
+				// What leaves a node is kept as an equivalent temperature (see ToEquivalent), which for slush can be below 0.
+				AALimits::InRange(Node.OutTemperature, -AALimits::MaxLatentHeat / AALimits::MinSpecificHeat, AALimits::MaxLoadedTemperature) &&
+				// Fluid always has a composition, made of components the table has.
+				!Node.Composition.IsEmpty() && Node.Composition.IsValid(ComponentCount) &&
+				!Node.OutComposition.IsEmpty() && Node.OutComposition.IsValid(ComponentCount);
 			if (Ar.IsError() || Kind > static_cast<uint8>(EAAFluidNodeKind::Buffer) || Node.Fluid < 0 || Node.Fluid >= Fluids.Num() || !bNumbersOk)
 			{
 				return Fail();
 			}
 			Node.Kind = static_cast<EAAFluidNodeKind>(Kind);
+			// Frozen part: only a tank has one, and it agrees with the temperature.
+			if (Node.Kind == EAAFluidNodeKind::Buffer ? !PhaseIsConsistent(Fluids[Node.Fluid], Node.Temperature, Node.Frozen) : Node.Frozen != 0.0)
+			{
+				return Fail();
+			}
+			const FAAComposition& Own = Fluids[Node.Fluid].Composition;
+			bCustomCompositions |= !Node.Composition.Equals(Own) || !Node.OutComposition.Equals(Own);
 		}
 	}
 
@@ -1603,7 +2000,7 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 	for (FAAFluidSegment& Segment : Segments)
 	{
 		Ar << Segment.bAlive << Segment.bPump << Segment.A << Segment.B << Segment.Capacity << Segment.Length << Segment.Volume;
-		Ar << Segment.PumpHead << Segment.Temperature << Segment.Flow;
+		Ar << Segment.PumpHead << Segment.Temperature << Segment.Flow << Segment.Frozen << Segment.TraceWatts << Segment.TraceSetpoint;
 		Segment.Composition.Serialize(Ar);
 		if (bLoading)
 		{
@@ -1613,11 +2010,20 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 			const bool bNumbersOk = SegmentNumbersAreUsable(Segment, false) &&
 				AALimits::InRange(Segment.Temperature, 0.0, AALimits::MaxLoadedTemperature) &&
 				AALimits::InRange(Segment.Flow, -Segment.Capacity * (1.0 + 1.0e-9), Segment.Capacity * (1.0 + 1.0e-9)) &&
-				Segment.Composition.IsValid();
+				!Segment.Composition.IsEmpty() && Segment.Composition.IsValid(ComponentCount);
 			if (Ar.IsError() || !bEndsOk || !bNumbersOk)
 			{
 				return Fail();
 			}
+			if (!PhaseIsConsistent(Fluids[Nodes[Segment.A].Fluid], Segment.Temperature, Segment.Frozen) ||
+				!AALimits::InRange(Segment.TraceWatts, 0.0, static_cast<double>(AALimits::MaxMachineWatts)) ||
+				!AALimits::InRange(Segment.TraceSetpoint, 0.0, static_cast<double>(AALimits::MaxTemperature)))
+			{
+				return Fail();
+			}
+			bCustomCompositions |= !Segment.Composition.Equals(Fluids[Nodes[Segment.A].Fluid].Composition);
+			bAnyBlocked |= Segment.IsBlocked();
+			bAnyTrace |= Segment.TraceWatts > 0.0;
 		}
 	}
 	if (bLoading)

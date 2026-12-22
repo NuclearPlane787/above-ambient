@@ -141,7 +141,7 @@ bool FAALotConservationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Amount of a component = quantity x fraction"), Ore.GetAmount(1), 50.4, 1.0e-12);
 
 	// Merge: weighted average.
-	const FAALot Merged = AALots::Merge(Ore, Other);
+	const FAALot Merged = MergeMust(*this, Ore, Other);
 	CheckRules(*this, Merged.Composition, TEXT("merged"));
 	TestEqual(TEXT("Merge adds quantities"), Merged.Quantity, 150.0, 1.0e-12);
 	for (const int32 Component : { 1, 3, 4, 5 })
@@ -150,7 +150,7 @@ bool FAALotConservationTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Merged fraction is the weighted average"), Merged.Composition.GetFraction(1), (120.0 * 0.42 + 30.0 * 0.10) / 150.0, 1.0e-15);
 	const FAALot Empty;
-	TestTrue(TEXT("Merging with nothing changes nothing"), AALots::Merge(Ore, Empty).Composition.Equals(Ore.Composition) && AALots::Merge(Ore, Empty).Quantity == 120.0);
+	TestTrue(TEXT("Merging with nothing changes nothing"), MergeMust(*this, Ore, Empty).Composition.Equals(Ore.Composition) && MergeMust(*this, Ore, Empty).Quantity == 120.0);
 
 	// Split: both parts keep the composition.
 	FAALot Rest = Merged;
@@ -205,12 +205,12 @@ bool FAALotConservationTest::RunTest(const FString& Parameters)
 		const uint32 Operation = Random.Next() % 3;
 		if (Operation == 0 && A != B)
 		{
-			Lots[A] = AALots::Merge(Lots[A], AALots::Split(Lots[B], Lots[B].Quantity * Random.Unit()));
+			Lots[A] = MergeMust(*this, Lots[A], AALots::Split(Lots[B], Lots[B].Quantity * Random.Unit()));
 		}
 		else if (Operation == 1 && A != B)
 		{
 			FAALot Taken2 = AALots::Split(Lots[A], Lots[A].Quantity * Random.Unit());
-			Lots[B] = AALots::Merge(Lots[B], Taken2);
+			Lots[B] = MergeMust(*this, Lots[B], Taken2);
 		}
 		else
 		{
@@ -219,7 +219,7 @@ bool FAALotConservationTest::RunTest(const FString& Parameters)
 			FAALot T;
 			AALots::Separate(Lots[A], Rates, Random.Unit(), P, T);
 			Lots[A] = P;
-			Lots[B] = AALots::Merge(Lots[B], T);
+			Lots[B] = MergeMust(*this, Lots[B], T);
 		}
 	}
 	double Now[10] = {};
@@ -267,7 +267,7 @@ bool FAALotNeverPureTest::RunTest(const FString& Parameters)
 	FAALot B;
 	B.Quantity = 7.0;
 	B.Composition = Pure;
-	const FAALot Merged = AALots::Merge(A, B);
+	const FAALot Merged = MergeMust(*this, A, B);
 	CheckRules(*this, Merged.Composition, TEXT("merge at the limit"));
 
 	// A separator that claims to be perfect, applied again and again to its own product.
@@ -284,7 +284,7 @@ bool FAALotNeverPureTest::RunTest(const FString& Parameters)
 		AALots::Separate(Feed, Perfect, 0.0, Product, Tailings);
 		Purest = FMath::Max(Purest, CheckRules(*this, Product.Composition, TEXT("perfect separator product")));
 		CheckRules(*this, Tailings.Composition, TEXT("perfect separator tailings"));
-		AllTailings = AALots::Merge(AllTailings, Tailings);
+		AllTailings = MergeMust(*this, AllTailings, Tailings);
 		Feed = Product;
 	}
 	AddInfo(FString::Printf(TEXT("after 60 'perfect' separations: purity %.15f (%d nines), impurity %.3e"),
@@ -312,7 +312,7 @@ bool FAALotNeverPureTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAALotDeterminismTest, "AASim.Lot.Deterministic", AASimTests::Flags)
 bool FAALotDeterminismTest::RunTest(const FString& Parameters)
 {
-	auto Run = []()
+	auto Run = [this]()
 	{
 		FLcg Random(77);
 		FAALot Lot = MakeLot(500.0, { { 1, 0.3 }, { 2, 0.2 }, { 4, 0.4 }, { 5, 0.1 } });
@@ -323,8 +323,8 @@ bool FAALotDeterminismTest::RunTest(const FString& Parameters)
 			FAALot P;
 			FAALot T;
 			AALots::Separate(Lot, Rates, Random.Unit(), P, T);
-			Pile = AALots::Merge(Pile, T);
-			Lot = AALots::Merge(P, AALots::Split(Pile, Pile.Quantity * Random.Unit()));
+			Pile = MergeMust(*this, Pile, T);
+			Lot = MergeMust(*this, P, AALots::Split(Pile, Pile.Quantity * Random.Unit()));
 		}
 		uint64 Hash = 14695981039346656037ull;
 		Lot.Composition.AppendHash(Hash);
@@ -337,7 +337,7 @@ bool FAALotDeterminismTest::RunTest(const FString& Parameters)
 	// Merging is the same whichever lot comes first.
 	const FAALot A = MakeLot(12.5, { { 1, 0.3 }, { 4, 0.7 } });
 	const FAALot B = MakeLot(40.0, { { 1, 0.6 }, { 5, 0.4 } });
-	TestTrue(TEXT("Merge(A, B) and Merge(B, A) give the same composition"), AALots::Merge(A, B).Composition.Equals(AALots::Merge(B, A).Composition));
+	TestTrue(TEXT("Merge(A, B) and Merge(B, A) give the same composition"), MergeMust(*this, A, B).Composition.Equals(MergeMust(*this, B, A).Composition));
 	return true;
 }
 

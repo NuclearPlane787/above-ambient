@@ -12,6 +12,7 @@ struct FAAScenarioInfo
 	FIntVector SizeCells = FIntVector::ZeroValue;  // the scenario fills cells [0, SizeCells)
 	int32 SliceZ = 0;                              // a horizontal layer worth looking at (through the machines)
 	int32 NumMachines = 0;
+	int64 NumWallFaces = 0;
 };
 
 /**
@@ -53,6 +54,19 @@ namespace AAScenarios
 	/** One tick of the outside world for the belt benchmark: offers Lot to every input and empties every output. */
 	AASIM_API void DriveBeltBench(FAABeltSystem& System, const FAALot& Lot);
 
+	/** Outside temperature of the `building` scenario: a night at -15 C. PLACEHOLDER. */
+	constexpr float NightAmbient = 258.15f;
+
+	/**
+	 * `building`: a small walled building at night (spec 003a, stage C). 48 x 48 x 16 m of ground at
+	 * -15 C with a 16 x 12 x 4 m building on it: brick walls, an insulated roof, a timber partition
+	 * with a doorway, an outside door left open, and four machines. The walls stand on cell faces.
+	 * The scenario sets the ambient temperature itself (NightAmbient).
+	 */
+	AASIM_API bool BuildBuilding(FAAHeatWorld& World, const FAAMaterialTable& Materials, const FAAWallTable& Walls, const FAAHeatParams& Params, FAAScenarioInfo* OutInfo = nullptr);
+
 	/** Builds a heat scenario by name ("hall" or "large"). */
 	AASIM_API bool Build(const FString& Name, FAAHeatWorld& World, const FAAMaterialTable& Materials, const FAAHeatParams& Params, FAAScenarioInfo* OutInfo = nullptr);
+	/** The same, with wall types for the scenarios that have walls ("building"). */
+	AASIM_API bool Build(const FString& Name, FAAHeatWorld& World, const FAAMaterialTable& Materials, const FAAWallTable& Walls, const FAAHeatParams& Params, FAAScenarioInfo* OutInfo = nullptr);
 }

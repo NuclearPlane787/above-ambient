@@ -255,7 +255,7 @@ bool FAASaveRefusesTest::RunTest(const FString& Parameters)
 	};
 
 	// An unknown version: the version is the 32-bit number after the 4-byte tag.
-	for (const uint32 Version : { 0u, 1u, FAASimWorld::SaveVersion + 1u, 999u, 0xFFFFFFFFu })
+	for (const uint32 Version : { 0u, 1u, FAASimWorld::SaveVersion - 1u, FAASimWorld::SaveVersion + 1u, 999u, 0xFFFFFFFFu })
 	{
 		TArray<uint8> Bytes = Good;
 		FMemory::Memcpy(Bytes.GetData() + 4, &Version, sizeof(uint32));
@@ -295,12 +295,12 @@ bool FAASaveRefusesTest::RunTest(const FString& Parameters)
 	FAASimWorld World;
 	FString Error;
 	TArray<uint8> Bad = Good;
-	const uint32 Unknown = 7;
+	const uint32 Unknown = FAASimWorld::SaveVersion + 100;  // a version this build does not know (it was a fixed 7 until 7 became real)
 	FMemory::Memcpy(Bad.GetData() + 4, &Unknown, sizeof(uint32));
 	TestFalse(TEXT("Refused first"), World.Load(Bad, Error));
 	TestTrue(TEXT("Then a good save loads"), World.Load(Good, Error));
 	TestEqual(TEXT("...into the saved state"), World.ComputeStateHash(), GoodHash);
-	TestEqual(TEXT("The format version is 2"), FAASimWorld::SaveVersion, 2u);
+	TestEqual(TEXT("The format version is 9"), FAASimWorld::SaveVersion, 9u);
 	return true;
 }
 

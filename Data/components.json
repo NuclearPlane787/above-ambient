@@ -1,6 +1,6 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER components for compositions (spec 002, stage D): a handful of real Earth minerals and elements to exercise the purity system. Which components the game has, and the grade bands, come later from Shane. The first component must be 'trace': it stands for unidentified impurities, and is what keeps anything from being exactly 100 % pure.",
+  "about": "PLACEHOLDER components for compositions (spec 002, stage D): a handful of real Earth minerals and elements to exercise the purity system. Which components the game has, and the grade bands, come later from Shane. The first component must be 'trace': it stands for unidentified impurities, and is what keeps anything from being exactly 100 % pure. The table holds at most 1,024 components, and a composition may name only components that are in it. Add new components at the end: compositions refer to them by position.",
   "components": [
     { "name": "trace",        "kind": "trace",    "formula": "" },
     { "name": "hematite",     "kind": "mineral",  "formula": "Fe2O3" },
@@ -11,7 +11,15 @@
     { "name": "iron",         "kind": "element",  "formula": "Fe" },
     { "name": "copper",       "kind": "element",  "formula": "Cu" },
     { "name": "sulfur",       "kind": "element",  "formula": "S" },
-    { "name": "water",        "kind": "compound", "formula": "H2O" }
+    { "name": "water",        "kind": "compound", "formula": "H2O" },
+    { "name": "mineral_oil",  "kind": "compound", "formula": "" },
+    { "name": "carbon",         "kind": "element",  "formula": "C" },
+    { "name": "wood",           "kind": "compound", "formula": "" },
+    { "name": "wood_gas",       "kind": "compound", "formula": "" },
+    { "name": "kaolinite",      "kind": "mineral",  "formula": "Al2Si2O5(OH)4" },
+    { "name": "fired_clay",     "kind": "compound", "formula": "Al2Si2O7" },
+    { "name": "lime",           "kind": "compound", "formula": "CaO" },
+    { "name": "carbon_dioxide", "kind": "compound", "formula": "CO2" }
   ],
   "gradeBands": [
     { "name": "ultra-pure",     "minFraction": 0.9999 },

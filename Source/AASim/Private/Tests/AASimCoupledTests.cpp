@@ -174,12 +174,14 @@ bool FAACoupledStableTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("The fluid stays between its start and the block's start for 200 more steps"), bOrdered);
 
-	// A strong radiator takes hot fluid down to ambient and no further.
+	// A strong radiator takes hot fluid down to ambient and no further. Oil, since spec 003a stage G:
+	// the ambient here is below freezing, and water now stops at 0 C and freezes (checked below).
+	const int32 Oil = FluidTable.Find(TEXT("coolant_oil"));
 	FAASimWorld Second;
 	Second.Heat.Init(Materials, TestParams(1.0f));
 	Second.Fluids.Init(FluidTable);
-	const int32 C = Second.Fluids.AddJunction(Water, 0.0);
-	const int32 D = Second.Fluids.AddJunction(Water, 0.0);
+	const int32 C = Second.Fluids.AddJunction(Oil, 0.0);
+	const int32 D = Second.Fluids.AddJunction(Oil, 0.0);
 	const int32 HotPipe = Second.Fluids.AddPipe(C, D, 120.0, 10.0);
 	Second.AddRadiator(HotPipe, 1.0e9, 1.0e3);
 	const double Ambient = Second.Heat.GetParams().AmbientTemperature;
@@ -188,6 +190,32 @@ bool FAACoupledStableTest::RunTest(const FString& Parameters)
 	Second.Step(0.1f);
 	TestEqual(TEXT("...and it stays there"), Second.Fluids.GetSegment(HotPipe).Temperature, Ambient, 1.0e-9);
 	TestTrue(TEXT("The heat it gave off is counted"), Second.GetEnergyRadiated() > 0.0);
+
+	// The same with water: one step takes it to the melting point and freezes the part of it that the
+	// rest of the heat is worth; it is never colder than ambient, and ends there, all ice.
+	FAASimWorld Third;
+	Third.Heat.Init(Materials, TestParams(1.0f));
+	Third.Fluids.Init(FluidTable);
+	const int32 E = Third.Fluids.AddJunction(Water, 0.0);
+	const int32 F = Third.Fluids.AddJunction(Water, 0.0);
+	const int32 WaterPipe = Third.Fluids.AddPipe(E, F, 120.0, 10.0);
+	Third.AddRadiator(WaterPipe, 1.0e9, 1.0e3);
+	const FAAFluid& WaterFluid = FluidTable[Water];
+	const double StartKelvin = Third.Fluids.GetSegment(WaterPipe).Temperature;
+	Third.Step(0.1f);
+	TestEqual(TEXT("Water under a strong radiator below freezing stops at its melting point in one step"), Third.Fluids.GetSegment(WaterPipe).Temperature, WaterFluid.MeltingPoint, 1.0e-9);
+	TestEqual(TEXT("...with the rest of the heat taken out of it as ice"), Third.Fluids.GetSegment(WaterPipe).Frozen,
+		(WaterFluid.MeltingPoint - Ambient) * WaterFluid.SpecificHeat / WaterFluid.LatentHeatFusion, 1.0e-9);
+	TestTrue(TEXT("...having started warmer"), StartKelvin > WaterFluid.MeltingPoint);
+	bool bNeverBelowAmbient = true;
+	for (int32 Step = 0; Step < 40; ++Step)
+	{
+		Third.Step(0.1f);
+		bNeverBelowAmbient &= Third.Fluids.GetSegment(WaterPipe).Temperature >= Ambient - 1.0e-9;
+	}
+	TestTrue(TEXT("It is never colder than ambient"), bNeverBelowAmbient);
+	TestEqual(TEXT("It ends at ambient"), Third.Fluids.GetSegment(WaterPipe).Temperature, Ambient, 1.0e-6);
+	TestEqual(TEXT("...all ice"), Third.Fluids.GetSegment(WaterPipe).Frozen, 1.0);
 	return true;
 }
 

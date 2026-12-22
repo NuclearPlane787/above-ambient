@@ -66,11 +66,14 @@ struct AASIM_API FAAComposition
 
 	/**
 	 * True for an empty composition, and for one that Make could have built: at most
-	 * AALimits::MaxCompositionParts parts, sorted by component with none repeated and none below 0,
+	 * AALimits::MaxCompositionParts parts, sorted by component with none repeated, none below 0 and
+	 * none at or above AALimits::MaxComponents (the most a component table holds),
 	 * every fraction a number above 0 and at most 1, the fractions summing to 1. Parts is public, so
 	 * a composition that comes from outside is checked with this before the sim takes it in.
 	 */
-	bool IsValid() const;
+	bool IsValid() const { return IsValid(AALimits::MaxComponents); }
+	/** The same, for a component table of NumComponents entries: no part may name a component outside 0 .. NumComponents - 1. */
+	bool IsValid(int32 NumComponents) const;
 
 	bool Equals(const FAAComposition& Other) const;
 
@@ -78,11 +81,25 @@ struct AASIM_API FAAComposition
 	void AppendHash(uint64& Hash) const;
 };
 
-/** A quantity of material (kg, or m3 for fluids: any one unit, used consistently) and what it is made of. */
+/**
+ * A quantity of material and what it is made of.
+ *
+ * Item says what kind of thing it is (an index into the item table, spec 003a), and with it the
+ * unit of Quantity: kg for a bulk item, pieces for a part. A lot with Item -1 has no item: its
+ * Quantity is in whatever one unit its owner uses (m3 in a fluid network, kg in spec 002 code).
+ * Composition fractions are by mass.
+ *
+ * Energy is the lot's heat in joules above 0 K (spec 003a, stage F): a lot carries its temperature
+ * as energy, like a cell. Only a lot with an item has a temperature (the item table knows its
+ * specific heat: FAAItemTable::TemperatureOf); for a lot with no item Energy stays 0 and means
+ * nothing. Energies add when lots are poured together and divide in proportion on a split.
+ */
 struct FAALot
 {
 	double Quantity = 0.0;
 	FAAComposition Composition;
+	int32 Item = -1;
+	double Energy = 0.0;
 
 	/** Amount of one component in the lot: quantity x fraction. */
 	double GetAmount(int32 Component) const { return Quantity * Composition.GetFraction(Component); }
@@ -134,11 +151,18 @@ namespace AALots
 	 * A lot with quantity 0 is nothing, whatever its composition says.
 	 */
 	AASIM_API bool IsValid(const FAALot& Lot);
+	/** The same, for a component table of NumComponents entries (see FAAComposition::IsValid). */
+	AASIM_API bool IsValid(const FAALot& Lot, int32 NumComponents);
 
-	/** Whether Merge(A, B) would pour the two together: both valid and the total within the limit. */
+	/**
+	 * Whether TryMerge(A, B) would pour the two together: both valid, the total within the limit, and
+	 * both the same item (two lots of different items are never poured together; a lot of quantity
+	 * 0 is nothing and has no say).
+	 */
 	AASIM_API bool CanMerge(const FAALot& A, const FAALot& B);
 
 	/**
+	 * OLD CALL, kept so that code written against spec 002 still builds: use TryMerge.
 	 * Two lots poured together: quantities add, the composition is the weighted average.
 	 * A lot with quantity 0 is nothing: merging it changes nothing, the result is the other lot.
 	 * A lot that is not valid is refused, and so is B if the total would be above
@@ -149,11 +173,28 @@ namespace AALots
 	AASIM_API FAALot Merge(const FAALot& A, const FAALot& B);
 
 	/**
+	 * Two lots poured together, saying whether it happened (spec 003a). Use this, not Merge: Merge
+	 * cannot tell a caller that it refused, so a caller can drop the refused lot without noticing.
+	 *
+	 * Merged (true): Out holds both; quantities add, the composition is the weighted average. A lot
+	 * with quantity 0 is nothing, so merging one with a valid lot succeeds and gives the other lot.
+	 * Refused (false): one of the lots is not valid, they are different items, or the total would be above
+	 * AALimits::MaxLotQuantity. Out is then left exactly as it was, and the caller still owns A and B.
+	 * Out may be the same object as A or B.
+	 */
+	AASIM_API bool TryMerge(const FAALot& A, const FAALot& B, FAALot& Out);
+
+	/**
 	 * Takes Quantity out of a lot, or all of it if it holds less. The part taken and the part left
-	 * have the same composition as the lot had. Refused (nothing is taken, the lot is left as it
+	 * are the same item and have the same composition as the lot had. Refused (nothing is taken, the lot is left as it
 	 * was) if the lot is not valid or Quantity is negative, NaN or infinite.
 	 */
 	AASIM_API FAALot Split(FAALot& Lot, double Quantity);
+
+	/** Saves or loads one lot (quantity, item, energy, composition). The caller checks a loaded lot with IsValid. */
+	AASIM_API void Serialize(FArchive& Ar, FAALot& Lot);
+	/** Adds a lot to a hash. A lot with no item hashes as it did before lots had items. */
+	AASIM_API void AppendHash(const FAALot& Lot, uint64& Hash);
 
 	/**
 	 * One separator step. Recovery gives, per component, the share (0..1) of that component that
@@ -164,7 +205,7 @@ namespace AALots
 	 *
 	 * Returns false, with both outputs nothing, if it is refused: the input is not a valid lot, or
 	 * DefaultRecovery or a listed rate is not a number from 0 to 1. An input of quantity 0 is
-	 * nothing and gives nothing twice (true).
+	 * nothing and gives nothing twice (true). The two outputs have no item (-1): the caller says what they are.
 	 */
 	AASIM_API bool Separate(const FAALot& Input, TConstArrayView<FAACompositionPart> Recovery, double DefaultRecovery,
 		FAALot& OutProduct, FAALot& OutTailings);

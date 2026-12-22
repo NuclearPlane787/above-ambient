@@ -24,7 +24,9 @@ bool FAASimWorld::Step(float Dt)
 	Fluids.Step(Dt);
 	StepExchangers(static_cast<double>(Dt));
 	Heat.Step(Dt);
+	Processes.Step(Dt, Heat);
 	Belts.Step(Dt);
+	Belts.ExchangeHeat(Dt, Heat);
 
 	++TickCount;
 	SimTimeSeconds += static_cast<double>(Dt);
@@ -36,6 +38,7 @@ void FAASimWorld::Reset()
 	Heat.Init(FAAMaterialTable(), FAAHeatParams());
 	Fluids.Init(FAAFluidTable());
 	Belts.Init();
+	Processes.Reset();
 	Exchangers.Reset();
 	EnergyRadiated = 0.0;
 	TickCount = 0;
@@ -150,6 +153,22 @@ void FAASimWorld::StepExchangers(double Dt)
 	}
 }
 
+bool FAASimWorld::SetComponentTable(const FAAComponentTable& Components)
+{
+	const int32 Count = Components.Num();
+	const int32 OldBelts = Belts.GetComponentCount();
+	if (!Belts.SetComponentCount(Count))
+	{
+		return false;
+	}
+	if (!Fluids.SetComponentCount(Count))
+	{
+		Belts.SetComponentCount(OldBelts);  // both or neither
+		return false;
+	}
+	return true;
+}
+
 uint64 FAASimWorld::ComputeStateHash() const
 {
 	uint64 Hash = 14695981039346656037ull;
@@ -168,6 +187,11 @@ uint64 FAASimWorld::ComputeStateHash() const
 	Mix(&HeatHash, sizeof(uint64));
 	Mix(&FluidHash, sizeof(uint64));
 	Mix(&BeltHash, sizeof(uint64));
+	if (Processes.IsInitialized())  // so a world without process machines hashes as it did before they existed
+	{
+		const uint64 ProcessHash = Processes.ComputeStateHash();
+		Mix(&ProcessHash, sizeof(uint64));
+	}
 	for (const FAAHeatExchanger& Exchanger : Exchangers)
 	{
 		const uint8 Flags = (Exchanger.bAlive ? 1 : 0) | (static_cast<uint8>(Exchanger.Kind) << 1);
@@ -258,7 +282,7 @@ bool FAASimWorld::SerializeBody(FArchive& Ar)
 		}
 	}
 
-	return Belts.Serialize(Ar) && !Ar.IsError();
+	return Belts.Serialize(Ar) && Processes.Serialize(Ar, Heat.NumMachines()) && !Ar.IsError();
 }
 
 bool FAASimWorld::Save(TArray<uint8>& OutBytes)
