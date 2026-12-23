@@ -72,7 +72,16 @@ def hot_steel(k, mid, wide, long, thick, bow, r, step, hot, spots, bare):
     body, faces = [Vector((*p, mid[2] + thick)) for p in P], [list(f) for f in F]; last = [now[i] for i in range(m)]
     for d, z, h in ((0, thick - b, .43), (0, thick * .5, .62 if thick < .06 else .84), (0, b, .43), (b, 0, .70)):                  # edge, side, lower edge, underside
         s = len(body); body += ring(d, z); hs += [h * (1 + .10 * noise.noise(p * 9)) for p in body[s:]]; faces += [[s + i, s + (i + 1) % m, last[(i + 1) % m], last[i]] for i in range(m)]; last = list(range(s, s + m))
-    each = iter(hs); k.add(body, faces + [last[::-1]], "scale", heat=lambda p: next(each), frost=.9, soot=.40, tone=0, loose=True, smooth=False)
+    # cold it has to look like steel too: blue-gray where the scale came off, dark where it lies, a little rust, and its edges worn bright
+    def skin(f):
+        q = [body[i] for i in f]; u = sum(q, Vector()) / len(q); h = sum(hs[i] for i in f) / len(f); r = noise.noise(Vector((u.x * 5.5, u.y * 3, 9.1)))
+        return "ore" if r > .36 else "cast_iron" if h < .70 else "steel"
+    kinds = {}
+    for i, f in enumerate(faces): kinds.setdefault(skin(f) if i < len(F) else ("steel", "steel", "cast_iron", "scale")[(i - len(F)) // m], []).append(f)
+    kinds.setdefault("scale", []).append(last[::-1])
+    for mat, fs in kinds.items():
+        used = sorted({i for f in fs for i in f}); new = {i: j for j, i in enumerate(used)}; each = iter([hs[i] for i in used])
+        k.add([body[i] for i in used], [[new[i] for i in f] for f in fs], mat, heat=lambda p: next(each), frost=.9, soot={"scale": .40, "ore": .60, "cast_iron": .10, "steel": .30}[mat], tone=0, loose=True, smooth=False, back=False)
 
 def table(k, name):
     """The way from a port to the stand, as in front; the one behind is its mirror image."""
