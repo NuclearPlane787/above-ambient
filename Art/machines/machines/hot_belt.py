@@ -2,7 +2,7 @@
 How it works: steel plates lie one behind the other on two endless chains. Every plate has a roller at both ends, and the rollers run on rails left and right. The front edge of each plate is turned up over the plate before it, so nothing falls through. At both ends of a piece the chains go round toothed wheels on a shaft, so a line may end anywhere; the plates come back underneath, upside down, on a rail of their own. Cream guides keep things on the plates; they stand in one line with those of the belts and with the cheeks of every port.
   hot_1, hot_4         straight, 1 m and 4 m
   hot_right, hot_left  a quarter turn: the plates are wedges, pulled by one chain under their middle; their rollers, two at the wide end and one at the narrow, are joined by links and run on two round rails
-  hot_slope            climbs one cell in four metres; at both bends one plate at a time tips over; a motor of its own under the head pulls it up by a belt
+  hot_slope, _down     climbs one cell in four metres, or goes down as much; at both bends one plate at a time tips over; a motor of its own under the head pulls it up by a belt
   hot_splitter         one in, up to three out: a turntable, steel rollers in a ring, takes each thing round to the way out whose turn it is; a motor under one corner turns it by a pinion in the teeth of the ring
   hot_merger           up to three in, one out: from the sides things roll over two rollers and a steel sill onto the plates, a flap on each side holds them back while the plates are taken
   hot_end              a motor turns the end shaft through a pinion and a large wheel and so pulls the whole line; things stop at an iron buffer and are taken off with tongs
@@ -95,9 +95,9 @@ def bearing(k, c, out, cap=True):
         if cap: k.lathe([(.021, 0), (.017, .018)], "brass", at=(0, 0, .013), n=8)
         [nut(k, (e * .035, 0, .014), Z, .008, 4) for e in (-1, 1)]
 
-def tightener(k, y):
-    """On the long pieces a screw on each side pulls the bearings of the back shaft, so that the chains stay tight. y: where that shaft lies."""
-    for s in (-1, 1): p = Vector((.5 + s * (RAIL + .031), y, H - BACK / 2)); k.lathe([(.008, 0), (.008, .150)], "steel", at=p - Y * .195, rot=onto(Y), n=6); k.box((.034, .014, .056), "cast_iron", at=p - Y * .150 - Z * .028, bevel=0); nut(k, p - Y * .157, -Y, .013)
+def tightener(k, y, way=Y):
+    """On the long pieces a screw on each side pulls the bearings of the back shaft, so that the chains stay tight. y: where that shaft lies; way: from the middle of the piece to it."""
+    for s in (-1, 1): p = Vector((.5 + s * (RAIL + .031), y, H - BACK / 2)); k.lathe([(.008, 0), (.008, .150)], "steel", at=p - way * .195, rot=onto(way), n=6); k.box((.034, .014, .056), "cast_iron", at=p - way * .150 - Z * .028, bevel=0); nut(k, p - way * .157, -way, .013)
 
 def flip(o, s): return [(s * (RAIL + x), z) for x, z in (o if s > 0 else o[::-1])]
 def irons(k, path, sides=(-1, 1), guide=None, track=None, lower=None, low=LOWER):
@@ -189,24 +189,25 @@ def corner(k, hand=1):
 def other_hand(k):
     with k.place((1, 0, 0), mirror=True): corner(k, -1)
 
-def slope(k):
-    """Climbs towards the front. Two plates lie level at each end, 29 on the slope between; there they are half a millimetre further apart, so that it comes out even."""
-    foot, head, n = Vector((.5, 4 - 2 * P, H)), Vector((.5, 2 * P, H + 1)), 29; d = (head - foot).normalized(); u = d.cross(X); s = (head - foot).length / n; F = -Y
+def slope(k, falls=False):
+    """Climbs towards the front. Two plates lie level at each end, 29 on the slope between; there they are half a millimetre further apart, so that it comes out even. falls: the other piece, which goes down towards the front; its motor sits under the back, the upper end, and holds the plates back."""
+    lo, hi = (H + 1, H) if falls else (H, H + 1); yy = lambda y: 4 - y if falls else y; back = lambda line: line[::-1] if falls else line; inside = -Y if falls else Y          # how high it is behind and in front; all that belongs to the upper end stands at the other end
+    foot, head, n = Vector((.5, 4 - 2 * P, lo)), Vector((.5, 2 * P, hi)), 29; d = (head - foot).normalized(); u = d.cross(X); s = (head - foot).length / n; F = -Y
     for low in (0, 1):
-        z = -Z * BACK * low; b = "back_" if low else ""; q = dict(roll=0, shape=FLAT) if low else {}; a0, a1, b0, b1 = (v + z for v in (Vector((.5, 4, H)), foot, head, Vector((.5, 0, H + 1))))
+        z = -Z * BACK * low; b = "back_" if low else ""; q = dict(roll=0, shape=FLAT) if low else {}; a0, a1, b0, b1 = (v + z for v in (Vector((.5, 4, lo)), foot, head, Vector((.5, 0, hi))))
         if not low: stretch(k, "plates_foot", a0, a1, 2, skip=1); tips(k, "bend_foot", a1 - F * P / 2, F, a1 + d * P / 2, d); stretch(k, "plates", a1, b0, n, skip=1); tips(k, "bend_head", b0 - d * P / 2, d, b0 + F * P / 2, F); stretch(k, "plates_head", b0, b1, 2)
         else: stretch(k, "back_head", b1, b0, 2, skip=1, **q); tips(k, "back_bend_head", b0 + F * P / 2, -F, b0 - d * P / 2, -d, **q); stretch(k, "plates_back", b0, a1, n, skip=1, **q); tips(k, "back_bend_foot", a1 + d * P / 2, -d, a1 - F * P / 2, -F, **q); stretch(k, "back_foot", a1, a0, 2, **q)
-    m = (d + F).normalized().cross(X); path = [(Vector((.5, 4, H)), X, Z), (foot, X, m), (head, X, m), (Vector((.5, 0, H + 1)), X, Z)]; on = lambda y: foot + (head - foot) * ((foot.y - y) / (foot.y - head.y))
-    irons(k, path, track=[(on(y), X, u) for y in (3.70, .36)], lower=down(path, .005)); wheels(k, path[0], -1); tightener(k, 4 - SHAFT)
-    gx, ra, rb, m = .420, .103, .042, Vector((.66, .180, H + .630)); wheels(k, path[-1], 1, reach=(.352, gx + .035), more=lambda c: k.pulley(c + X * gx, X, ra, .05)); a, b = Vector((.5 + gx, SHAFT, H + 1 - BACK / 2)), Vector((.5 + gx, m.y, m.z))      # what climbs needs a motor of its own: under the head, on a shelf between the last legs, it turns the end shaft by a belt; its wire comes up in a pipe clipped to the cross pieces
+    m = (d + F).normalized().cross(X); path = [(Vector((.5, 4, lo)), X, Z), (foot, X, m), (head, X, m), (Vector((.5, 0, hi)), X, Z)]; on = lambda y: foot + (head - foot) * ((foot.y - y) / (foot.y - head.y))
+    irons(k, path, track=[(on(y), X, u) for y in (3.70, .36)], lower=down(path, .005)); wheels(k, *((path[-1], 1) if falls else (path[0], -1))); tightener(k, yy(4 - SHAFT), inside)
+    gx, ra, rb, m = .420, .103, .042, Vector((.66, yy(.180), H + .630)); wheels(k, *((path[0], -1) if falls else (path[-1], 1)), reach=(.352, gx + .035), more=lambda c: k.pulley(c + X * gx, X, ra, .05)); a, b = Vector((.5 + gx, yy(SHAFT), H + 1 - BACK / 2)), Vector((.5 + gx, m.y, m.z))      # what climbs needs a motor of its own: under the head, on a shelf between the last legs, it turns the end shaft by a belt; its wire comes up in a pipe clipped to the cross pieces
     with k.moves("motor_pulley", b, X, motion.turn(RATE / 4 * ra / rb), bearing=.03): k.pulley(b, X, rb, .05); k.lathe([(.012, m.x + .11 - b.x), (.012, .035)], "steel", at=b, rot=onto(X), n=8)
-    k.belt_drive(a, ra, b, rb, X, .042, turns=RATE / 4); motor(k, m, X, .078, .130, Y, m.z - .105); z = m.z - .105; k.box((.34, .240, .012), "paint", at=(m.x, .185, z - .012), bevel=0); k.box((.748, .012, .110), "paint", at=(.5, .311, z - .118), bevel=0); [k.box((.044, .034, .024), "cast_iron", at=(m.x, .296, h), bevel=0) for h in (.148, .628, z - .080)]
-    for e in (-1, 1): x = m.x + e * .13; k.extrude([(.306, z - .110), (.306, z - .006), (.075, z - .006), (.075, z - .024)], (x - .005, 0, 0), (x + .005, 0, 0), "paint", up=Z, edge=0)
-    for y in (3.45, 2.85, 2.25, 1.65, 1.05, .45): stay(k, on(y), X, u)
-    for y in (3.55, 2.45, 1.35, .31): legs(k, on(y) - Z * .02, X)
+    k.belt_drive(a, ra, b, rb, X, .042, turns=RATE / 4); motor(k, m, X, .078, .130, inside, m.z - .105); z = m.z - .105; k.box((.34, .240, .012), "paint", at=(m.x, yy(.185), z - .012), bevel=0); k.box((.748, .012, .110), "paint", at=(.5, yy(.311), z - .118), bevel=0); [k.box((.044, .034, .024), "cast_iron", at=(m.x, yy(.296), h), bevel=0) for h in (.148, .628, z - .080)]
+    for e in (-1, 1): x = m.x + e * .13; k.extrude(back([(yy(.306), z - .110), (yy(.306), z - .006), (yy(.075), z - .006), (yy(.075), z - .024)]), (x - .005, 0, 0), (x + .005, 0, 0), "paint", up=Z, edge=0)
+    for y in (3.45, 2.85, 2.25, 1.65, 1.05, .45): stay(k, on(yy(y)), X, u)
+    for y in (3.55, 2.45, 1.35, .31): legs(k, on(yy(y)) - Z * .02, X)
     for y, e in ((3.0, 1), (.8, -1)): sign(k, on(y) + X * .425 * e + u * .085, rot=Matrix((X, -d, u)).transposed(), side=e)
-    for e in (-1, 1): x = .5 + e * (RAIL + .062); k.bar((x, 2.45, .20), (x, 1.35, on(1.35).z - .22), .034, .010, up=X, edge=0); k.bar((x, 1.35, .20), (x, .31, 1.24), .034, .010, up=X, edge=0)      # the tall legs are braced
-    ends(k, ("in", "in", (.5, 4, H), "+y"), ("out", "out", (.5, 0, H + 1), "-y")); [k.collide((.13, 3 - i, 0), (.87 if i < 3 else .94, 4 - i, z)) for i, z in enumerate((.78, 1.05, 1.32, 1.52))]
+    for e in (-1, 1): x = .5 + e * (RAIL + .062); k.bar((x, yy(2.45), .20), (x, yy(1.35), on(yy(1.35)).z - .22), .034, .010, up=X, edge=0); k.bar((x, yy(1.35), .20), (x, yy(.31), 1.24), .034, .010, up=X, edge=0)      # the tall legs are braced
+    ends(k, ("in", "in", (.5, 4, lo), "+y"), ("out", "out", (.5, 0, hi), "-y")); [k.collide((.13, i if falls else 3 - i, 0), (.87 if i < 3 else .94, (i if falls else 3 - i) + 1, z)) for i, z in enumerate((.78, 1.05, 1.32, 1.52))]
 
 def roller(k, p, a, half, hold, r=.025, n=10, low=2):
     """A roller whose top is at p, half: half its length; its axle goes on to `hold` on both sides. What nobody sees from above, the lowest part of both, is left out."""
@@ -253,7 +254,7 @@ def merger(k):
 def end(k):
     y0, big, small, teeth, few, gx = 1.5 * P, .160, .050, 16, 5, .420; path = straight(1, .115); axis = Vector((.5, y0, H - BACK / 2)); dz = .205; pin = axis + Vector((0, math.sqrt((big + small) ** 2 - dz ** 2), -dz)); q = math.atan2(pin.z - axis.z, pin.y - axis.y)
     stretch(k, "plates", *there(1, 2 * P), 6, roll=6); stretch(k, "plates_back", *there(P, 1, H - BACK), 7, roll=0, shape=FLAT)
-    def gear(c): star(k, c + X * gx, X, big - .010, big + .010, teeth, .024, turned=q - .5 * math.tau / teeth); stub(k, c + X * (gx + .012), X, .126, .004, 12, "trim", tone=.5); stub(k, c + X * (gx + .016), X, .034, .012, 6, "cast_iron", tone=.5); [disc(k, c + X * (gx + .0178) + (Y * math.cos(t) + Z * math.sin(t)) * .080, X, .026, 7, "dark") for t in (.3, .3 + math.pi / 2, .3 + math.pi, .3 + 1.5 * math.pi)]
+    def gear(c): star(k, c + X * gx, X, big - .010, big + .010, teeth, .024, turned=q - .5 * math.tau / teeth); stub(k, c + X * (gx + .012), X, .126, .004, 12, "trim", tone=.5); stub(k, c + X * (gx - .012), -X, .126, .004, 10, "trim", tone=.5); stub(k, c + X * (gx + .016), X, .034, .012, 6, "cast_iron", tone=.5); [disc(k, c + X * (gx + .0178) + (Y * math.cos(t) + Z * math.sin(t)) * .080, X, .026, 7, "dark") for t in (.3, .3 + math.pi / 2, .3 + math.pi, .3 + 1.5 * math.pi)]
     irons(k, path, guide=straight(1, .19), track=straight(1, y0 + .11), lower=down(straight(1, y0)), low=[(-.027, -.026), (.014, -.026), (.014, .0085), (-.027, .0085)]); wheels(k, (Vector((.5, 0, H)), X, Z), 1, reach=(.352, gx + .02), shaft=y0, more=gear, under=False, n=6)
     stay(k, Vector((.5, .62, H)), X, Z); sill(k); legs(k, Vector((.5, .86, H)), X, tie=False, bolts=(1,)); legs(k, Vector((.5, .32, H)), X, bolts=(1,))
     motor(k, Vector((.69, pin.y, pin.z)), X, .078, .130, -Y, 0, 10, 9)
@@ -263,6 +264,6 @@ def end(k):
     sign(k, (.075, .62, H + .085), side=-1); ends(k, ("in", "in", (.5, 1, H), "+y")); k.hand("take off", (.5, .3, H + .1)); k.collide((.06, .04, 0), (.94, 1, .60))
 
 PIECES = {"hot_1": dict(cells=(1, 1, 1), build=lambda k: run(k, 1), triangles=2000), "hot_4": dict(cells=(1, 4, 1), build=lambda k: run(k, 4), triangles=8000), "hot_right": dict(cells=(1, 1, 1), build=corner, triangles=2000), "hot_left": dict(cells=(1, 1, 1), build=other_hand, triangles=2000),
-          "hot_slope": dict(cells=(1, 4, 2), build=slope, triangles=8000), "hot_splitter": dict(cells=(1, 1, 1), build=splitter, triangles=2000), "hot_merger": dict(cells=(1, 1, 1), build=merger, triangles=2000), "hot_end": dict(cells=(1, 1, 1), build=end, triangles=2000)}
-# for the pictures: 4 m towards the front, round the corner, through merger and splitter; from there to an end in front, up the slope to the back, and straight on round a corner to another end
-LAYOUT = [("hot_4", (0, 2, 0), 0), ("hot_right", (0, 1, 0), 0), ("hot_merger", (1, 1, 0), 1), ("hot_splitter", (2, 1, 0), 1), ("hot_end", (2, 0, 0), 0), ("hot_slope", (2, 2, 0), 2), ("hot_1", (3, 1, 0), 1), ("hot_left", (4, 1, 0), 1), ("hot_end", (4, 0, 0), 0)]
+          "hot_slope": dict(cells=(1, 4, 2), build=slope, triangles=8000), "hot_slope_down": dict(cells=(1, 4, 2), build=lambda k: slope(k, True), triangles=8000), "hot_splitter": dict(cells=(1, 1, 1), build=splitter, triangles=2000), "hot_merger": dict(cells=(1, 1, 1), build=merger, triangles=2000), "hot_end": dict(cells=(1, 1, 1), build=end, triangles=2050)}
+# for the pictures: down the slope towards the front, round the corner, through merger and splitter; from there to an end in front, up the slope to the back, and straight on round a corner to another end; the long piece stands beside it
+LAYOUT = [("hot_4", (0, 1, 0), 0), ("hot_slope_down", (2, 2, 0), 0), ("hot_right", (2, 1, 0), 0), ("hot_merger", (3, 1, 0), 1), ("hot_splitter", (4, 1, 0), 1), ("hot_end", (4, 0, 0), 0), ("hot_slope", (4, 2, 0), 2), ("hot_1", (5, 1, 0), 1), ("hot_left", (6, 1, 0), 1), ("hot_end", (6, 0, 0), 0)]
