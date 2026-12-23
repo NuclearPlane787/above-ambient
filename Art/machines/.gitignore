@@ -1,0 +1,4 @@
+# rebuilt from code in seconds
+out/
+export/
+__pycache__/
