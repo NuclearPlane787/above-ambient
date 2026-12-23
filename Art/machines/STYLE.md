@@ -32,7 +32,7 @@ Works machinery of about 1900 to 1930, looked after by people who are proud of i
 | `brass` | nameplate, gauges, oil cups, taps, small bushes. `copper`: pipes for air, oil and steam under .08 across, coils |
 | `timber` | skids, handles, crates. `belt`: every belt, for goods or a drive; its surface runs in the game |
 | `firebrick`, `stone`, `mortar`, `concrete` | masonry. `dark`: soot, coal, the inside of holes. `slate`, `porcelain`: anything with electricity |
-| `ore`, `limestone`, `sand`, `scale`, `water`, `rope`, `glass`, `lamp`, `zinc` | themselves. `lamp` is cool white when lit; `zinc`: roofs, jackets on pipes |
+| `ore`, `limestone`, `lime`, `sand`, `scale`, `water`, `rope`, `glass`, `lamp`, `signal`, `zinc` | themselves. `lime` is burnt lime, matt white; `lamp` is cool white when lit, `signal` green; `zinc`: roofs, jackets on pipes |
 
 ## Paint: the kind of work
 | Family | Colour | What it does |
@@ -41,15 +41,17 @@ Works machinery of about 1900 to 1930, looked after by people who are proud of i
 | `break` | royal blue | crushing, drilling, sorting |
 | `form` | plum | pressing, casting in moulds, cutting, putting together |
 | `power` | black | engines, generators, wires |
+| `chem` | olive | vessels where one thing becomes another without fire |
 | `move` | pale turquoise | belts, pumps, pipes, ropeway |
 | `hold` | slate gray | crates, bins, tanks |
 | `control` | light gray | switchboards, gauges |
-| `air` | ice blue | fans, vents, blowers |
+| `air` | ice blue | fans, vents, blowers: all that carries heat away |
 
 **Red, orange and yellow belong to heat, never to paint.** Brass and copper are metals and may stay as they are.
 
 ## Hot and frozen
 - `heat` is how hot a part gets when the machine runs flat out: 1.0 the fire itself, .75 to .95 what lies in it, .5 to .7 the lining and the lip of its door, .35 to .45 a door or a bar that begins to glow, .1 to .28 warm but not glowing. **Below .30 nothing glows.** Glow is seen through an opening, never on the outside of a wall. A machine without fire has no heat above .28.
+- What glows shows its shape. A bed all at one heat is a flat patch of light: give coals, slag and hot iron faces of different heat (`k.ember`, `k.embers`), dark crusts on top, bright gaps. What lies open looks cooler than its number: .57 to .75 on an upward face shows as salmon, .50 as orange, .45 as red-orange, .40 as deep red, .35 as dark red; from about .8 on everything is one pale tone.
 - `frost`: 1 for everything outside, 0 to .3 for what lies in the fire. Frost settles on top faces by itself.
 - `soot`: .2 to .8 above fire doors and on the lower half of what stands in dirt. Little: it is a clean shop.
 
@@ -58,4 +60,15 @@ Works machinery of about 1900 to 1930, looked after by people who are proud of i
 - Slow enough to follow: large wheels 30 to 90 turns a minute, small ones up to 240, hammers and slides 10 to 40 strokes.
 
 ## Every machine has
-Its ports from the kit, a nameplate on its front, feet or a bed, oil cups on the bearings a person can reach (those higher up are closed and greased), one gauge or lever a person would use. Wires come in on top of a post or of the lift, 1.9 m up or higher, so that nobody walks into them. No writing anywhere, no arrows but those on ports, no lights but `lamp`, no logos, no cables lying on the floor.
+Its ports from the kit, a nameplate on its front, feet or a bed, oil cups on the bearings a person can reach (those higher up are closed and greased), one gauge or lever a person would use. Wires come in on top of a post or of the lift, 1.9 m up or higher, so that nobody walks into them. No writing anywhere, no arrows but those on ports, no lights but `lamp` and `signal`, no logos, no cables lying on the floor.
+
+## What fresh eyes found most often
+Each machine was shown to somebody who didn't know it. These things came up again and again; look for them in your own pictures first.
+- **The place where the work happens is the best part of the machine, not the emptiest.** The die, the jaw, the coil, the fire: show how each piece is held (bolts, a wedge, a dovetail), what lies on what, and what the goods look like before and after.
+- **No large bare face at the front.** The end of a bed, the side of a case, a hood: lead the moulding round the corner and give the face its bolts, ribs or a cover. Calm surfaces belong between parts, not where the eye lands.
+- **Everything is held.** A pipe meets a vessel with a flange or a collar and is clipped to something every metre; a tool hangs on a hook; a post has a foot; a weight has a link; a motor sits on rails with bolts.
+- **Strips, rims and mouldings run round their corners.** Open mitres, ends that stick out like a beak and steps of a few millimetres are seen at once.
+- **What comes in goes somewhere.** Rollers end at a stop, a table or a chute; whatever leaves the machine was seen inside it; the way from one to the other can be followed with a finger, and nothing stands in it.
+- **Gears have teeth, windings have turns as thick as their wire, covers have a joint and bolts.** A smooth drum or box reads as unfinished.
+- **Lit means switched on:** where a lamp burns, the switch is closed and the needle stands up.
+- **The back is a front too.** The belt comes in there, and a player walks past it.

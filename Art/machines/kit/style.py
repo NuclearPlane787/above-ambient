@@ -16,13 +16,13 @@ BASE = {
     "trim": ((0.085, 0.088, 0.094), 0.50, 0.75), "belt": ((0.040, 0.031, 0.026), 0.72, 0.0), "slate": ((0.050, 0.057, 0.068), 0.42, 0.0), "porcelain": ((0.76, 0.75, 0.70), 0.16, 0.0),
     "glass": ((0.10, 0.13, 0.14), 0.06, 0.0), "lamp": ((0.74, 0.74, 0.70), 0.20, 0.0), "zinc": ((0.46, 0.48, 0.50), 0.40, 0.85), "concrete": ((0.30, 0.295, 0.28), 0.92, 0.0),
     "limestone": ((0.52, 0.49, 0.42), 0.92, 0.0), "sand": ((0.33, 0.25, 0.16), 0.95, 0.0), "rope": ((0.34, 0.26, 0.15), 0.92, 0.0), "scale": ((0.050, 0.047, 0.047), 0.62, 0.35),
-    "water": ((0.015, 0.035, 0.042), 0.05, 0.0),
+    "water": ((0.015, 0.035, 0.042), 0.05, 0.0), "lime": ((0.76, 0.75, 0.71), 0.95, 0.0), "signal": ((0.05, 0.42, 0.20), 0.20, 0.0),
 }
 
 # The palette in Unreal is a picture of COLUMNS x ROWS points: one column for each material (in the order of BASE), one row for each family.
 FAMILIES = ["", "heat", "break", "form", "power", "move", "hold", "control", "air", "chem"]          # new ones at the end, for the same reason
 COLUMNS, ROWS = 32, 16
-SPECIAL = {"belt": 1.0, "lamp": 0.5}          # materials that do something of their own: a belt's surface runs, a lamp can be lit
+SPECIAL = {"belt": 1.0, "lamp": 0.5, "signal": 0.5}          # materials that do something of their own: a belt's surface runs, a lamp can be lit
 
 def style(title, edge=1.0, bolt=1.0, smallest=0.0, band=1.0, brick=1.0, dirt=1.0, tone=1.0, colours=None, families=None):
     return S(title=title, edge=edge, bolt=bolt, smallest=smallest, band=band, brick=brick, dirt=dirt, tone=tone, colours=colours or {}, families=families or {})
@@ -39,7 +39,7 @@ STYLES = {
         families={
             "heat": {"paint": ((0.012, 0.105, 0.052), .32, 0)},        # bottle green    fires and furnaces
             "break": {"paint": ((0.020, 0.060, 0.190), .32, 0)},       # royal blue      crushing, sorting
-            "form": {"paint": ((0.105, 0.030, 0.140), .32, 0)},        # plum            pressing, cutting, putting together
+            "form": {"paint": ((0.075, 0.032, 0.100), .32, 0)},        # plum            pressing, cutting, putting together
             "power": {"paint": ((0.014, 0.015, 0.018), .24, 0)},       # black           engines, generators, wires
             "move": {"paint": ((0.105, 0.300, 0.300), .36, 0)},        # pale turquoise  belts, pumps, pipes, ropes
             "hold": {"paint": ((0.130, 0.160, 0.200), .38, 0)},        # slate gray      crates, bins, tanks

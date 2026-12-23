@@ -11,6 +11,7 @@ A moving part is a mesh about its `pivot`, with an `axis`. t is time in cycles: 
   crank_rod    the rod between them: pivot is the crank pin, axis the crank's own axis, `along` points from the crank to the piston
   level        contents: t = 1 is full, as modelled; at t = 0 they stand `metres` lower along the axis. The game sets it
   set          a lever, valve, needle or damper the game sets: round the axis from `low` to `high` degrees. `run`, 0 to 1: where it stands while the machine runs; left out, a switch is at 1, a door at 0, the rest at .6
+  shift        the same along a straight way: a gate, sluice or damper plate, from `low` to `high` metres along the axis. `run` as above
   run          a belt: it stands still, its surface runs. UV 1 holds metres along it and its speed at full run, metres a second"""
 import math
 from mathutils import Matrix, Vector
@@ -25,8 +26,10 @@ def crank_slide(radius, rod, per_minute): return dict(kind="crank_slide", radius
 def crank_rod(radius, rod, per_minute, along): return dict(kind="crank_rod", radius=radius, rod=rod, per_minute=per_minute, along=list(along))
 def level(metres): return dict(kind="level", metres=metres)
 def setting(low, high, run=None): return dict(kind="set", low=low, high=high, **({} if run is None else dict(run=run)))
+def shifting(low, high, run=None): return dict(kind="shift", low=low, high=high, **({} if run is None else dict(run=run)))
 def run(): return dict(kind="run")
-KINDS = ("turn", "swing", "rock", "slide", "screw", "loop", "crank_slide", "crank_rod", "level", "set", "run")
+KINDS = ("turn", "swing", "rock", "slide", "screw", "loop", "crank_slide", "crank_rod", "level", "set", "shift", "run")
+PUT = ("set", "shift")                          # what the game puts somewhere, instead of letting it go round
 
 def at_work(part):
     """Where a part the game sets stands while the machine runs, 0 to 1."""
@@ -42,6 +45,7 @@ def pose(part, t):
     if kind == "slide": return Matrix.Translation(a * m["metres"] * (1 - math.cos(w)) / 2)
     if kind == "loop": return Matrix.Translation(a * m["metres"] * (t % 1.0)) @ Matrix.Rotation(math.radians(m.get("degrees", 0)) * (t % 1.0), 4, a)
     if kind == "level": return Matrix.Translation(a * m["metres"] * (min(max(t, 0), 1) - 1))
+    if kind == "shift": return Matrix.Translation(a * (m["low"] + (m["high"] - m["low"]) * t))
     if kind == "set": return Matrix.Rotation(math.radians(m["low"] + (m["high"] - m["low"]) * t), 4, a)
     if kind in ("crank_slide", "crank_rod"):
         r, L = m["radius"], m["rod"]

@@ -15,11 +15,11 @@ mel, eal = unreal.MaterialEditingLibrary, unreal.EditorAssetLibrary
 SHADE = r"""
 float n = saturate(Noise);
 float3 paint = Palette.rgb; float kind = Surface.b;                                                // kind: 1 a belt, 0.5 a lamp
-if (kind > 0.75) { float s = frac((Along.x - Along.y * (Phase + Run * Seconds)) / 0.25); paint *= 1 + 1.8 * smoothstep(0.0, 0.015, s) * (1 - smoothstep(0.085, 0.10, s)); }       // ribs across, 0.25 m apart
+float rib = 0; if (kind > 0.75) { float s = frac((Along.x - Along.y * (Phase + Run * Seconds)) / 0.25); rib = smoothstep(0.0, 0.015, s) * (1 - smoothstep(0.085, 0.10, s)); paint *= 1 + 1.8 * rib; }       // ribs across, 0.25 m apart
 float3 c = paint * (0.89 - 0.17 * Tone + ToneK * 0.34 * Tone + n * 0.24);                       // neighbouring bricks and planks differ
 c = lerp(c, paint * 0.22 + 0.004, saturate((1 - Clean) * (0.55 + n) * Dirt));                    // soot and grime, in corners first
 float rough = Surface.r, metal = Surface.g;
-float f = saturate(saturate((NormalZ * 0.55 + n * 0.9 - 0.28) * 2.6 * Frost) * FrostK * (0.35 + Clean));   // frost lies on top, thinner in corners
+float f = saturate(saturate((NormalZ * 0.55 + n * 0.9 - 0.28) * 2.6 * Frost) * FrostK * (0.35 + Clean)) * (1 - 0.5 * rib);   // frost lies on top, thinner in corners and on the ribs of a belt
 c = lerp(c, float3(0.80, 0.87, 0.93), f);
 OutRoughness = lerp(rough, 0.75, f); OutMetallic = metal * (1 - f);
 float x = HeatK * Heat; x *= 1 - smoothstep(0.5, 0.8, x) * (0.22 * ToneK + 0.17 * (NormalZ * 0.5 + 0.5) + 0.11 * Clean);     // in a fire no two coals are alike: what lies open is cooler than the gaps between
@@ -29,7 +29,7 @@ float v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1.0 - 2.8
 float3 xyY = float3(3 * u, 2 * v, 0) / (2 * u - 8 * v + 4); float3 XYZ = float3(xyY.x, xyY.y, 1 - xyY.x - xyY.y) / xyY.y;
 float3 glow = max(0, float3(dot(XYZ, float3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, float3(-0.9692660, 1.8760108, 0.0415560)), dot(XYZ, float3(0.0556434, -0.2040259, 1.0572252))));
 OutGlow = glow * pow(max(x - 0.30, 0), 2.6) * (4 + 24 * n) * Glow;
-if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += float3(0.78, 0.90, 1.0) * 5 * Glow;
+if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += Palette.rgb / max(max(Palette.r, Palette.g), max(Palette.b, 0.01)) * float3(0.78, 0.90, 1.0) * 5 * Glow;       // a lamp lights in the colour of its glass
 return c;
 """
 
@@ -92,4 +92,4 @@ def make(folder, palette, surface, style, save):
     # the person beside the machines
     h = fresh(folder, "M_Person"); to(h, node(h, "Constant3Vector", -300, 0, constant=unreal.LinearColor(.42, .32, .23, 1)), "", P.MP_BASE_COLOR); to(h, node(h, "Constant", -300, 200, r=.9), "", P.MP_ROUGHNESS); mel.recompile_material(h); save(h)
 
-GLOW = 1.0       # how bright "as hot as it gets" is against the game's daylight (sun 8 lux); set by eye on the pictures of stage 1
+GLOW = 0.4       # how bright "as hot as it gets" is against the game's daylight (sun 8 lux); set by eye on the pictures of stage 1

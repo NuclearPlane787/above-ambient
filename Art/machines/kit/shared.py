@@ -3,6 +3,7 @@
 Metres. `at` is the middle of a part unless it says otherwise, `axis` a direction. Everything can be made inside k.place(...), k.on(side, along) or k.face(at, axis),
 which move and turn it with its ports and pivots. Pictures of all of them: make.py -- kit_parts front,back"""
 import math
+import bmesh
 from contextlib import contextmanager
 from mathutils import Matrix, Vector
 from . import motion
@@ -40,7 +41,7 @@ class Shared:
         self.add([(x, y, 0) for x, y in p] + [(x, y, L) for x, y in p], [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)] + [list(range(n))[::-1], list(range(n, 2 * n))], mat, m=Matrix.Translation(a) @ onto(b - a, up).to_4x4(), **k)
 
     def beam(self, a, b, size=.12, kind="I", mat="paint", wide=None, up=None, **k):
-        """A rolled profile from a to b. kind: I, U (open to its right), L, T, O (square tube). size: its height, along `up`; wide: its width."""
+        """A rolled profile from a to b, its ends cut square. kind: I, U (open to its right), L, T, O (square tube). size: its height, along `up`; wide: its width, if not the usual: .75 of the height for I, .5 for U, .9 for T, the same for L and O."""
         h, w = size / 2, (wide or size * {"I": .75, "U": .5, "L": 1, "T": .9, "O": 1}[kind]) / 2; t = max(.008, size * .10)
         self.extrude({"I": [(-w, -h), (w, -h), (w, t - h), (t / 2, t - h), (t / 2, h - t), (w, h - t), (w, h), (-w, h), (-w, h - t), (-t / 2, h - t), (-t / 2, t - h), (-w, t - h)],
             "U": [(-w, -h), (w, -h), (w, t - h), (t - w, t - h), (t - w, h - t), (w, h - t), (w, h), (-w, h)], "L": [(-w, -h), (w, -h), (w, t - h), (t - w, t - h), (t - w, h), (-w, h)],
@@ -50,6 +51,11 @@ class Shared:
         """A flat bar from a to b; its flat side looks along `up`."""
         self.extrude([(-wide / 2, -thick / 2), (wide / 2, -thick / 2), (wide / 2, thick / 2), (-wide / 2, thick / 2)], a, b, mat, up, **k)
 
+    def band(self, points, wide, high, mat="paint", edge=.003, **k):
+        """A bar bent along points that lie level, its corners mitred: cheeks, guides, rims. The points are its middle; wide: across, high: upright."""
+        P = [Vector(p) for p in points]; n = len(P); N = [Z.cross(q - p).normalized() for p, q in zip(P, P[1:])]; M = [N[0]] + [(p + q) / max(.3, 1 + p.dot(q)) for p, q in zip(N, N[1:])] + [N[-1]]; c = cut([(-wide / 2, -high / 2), (wide / 2, -high / 2), (wide / 2, high / 2), (-wide / 2, high / 2)], edge * self.style.edge); m = len(c)
+        self.add([p + s * x + Z * z for p, s in zip(P, M) for x, z in c], [[i * m + j, i * m + (j + 1) % m, (i + 1) * m + (j + 1) % m, (i + 1) * m + j] for i in range(n - 1) for j in range(m)] + [list(range(m))[::-1], [(n - 1) * m + j for j in range(m)]], mat, **k)
+
     def screw(self, a, b, r, pitch=.05, mat="steel", n=12, **k):
         """A rod with a real thread."""
         a, b = Vector(a), Vector(b); L = (b - a).length; m = max(2, round((L - pitch) / pitch * n)); d = min(pitch * .32, r * .3); vs, fs = [], []
@@ -58,6 +64,11 @@ class Shared:
             for rr, dz in ((r - d, -e), (r - d, -e * .45), (r, -e * .15), (r, e * .15), (r - d, e * .45)): vs.append((rr * math.cos(t), rr * math.sin(t), z + dz))
             if i: fs += [[5 * (i - 1) + q, 5 * i + q, 5 * i + q + 1, 5 * (i - 1) + q + 1] for q in range(4)]
         rot = onto(b - a); self.add(vs, fs, mat, m=Matrix.Translation(a) @ rot.to_4x4(), smooth=False, **k); self.rod(a, b, r - d + .001, mat, n=n, **k)
+
+    def coarse_screw(self, a, b, r, lead, starts=4, deep=None, mat="steel", n=11, **k):
+        """The screw of a press or a sluice: `starts` ridges side by side, so steep that a wheel's swing drives it. Right-handed. lead: metres it goes in one turn; motion.screw(metres, 360 * metres / lead, ...) moves it, about an axis that points from a to b."""
+        a, b = Vector(a), Vector(b); L = (b - a).length; deep = deep or r * .19; m = max(2, round(L / lead * n)); ring_ = [(r - deep * (1 - q), (j + e) / starts) for j in range(starts) for e, q in ((-.32, 0), (-.23, 1), (.23, 1), (.32, 0))]; c = len(ring_)
+        self.add([(q * math.cos(tau * (e + L * i / m / lead)), q * math.sin(tau * (e + L * i / m / lead)), L * i / m) for i in range(m + 1) for q, e in ring_], [[i * c + j, i * c + (j + 1) % c, (i + 1) * c + (j + 1) % c, (i + 1) * c + j] for i in range(m) for j in range(c)] + [list(range(c))[::-1], list(range(m * c, m * c + c))], mat, m=Matrix.Translation(a) @ onto(b - a).to_4x4(), smooth=True, **k)
 
     def spring(self, a, b, r, turns=6, wire=.008, mat="steel", **k):
         a, b = Vector(a), Vector(b); rot = onto(b - a); L = (b - a).length; self.pipe([a + rot @ Vector((r * math.cos(i * tau / 9), r * math.sin(i * tau / 9), L * i / (turns * 9))) for i in range(turns * 9 + 1)], wire, mat, n=5, bend=0, **k)
@@ -107,13 +118,13 @@ class Shared:
         at = Vector(at); q = lambda s, d, z: [at + Vector((x * s[0] / 2 + d[0], y * s[1] / 2 + d[1], z)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; B, T = q(bottom, (0, 0), 0), q(top, shift, height)
         for i in range(4):
             j = (i + 1) % 4; p = [B[i], B[j], T[j], T[i]]; out = (p[1] - p[0]).cross(p[3] - p[0]).normalized() * thick
-            self.add(p + [v + out for v in p], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, **k); self.rod(T[i] + out * .5, T[j] + out * .5, thick * 1.5, mat, n=8, **k); self.rod(B[i] + out * .5, T[i] + out * .5, thick * 1.1, mat, n=8, **k)
+            self.add(p + [v + out for v in p], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, **k); self.rod(T[i] + out * .5, T[j] + out * .5, thick * 1.5, mat, n=8, **k); self.rod(B[i] + out * .5, T[i] + out * .5, thick * 1.1, mat, n=8, **k); q = thick * 1.7; self.lathe([(0, -q), (q * .8, -q * .6), (q, 0), (q * .8, q * .6), (0, q)], mat, at=T[i] + (T[i] - (T[0] + T[2]) / 2).normalized() * thick * .6, n=8, cap=False, **k)
             for e in (.2, .5, .8): self.bolt(B[i].lerp(B[j], e) + (p[3] - p[0]).normalized() * .05 + out, out, .012)
 
     # ---- what machines hold ----
     def lump(self, at, size, mat="ore", **k):
         """A stone of 20 flat faces. at: its middle."""
-        g, f = (1 + 5 ** .5) / 2, self.rng.uniform; k.setdefault("loose", True)
+        g, f = (1 + 5 ** .5) / 2, self.dice("lump", at, size).uniform; k.setdefault("loose", True)
         V = [Vector(p).normalized() for p in ((-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1))]; s = Vector((f(.8, 1.15), f(.7, 1.0), f(.55, .85))) * size / 2
         m = Matrix.Translation(at) @ (Matrix.Rotation(f(0, tau), 3, "Z") @ Matrix.Rotation(f(-.7, .7), 3, "X")).to_4x4()
         self.add([Vector((v.x * s.x, v.y * s.y, v.z * s.z)) * f(.82, 1.12) for v in V], [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)], mat, m=m, **k)
@@ -129,45 +140,67 @@ class Shared:
         self.rubble(spot, rise, m, size, round(n * .4), mat, min(size[1] * .25, height * .25), **k)
 
     def rubble(self, spot, rise, grid=(10, 10), size=(.04, .10), stones=16, mat="ore", rough=.018, **k):
-        """A bed of broken stone on any floor. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. grid: how many stones lie side by side both ways (10 faces each); stones: loose ones on top, `size` metres; rough: how uneven it is."""
-        r = self.rng.uniform; nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); inside = lambda t, n: min(1 - r(.02, .25) / n, max(r(.02, .25) / n, t))
+        """A bed of broken stone on any floor. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. grid: how many stones lie side by side both ways (10 triangles each; they are open underneath, below the bed); stones: loose ones on top, `size` metres; rough: how uneven it is."""
+        nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); r = self.dice("rubble", spot(0, 0, 0), spot(1, 1, 0), nu, nv).uniform; inside = lambda t, n: min(1 - r(.02, .25) / n, max(r(.02, .25) / n, t))
         P = [spot(i / nu, j / nv, max(.001, rise(i / nu, j / nv) - rough * .9)) for i in range(nu + 1) for j in range(nv + 1)]                # what shows between the stones
         turned = (P[nv + 1] - P[0]).cross(P[1] - P[0]).dot(spot(.5, .5, 1) - spot(.5, .5, 0)) < 0; way = (lambda f: f[::-1]) if turned else (lambda f: f)
-        self.add(P, [way([c, c + nv + 1, c + nv + 2, c + 1]) for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j]], mat, soot=.75, tone=.0, **k)
+        rim = [i * (nv + 1) for i in range(nu + 1)] + [nu * (nv + 1) + j for j in range(1, nv + 1)] + [i * (nv + 1) + nv for i in range(nu - 1, -1, -1)] + list(range(nv - 1, 0, -1)); foot = len(P); P += [spot(c // (nv + 1) / nu, c % (nv + 1) / nv, 0) for c in rim]; q = len(rim)
+        self.add(P, [way([c, c + nv + 1, c + nv + 2, c + 1]) for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j]] + [way([rim[i], foot + i, foot + (i + 1) % q, rim[(i + 1) % q]]) for i in range(q)], mat, soot=.75, tone=.0, back=False, **k)
         for i in range(nu):
             for j in range(nv):
                 u, v, a, up = (i + .5 + r(-.18, .18)) / nu, (j + .5 + r(-.18, .18)) / nv, r(0, tau), r(.5, 1.7) * rough; lean = r(-.7, .7) * rough, r(-.7, .7) * rough; low, high = [], []
                 for q in range(4):
                     e = a + (q + r(-.22, .22)) * tau / 4; x, y = math.cos(e), math.sin(e); f, g = r(.66, .84), r(.30, .56); p, w = (inside(u + x * f / nu, nu), inside(v + y * f / nv, nv)), (inside(u + x * g / nu, nu), inside(v + y * g / nv, nv))
                     low.append(spot(*p, max(-.004, rise(*p) - rough * r(1.4, 2.0)))); high.append(spot(*w, max(.004, rise(*w) + up + x * lean[0] + y * lean[1])))
-                self.add(low + high, [way(f) for f in ([4, 5, 6, 7], [3, 2, 1, 0], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, **k)
+                self.add(low + high, [way(f) for f in ([4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, back=False, **k)
         wide, deep = ((spot(*p, 0) - spot(*q, 0)).length for p, q in (((1, .5), (0, .5)), ((.5, 1), (.5, 0))))
         for i in range(stones): s = r(*size); u, v = (r(min(.5, s / d), max(.5, 1 - s / d)) for d in (wide, deep)); self.lump(spot(u, v, rise(u, v) - rough * .3 + s * .06), s, mat, **k)          # their own size away from the walls
 
+    def ember(self, at, size, hot, mat="dark", fine=1, rough=.16, turn=None, wild=.07, crust=(), **k):
+        """A glowing lump, coal or iron. Every face has a heat of its own: what is white-hot keeps its edges. Dents are hotter, what looks up is cooler. size: three numbers; hot: how hot, a number or a function of the place, .57 to .85;
+        fine: 1 for 20 faces, 2 for 80; wild: how much the faces differ; crust: pairs of a direction and how much cooler the side is that looks there."""
+        b = bmesh.new(); bmesh.ops.create_icosphere(b, subdivisions=fine, radius=.5); r = self.dice("ember", at, size).uniform; m = turn or Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.6, .6), 3, "X"); w = {v: r(1 - rough, 1 + rough * .7) for v in b.verts}; vs, hs = [], []
+        for v in b.verts: v.co = Vector(at) + m @ Vector([c * s * w[v] for c, s in zip(v.co, size)])
+        b.normal_update(); warm = hot if callable(hot) else lambda p: hot
+        for f in b.faces: e = r(-wild, wild) - sum(c * min(1, max(0, f.normal.dot(p) - .7) * 6) for p, c in crust); vs += [v.co.copy() for v in f.verts]; hs += [min(1, max(.2, warm(v.co) + .8 * (1 - w[v]) - .08 * f.normal.z + e)) for v in f.verts]
+        b.free(); each = iter(hs); self.add(vs, [[i, i + 1, i + 2] for i in range(0, len(vs), 3)], mat, heat=lambda p: next(each), loose=True, back=False, **{"frost": .1, **k})
+
+    def embers(self, spot, rise, grid=(6, 4), size=.08, hot=.78, crust=.24, mat="dark", **k):
+        """A bed of glowing coals on any floor: dark on top, bright in the gaps. spot, rise and grid as in rubble(); size: of a coal; hot: a number or a function of the place; crust: how much cooler the tops are. About 15 triangles a coal."""
+        nu, nv = grid; r = self.dice("embers", Vector(spot(0, 0, 0)), Vector(spot(1, 1, 0)), nu, nv).uniform; k = {"frost": .1, **k}; place = lambda u, v, h: Vector(spot(u, v, h)); self.rubble(spot, lambda u, v: max(.002, rise(u, v) - size * .18), (nu, nv), (.01, .02), 0, mat, size * .05, heat=hot, **k)
+        for i in range(nu):
+            for j in range(nv): u, v = (i + .5 + r(-.2, .2)) / nu, (j + .5 + r(-.2, .2)) / nv; self.ember(place(u, v, max(size * .2, rise(u, v) + size * r(-.12, .12))), (size * r(.9, 1.2), size * r(.8, 1.05), size * r(.6, .85)), hot, mat, crust=((Z, crust),), **k)
+
     # ---- masonry ----
-    def brick_round(self, at, line, thick=.13, course=.13, wide=.30, mat="firebrick", hole=None, joint=.010, lining=True, **k):
-        """Courses of bricks round a vertical axis. line: the outside, (radius, height) from the bottom up; bricks lean with it, so a dome works too. hole(angle, height) -> True where none shall be.
-        lining: mortar behind the joints. wide, course: how large a brick is, before the style makes it larger."""
-        at = Vector(at); P = [Vector((r, z)) for r, z in line]; D = [0.0]
-        for a, b in zip(P, P[1:]): D.append(D[-1] + (b - a).length)
-        def on_line(s):
-            i = next((i for i in range(1, len(D)) if s <= D[i] + 1e-9), len(D) - 1); t = (s - D[i - 1]) / (D[i] - D[i - 1]); return P[i - 1].lerp(P[i], t), (P[i] - P[i - 1]).normalized()
-        rows = max(1, round(D[-1] / (course * self.style.brick))); c = D[-1] / rows; f = self.rng.uniform
+    def brick_round(self, at, line, thick=.10, course=.13, wide=.30, mat="firebrick", cuts=(), hole=None, joint=.017, odd=0, **k):
+        """Courses of bricks round a vertical axis, bent to it. line: their outside, (radius, height) from the bottom up; bricks lean with it, so a dome or a stack works too. wide, course: how large a brick is, before the style makes it larger.
+        cuts: openings, each (direction in degrees, half its width, height where its round top begins; 9 if it has none in this wall): the bricks are cut along them, an arch goes there. hole(angle, height) -> True where whole bricks are left out.
+        joint: how deep the bevels are. The bricks touch behind them, so no light gets through; there is no mortar. odd: 1 if the first course is to lie like the second of the wall below."""
+        at = Vector(at); P = [Vector(p) for p in line]; D = [0.0]
+        for p, q in zip(P, P[1:]): D.append(D[-1] + (q - p).length)
+        rows = max(1, round(D[-1] / (course * self.style.brick))); foot = min(p.y for p in P); rough = self.dice("bricks", at, P[0], P[-1]).uniform; way = lambda deg: Vector((math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0))
+        def surf(t):
+            """Radius, height and the way the wall looks (outwards, up), t of its length from the foot."""
+            s = t * D[-1]; i = next((i for i in range(1, len(D)) if s <= D[i] + 1e-9), len(D) - 1); d = (P[i] - P[i - 1]).normalized(); p = P[i - 1] + d * (s - D[i - 1]); return max(.001, p.x), p.y, d.y, -d.x
+        half = lambda p, w, zs: math.degrees(math.asin(min(.99, math.sqrt(max(0, w * w - max(0, p[1] - zs) ** 2)) / p[0])))
         for i in range(rows):
-            p, d = on_line((i + .5) * c); n = max(6, round(tau * p.x / (wide * self.style.brick)))
-            for j in range(n):
-                a = (j + (i % 2) * .5) * tau / n + .02 * (i % 3); half = math.pi / n
-                if hole and any(hole(a + e * half * .85, p.y + g * c) for e in (-1, 0, 1) for g in (-.3, .3)): continue
-                o = Vector((math.cos(a), math.sin(a), 0)); up = o * d.x + Z * d.y; out = o * d.y - Z * d.x; rot = Matrix((up.cross(out) * -1, out, up)).transposed()
-                self.box((tau * p.x / n - joint, thick, c - joint * .8), mat, at=at + o * p.x + Z * p.y - up * (c / 2 - joint * .4) + out * (f(-.005, .005) - thick / 2), rot=rot, bevel=.011, **k)
-        if lining:
-            N, q = 36, [on_line(D[-1] * i / 24) for i in range(25)]; vs = [at + Vector((math.cos(j * tau / N) * r, math.sin(j * tau / N) * r, z)) for p, d in q for r, z in ((max(.001, p.x - d.y * thick * .35), p.y + d.x * thick * .35),) for j in range(N)]
-            fs = [[i * N + j, i * N + (j + 1) % N, (i + 1) * N + (j + 1) % N, (i + 1) * N + j] for i in range(24) for j in range(N) if not (hole and hole((j + .5) * tau / N, (q[i][0].y + q[i + 1][0].y) / 2))]
-            self.add(vs, fs, "mortar", tone=.5, smooth=True, **{x: y for x, y in k.items() if x in ("heat", "frost", "soot")})
+            lo, hi = surf(i / rows + 1e-6), surf((i + 1) / rows - 1e-6); h = min(.4, joint / max(1e-6, math.dist(lo[:2], hi[:2]))); r = max(.02, (lo[0] + hi[0]) / 2); n = max(5, round(tau * r / (wide * self.style.brick))); a = ((i + odd) % 2 - .5) * 180 / n
+            holes = sorted((c, half(lo, w, zs), half(hi, w, zs)) for c, w, zs in cuts if lo[1] < zs + w)
+            for a0, a1, b0, b1 in [(p[0] + p[1], q[0] - q[1] + e, p[0] + p[2], q[0] - q[2] + e) for p, q, e in zip(holes, holes[1:] + holes[:1], [0] * (len(holes) - 1) + [360])] or [(a, a + 360, a, a + 360)]:
+                m = max(1, round(math.radians(a1 - a0) * r / (wide * self.style.brick))); cut_ = [0, *((j + .5) / m for j in range(m)), 1] if holes and (i + odd) % 2 else [j / m for j in range(m + 1)]
+                for u, v in zip(cut_, cut_[1:]):
+                    p0, p1 = a0 + (a1 - a0) * u, a0 + (a1 - a0) * v; q0, q1 = p0 if u else b0, p1 if v < 1 else b1
+                    if hole and any(hole(math.radians(p0 + (p1 - p0) * e), (lo[1] + hi[1]) / 2) for e in (.08, .5, .92)): continue
+                    f = rough(-.004, .004); e = min(.4, joint / max(1e-6, math.radians(p1 - p0) * lo[0])); s = max(1, round((p1 - p0) / 9)); vs, ids = [], []
+                    for g, end in [(0, 1), *((e + (1 - 2 * e) * j / s, 0) for j in range(s + 1)), (1, 1)]:
+                        ids.append([len(vs) + j for j in ((0, 0, 1, 1, 2, 3) if end else range(6))])
+                        for o, w in ((-joint, -.04), (-joint, 1.04), (-thick, 1.04), (-thick, -.04)) if end else ((-joint, -.04), (f, h), (f, 1 - h), (-joint, 1.04), (-thick, 1.04), (-thick, -.04)):
+                            R, z, nr, nz = surf(min(1, max(0, (i + w) / rows))); vs.append(at + way((p0 + (p1 - p0) * g) * (1 - w) + (q0 + (q1 - q0) * g) * w) * max(.001, R + nr * o) + Z * max(foot, z + nz * o))
+                    self.add(vs, [[p[j], q[j], q[(j + 1) % 6], p[(j + 1) % 6]] for p, q in zip(ids, ids[1:]) for j in range(6)] + [[q[j] for j in (0, 2, 4, 5)] for q in (ids[0], ids[-1])], mat, smooth=True, **k)
 
     def brick_wall(self, a, b, height, thick=.14, course=.13, wide=.30, mat="firebrick", hole=None, joint=.010, **k):
         """A straight wall on the line from a to b (its outer face is to the right of that line), in running bond. hole(along, height above a) -> True where there shall be no brick."""
-        a, b = Vector(a), Vector(b); d = (b - a).normalized(); L = (b - a).length; out = d.cross(Z); rot = Matrix((d, -out, Z)).transposed(); rows = max(1, round(height / (course * self.style.brick))); c = height / rows; n = max(1, round(L / (wide * self.style.brick))); w = L / n; f = self.rng.uniform; gaps = []
+        a, b = Vector(a), Vector(b); d = (b - a).normalized(); L = (b - a).length; out = d.cross(Z); rot = Matrix((d, -out, Z)).transposed(); rows = max(1, round(height / (course * self.style.brick))); c = height / rows; n = max(1, round(L / (wide * self.style.brick))); w = L / n; f = self.dice("bricks", a, b).uniform; gaps = []
         for i in range(rows):
             x = 0.0; first = True
             while x < L - 1e-6:
@@ -189,11 +222,11 @@ class Shared:
             for i in range(n):
                 t = math.pi * (i + .5) / n; big = key and i == n // 2; h = stone * (1.3 if big else 1); w0, w1 = (r * math.pi / n - .008), ((r + h) * math.pi / n - .008); o = Vector((math.cos(t), math.sin(t), 0)); s = Vector((-o.y, o.x, 0)); z = .03 if big else 0
                 self.box((w0, deep + z, h), mat, at=o * r + Vector((0, leg, (z - deep) / 2)), rot=Matrix((s, o.cross(s), o)).transposed(), bevel=.010, taper=(w1 / w0, 1), **k)
-            m = max(1, round(leg / .2)); half = [(r + .012, .012 - deep), (r + stone - .012, .012 - deep), (r + stone - .012, -.012), (r + .012, -.012)]
-            self.lathe(half, "mortar", at=(0, leg, 0), n=16, a0=0, a1=math.pi, closed=True, tone=.5, **{x: y for x, y in k.items() if x in ("heat", "frost", "soot")})
+            m = max(1, round(leg / .2)); cool = {x: y for x, y in k.items() if x in ("frost", "soot")}; h = k.get("heat", 0); cool["heat"] = (lambda p: .4 * h(p)) if callable(h) else .4 * h; half = [(r + .012, .012 - deep), (r + stone - .012, .012 - deep), (r + stone - .012, -.012), (r + .012, -.012)]
+            self.lathe(half, "mortar", at=(0, leg, 0), n=16, a0=0, a1=math.pi, closed=True, tone=.5, **cool)
             for q in (-1, 1):
-                self.box((stone - .024, leg + .01, deep - .024), "mortar", at=(q * (r + stone / 2), (leg + .01) / 2, .012 - deep), bevel=0, tone=.5, **{x: y for x, y in k.items() if x in ("heat", "frost", "soot")})
-                for i in range(m): self.box((stone, leg / m - .008, deep), mat, at=(q * (r + stone / 2), (i + .5) * leg / m, -deep), bevel=.012, **k)
+                self.box((stone - .028, leg + .01, deep - .028), "mortar", at=(q * (r + stone / 2), (leg + .01) / 2, .014 - deep), bevel=0, tone=.5, **cool)
+                for i in range(m): e = .004 if i else 0; self.box((stone, leg / m - .004 - e, deep), mat, at=(q * (r + stone / 2), (i + .5) * leg / m + (e - .004) / 2, -deep), bevel=.012, **k)
 
     # ---- drives ----
     def flywheel(self, at, axis, r, width=.12, spokes=6, mat="trim", hub=None, rim=.10, turned=.2, **k):
@@ -217,7 +250,7 @@ class Shared:
         for i in range(n): c = turned + i * tau / n; pts += [((r + q) * math.cos(c + e), (r + q) * math.sin(c + e)) for q, e in ((-p * .62, -tau / n * .32), (p * .55, -tau / n * .14), (p * .55, tau / n * .14), (-p * .62, tau / n * .32))]
         with self.face(at, axis):
             self.extrude(pts, (0, 0, -w), (0, 0, w), mat, up=Y, edge=0, **k); h = hub or r * .32; self.lathe([(0, -w * 1.5), (h, -w * 1.5), (h, w * 1.5), (0, w * 1.5)], mat, n=16, cap=False, **k)
-            for i in range(4 if r > .10 else 0): a = turned + i * tau / 4; [self.lathe([(0, e * (w + .001)), (r * .17, e * (w + .001))], "dark", at=(math.cos(a) * r * .6, math.sin(a) * r * .6, 0), n=12, cap=False) for e in (-1, 1)]
+            for i in range(4 if r > .10 else 0): a = turned + i * tau / 4; [self.lathe([(0, e * (w + .003)), (r * .17, e * (w + .003))], "dark", at=(math.cos(a) * r * .6, math.sin(a) * r * .6, 0), n=12, cap=False) for e in (-1, 1)]
 
     def belt_drive(self, a, ra, b, rb, axis, width=.07, mat="belt", thick=.009, turns=60, **k):
         """A flat belt round two wheels at a and b. axis, turns: as in the motion of the wheel at a (about the same axis, as often a minute), so that the belt goes with it. Its surface runs in the game: it needs no k.moves."""
@@ -235,7 +268,7 @@ class Shared:
         drop = drop or r * 1.25; b = length / 2; n = 18; s = tau / n; k = dict(k, heat=heat)
         with self.face(at, axis):
             self.extrude([(q * math.cos(i * s + e), q * math.sin(i * s + e)) for i in range(n) for q, e in ((r * .91, -s * .36), (r, -s * .16), (r, s * .16), (r * .91, s * .36))], (0, 0, -b * .62), (0, 0, b * .62), mat, up=Y, edge=0, **k)
-            for e in (-1, 1): self.lathe([(r * .97, e * b * .60), (r * .97, e * b * .72), (r * .80, e * b * .90), (r * .40, e * b * .94), (r * .34, e * b), (0, e * b)], mat, n=22, cap=False, **k)
+            for e in (-1, 1): self.lathe([(0, e * b * .60), (r * .97, e * b * .60), (r * .97, e * b * .72), (r * .80, e * b * .90), (r * .40, e * b * .94), (r * .34, e * b), (0, e * b)], mat, n=22, cap=False, **k)
             for i in range(6): a = i * tau / 6 + .3; self.box((r * .13, r * .30, .004), "dark", at=(math.cos(a) * r * .62, math.sin(a) * r * .62, -b * .925), rot=Matrix.Rotation(a - math.pi / 2, 3, "Z"), bevel=0)
             self.box((r * .78, r * .40, b * .62), mat, at=(0, r * 1.08, -b * .31), bevel=.008, **k); self.box((r * 1.75, .022, b * 1.15), mat, at=(0, -drop + .011, -b * .575), bevel=.006, **k)
             for e in (-1, 1):
@@ -274,9 +307,9 @@ class Shared:
             for y, t, words in ((.17, .15, ((-.33, -.06), (-.02, .33))), (.00, .055, ((-.24, -.10), (-.07, .06), (.09, .24))), (-.13, .055, ((-.30, -.16), (-.13, .02), (.05, .13), (.16, .30))), (-.27, .055, ((-.17, -.02), (.02, .17)))): [flat(a, b, y - t / 2, y + t / 2) for a, b in words]
             for sx in (-1, 1): [self.bolt((sx * wide * .42, sy * h * .36, .007), (0, 0, 1), .010, "brass") for sy in (-1, 1)]
 
-    def lamp(self, at, axis, r=.034, **k):
-        """A signal lamp: a lens in a brass ring. The game lights it; its colour is cool white, never a warm one."""
-        with self.face(at, axis): self.lathe([(r * 1.3, 0), (r * 1.3, .012), (r * 1.12, .026), (r * .98, .026), (r * .98, .010)], "brass", n=16, cap=False, **k); self.lathe([(r, .010), (r * .85, .010 + r * .35), (r * .5, .010 + r * .62), (0, .010 + r * .72)], "lamp", n=16, cap=False, **k)
+    def lamp(self, at, axis, r=.034, mat="lamp", **k):
+        """A signal lamp: a lens in a brass ring, with a groove cut into it, so that it does not turn into a white disc when it is lit. The game lights it. mat: "lamp" cool white, "signal" green; never a warm colour, that means heat."""
+        with self.face(at, axis): self.lathe([(r * 1.3, 0), (r * 1.3, .012), (r * 1.12, .026), (r * .98, .026), (r * .98, .010)], "brass", n=16, cap=False, **k); z = lambda q: .010 + r * .72 * (1 - q * q) ** .5; [self.lathe([(r * q, z(q)) for q in cut], m, n=16, cap=False, **k) for m, cut in (("glass", (1, .92, .80)), (mat, (.80, .66, .52)), ("glass", (.52, .40)), (mat, (.40, .2, 0)))]
 
     def lever(self, foot, tip, r=.012, mat="steel", knob="timber", **k):
         """A hand lever with a knob; it turns about `foot`."""
@@ -319,22 +352,26 @@ class Shared:
         s = 1 if way == "in" else -1; h = size / 2; pts = [(-.35 * h, -h), (.35 * h, -h), (.35 * h, .05 * h), (h * .9, .05 * h), (0, h), (-h * .9, .05 * h), (-.35 * h, .05 * h)]; pts = pts if s > 0 else [(-x, -y) for x, y in pts]
         n = len(pts); at = Vector(at); self.add([at + Vector((x, y, z)) for z in (0, .005) for x, y in pts], [list(range(n))[::-1], list(range(n, 2 * n))] + [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)], mat, tone=.5)
 
-    def item_port(self, side, cell, name, way, deep=.36, legs=True, arrow=1):
+    def item_port(self, side, cell, name, way, deep=.36, legs=True, arrow=1, floor=0.0, fine=False):
         """Where a belt meets the machine. Rollers level with the belt between two cheeks; "in" opens like a funnel, "out" is straight; a cream arrow shows the way.
         side: "-y" front, "+y" back, "-x", "+x". cell: which cell of that side, 0 is the first from the left as you stand before it. deep: how far in it reaches; there the machine takes over.
-        legs: False, True (a pair near the edge) or 2 (one more pair at its inner end; for deep ones). arrow: its plate is on the right (1) or the left (-1)."""
+        legs: False, True (a pair near the edge) or 2 (one more pair at its inner end; for deep ones). arrow: its plate is on the right (1) or the left (-1), 0: none, the machine has its own. floor: how high the legs stand, on a machine with a bed. fine: plates between the rollers, so that ore, slag and coal don't fall through."""
         from .parts import PORT_HEIGHT as h
         w, r = .32, .032
         with self.on(side, cell + .5):
             n = max(2, round((deep - .02) / .10)); f = min(.20, deep * .6); half = lambda y: w + .012 + (.09 * max(0, 1 - (y - .012) / (f - .012)) if way == "in" else 0)
             for y in [.040 + i * (deep - .08) / (n - 1) for i in range(n)]: self.rod((.006 - half(y), y, h - r), (half(y) - .006, y, h - r), r, "steel", n=10); q = half(y) + (.036 if y > f else .044 if way == "in" else .036); self.rod((-q, y, h - r), (q, y, h - r), .011, "steel", n=6, bevel=0)
+            if fine: ys = [.040 + i * (deep - .08) / (n - 1) for i in range(n)]; [self.box((2 * half((p + q) / 2) - .004, q - p - 2 * r - .006, .010), "steel", at=(0, (p + q) / 2, h - .014), bevel=0) for p, q in zip(ys, ys[1:])]
             for s in (-1, 1):
                 flare = .09 if way == "in" else 0; a, b, c = Vector((s * (w + .016 + flare), max(.012, .027 * flare / math.hypot(flare, f - .02)), 0)), Vector((s * (w + .016), f, 0)), Vector((s * (w + .016), deep, 0))
-                for p, q in ((a, b), (b, c)):
-                    d = (q - p).normalized(); u = Z; self.bar(p + Z * (h - .025), q + Z * (h - .025) + d * (.004 if q == b else 0), .20, .026, "paint", up=(d.y, -d.x, 0)); self.bar(p + Z * (h + .082), q + Z * (h + .082) + d * (.006 if q == b else 0), .050, .018, "trim", edge=.005)
-                for y in ([min(.11, deep * .4)] if legs else []) + ([deep - .08] if legs == 2 else []): x = s * (w + .03); self.beam((x, y, .045), (x, y, h - .10), .05, "L", "paint", up=(0, 1, 0)); self.foot((x, y, 0), .11)
-            self.box((2 * w + .02, deep - .02, .012), "paint", at=(0, deep / 2, h - .115), bevel=0); self.box((2 * half(.036) + .010, .020, .05), "paint", at=(0, .036, h - .118), bevel=.004)
-            self.box((.13, .15, .010), "paint", at=(arrow * (w + .095), max(.14, f + .02) + .03, h + .082), bevel=.003); self.arrow((arrow * (w + .095), max(.14, f + .02) + .03, h + .092), way, .115); self.port("item", name, (0, 0, h), "-y", way=way)
+                line = [a, b, c] if flare else [a, c]; self.band([p + Z * (h - .025) for p in line], .026, .20); self.band([p + Z * (h + .082) for p in line], .050, .018, "trim", edge=.005)
+                for y in ([min(.11, deep * .4)] if legs else []) + ([deep - .08] if legs == 2 else []): x = s * (w + .03); self.beam((x, y, floor + .045), (x, y, h - .10), .05, "L", "paint", up=(0, 1, 0)); self.foot((x, y, floor), .11)
+            ys = (.032, f, deep - .012) if way == "in" else (.032, deep - .012); self.extrude([(half(y) + .008, y) for y in ys] + [(-half(y) - .008, y) for y in ys[::-1]], (0, 0, h - .115), (0, 0, h - .103), "paint", up=Y, edge=0); self.box((2 * half(.036) + .010, .020, .05), "paint", at=(0, .036, h - .118), bevel=.004)
+            self.port("item", name, (0, 0, h), "-y", way=way)
+            if not arrow: return
+            y = max(.085, min(max(.17, f + .05), deep - .078)); x = arrow * (w + .108 + (.09 * max(0, 1 - (y - .085) / (f - .012)) if way == "in" else 0)); x = max(-.43, min(.43, x))
+            with self.place((x, y, h + .118), rot=Matrix.Rotation(math.radians(38), 3, "X")): self.box((.13, .15, .010), "paint", at=(0, 0, -.010), bevel=.003, frost=.3); self.arrow((0, 0, 0), way, .115)       # it leans, so that one can read it from the front and from above; little frost, or a cream arrow would vanish on it
+            self.box((.045, .020, .150), "paint", at=(x, y + .004, h - .040), bevel=.004); q = arrow * (half(y) + .017); self.box((abs(x - q) + .02, .013, .028), "paint", at=((x + q) / 2, y + .004, h - .034), bevel=.003)
 
     def pipe_port(self, side, cell, name, way, deep=.30, mat="paint", stand=True, r=.125):
         """Where a pipe meets the machine: a cream flange on the edge of the cells, its axis at PORT_HEIGHT. deep: how far in the stub reaches."""
@@ -349,7 +386,7 @@ class Shared:
     def wire_port(self, name, at, axis=(0, 0, 1), way="in"):
         """Where a wire is fixed: a white insulator with a brass cap. at: the surface it stands on. The wire ends at its tip."""
         with self.face(at, axis):
-            self.lathe([(.040, 0), (.040, .012), (.030, .018), (0, .018)], "cast_iron", n=14, cap=False); self.lathe([(.026, .014), (.058, .030), (.062, .044), (.036, .060), (.034, .072), (.050, .084), (.053, .096), (.030, .112), (.024, .130), (0, .134)], "porcelain", n=16, cap=False)
+            self.lathe([(0, 0), (.040, 0), (.040, .012), (.030, .018), (0, .018)], "cast_iron", n=14, cap=False); self.lathe([(.026, .014), (.058, .030), (.062, .044), (.036, .060), (.034, .072), (.050, .084), (.053, .096), (.030, .112), (.024, .130), (0, .134)], "porcelain", n=16, cap=False)
             self.lathe([(.017, .128), (.017, .148), (.011, .152), (.011, .166), (0, .170)], "brass", n=10, cap=False)
         a = Vector(axis).normalized(); tip = Vector(at) + a * .17; i = max(range(3), key=lambda i: abs(a[i])); self.port("wire", name, tip, ("+" if a[i] > 0 else "-") + "xyz"[i], way=way); return tip
 
@@ -359,6 +396,7 @@ class Shared:
         It needs width + .18 by .44 m of floor. Things roll in at the front at PORT_HEIGHT, so an item_port goes before it; best k.item_port(side, cell, ..., deep=.55, legs=2), then into=.55 and port=0.
         port: where the port's middle lies, seen from the lift's: boards then lead things from its .64 m to the lift's mouth. None: no boards.
         spout: where it throws them, (y, z) or, to one side, (x, y, z), seen from its own front; at least as steep as 35 degrees. top: height of the upper wheel's shaft, it ends .23 higher; left out: as high as the spout needs.
+        load: what lies in its buckets, or a function (at, size) that makes one lump of it.
         drive: which side its motor is on, 1 right, -1 left, 0 none; its box wants a pipe with the wire (k.pipe, r .012) from the machine's switch.
         Moving parts: <name>_up, <name>_down (buckets) and <name>_wheel."""
         r, lip, cy, zb = .085, .10, .222, .205; w = width / 2; X0, D = w + .026, .444; sx1, y1, z1 = spout if spout and len(spout) == 3 else (0, *(spout or (0, 0)))
@@ -367,19 +405,25 @@ class Shared:
         for sx in (-1, 1):                                                                                      # frame
             for y in (.018, D - .018): self.beam((sx * X0, y, .02), (sx * X0, y, top + .02), .036, "L", "paint", up=(0, 1, 0)); self.box((.075, .075, .02), "cast_iron", at=(sx * X0, min(max(y, .04), D - .04), 0), bevel=.004)
             m = max(1, round((top - .6) / .62))
-            for i in range(m + 1): z = .60 + (top - .72) * i / m; self.bar((sx * (X0 + .014), .02, z), (sx * (X0 + .014), D - .02, z), .035, .010, "paint", up=(1, 0, 0)); (i < m) and self.bar((sx * (X0 + .014), .03, z), (sx * (X0 + .014), D - .03, z + (top - .72) / m), .028, .008, "paint", up=(1, 0, 0))
+            for i in range(m + 1): z = .60 + (top - .72) * i / m; self.bar((sx * (X0 + .017), .02, z), (sx * (X0 + .017), D - .02, z), .035, .010, "paint", up=(1, 0, 0)); (i < m) and self.bar((sx * (X0 + .011), .03, z), (sx * (X0 + .011), D - .03, z + (top - .72) / m), .028, .008, "paint", up=(1, 0, 0))
             self.box((.016, D - .03, .40), "paint", at=(sx * (w + .010), D / 2, .025), bevel=.003); self.box((.05, .11, .10), "cast_iron", at=(sx * (X0 + .02), cy, top - .05), bevel=.010); self.bolt((sx * (X0 + .046), cy - .035, top - .03), (sx, 0, 0), .011); self.bolt((sx * (X0 + .046), cy + .035, top - .03), (sx, 0, 0), .011)
             cheek = [(cy - .19, -.10), (cy + .19, -.10)] + [(cy + .215 * math.cos(i * math.pi / 10), .215 * math.sin(i * math.pi / 10)) for i in range(11)]
             self.extrude(cheek if sx > 0 else [(-y, z) for y, z in reversed(cheek)], (sx * (w + .004), 0, top), (sx * (w + .012), 0, top), "paint", up=Z, edge=0)
         self.box((width + .02, .012, .30), "paint", at=(0, .014, .02), bevel=.003); self.box((width + .02, .012, .44), "paint", at=(0, D - .010, .02), bevel=.003); self.box((width + .03, D - .02, .012), "paint", at=(0, D / 2, .012), bevel=0)                       # boot
-        hood = [(cy + q * math.cos(a), top + q * math.sin(a)) for q in (.215, .207) for a in [math.pi * (i / 12) for i in range(13)]]; hood = hood[:13] + hood[13:][::-1]; vs = [(sx * (w + .012), y, z) for sx in (-1, 1) for y, z in hood]; m = 26
+        hood = [(cy + q * math.cos(a), top + q * math.sin(a)) for q in (.215, .207) for a in [math.pi * (.10 + .90 * i / 12) for i in range(13)]]; hood = hood[:13] + hood[13:][::-1]; vs = [(sx * (w + .012), y, z) for sx in (-1, 1) for y, z in hood]; m = 26
         self.add(vs, [[i, (i + 1) % m, m + (i + 1) % m, m + i] for i in range(m)] + [[i, i + 1, 24 - i, 25 - i] for i in range(12)] + [[m + i + 1, m + i, m + 25 - i, m + 24 - i] for i in range(12)], "paint", smooth=True); self.box((width + .02, .010, .10), "paint", at=(0, cy - .212, top - .098), bevel=.002)
+        for sx in (-1, 1):                                                                                      # its bands, a clean-out door in its foot, a plate that leads things from the port into the buckets
+            x = [sx * (w + .016), sx * (w - .016)][::sx]; arc = [(cy + q * math.cos(a), top + q * math.sin(a)) for q in (.213, .221) for a in [math.pi * (.10 + .90 * i / 12) for i in range(13)]]
+            self.add([(u, y, z) for u in x for y, z in arc], [f for i in range(12) for f in ([13 + i, 13 + i + 1, 39 + i + 1, 39 + i], [i, i + 1, 14 + i, 13 + i], [39 + i, 40 + i, 27 + i, 26 + i])] + [[0, 13, 39, 26], [12, 38, 51, 25]], "paint", smooth=False)
+            [self.rivet((sx * w, cy + .220 * math.cos(a), top + .220 * math.sin(a)), (0, math.cos(a), math.sin(a)), .007) for a in (.7, 1.57, 2.44)]
+        self.box((width * .62, .012, .15), "cast_iron", at=(0, .004, .085), bevel=.004); [self.bolt((s * width * .24, -.002, z), -Y, .010) for s in (-1, 1) for z in (.105, .215)]; self.pipe([(-.035, -.002, .16), (-.035, -.026, .16), (.035, -.026, .16), (.035, -.002, .16)], .006, "steel", n=6, bend=.01)
+        self.add([(-w, -.012, .458), (w, -.012, .458), (w, .010, .318), (-w, .010, .318)], [[3, 2, 1, 0]], "steel")
         self.box((width * .56, .012, .066), "cast_iron", at=(0, cy - .220, top - .084), bevel=.003); [self.bolt((s * width * .20, cy - .226, top - .051), (0, -1, 0), .010, "brass") for s in (-1, 1)]
         for sx in (-1, 1):
             for s in (-1, 1): f0, f1 = Vector((sx * (w + .013), cy + s * .062, top)), Vector((sx * (w + .013), cy + s * .210, top)); self.bar(f0, f1, .034, .014, "paint", up=X, edge=0); [self.bolt(f0.lerp(f1, e) + X * sx * .007, (sx, 0, 0), .009) for e in (.3, .8)]
             self.box((.034, .070, .070), "cast_iron", at=(sx * (w + .034), cy, zb - .035), bevel=.005); self.rod((sx * (w + .034), cy, zb + .03), (sx * (w + .034), cy, zb + .165), .008, "steel", n=6, bevel=0); self.box((.044, .080, .014), "cast_iron", at=(sx * (w + .036), cy, zb + .125), bevel=0); self.bolt((sx * (w + .034), cy, zb + .139), Z, .013)      # the lower shaft's bearings slide; a screw keeps the belt tight
         if port is not None:
-            for s in (-1, 1): e, g = Vector((port + s * .322, -.35, .565)), Vector((s * (w + .006), .012, .565)); self.bar(e, g, .12, .012, "steel", up=(g - e).cross(Z))
+            for s in (-1, 1): e, g = Vector((port + s * .322, -.35, .565)), Vector((s * (w + .002), -.008, .565)); self.bar(e, g, .12, .012, "steel", up=(g - e).cross(Z))
         a, b = Vector((0, cy, zb)), Vector((0, cy, top)); self.belt_drive(a, r, b, r, -X, width=width - .07, turns=speed / (tau * r)); self.lathe([(0, -w + .02), (r - .002, -w + .02), (r - .002, w - .02), (0, w - .02)], "cast_iron", at=a, rot=onto(X), n=16, cap=False); self.rod((-X0 - .02, cy, zb), (X0 + .02, cy, zb), .018, "steel", n=10)
         cup = [(0, 0), (.055, .012), (lip, .100), (lip - .006, .108), (0, .108)]
         for way, s, tag in ((1, -1, "up"), (-1, 1, "down")):                                                    # full buckets go up in front, empty ones come down behind
@@ -388,21 +432,20 @@ class Shared:
                 for i in range(n):
                     z = zb + i * p if way > 0 else top - i * p; shape = [(o, u * way) for o, u in cup]; vs = [(sx * (w - .045), y0 + s * o, z + u) for sx in (-1, 1) for o, u in shape]; c = len(cup)
                     self.add(vs, [list(range(c)), [c + j for j in range(c)][::-1]] + [[j, (j + 1) % c, c + (j + 1) % c, c + j] for j in range(c)], "steel", heat=heat * .3); 
-                    if way > 0 and load: [self.lump((x, y0 + s * lip * .48, z + .110), .075, load, heat=heat) for x in (-w * .45, 0, w * .45)]
+                    if way > 0 and load: [load((x, y0 + s * lip * .48, z + .110), .075) if callable(load) else self.lump((x, y0 + s * lip * .48, z + .110), .075, load, heat=heat) for x in (-w * .45, 0, w * .45)]
                     else: self.box((width - .11, lip * .8, .003), "dark", at=(0, y0 + s * lip * .47, z - .1115 if way < 0 else z + .1085), bevel=0)
         with self.moves(f"{name}_wheel", (0, cy, top), (-1, 0, 0), motion.turn(round(speed / (tau * (r + .005)), 1)), bearing=.09):
             self.lathe([(0, -w + .02), (r - .002, -w + .02), (r - .002, w - .02), (0, w - .02)], "cast_iron", at=b, rot=onto(X), n=16, cap=False); self.rod((-X0 - .075, cy, top), (X0 + .075, cy, top), .018, "steel", n=10)
-            if drive: self.gear((-drive * (X0 + .064), cy, top), X, .060, .018, teeth=14, mat="trim")
-        if drive:                                                                                               # a ratchet on the other end of the shaft: it keeps the full side from running back when the power fails
-            q = -drive * (X0 + .064); self.bar((q, cy + .098, top + .040), (q, cy + .052, top - .030), .026, .020, "cast_iron", up=X, loose=True); self.rod((-drive * (X0 + .010), cy + .094, top + .034), (q - drive * .018, cy + .094, top + .034), .010, "steel", n=8, loose=True)
+            if drive: q = -drive * (X0 + .064); self.extrude([(cy + R * math.cos(a), top + R * math.sin(a)) for i in range(12) for R, a in ((.066, i * tau / 12), (.050, i * tau / 12 + .04))], (q - .009, 0, 0), (q + .009, 0, 0), "steel", up=Z, edge=0); self.rod((q - .016, cy, top), (q + .016, cy, top), .030, "cast_iron", n=10, bevel=0)
+        if drive:                                                                                               # the pawl of a ratchet on the other end of the shaft: it keeps the full side from running back when the power fails
+            q = -drive * (X0 + .064); self.casting([(cy + .062, top - .022), (cy + .074, top - .030), (cy + .126, top + .058), (cy + .108, top + .076), (cy + .088, top + .066)], (q - .009, 0, 0), (q + .009, 0, 0), "trim", up=Z, edge=.003, loose=True); self.rod((-drive * (w + .009), cy + .108, top + .058), (q - drive * .020, cy + .108, top + .058), .010, "steel", n=8, loose=True)
             x = X0 + .075 + .13; self.motor((drive * x, cy, top), (-drive, 0, 0), r=.075, length=.21, shaft=.03, drop=.105); u, v = X0 + .010, x + .10; self.box((v - u, .20, .014), "paint", at=(drive * (u + v) / 2, cy, top - .119), bevel=.003); self.bar((drive * (X0 + .004), .02, top - .31), (drive * (X0 + .004), D - .02, top - .31), .035, .010, "paint", up=X)
             self.lathe([(0, X0 + .044), (.050, X0 + .044), (.062, X0 + .052), (.084, X0 + .056), (.084, X0 + .070), (.074, X0 + .076), (.074, X0 + .104), (0, X0 + .104)], "paint", at=(0, cy, top), rot=onto(X * drive), n=16, cap=False); [self.bolt((drive * (X0 + .056), cy + .073 * math.cos(a), top + .073 * math.sin(a)), (-drive, 0, 0), .009) for a in [(i + .5) * tau / 6 for i in range(6)]]      # its gears: a bucket belt runs slowly
             for y in (cy - .08, cy + .08): self.bar((drive * (X0 + .01), y, top - .30), (drive * (x + .06), y, top - .119), .022, .010, "paint", up=(0, 1, 0)); self.bar((drive * (X0 + .004), y, top - .32), (drive * (X0 + .004), y, top - .10), .024, .008, "paint", up=(1, 0, 0))
         if spout:
-            y0, z0 = cy + .206, top - .055; q = abs(sx1) * w / (y1 - y0) / math.hypot(sx1, y1 - y0) if sx1 else 0; e = Vector((0, y0, z0)).lerp((sx1, y1, z1), q); self.chute(e, (sx1, y1, z1), width - .015, .12, heat=heat * .4)
-            if q: g = Vector((0, e.y + .07, e.z - .07 * (z0 - e.z) / (e.y - y0) + .015)); f = Vector((0, y0 + .003, z0 + .007)); self.bar(f, g, width - .036, .009, "steel", up=(g - f).cross(X), heat=heat * .4)      # a turned spout begins further out: this leads onto it
-            self.box((2 * X0, .030, .045), "paint", at=(0, D - .012, z0 - .048), bevel=.004)
+            y0, z0 = cy + .206, top - .055; self.box((2 * X0, .030, .045), "paint", at=(0, D - .012, z0 - .070), bevel=.004); wide = width - .015
+            if sx1: foot = self.trough((0, y0, z0), Y, (sx1, y1, z1), (sx1 * 1.5, y1 - y0, 0), (wide - .024, wide - .024), .108, heat=heat * .4); length = math.dist((0, y0, z0), (sx1, y1, z1)) * 1.05      # it bends to its side
+            else: e, g = Vector((0, y0, z0)), Vector((0, y1, z1)); self.chute(e, g, wide, .12, heat=heat * .4); length = (g - e).length; foot = lambda q, u: e.lerp(g, u) + X * q * (wide / 2 - .012)
             if load in ("ore", "dark", "limestone", "sand", "scale"):
-                g = Vector((sx1, y1, z1)); d = (g - e).normalized(); s = Vector((d.y, -d.x, 0)).normalized(); up = s.cross(d); up = up if up.z > 0 else -up
-                self.rubble(lambda a, b, h: e.lerp(g, .10 + a * .88) + s * (b - .5) * (width - .075) + up * (h + .001), lambda a, b: .016 * (1 - (2 * b - 1) ** 2), (max(3, round((g - e).length / .075)), 3), (.035, .055), 5, load, .012, heat=heat)
+                up = Vector((0, .5, .8)).normalized(); self.rubble(lambda a, b, h: foot((1 - 2 * b) * .9, .10 + a * .88) + up * (h + .001), lambda a, b: .016 * (1 - (2 * b - 1) ** 2), (max(3, round(length / .075)), 3), (.035, .055), 5, load, .012, heat=heat)
         return p

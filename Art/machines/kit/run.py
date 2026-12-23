@@ -24,11 +24,12 @@ def take_slot():
 
 def load(name): return importlib.import_module(name if "." in name else "machines." + name)
 
-def build(name, mod, style):
-    """All pieces of a file: a machine is one, a set has several."""
+def build(name, mod, style, only=None):
+    """All pieces of a file: a machine is one, a set has several. only: one piece of a set."""
     kits = []
     for n, p in getattr(mod, "PIECES", {name: dict(cells=getattr(mod, "CELLS", None), build=getattr(mod, "build", None))}).items():
-        k = Kit(n, p["cells"], style, p.get("family", mod.FAMILY)); k.limit, k.floor = p.get("triangles", 10000 if mod.__name__.startswith("drafts.") else 0), p.get("floor", True); p["build"](k); k.mesh(); kits.append(k)
+        if only and n != only: continue
+        k = Kit(n, p["cells"], style, p.get("family", mod.FAMILY)); k.limit, k.floor = p.get("triangles", getattr(mod, "TRIANGLES", 10000 if mod.__name__.startswith("drafts.") else 0)), p.get("floor", True); p["build"](k); k.mesh(); kits.append(k)
     return kits
 
 def arrange(kits, layout):
@@ -41,17 +42,19 @@ def arrange(kits, layout):
         W, D, H = by[n].cells; R = Matrix.Rotation(q * math.pi / 2, 4, "Z"); c = R @ Vector((W, D, 0)); M = Matrix.Translation(Vector(at) - Vector((min(0, c.x), min(0, c.y), 0))) @ R; out.append((by[n], M)); e = Vector(at) + Vector((abs(c.x), abs(c.y), max(H, max(p.z for p in by[n].v)))); far = Vector([max(p, r) for p, r in zip(far, e)])
     return out, far
 
-def pose(scene, t, on=False):
-    """Shows every piece where it stands, its moving parts at time t; on: switches, valves and needles as they stand while it runs. Returns the objects in the picture."""
+def pose(scene, t, on=False, all=False):
+    """Shows every piece where it stands, its moving parts at time t; on: switches, valves and needles as they stand while it runs; all: those too at t, and contents as high as t. Returns the objects in the picture."""
     shown = []
     for k, M in scene:
         for i, o in enumerate(k.objects):
-            c = bpy.data.objects.new("shown", o.data); bpy.context.scene.collection.objects.link(c); P = Matrix.Translation(o.location); q = k.moving[i - 1] if i else None; put = q and q["motion"]["kind"] == "set"; c.matrix_world = M @ P @ (motion.pose(q, motion.at_work(q)) if put and on else motion.pose(q, t) if q and t and not put else Matrix()); shown.append(c)
+            c = bpy.data.objects.new("shown", o.data); bpy.context.scene.collection.objects.link(c); P = Matrix.Translation(o.location); q = k.moving[i - 1] if i else None; put = q and q["motion"]["kind"] in motion.PUT; c.matrix_world = M @ P @ (motion.pose(q, t) if q and all else motion.pose(q, motion.at_work(q)) if put and on else motion.pose(q, t) if q and t and not put else Matrix()); shown.append(c)
     return shown
 
-def far_enough(way, z, aim, far, lens, ratio=.75, fill=.46):
+def beside(shot, far): return -.55 if shot == "above" else far.x + .55                                  # where the person stands: out of the way of the eye
+
+def far_enough(way, z, aim, far, lens, ratio=.75, fill=.46, person=None):
     """Where to stand in direction `way` at height z, and where to look, so that everything from (0, 0, 0) to `far`, and the person beside it, fills the picture. ratio: its height over its width."""
-    pts = [Vector((x, y, h)) for x in (0, far.x) for y in (0, far.y) for h in (0, far.z)] + [Vector((far.x + e, .15, h)) for e in (.3, .8) for h in (0, 1.8)]; way = Vector((*way, 0)).normalized(); aim = Vector(aim); a, b = .5, 200
+    pts = [Vector((x, y, h)) for x in (0, far.x) for y in (0, far.y) for h in (0, far.z)] + [Vector(((far.x + .55 if person is None else person) + e, .15, h)) for e in (-.25, .25) for h in (0, 1.8)]; way = Vector((*way, 0)).normalized(); aim = Vector(aim); a, b = .5, 200
     def look(t):
         eye = Vector((aim.x, aim.y, z)) + way * t; at = aim
         for _ in range(4):
@@ -61,6 +64,15 @@ def far_enough(way, z, aim, far, lens, ratio=.75, fill=.46):
         return eye, at, max(u) - min(u) < 2 * fill * 36 / lens and max(v) - min(v) < 2 * fill * 36 * ratio / lens
     for _ in range(40): t = (a + b) / 2; a, b = (a, t) if look(t)[2] else (t, b)
     return look(b)[:2]
+
+def camera(shot, far, first=None):
+    """Eye, aim and lens of a picture; far: the corner of all there is to see; first: of a set's first piece. The shots are described in make.py."""
+    W, D, H = far; start = (W / 2, D / 2, H * .45)
+    if "/" in shot: q = [float(c) for c in shot.rstrip("hr").split("/")]; return q[:3], q[3:], 30
+    if shot == "near": W, D, H = first or far; return (W / 2 - .9, -1.5, 1.45), (W / 2, D / 2, .85), 30
+    way, z = {"back": ((.62, .78), max(2.3, H * .5)), "above": ((.60, -.80), H + 2)}.get(shot, ((-.52, -.85), max(1.7, H * .36))); eye, aim = far_enough(way, z, start, far, 34, person=beside(shot, far))
+    for _ in range(5 if shot == "above" else 0): eye, aim = far_enough(way, H * .45 + math.hypot(eye[0] - W / 2, eye[1] - D / 2) * .78, start, far, 34, person=beside(shot, far))        # 38 degrees down
+    return eye, aim, 34
 
 def guarded(main):
     """Runs main() in one of the places, under the time cap, and ends the program with its exit code."""

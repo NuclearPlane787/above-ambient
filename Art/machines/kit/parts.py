@@ -7,15 +7,15 @@ Each vertex carries what the game's one shared material needs, in the colour att
   B  frost: how readily it frosts over when cold
   A  tone: a small random shade per part, so bricks and planks differ
 """
-import json, math, os, random
+import json, math, os, random, sys
 from contextlib import contextmanager
 import bmesh, bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 from .heavy import Heavy
-from .motion import at_work, pose, setting
-from .shared import Shared
+from .motion import PUT, at_work, pose, setting
+from .shared import Shared, onto
 from .style import BASE as MATERIALS, COLUMNS, FAMILIES, ROWS, STYLES, palette
 
 SIDES = {"-y": 0, "+x": 90, "+y": 180, "-x": 270}                    # how far a part made for the front has to be turned to stand on that side
@@ -28,8 +28,8 @@ class Kit(Shared, Heavy):
         if family not in FAMILIES: raise ValueError(f"no family {family!r}; there are {FAMILIES}")
         self.name, self.cells, self.family, self.rng = name, cells, family, random.Random(seed); self.style, self.palette = STYLES[style], palette(style, family)
         self.v, self.f, self.mat, self.smooth, self.data, self.group, self.piece, self.uv = [], [], [], [], [], [], [], {}   # data per vertex: heat, frost, tone, soot; piece: which call made a face; uv: metres along a belt
-        self.slots, self.ports, self.moving, self.boxes, self.now, self.pieces, self.frame, self.loose = [], [], [], [], 0, 0, Matrix(), set()
-        self.limit, self.floor, self.hidden = 0, True, set()        # limit: most triangles, if not the usual; floor: False for what hangs on a wall or a rope
+        self.slots, self.ports, self.moving, self.boxes, self.now, self.pieces, self.frame, self.loose, self.backless = [], [], [], [], 0, 0, Matrix(), set(), set()
+        self.limit, self.floor, self.hidden, self.where = 0, True, set(), {}        # limit: most triangles, if not the usual; floor: False for what hangs on a wall or a rope; where: which line of the machine's file made each piece
 
     # ---- where things go ----
     @contextmanager
@@ -46,19 +46,27 @@ class Kit(Shared, Heavy):
         W, D, _ = self.cells; c = {"-y": (along, into), "+x": (W - into, along), "+y": (W - along, D - into), "-x": (into, D - along)}[side]; return self.place((*c, z), SIDES[side])
 
     # ---- the one place where geometry comes in ----
-    def add(self, verts, faces, mat, heat=0.0, frost=1.0, soot=0.0, m=None, smooth=False, tone=None, along=None, loose=False):
-        """heat, soot: a number, or a function of the place in the machine's own space. along: for belts, for each vertex (metres along, metres a second at full speed). loose: moving parts may touch it, as a jaw does with ore."""
+    def dice(self, *what):
+        """Chance of its own for one thing, by its place and size: what is added elsewhere doesn't shake it up again."""
+        return random.Random(repr((self.name, *(tuple(round(c, 4) for c in w) if hasattr(w, "__len__") and not isinstance(w, str) else round(w, 4) if isinstance(w, float) else w for w in what))))
+
+    def add(self, verts, faces, mat, heat=0.0, frost=1.0, soot=0.0, m=None, smooth=False, tone=None, along=None, loose=False, back=True):
+        """heat, soot: a number, or a function of the place in the machine's own space. along: for belts, for each vertex (metres along, metres a second at full speed). loose: moving parts may touch it, as a jaw does with ore. back=False: an open sheet whose back nobody can see; others get a second side. Its faces must look the right way: their corners run anticlockwise as you see them."""
         n = len(self.v); t = self.rng.random() if tone is None else tone
         if mat not in MATERIALS: raise ValueError(f"no material {mat!r}; there are {', '.join(MATERIALS)}")
         if mat not in self.slots: self.slots.append(mat)
         k = self.slots.index(mat); m = self.frame @ m if m else self.frame; self.pieces += 1
         if loose: self.loose.add(self.pieces)
+        if not back: self.backless.add(self.pieces)
+        self.where[self.pieces] = made_by(mat)
         for i, p in enumerate(verts):
             p = m @ Vector(p); self.v.append(p); self.data.append((heat(p) if callable(heat) else heat, frost, t, soot(p) if callable(soot) else soot))
             if along: self.uv[n + i] = along[i]
         for f in faces:
             f = [i for j, i in enumerate(f) if i != f[j - 1]]                                                          # at the axis of a turned shape two corners are one point
             if len(f) > 2: self.f.append([n + i for i in f]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now); self.piece.append(self.pieces)
+
+    def called_for(self, face): return self.where[self.piece[face]]                                                     # face: its number in self.f
 
     # ---- parts ----
     def box(self, size, mat, at=(0, 0, 0), rot=None, bevel=0.012, taper=1.0, **k):
@@ -80,7 +88,7 @@ class Kit(Shared, Heavy):
         self.add(vs, fs, mat, m=m, **k)
 
     def lathe(self, profile, mat, at=(0, 0, 0), rot=None, n=24, a0=0.0, a1=math.tau, closed=False, cap=True, **k):
-        """A profile of (radius, height) turned round z. closed: the profile is a loop, as for a ring."""
+        """A profile of (radius, height) turned round z. It starts and ends at radius 0, or closed=True makes a loop of it, as for a ring; any other profile is an open sheet and counts twice, for its two sides."""
         full = abs(a1 - a0 - math.tau) < 1e-6; c = n if full else n + 1; vs = [(r * math.cos(a0 + (a1 - a0) * i / n), r * math.sin(a0 + (a1 - a0) * i / n), z) for i in range(c) for r, z in profile]; p = len(profile); fs = []
         for i in range(n):
             j = (i + 1) % c
@@ -90,6 +98,15 @@ class Kit(Shared, Heavy):
                 if profile[q][0] > 1e-4: fs.append([i * p + q for i in range(c)])
         if closed and not full: fs += [list(range(p)), [(c - 1) * p + q for q in range(p)][::-1]]                         # the two ends of part of a ring
         m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix()); k.setdefault("smooth", True); self.add(vs, fs, mat, m=m, **k)
+
+    def oblong(self, at, wide, deep, r=0.0, n=3):
+        """An oblong with round corners as a list of places, lying level round `at`: a ring for loft(). r: radius of its corners, n: steps in each."""
+        a, b = wide / 2, deep / 2; r = min(r, a * .98, b * .98); return [Vector(at) + Vector((u * (a - r) + r * math.cos(math.radians(90 * (i + j / n))), v * (b - r) + r * math.sin(math.radians(90 * (i + j / n))), 0)) for i, (u, v) in enumerate(((1, 1), (-1, 1), (-1, -1), (1, -1))) for j in range(n + 1)]
+
+    def loft(self, rings, mat, closed=False, **k):
+        """A skin over rings (lists of places) with the same number of points each: hoods, beds, castings that grow or bend. Both ends are filled; closed: the last ring joins the first instead, as in a moulding that runs round."""
+        n, m = len(rings[0]), len(rings); k.setdefault("smooth", True)
+        self.add([p for r in rings for p in r], [[i * n + j, i * n + (j + 1) % n, (i + 1) % m * n + (j + 1) % n, (i + 1) % m * n + j] for i in range(m if closed else m - 1) for j in range(n)] + ([] if closed else [list(range(n))[::-1], [(m - 1) * n + j for j in range(n)]]), mat, **k)
 
     def rod(self, a, b, r, mat, n=12, bevel=None, **k):
         a, b = Vector(a), Vector(b); d = b - a; L = d.length; c = min(bevel if bevel is not None else r * .18, L * .4)
@@ -115,14 +132,15 @@ class Kit(Shared, Heavy):
         for i in range(bolts): a = i * math.tau / bolts; self.bolt(Vector(at) + rot @ Vector((math.cos(a) * r * 1.4, math.sin(a) * r * 1.4, .013)), axis, .011, **k)
 
     def bolt(self, at, axis, r=.014, mat="steel", **k):
+        """The six-sided head of a bolt, or a nut. at: where it sits, axis: the way it looks. Small ones have no chamfer: half the triangles."""
         if r < self.style.smallest: return
-        r *= self.style.bolt
-        self.lathe([(0, 0), (r, 0), (r, r * .7), (r * .75, r), (0, r)], mat, at=at, rot=Vector(axis).to_track_quat("Z", "Y").to_matrix(), n=6, cap=False, smooth=False, **{q: w for q, w in k.items() if q != "smooth"})
+        small = r < .0125; r *= self.style.bolt
+        self.lathe([(0, 0), (r, 0), (r, r * .85), (0, r * .85)] if small else [(0, 0), (r, 0), (r, r * .7), (r * .75, r), (0, r)], mat, at=at, rot=Vector(axis).to_track_quat("Z", "Y").to_matrix(), n=6, cap=False, smooth=False, **{q: w for q, w in k.items() if q != "smooth"})
 
-    def hoop(self, z, r, mat="paint", h=.07, t=.016, at=(0, 0), lugs=2, a=0.0, **k):
-        """An iron band round something, closed by bolted lugs."""
-        t *= self.style.band; h *= self.style.band ** .5
-        self.lathe([(r, z - h / 2), (r + t, z - h / 2 + .004), (r + t, z + h / 2 - .004), (r, z + h / 2)], mat, at=(*at, 0), n=40, closed=True, **k)
+    def hoop(self, z, r, mat="paint", h=.07, t=.016, at=(0, 0), lugs=2, a=0.0, ends=None, **k):
+        """An iron band round something, closed by bolted lugs. a: where the first lug sits. ends: (from, to) in radians, for a band that stops at a door post; then there are no lugs."""
+        t *= self.style.band; h *= self.style.band ** .5; a0, a1 = ends or (0, math.tau); lugs = 0 if ends else lugs
+        self.lathe([(r, z - h / 2), (r + t, z - h / 2 + .004), (r + t, z + h / 2 - .004), (r, z + h / 2)], mat, at=(*at, 0), n=max(3, round(40 * (a1 - a0) / math.tau)), a0=a0, a1=a1, closed=True, **k)
         for i in range(lugs):
             b = a + i * math.tau / lugs; o = Vector((math.cos(b), math.sin(b), 0)); s = Vector((-math.sin(b), math.cos(b), 0)); rot = Matrix((s, o, Vector((0, 0, 1)))).transposed()
             for e in (-1, 1): self.box((.022, .055, h * .95), mat, at=Vector((*at, z - h * .475)) + o * (r + t + .02) + s * e * .032, rot=rot, bevel=.004, **k)
@@ -136,12 +154,12 @@ class Kit(Shared, Heavy):
 
     def gauge(self, at, axis, r=.06, name=None, **k):
         """A round dial in brass. name: its needle becomes a part the game can set, from the left stop to the right one."""
-        rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); self.lathe([(0, -.05), (r * .4, -.05), (r * .4, -.02), (r, -.02), (r, .018), (r * .86, .024), (r * .84, .014), (0, .014)], "brass", at=at, rot=rot, n=22, cap=False, **k)
-        self.lathe([(0, .0145), (r * .82, .0145)], "porcelain", at=at, rot=rot, n=22, cap=False, **k); needle = lambda: self.box((r * .07, r * .75, .004), "dark", at=Vector(at) + rot @ Vector((r * .15, r * .2, .0155)), rot=rot @ Matrix.Rotation(-.6, 3, "Z"), bevel=.001, **k)
+        rot = onto(axis); self.lathe([(0, -.05), (r * .4, -.05), (r * .4, -.02), (r, -.02), (r, .018), (r * .86, .024), (r * .84, .014), (0, .014)], "brass", at=at, rot=rot, n=22, cap=False, **k)
+        self.lathe([(0, .0145), (r * .82, .0145)], "porcelain", at=at, rot=rot, n=22, cap=False, **k); needle = lambda q: self.box((r * .07, r * .75, .004), "dark", at=Vector(at) + rot @ Vector((-math.sin(q) * r * .25, math.cos(q) * r * .25, .0155)), rot=rot @ Matrix.Rotation(q, 3, "Z"), bevel=.001, **k)
         for i in range(9): c, s = math.cos(math.pi * (1.25 - i * 1.5 / 8)), math.sin(math.pi * (1.25 - i * 1.5 / 8)); w = .045 if i % 4 else .07; self.add([Vector(at) + rot @ Vector((c * a * r - s * b * r * w, s * a * r + c * b * r * w, .0166)) for a, b in ((.56 if i % 4 else .50, -1), (.76, -1), (.76, 1), (.56 if i % 4 else .50, 1))], [[0, 1, 2, 3]], "dark", tone=.5, **k)
         if name:
-            with self.moves(name, Vector(at) + rot @ Vector((0, 0, .0155)), axis, setting(90, -90), bearing=r): needle()
-        else: needle()
+            with self.moves(name, Vector(at) + rot @ Vector((0, 0, .0155)), axis, setting(0, -270), bearing=r): needle(math.radians(135))
+        else: needle(-.6)
 
     # ---- what the game needs to know ----
     def port(self, kind, name, at, facing, **more):
@@ -173,17 +191,17 @@ class Kit(Shared, Heavy):
         """One object, and one more for each moving part. trim: drop the faces nobody can ever see (behind bricks, inside pipes)."""
         me = bpy.data.meshes.new(self.name); me.from_pydata(self.v, [], self.f)
         for m in self.slots: me.materials.append(bpy.data.materials.get(self.called(m)) or bpy.data.materials.new(self.called(m)))
-        me.polygons.foreach_set("material_index", self.mat); me.polygons.foreach_set("use_smooth", self.smooth); g = me.attributes.new("group", "INT", "FACE"); g.data.foreach_set("value", self.group); me.update()
+        me.polygons.foreach_set("material_index", self.mat); me.polygons.foreach_set("use_smooth", self.smooth); g = me.attributes.new("group", "INT", "FACE"); g.data.foreach_set("value", self.group); g = me.attributes.new("piece", "INT", "FACE"); g.data.foreach_set("value", self.piece); me.update()
         if self.uv:
             u = me.uv_layers.new(name="run").data
             for l in me.loops: u[l.index].uv = self.uv.get(l.vertex_index, (0, 0))
-        came = both_sides(me); R = bake_dirt(me, rays); a = me.color_attributes.new("aa", "FLOAT_COLOR", "POINT")
+        came, self.doubled = both_sides(me, self.backless); R = bake_dirt(me, rays); a = me.color_attributes.new("aa", "FLOAT_COLOR", "POINT")
         for i, c in enumerate(came): h, f, t, so = self.data[c]; a.data[i].color = (R[i] * (1 - so), h, f, t)
-        self.before = sum(len(q.vertices) - 2 for q in me.polygons); hidden = self.hidden = unseen(me, self.cells) if trim else set(); out = []
+        self.before = sum(len(q.vertices) - 2 for q in me.polygons); hidden = self.hidden = unseen(me, self.cells) | buried(me) if trim else set(); out = []
         for n in range(len(self.moving) + 1):
             bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); lay = bm.faces.layers.int["group"]
-            bmesh.ops.delete(bm, geom=[q for q in bm.faces if q[lay] != n or (q.index in hidden and not n)], context="FACES")
-            m2 = bpy.data.meshes.new(self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"); piv = Vector(self.moving[n - 1]["pivot"]) if n else Vector((0, 0, 0)); bmesh.ops.translate(bm, verts=bm.verts, vec=-piv); bm.to_mesh(m2); bm.free(); m2.set_sharp_from_angle(angle=math.radians(38))
+            bmesh.ops.delete(bm, geom=[q for q in bm.faces if q[lay] != n or q.index in hidden], context="FACES")
+            m2 = bpy.data.meshes.new(self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"); piv = Vector(self.moving[n - 1]["pivot"]) if n else Vector((0, 0, 0)); bmesh.ops.translate(bm, verts=bm.verts, vec=-piv); bm.to_mesh(m2); bm.free(); flat = [False] * len(m2.polygons); m2.polygons.foreach_get("use_smooth", flat); m2.set_sharp_from_angle(angle=math.radians(38)); m2.polygons.foreach_set("use_smooth", flat)      # that call makes every face smooth, so what was meant to be flat is set again
             for m in self.slots: m2.materials.append(bpy.data.materials[self.called(m)])
             nm = self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"; o = bpy.data.objects.new(nm, m2); o.location = piv; bpy.context.scene.collection.objects.link(o); out.append(o)
         bpy.data.meshes.remove(me); self.objects = out; return out
@@ -214,9 +232,9 @@ class Kit(Shared, Heavy):
         ports = [dict(p, at=at(p["at"]), facing=turn.get(p["facing"], p["facing"])) for p in self.ports]
         moving = []
         for m in self.moving:
-            x, y, z = m["axis"]; motion = dict(m["motion"]); straight = motion["kind"] in ("slide", "loop", "crank_slide", "level", "screw")
+            x, y, z = m["axis"]; motion = dict(m["motion"]); straight = motion["kind"] in ("slide", "loop", "crank_slide", "level", "screw", "shift")
             if motion["kind"] == "screw": motion["degrees"] = -motion["degrees"]                            # Unreal's space is Blender's in a mirror: a right-hand thread turns the other way
-            if motion["kind"] == "set": motion["run"] = at_work(m)
+            if motion["kind"] in PUT: motion["run"] = at_work(m)
             if "along" in motion: q = motion["along"]; motion["along"] = [q[0], -q[1], q[2]]
             moving.append(dict(name=m["name"], mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[x, -y, z] if straight else [-x, y, -z], motion=motion))     # turning by a positive angle about this axis in Unreal is the same movement
         moved = {}                                                                     # where each moving part is a third of the way through its cycle: Unreal checks its own way of moving against this
@@ -227,12 +245,21 @@ class Kit(Shared, Heavy):
 
     def tris(self): return sum(len(q.vertices) - 2 for o in self.objects for q in o.data.polygons)
 
-def both_sides(me):
+def made_by(mat):
+    """Which call in a machine's file is at work, for the messages of the check: 'box of cast_iron, line 93', and the line that called it if it sits in a function of that file."""
+    f, via, lines = sys._getframe(2), "add", []
+    while f:
+        if os.path.basename(os.path.dirname(f.f_code.co_filename)) in ("machines", "drafts"): lines.append(f.f_lineno)
+        elif not lines: via = f.f_code.co_name
+        f = f.f_back
+    lines = [n for i, n in enumerate(lines) if n not in lines[:i]]; return f"{via} of {mat}" + (f", line {lines[0]}" if lines else "") + (f" called in {lines[1]}" if len(lines) > 1 and lines[1] != lines[0] else "")
+
+def both_sides(me, backless=()):
     """Turns every face outwards. A sheet without thickness (a tube's wall, a lining) gets a second side: Unreal does not draw the back of a face, Blender does.
-    Returns for each vertex which one it was before."""
+    Returns for each vertex which one it was before, and which pieces were such sheets. backless: pieces that stay as they are."""
     bm = bmesh.new(); bm.from_mesh(me); lay = bm.verts.layers.int.new("came"); bm.verts.ensure_lookup_table()
     for v in bm.verts: v[lay] = v.index
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces); seen, sheets = set(), []
+    piece = bm.faces.layers.int["piece"]; bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f[piece] not in backless]); seen, sheets = set(), []
     for f in bm.faces:
         if f in seen: continue
         seen.add(f); island, i, is_open = [f], 0, False
@@ -242,10 +269,14 @@ def both_sides(me):
                 for g in e.link_faces:
                     if g not in seen: seen.add(g); island.append(g)
             i += 1
-        if is_open: sheets += island
+        if is_open and f[piece] not in backless: sheets += island
+    names = {f[piece] for f in sheets}
     bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
-    if sheets: bmesh.ops.reverse_faces(bm, faces=[g for g in bmesh.ops.duplicate(bm, geom=sheets)["geom"] if isinstance(g, bmesh.types.BMFace)])
-    bm.verts.index_update(); came = [v[lay] for v in bm.verts]; bm.to_mesh(me); bm.free(); return came
+    if sheets:
+        new = bmesh.ops.duplicate(bm, geom=sheets)["geom"]; bmesh.ops.reverse_faces(bm, faces=[g for g in new if isinstance(g, bmesh.types.BMFace)]); bm.normal_update()
+        for v in new:
+            if isinstance(v, bmesh.types.BMVert): v.co += v.normal * .0004                              # not in the same place: pictures would show now one side, now the other
+    bm.verts.index_update(); came = [v[lay] for v in bm.verts]; bm.to_mesh(me); bm.free(); return came, names
 
 def tree(me): return BVHTree.FromPolygons([v.co for v in me.vertices], [q.vertices[:] for q in me.polygons])
 
@@ -272,39 +303,66 @@ def looks(cells, n, seed=5):
         a, far = r(0, math.tau), r(.15, 2.5); x, y = math.cos(a), math.sin(a); k = min((W / 2 + far) / max(abs(x), 1e-6), (D / 2 + far) / max(abs(y), 1e-6)); eye = Vector((W / 2 + x * k, D / 2 + y * k, r(.3, 2.0) if i % 3 else r(1.0, H + 2.5)))
         yield eye, (Vector((r(.02, W - .02), r(.02, D - .02), r(0, H))) - eye).normalized()
 
-def unseen(me, cells, rays=60):
-    """Faces of the body nobody will ever see: no ray gets out from them, and no eye outside meets them first. What a moving part hides counts as seen: it will move."""
-    group = me.attributes["group"].data; body = [q for q in me.polygons if group[q.index].value == 0]; V = [v.co for v in me.vertices]; t = BVHTree.FromPolygons(V, [q.vertices[:] for q in body]); dirs, out, rng = ball(512, 3), set(), random.Random(9); first = dirs[:rays]
-    def spot(q):
-        """A point anywhere on a face."""
-        p = [V[v] for v in q.vertices]; k = rng.randrange(len(p) - 2); a, b = rng.random(), rng.random()
-        if a + b > 1: a, b = 1 - a, 1 - b
-        return p[0] + (p[k + 1] - p[0]) * a + (p[k + 2] - p[0]) * b
-    for i, q in enumerate(body):
-        n, c = q.normal, q.center
-        if n.z < -.99 and c.z < .003: out.add(i); continue
-        pts = [c] + [c.lerp(V[v], .8) for v in q.vertices]; free = any(t.ray_cast(pts[j % len(pts)] + n * .003, d if d.dot(n) >= 0 else -d, 30)[0] is None for j, d in enumerate(first))
-        if not free:                                                            # a large face may show only in a joint or through a small opening: more points, more straight out
-            for _ in range(min(300, int(q.area * 12000))):
-                d = rng.choice(dirs); d = (n * rng.choice((.2, 1.2)) + d).normalized()
-                if t.ray_cast(spot(q) + n * .003, d if d.dot(n) >= 0 else -d, 30)[0] is None: free = True; break
-        if not free: out.add(i)
-    for source in (eyes(cells, 70, .31), looks(cells, 60000)):
+def unseen(me, cells, rays=40):
+    """Faces of the body nobody will ever see: no ray gets out from them, and no eye outside meets them. What a moving part hides counts as seen: it will move."""
+    group = me.attributes["group"].data; body = [q for q in me.polygons if group[q.index].value == 0]; V = [v.co for v in me.vertices]; t = BVHTree.FromPolygons(V, [q.vertices[:] for q in body]); rnd = random.Random(9).random; first = ball(rays, 3); W, D, H = cells
+    def gets_out(o, d):
+        """Nothing stops the ray, not even the floor the machine stands on."""
+        if t.ray_cast(o, d, 30)[0] is not None: return False
+        if d.z > -1e-6: return True
+        x, y = o.x - d.x * o.z / d.z, o.y - d.y * o.z / d.z; return not (0 < x < W and 0 < y < D)
+    out = set(range(len(body)))
+    for source in (eyes(cells, 70, .31), looks(cells, 120000)):                                      # most faces are met at once
         for o, d in source:
             h = t.ray_cast(o, d)
-            if h[0] is not None and h[2] in out and h[1].dot(d) < 0: out.discard(h[2])
+            if h[0] is not None and h[1].dot(d) < 0: out.discard(h[2])
+    # the others may still show in a joint, through a small opening or as a strip behind an edge: rays from each, first anywhere, then to where people stand
+    stand = [o for o, _ in looks(cells, 4000)]
+    for i in list(out):
+        q = body[i]; n, c = q.normal, q.center
+        if n.z < -.99 and c.z < .003: continue
+        pts = [c] + [c.lerp(V[v], .8) for v in q.vertices]
+        if any(gets_out(pts[j % len(pts)] + n * .002, d if d.dot(n) >= 0 else -d) for j, d in enumerate(first)): out.discard(i); continue
+        P = [V[v] for v in q.vertices]; T = [(P[0], a - P[0], b - P[0]) for a, b in zip(P[1:], P[2:])]; most, enough, tried, buried = min(700, 40 + int(q.area * 60000)), min(120, 30 + int(q.area * 8000)), 0, 0
+        for _ in range(most):
+            o, a, b = T[int(rnd() * len(T))]; x, y = rnd(), rnd()
+            if x + y > 1: x, y = 1 - x, 1 - y
+            o = (o + a * x + b * y).lerp(c, .04) + n * .0005; d = stand[int(rnd() * 4000)] - o                 # not on its edge, where a ray slips through to the other side of a thin sheet
+            if d.dot(n) < .002: continue
+            far = d.length; d /= far; h = t.ray_cast(o, d, far); tried += 1
+            if h[2] == i: h = t.ray_cast(h[0] + d * .0005, d, far)                                             # a twisted face bulges past the spot
+            if h[0] is None: out.discard(i); break
+            buried += h[1].dot(d) > 0
+            if tried == enough and buried == tried: break                                                      # every one of them started inside something
     # a face beside a seen one often shows a strip along their edge, as the sides of bricks do in a joint: look again from there. Faces are neighbours by where they are: many have corners of their own
-    key = [tuple(round(c * 2000) for c in v) for v in V]; beside, seen_first = {}, set(out)
+    key = [tuple(round(c * 2000) for c in v) for v in V]; beside, before = {}, set(out)
     for i, q in enumerate(body):
         for a, b in q.edge_keys: beside.setdefault((min(key[a], key[b]), max(key[a], key[b])), []).append(i)
-    for i in seen_first:
+    for i in before:
         q = body[i]; n = q.normal
         if n.z < -.99 and q.center.z < .003: continue
         for a, b in q.edge_keys:
-            if i not in out or all(j in seen_first for j in beside[(min(key[a], key[b]), max(key[a], key[b]))]): continue
+            if i not in out or all(j in before for j in beside[(min(key[a], key[b]), max(key[a], key[b]))]): continue
             for j, d in enumerate(first):
-                if t.ray_cast(V[a].lerp(V[b], (.15, .5, .85)[j % 3]).lerp(q.center, .05) + n * .001, d if d.dot(n) >= 0 else -d, 30)[0] is None: out.discard(i); break
+                if j % 2: d = (stand[int(rnd() * 4000)] - V[a]).normalized()
+                if gets_out(V[a].lerp(V[b], (.15, .5, .85)[j % 3]).lerp(q.center, .05) + n * .001, d if d.dot(n) >= 0 else -d): out.discard(i); break
     return {body[i].index for i in out}
+
+def buried(me):
+    """Faces of moving parts that lie inside another piece of the same part, wherever it goes: the foot of a bolt, a shaft in its hub. Just outside such a face the way out leads through the back of another."""
+    group = me.attributes["group"].data; V = [v.co for v in me.vertices]; out, by, rnd = set(), {}, random.Random(5).random
+    for q in me.polygons:
+        if group[q.index].value: by.setdefault(group[q.index].value, []).append(q)
+    for part in by.values():
+        t = BVHTree.FromPolygons(V, [q.vertices[:] for q in part])
+        for i, q in enumerate(part):
+            n, c = q.normal, q.center; P = [V[v] for v in q.vertices]; T = [(P[0], a - P[0], b - P[0]) for a, b in zip(P[1:], P[2:])]; pts = [c] + [c.lerp(p, .9) for p in P]
+            for _ in range(min(100, 6 + int(q.area * 8000))): o, a, b = T[int(rnd() * len(T))]; x, y = rnd(), rnd(); x, y = (1 - x, 1 - y) if x + y > 1 else (x, y); pts.append((o + a * x + b * y).lerp(c, .04))
+            for p in pts:
+                h = t.ray_cast(p + n * .0006, (n + Vector((rnd() - .5, rnd() - .5, rnd() - .5)) * .1).normalized())
+                if h[0] is None or h[2] == i or h[1].dot(n) < .05: break                                    # itself: a twisted face bulges past its middle
+            else: out.add(q.index)
+    return out
 
 def bake_dirt(me, rays=20, reach=0.35):
     """How open each vertex is, from 0 (deep in a corner) to 1: rays into the half-sphere above it."""

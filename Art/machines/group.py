@@ -5,7 +5,7 @@
 day, night (running), cold: one picture of everything, low machines in front, high ones behind. Goes to out/group-<shot>-<style>.jpg.
 outlines: each machine in black, from its front, all at one scale beside a gray person of 1.8 m, in a shuffled order: out/outlines/1.png, 2.png and so on, and which is which in out/outlines/key.json.
 Without names: everything in machines/. A set counts as one, put together by its LAYOUT."""
-import json, os, random, sys, time
+import json, math, os, random, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
 import bpy
 from mathutils import Matrix, Vector
@@ -22,22 +22,22 @@ def main():
     for k in kits:
         for o in k.objects: o.hide_render = True
     keep = [o for k in kits for o in k.objects]; os.makedirs(os.path.join(HERE, "out", "outlines"), exist_ok=True)
-    # rows of about the same width: the low ones in front
-    order = sorted(things, key=lambda q: (q[3].z, q[3].x)); total = sum(q[3].x + 1 for q in order); rows = max(1, round((total / 14) ** .5 * .9)) if total > 14 else 1; wide = total / rows; lines, line, x = [], [], 0
-    for q in order:
-        if line and x + q[3].x * .5 > wide and len(lines) < rows - 1: lines.append(line); line, x = [], 0
-        line.append(q); x += q[3].x + 1
-    lines.append(line); everything, y, far = [], 0, Vector((0, 0, 0)); full = max(sum(q[3].x + 1 for q in l) - 1 for l in lines)
-    for l in lines:
-        w = sum(q[3].x + 1 for q in l) - 1; x = (full - w) / 2; deep = max(q[3].y for q in l)
-        for n, ks, scene, f in l: everything += [(k, Matrix.Translation((round(x), y, 0)) @ M) for k, M in scene]; x += f.x + 1; far = Vector((max(far.x, x - 1), max(far.y, y + f.y), max(far.z, f.z)))
-        y += deep + 1.5
+    # packed on a floor, the low ones first and so in front, each as far to the front as there is room; as wide as fills the picture best
+    order = sorted(things, key=lambda q: (q[3].z, q[3].x))
+    def packed(wide):
+        front, out = [0.0] * wide, []
+        for q in order:
+            w, d = math.ceil(q[3].x + 1), q[3].y + .6 + q[3].z * .9                                     # behind a high one more room, so that it hides nothing
+            y, x = min((max(front[x:x + w]), x) for x in range(wide - w + 1)); out.append((x, y)); front[x:x + w] = [y + d] * w
+        return out, max(y + q[3].y for (x, y), q in zip(out, order))
+    widest = max(math.ceil(q[3].x + 1) for q in order); best = min(range(widest, 90), key=lambda w: max(w, (packed(w)[1] * .40 + 3.5) * 1.8)); at, deep = packed(best)
+    everything = [(k, Matrix.Translation((x, y, 0)) @ M) for (x, y), (n, ks, scene, f) in zip(at, order) for k, M in scene]; far = Vector((max(x + q[3].x for (x, y), q in zip(at, order)), deep, max(q[3].z for q in order)))
     for shot in shots:
         if shot == "outlines": continue
         t = time.time(); look.clear(keep); look.person(look.stage(shot == "night", shot == "cold", (far.x, far.y)), (far.x + .55, .15)); pose(everything, .34 if shot == "night" else 0, on=shot == "night")
         for k in kits:
             for m in k.slots: look.material(k, m, HEAT.get(shot, 0.0), run=shot == "night")
-        aim = (far.x / 2, far.y / 2, far.z * .30); eye, aim = far_enough((-.22, -.97), max(3.2, far.y * .34 + 1.5), aim, far, 34, 1000 / 1800); look.shoot(os.path.join(HERE, "out", f"group-{shot}-{style}.jpg"), eye, aim, 34, (1800, 1000)); print(f"group-{shot}-{style}.jpg in {time.time() - t:.0f} s")
+        aim = (far.x / 2, far.y / 2, far.z * .30); eye, aim = far_enough((-.22, -.97), max(3.2, far.y * .42 + 1.8), aim, far, 34, 1000 / 1800, .48); look.shoot(os.path.join(HERE, "out", f"group-{shot}-{style}.jpg"), eye, aim, 34, (1800, 1000)); print(f"group-{shot}-{style}.jpg in {time.time() - t:.0f} s")
     if "outlines" in shots:
         mix = [q for q in things]; random.Random(11).shuffle(mix); key = {}
         for i, (n, ks, scene, f) in enumerate(mix, 1):

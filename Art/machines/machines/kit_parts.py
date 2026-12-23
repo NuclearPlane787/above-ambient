@@ -19,8 +19,8 @@ def build(k):
     with k.moves("flywheel", (3.95, 3.0, .61), (1, 0, 0), motion.turn(120)): k.flywheel((3.95, 3.0, .61), X, .5)
     k.box((.9, .3, .2), "paint", at=(5.0, 2.2, 0)); k.gear((4.8, 2.0, .55), Y, .20, .07); k.gear((5.12, 2.0, .55), Y, .12, .07); k.rod((4.8, 1.9, .55), (4.8, 2.3, .55), .03, "steel"); k.rod((5.12, 1.9, .55), (5.12, 2.3, .55), .03, "steel"); k.box((.6, .06, .5), "paint", at=(4.96, 2.27, .19))
     k.screw((5.7, 2.1, 0), (5.7, 2.1, 1.0), .06, .06); k.spring((6.1, 2.1, .008), (6.1, 2.1, .6), .08); k.rod((6.1, 2.1, 0), (6.1, 2.1, .7), .03, "steel"); k.beam((6.3, 2.2, 1.4), (7.3, 2.2, 1.4), .12); k.beam((6.4, 2.2, 0), (6.4, 2.2, 1.35), .10, "O"); k.beam((7.2, 2.2, 0), (7.2, 2.2, 1.35), .10, "O"); k.chain([(6.8, 2.2, 1.34), (6.8, 2.2, .5)]); k.lump((6.8, 2.2, .44), .22, "steel"); k.link((7.7, 2.1, .07), .07, (7.7, 2.1, .8), .05, Y)
-    line = [(.95 * math.cos(a), 1.3 * math.sin(a)) for a in [i * math.radians(80) / 12 for i in range(13)]]; dome = lambda a, z: z < .62 and abs((a + math.pi / 2 + math.pi) % math.tau - math.pi) < .30
-    k.brick_round((1.6, 5.4, 0), line, hole=dome, heat=.2); k.lathe([(.6, 0), (.5, .5), (0, .7)], "dark", at=(1.6, 5.4, 0), heat=.9, frost=0); k.arch((1.6, 4.42, 0), (0, -1, 0), .24, .36, heat=.2)
+    line = [(.95 * math.cos(a), 1.3 * math.sin(a)) for a in [i * math.radians(80) / 12 for i in range(13)]]
+    k.brick_round((1.6, 5.4, 0), line, cuts=[(270, .24, .36)], heat=.2); k.lathe([(.6, 0), (.5, .5), (0, .7)], "dark", at=(1.6, 5.4, 0), heat=.9, frost=0); k.arch((1.6, 4.42, 0), (0, -1, 0), .24, .36, heat=.2)
     k.brick_wall((3.0, 5.0, 0), (4.6, 5.0, 0), 1.3, hole=lambda x, z: abs(x - .8) < .24 and z < .8); k.arch((3.8, 4.98, 0), (0, -1, 0), .22, .5)
     k.drum((5.9, 5.4, .75), X, .5, 1.6); [k.box((.12, .8, .35), "paint", at=(x, 5.4, 0)) for x in (5.4, 6.4)]; k.nameplate((5.9, 4.891, .75))
     k.hopper((7.9, 4.0, .6), (.4, .4), (1.0, 1.0), .6); [k.beam((7.9 + a * .22, 4.0 + b * .22, 0), (7.9 + a * .22, 4.0 + b * .22, .64), .06, "L") for a in (-1, 1) for b in (-1, 1)]; k.heap((7.9, 4.0, 1.0), .40, .40, .16, "ore", 40, square=True)

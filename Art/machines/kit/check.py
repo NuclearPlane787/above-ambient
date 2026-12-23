@@ -5,7 +5,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import tessellate_polygon
-from .motion import KINDS, pose
+from .motion import KINDS, PUT, pose
 from .parts import MATERIALS, PORT_HEIGHT, eyes, tree
 
 FLUE = 1.0                                     # a flue or mast may stand up to FLUE metres above the cells
@@ -16,9 +16,9 @@ def limits(k):
 def r2(p): return tuple(round(float(c), 2) for c in p)
 
 def whole(k):
-    """The machine as one tree for rays, with the normal and object of each face."""
+    """The machine as one tree for rays, with the piece and the normal of each face."""
     v, f, who = [], [], []
-    for o in k.objects: n = len(v); v += [o.location + q.co for q in o.data.vertices]; f += [[n + i for i in q.vertices] for q in o.data.polygons]; who += [(o.name, q.normal.copy()) for q in o.data.polygons]
+    for o in k.objects: n = len(v); v += [o.location + q.co for q in o.data.vertices]; f += [[n + i for i in q.vertices] for q in o.data.polygons]; at = o.data.attributes["piece"].data; who += [(at[q.index].value, q.normal.copy()) for q in o.data.polygons]
     return BVHTree.FromPolygons(v, f), who
 
 def seen_from_behind(k):
@@ -28,7 +28,7 @@ def seen_from_behind(k):
         h = t.ray_cast(o, d)
         if h[0] is None: continue
         looks += 1
-        if h[1].dot(d) > .06 and not any(n.dot(d) < 0 for _, n, _, _ in t.find_nearest_range(h[0], 2e-4)): bad.append((who[h[2]][0], r2(h[0])))
+        if h[1].dot(d) > .06 and not any(n.dot(d) < 0 for _, n, _, _ in t.find_nearest_range(h[0], 2e-4)): bad.append((k.where[who[h[2]][0]], r2(h[0]), "looking along", r2(d)))
     return bad, looks
 
 def floating(k, gap=.004):
@@ -55,7 +55,7 @@ def floating(k, gap=.004):
         t = BVHTree.FromPolygons(k.v, [k.f[i] for i in alone])
         for f, p in zip(k.f, who):
             for i, j in zip(f, f[1:] + f[:1]):
-                a, b = k.v[i], k.v[j]; n = 1 if (b - a).length < .04 else 5
+                a, b = k.v[i], k.v[j]; n = max(1, min(60, round((b - a).length / .02)))
                 for q in range(n):
                     for _, _, h, _ in t.find_nearest_range(a.lerp(b, q / n), gap):
                         if who[alone[h]] != p: up[find(who[alone[h]])] = find(p)
@@ -63,7 +63,7 @@ def floating(k, gap=.004):
     for ps in lost.values():
         fs = [i for p in ps for i in faces[p]]
         if all(i in k.hidden for i in fs): continue
-        vs = [k.v[i] for p in ps for i in verts[p]]; out.append((k.slots[k.mat[fs[0]]], r2(sum(vs, Vector()) / len(vs)), len(ps)))
+        vs = [k.v[i] for p in ps for i in verts[p]]; out.append((k.called_for(fs[0]), r2(sum(vs, Vector()) / len(vs)), len(ps)))
     return out
 
 def triangles(k, faces):
@@ -95,12 +95,12 @@ def hits(k, steps=16):
         if not mine or not rest: continue
         solid = BVHTree.FromPolygons(k.v, [t for t, _ in rest], all_triangles=True); ids = sorted({v for t, _ in mine for v in t}); at = {v: i for i, v in enumerate(ids)}; tri = [[at[v] for v in t] for t, _ in mine]; B = np.array([[k.v[v] for v in t] for t, _ in rest]); found = None
         for s in range(steps):
-            t = s / (steps - 1) if kind in ("level", "set") else (s + .13 * (s > 0)) / steps; M = Matrix.Translation(P) @ pose(part, t) @ Matrix.Translation(-P); vs = [M @ k.v[v] for v in ids]; pairs = BVHTree.FromPolygons(vs, tri, all_triangles=True).overlap(solid)[:20000]
+            t = s / (steps - 1) if kind in ("level", *PUT) else (s + .13 * (s > 0)) / steps; M = Matrix.Translation(P) @ pose(part, t) @ Matrix.Translation(-P); vs = [M @ k.v[v] for v in ids]; pairs = BVHTree.FromPolygons(vs, tri, all_triangles=True).overlap(solid)[:20000]
             if not pairs: continue
             V = np.array(vs); a = V[np.array(tri)[[i for i, _ in pairs]]]; b = B[[j for _, j in pairs]]; i = np.array([j for _, j in pairs]); pts = np.concatenate([crossings(a, b), crossings(b, a)])
             if len(pts): q = pts - np.array(P); q = q - np.outer(q @ np.array(A), np.array(A)); pts = pts[np.linalg.norm(q, axis=1) > reach + .001]
             if len(pts):
-                near = solid.find_nearest(Vector(pts[0])); f = rest[near[2]][1]; found = (part["name"], k.slots[k.mat[f]] + (f" of {k.moving[k.group[f] - 1]['name']}" if k.group[f] else ""), r2(pts[0]), round(t, 2)); break
+                near = solid.find_nearest(Vector(pts[0])); f = rest[near[2]][1]; found = (part["name"], f"the {k.called_for(f)}" + (f", part of {k.moving[k.group[f] - 1]['name']}," if k.group[f] else ""), r2(pts[0]), round(t, 2)); break
         if found: out.append(found)
     return out
 
@@ -147,7 +147,7 @@ def outside(k, far=.15):
         if p in seen or i in k.hidden: continue
         c = sum((k.v[v] for v in f), Vector()) / len(f)
         if not .2 < c.z < 1.8: continue
-        if min((max(max(a[j] - c[j], c[j] - b[j], 0) for j in range(3)) for a, b in k.boxes), default=9) > far: seen.add(p); out.append((k.slots[k.mat[i]], r2(c)))
+        if min((max(max(a[j] - c[j], c[j] - b[j], 0) for j in range(3)) for a, b in k.boxes), default=9) > far: seen.add(p); out.append((k.called_for(i), r2(c)))
     return out
 
 def problems(k):
@@ -167,14 +167,16 @@ def problems(k):
     flat = [(o.name, r2(o.location + q.center)) for o in k.objects for q in o.data.polygons if q.area < 1e-9]
     if flat: out.append(f"{len(flat)} faces without area, first at {flat[:3]}")
     # two faces in the same place flicker
-    bad = []
+    bad = {}
     for o in k.objects:
-        t = tree(o.data)
+        t = tree(o.data); at = o.data.attributes["piece"].data
         for q in o.data.polygons:
             if q.area < .0015: continue
-            h = t.ray_cast(q.center + q.normal * .0012, -q.normal, .0024)
-            if h[0] is not None and h[2] != q.index and h[1].dot(q.normal) > .999: bad.append((o.name, r2(o.location + q.center)))
-    if bad: out.append(f"{len(bad)} faces lie on top of others and will flicker, first at {bad[:3]}")
+            for p in [q.center] + [q.center.lerp(o.data.vertices[v].co, .6) for v in q.vertices]:
+                h = t.ray_cast(p + q.normal * .0012, -q.normal, .0024)
+                if h[0] is not None and h[2] != q.index and h[1].dot(q.normal) > .999 and not {at[q.index].value, at[h[2]].value} <= k.loose: bad.setdefault(tuple(sorted({k.where[at[n].value] for n in (q.index, h[2])})), r2(o.location + p)); break
+    for who, p in list(bad.items())[:6]: out.append(f"faces in one plane will flicker: {' and '.join(who)}{' (twice)' if len(who) < 2 else ''}, at {p}")
+    if len(bad) > 6: out.append(f"... and {len(bad) - 6} more such pairs")
     # Unreal draws no backs: a face seen from behind is a hole there, though Blender shows it
     holes, looks = seen_from_behind(k)
     if len(holes) > looks * .0003 + 2: out.append(f"{len(holes)} of {looks} looks from outside meet the back of a face, a hole in Unreal, for example {holes[::len(holes) // 4 + 1]}")

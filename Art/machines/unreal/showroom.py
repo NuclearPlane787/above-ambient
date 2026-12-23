@@ -42,6 +42,7 @@ def moved(part, t):
     elif kind == "screw": s = (1 - math.cos(w)) / 2; go = a * (m["metres"] * s); rot = turn(m["degrees"] * s)
     elif kind == "loop": go = a * (m["metres"] * (t % 1.0)); rot = turn(m.get("degrees", 0) * (t % 1.0))
     elif kind == "level": go = a * (m["metres"] * (min(max(t, 0), 1) - 1))
+    elif kind == "shift": go = a * (m["low"] + (m["high"] - m["low"]) * t)
     elif kind == "set": rot = turn(m["low"] + (m["high"] - m["low"]) * t)
     elif kind in ("crank_slide", "crank_rod"):
         r, rod = m["radius"], m["rod"]
@@ -89,7 +90,7 @@ class Room:
         for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]]:
             on = running and frost == 0
             if not part: own = unreal.Transform()
-            elif part["motion"]["kind"] == "set": own = moved(part, part["motion"]["run"]) if on else unreal.Transform(location=cm(pivot))              # what the game sets stands as modelled while the machine is off
+            elif part["motion"]["kind"] in ("set", "shift"): own = moved(part, part["motion"]["run"]) if on else unreal.Transform(location=cm(pivot))              # what the game sets stands as modelled while the machine is off
             else: own = moved(part, t)
             own = L.compose_transforms(own, whole)
             a = actors.spawn_actor_from_class(unreal.StaticMeshActor, own.translation, own.rotation.rotator()); c = a.static_mesh_component; c.set_static_mesh(self.mesh(name, mesh)); a.set_actor_label(f"{mesh}")
