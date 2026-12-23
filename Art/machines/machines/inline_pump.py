@@ -7,7 +7,7 @@ A cover with eight nuts closes the casing on each side: with it off one gets at 
 The brass cock on top of the snail lets the air out: a wheel that turns in air lifts no water.
 Two hewn timbers and two across, held by tie rods, carry all of it, the stands of both ports too; on their ends sit iron shoes with a raised nose, for it is dragged along the line in one piece.
 In front on the right the switch, leaning back so that one can read it from above; the wire comes in on top of its post and goes on in a steel pipe to the box on the motor's side."""
-CELLS, FAMILY, TRIANGLES = (1, 2, 1), "move", 14000
+CELLS, FAMILY, TRIANGLES = (1, 2, 1), "move", 14500
 import math
 from mathutils import Matrix, Vector
 from kit import motion
