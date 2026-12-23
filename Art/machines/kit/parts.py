@@ -13,11 +13,13 @@ import bmesh, bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from .style import BASE as MATERIALS, STYLES, palette
+from .style import BASE as MATERIALS, COLUMNS, FAMILIES, STYLES, palette
+
+def mesh_name(machine, part=None): return machine if not part else f"{machine}__{part}"      # what the mesh is called in Unreal
 
 class Kit:
     def __init__(self, name, cells, style="A", family="", seed=1):
-        self.name, self.cells, self.rng = name, cells, random.Random(seed); self.style, self.palette = STYLES[style], palette(style, family)
+        self.name, self.cells, self.family, self.rng = name, cells, family, random.Random(seed); self.style, self.palette = STYLES[style], palette(style, family)
         self.v, self.f, self.mat, self.smooth, self.data, self.group = [], [], [], [], [], []   # data per vertex: heat, frost, tone, soot
         self.slots, self.ports, self.moving, self.boxes, self.now = [], [], [], [], 0
 
@@ -28,7 +30,9 @@ class Kit:
         k = self.slots.index(mat)
         for p in verts:
             p = m @ Vector(p) if m else Vector(p); self.v.append(p); self.data.append((heat(p) if callable(heat) else heat, frost, t, soot(p) if callable(soot) else soot))
-        for f in faces: self.f.append([n + i for i in f]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now)
+        for f in faces:
+            f = [i for j, i in enumerate(f) if i != f[j - 1]]                                                          # at the axis of a turned shape two corners are one point
+            if len(f) > 2: self.f.append([n + i for i in f]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now)
 
     # ---- parts ----
     def box(self, size, mat, at=(0, 0, 0), rot=None, bevel=0.012, taper=1.0, **k):
@@ -52,7 +56,7 @@ class Kit:
         full = abs(a1 - a0 - math.tau) < 1e-6; c = n if full else n + 1; vs = [(r * math.cos(a0 + (a1 - a0) * i / n), r * math.sin(a0 + (a1 - a0) * i / n), z) for i in range(c) for r, z in profile]; p = len(profile); fs = []
         for i in range(n):
             j = (i + 1) % c
-            for q in range(p if closed else p - 1): r = (q + 1) % p; fs.append([i * p + q, j * p + q, j * p + r, i * p + r])
+            for q in range(p if closed else p - 1): r = (q + 1) % p; a, b = (0 if profile[q][0] < 1e-6 else p), (0 if profile[r][0] < 1e-6 else p); fs.append([i * a + q, j * a + q, j * b + r, i * b + r])      # one point at the axis, not n
         if cap and not closed and full:
             for q in (0, p - 1):
                 if profile[q][0] > 1e-4: fs.append([i * p + q for i in range(c)])
@@ -68,7 +72,7 @@ class Kit:
         for a, b, c in zip(pts, pts[1:], pts[2:]):
             u, w = (a - b).normalized(), (c - b).normalized(); s = min(bend, (a - b).length * .45, (c - b).length * .45)
             for t in (0, .25, .5, .75, 1): line.append((b + u * s) * (1 - t) ** 2 + b * 2 * t * (1 - t) + (b + w * s) * t ** 2)
-        line.append(pts[-1]); vs, fs, up = [], [], None
+        line.append(pts[-1]); line = [p for i, p in enumerate(line) if not i or (p - line[i - 1]).length > 1e-4]; vs, fs, up = [], [], None       # without a bend its points fall together
         for i, p in enumerate(line):
             t = (line[min(i + 1, len(line) - 1)] - line[max(i - 1, 0)]).normalized(); up = (up - t * up.dot(t)).normalized() if up else t.orthogonal().normalized(); s = t.cross(up)
             vs += [p + (up * math.cos(q * math.tau / n) + s * math.sin(q * math.tau / n)) * r for q in range(n)]
@@ -122,9 +126,9 @@ class Kit:
         me = bpy.data.meshes.new(self.name); me.from_pydata(self.v, [], self.f)
         for m in self.slots: me.materials.append(bpy.data.materials.get(m) or bpy.data.materials.new(m))
         me.polygons.foreach_set("material_index", self.mat); me.polygons.foreach_set("use_smooth", self.smooth); g = me.attributes.new("group", "INT", "FACE"); g.data.foreach_set("value", self.group); me.update()
-        bm = bmesh.new(); bm.from_mesh(me); bmesh.ops.recalc_face_normals(bm, faces=bm.faces); bm.to_mesh(me); bm.free(); R = bake_dirt(me, rays); a = me.color_attributes.new("aa", "FLOAT_COLOR", "POINT")
-        for i, (h, f, t, so) in enumerate(self.data): a.data[i].color = (R[i] * (1 - so), h, f, t)
-        self.before = sum(len(q.vertices) - 2 for q in me.polygons); hidden = unseen(me) if trim else set(); out = []
+        came = both_sides(me); R = bake_dirt(me, rays); a = me.color_attributes.new("aa", "FLOAT_COLOR", "POINT")
+        for i, c in enumerate(came): h, f, t, so = self.data[c]; a.data[i].color = (R[i] * (1 - so), h, f, t)
+        self.before = sum(len(q.vertices) - 2 for q in me.polygons); hidden = unseen(me, self.cells) if trim else set(); out = []
         for n in range(len(self.moving) + 1):
             bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); lay = bm.faces.layers.int["group"]
             bmesh.ops.delete(bm, geom=[q for q in bm.faces if q[lay] != n or (q.index in hidden and not n)], context="FACES")
@@ -134,26 +138,52 @@ class Kit:
         bpy.data.meshes.remove(me); self.objects = out; return out
 
     def export(self, folder):
-        """<name>.glb with one material for everything (the palette number is in the UVs), and <name>.json with what the game needs.
+        """<name>.glb with one material for everything, and <name>.json with what the game needs.
 
+        UV 0 is a place in the palette (kit/style.py): column = material, row = family, row 0 at the top once it is in Unreal.
         Unreal turns y round when it imports. So the machine is exported standing on y -D..0 and arrives on x 0..W, y 0..D, z 0 with its
-        front facing +y. The .json is already in the game's axes, in metres: nothing in it has to be turned."""
-        names = list(MATERIALS); one = bpy.data.materials.get("machine") or bpy.data.materials.new("machine"); keep = [(o, o.data) for o in self.objects]; bpy.ops.object.select_all(action="DESELECT"); D = self.cells[1]
-        for o, me in keep:
-            c = me.copy(); uv = c.uv_layers.new(name="palette"); slot = [names.index(m.name) for m in c.materials]
+        front facing +y. The body's mesh already lies there; every moving part is a mesh about its own pivot, to be placed at `pivot`.
+        The .json is already in the game's axes, in metres: nothing in it has to be turned."""
+        names = list(MATERIALS); row = FAMILIES.index(self.family); one = bpy.data.materials.get("machine") or bpy.data.materials.new("machine"); keep = [(o, o.data, o.location.copy()) for o in self.objects]; bpy.ops.object.select_all(action="DESELECT"); D = self.cells[1]
+        for i, (o, me, loc) in enumerate(keep):
+            c = me.copy(); uv = c.uv_layers.new(name="palette"); slot = [names.index(m.name) for m in c.materials]; name = mesh_name(self.name, self.moving[i - 1]["name"] if i else None)
+            me.name = "kept." + name; c.name = name
             for q in c.polygons:
-                for l in q.loop_indices: uv.data[l].uv = ((slot[q.material_index] + .5) / 16, .5)
+                for l in q.loop_indices: uv.data[l].uv = ((slot[q.material_index] + .5) / COLUMNS, 1 - (row + .5) / len(FAMILIES))
                 q.material_index = 0
-            c.materials.clear(); c.materials.append(one); o.data = c; o.location.y -= D; o.select_set(True)
+            c.materials.clear(); c.materials.append(one); o.data = c; o.select_set(True)
+            if i: o.location.y -= D
+            else: c.transform(Matrix.Translation((0, -D, 0)))
         path = os.path.join(folder, self.name); bpy.ops.export_scene.gltf(filepath=path + ".glb", export_format="GLB", use_selection=True, export_yup=True, export_vertex_color="NAME", export_vertex_color_name="aa", export_all_vertex_colors=False, export_attributes=False)
-        for o, me in keep: o.data = me; o.location.y += D
+        for o, me, loc in keep: c = o.data; o.data = me; o.location = loc; bpy.data.meshes.remove(c); me.name = me.name.removeprefix("kept.")
         at = lambda p: [p[0], round(D - p[1], 3), p[2]]; turn = {"-y": "+y", "+y": "-y"}
         ports = [dict(p, at=at(p["at"]), facing=turn.get(p["facing"], p["facing"])) for p in self.ports]
-        moving = [dict(m, pivot=at(m["pivot"]), axis=[-m["axis"][0], m["axis"][1], -m["axis"][2]]) for m in self.moving]     # turning by a positive angle about this axis in Unreal is the same movement
+        moving = [dict(m, mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[-m["axis"][0], m["axis"][1], -m["axis"][2]]) for m in self.moving]     # turning by a positive angle about this axis in Unreal is the same movement
         boxes = [[[a[0], round(D - b[1], 3), a[2]], [b[0], round(D - a[1], 3), b[2]]] for a, b in self.boxes]
-        json.dump(dict(id=self.name, cells=list(self.cells), palette=names, ports=ports, moving=moving, collision=boxes, triangles=self.tris()), open(path + ".json", "w"), indent=1); return path
+        size = [[round(min(c), 4), round(max(c), 4)] for c in zip(*[o.location + v.co for o in self.objects for v in o.data.vertices])]; size[1] = [round(D - size[1][1], 4), round(D - size[1][0], 4)]
+        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, body=mesh_name(self.name), size=size, ports=ports, moving=moving, collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
 
     def tris(self): return sum(len(q.vertices) - 2 for o in self.objects for q in o.data.polygons)
+
+def both_sides(me):
+    """Turns every face outwards. A sheet without thickness (a tube's wall, a lining) gets a second side: Unreal does not draw the back of a face, Blender does.
+    Returns for each vertex which one it was before."""
+    bm = bmesh.new(); bm.from_mesh(me); lay = bm.verts.layers.int.new("came"); bm.verts.ensure_lookup_table()
+    for v in bm.verts: v[lay] = v.index
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces); seen, sheets = set(), []
+    for f in bm.faces:
+        if f in seen: continue
+        seen.add(f); island, i, is_open = [f], 0, False
+        while i < len(island):
+            for e in island[i].edges:
+                is_open |= e.is_boundary
+                for g in e.link_faces:
+                    if g not in seen: seen.add(g); island.append(g)
+            i += 1
+        if is_open: sheets += island
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+    if sheets: bmesh.ops.reverse_faces(bm, faces=[g for g in bmesh.ops.duplicate(bm, geom=sheets)["geom"] if isinstance(g, bmesh.types.BMFace)])
+    bm.verts.index_update(); came = [v[lay] for v in bm.verts]; bm.to_mesh(me); bm.free(); return came
 
 def tree(me): return BVHTree.FromPolygons([v.co for v in me.vertices], [q.vertices[:] for q in me.polygons])
 
@@ -164,8 +194,17 @@ def ball(n, seed=7):
         if .1 < v.length < 1: d.append(v.normalized())
     return d
 
-def unseen(me, rays=40):
-    """Faces from which no ray gets out: nobody will ever see them."""
+def eyes(cells, across, shift):
+    """Rays as eyes all round a machine send them, from the height of the floor to nearly overhead: (from, direction)."""
+    W, D, H = cells; mid, r = Vector((W / 2, D / 2, H / 2)), max(W, D, H) * .95 + .3
+    for up in (.04, .25, .60, 1.15):
+        for i in range(10):
+            a = (i + shift) * math.tau / 10 + up; d = Vector((math.cos(a) * math.cos(up), math.sin(a) * math.cos(up), math.sin(up))); s = d.cross(Vector((0, 0, 1))).normalized() * (2 * r / across); q = s.cross(d); row = mid + d * 8 - (s + q) * (across / 2 - shift)
+            for x in range(across):
+                for y in range(across): yield row + s * x + q * y, -d
+
+def unseen(me, cells, rays=60):
+    """Faces nobody will ever see: no ray gets out from them, and no eye outside meets them first."""
     t, dirs, out = tree(me), ball(rays, 3), set()
     for q in me.polygons:
         n, c = q.normal, q.center; pts = [c] + [c.lerp(me.vertices[v].co, .8) for v in q.vertices]; free = False
@@ -173,6 +212,21 @@ def unseen(me, rays=40):
             if d.dot(n) < 0: d = -d
             if t.ray_cast(pts[i % len(pts)] + n * .003, d, 30)[0] is None: free = True; break
         if not free or (n.z < -.99 and c.z < .003): out.add(q.index)
+    for o, d in eyes(cells, 70, .31):
+        h = t.ray_cast(o, d)
+        if h[0] is not None and h[2] in out and h[1].dot(d) < 0: out.discard(h[2])
+    # a face beside a seen one often shows a strip along their edge, as the sides of bricks do in a joint: look again from there
+    beside, seen_first = {}, set(out)
+    for q in me.polygons:
+        for e in q.edge_keys: beside.setdefault(e, []).append(q.index)
+    for i in seen_first:
+        q = me.polygons[i]; n = q.normal
+        if n.z < -.99 and q.center.z < .003: continue
+        for e in q.edge_keys:
+            if i not in out or all(j in seen_first for j in beside[e]): continue
+            a, b = (me.vertices[v].co for v in e)
+            for j, d in enumerate(dirs):
+                if t.ray_cast(a.lerp(b, (.15, .5, .85)[j % 3]).lerp(q.center, .05) + n * .001, d if d.dot(n) >= 0 else -d, 30)[0] is None: out.discard(i); break
     return out
 
 def bake_dirt(me, rays=20, reach=0.35):

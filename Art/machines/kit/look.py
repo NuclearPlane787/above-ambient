@@ -49,6 +49,12 @@ def graphics_card():
     except Exception as e: print("no graphics card:", e)
     return "CPU"
 
+def clear(keep):
+    """Takes away the last picture's light, floor and person, not the machine."""
+    for o in [o for o in bpy.data.objects if o not in keep]: bpy.data.objects.remove(o, do_unlink=True)
+    for group in (bpy.data.worlds, bpy.data.lights, bpy.data.cameras):
+        for x in list(group): group.remove(x)
+
 def stage(night=False, snow=False):
     sc = bpy.context.scene; device = graphics_card(); sc.render.engine = "CYCLES"; sc.cycles.device = "CPU" if device == "CPU" else "GPU"; sc.render.threads_mode = "FIXED"; sc.render.threads = min(6, os.cpu_count() or 1); sc.cycles.use_denoising = True; sc.cycles.samples = 24; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "AgX - Medium High Contrast"
     w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; bg = w.node_tree.nodes["Background"]; bg.inputs[0].default_value = (0.42, 0.55, 0.72, 1) if not night else (0.10, 0.145, 0.24, 1); bg.inputs[1].default_value = 0.75 if not night else 0.55

@@ -62,7 +62,7 @@ def build(k):
     # 5. throat: cast ring and a charging hopper, heaped with charcoal
     k.lathe([(.40, top - .02), (.60, top - .02), (.60, top + .05), (.47, top + .09), (.47, top + .13), (.60, 2.80), (.625, 2.80), (.625, 2.86), (.585, 2.86), (.44, top + .13), (.40, top + .02)], "cast_iron", at=C, n=28, closed=True, heat=lambda p: .30 if p.z < 2.6 else .10)
     for i in range(12): a = i * math.tau / 12; k.bolt(C + Vector((math.cos(a) * .545, math.sin(a) * .545, top + .062)), (0, 0, 1), .017)
-    k.lathe([(0, 2.80), (.35, 2.76), (.56, 2.70)], "dark", at=C, n=24, cap=False, heat=.45, frost=.5)
+    k.lathe([(0, 2.80), (.35, 2.76), (.53, 2.70)], "dark", at=C, n=24, cap=False, heat=.45, frost=.5)
     for i in range(60): a, r = rnd(0, math.tau), .50 * math.sqrt(rnd(0, 1)); s = rnd(.06, .13); k.box((s, s * .7, s * .6), "dark", at=C + Vector((math.cos(a) * r, math.sin(a) * r, 2.80 - r * .16 + rnd(-.02, .02))), rot=Matrix.Rotation(rnd(0, 6), 3, "Z") @ Matrix.Rotation(rnd(-.7, .7), 3, "X"), bevel=.016, heat=rnd(.2, .6), frost=.8)
     # 6. air: a blower on the back corner, a copper ring main round the shaft, three nozzles going in
     zr = 1.02; rr = R(zr) + .125; ring = [C + Vector((math.cos(a) * rr, math.sin(a) * rr, zr)) for a in [math.radians(-52 + (284 * i / 40)) for i in range(41)]]

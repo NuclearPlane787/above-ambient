@@ -14,6 +14,11 @@ BASE = {
     "dark": ((0.012, 0.011, 0.010), 0.95, 0.0), "ore": ((0.30, 0.105, 0.050), 0.92, 0.0),        # what machines hold looks the same in every style
 }
 
+# The palette in Unreal is a picture of COLUMNS x len(FAMILIES) points: one column for each material (in the order of BASE), one row for each family.
+# New ones go at the end, so that models exported earlier keep their colours.
+FAMILIES = ["", "heat", "break", "form", "power", "move", "hold", "control"]
+COLUMNS = 32
+
 def style(title, edge=1.0, bolt=1.0, smallest=0.0, band=1.0, brick=1.0, dirt=1.0, tone=1.0, colours=None, families=None):
     return S(title=title, edge=edge, bolt=bolt, smallest=smallest, band=band, brick=brick, dirt=dirt, tone=tone, colours=colours or {}, families=families or {})
 
