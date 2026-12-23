@@ -181,7 +181,7 @@ def engine(k):
         k.lathe([(.558, -.112), (.668, -.112), (.668, .112), (.558, .112)], "cast_iron", n=44, closed=True, heat=.15); k.lathe([(.660, -.094), (.674, -.094), (.674, .094), (.660, .094)], "steel", n=40, closed=True, heat=.15, soot=.6)
         P = lambda q, a, z: way(a) * q + Z * z
         for i in range(36):
-            a = 10 * i; [k.pipe([P(.576, a - 9.0, s * .10), P(.576, a - 9.0, s * .146), P(.606, a, s * .190), P(.640, a + 9.0, s * .106)], .0185, "copper", n=4, bend=0, heat=.15) for s in (-1, 1)]
+            a = 10 * i; [k.pipe([P(.586, a - 15, s * .100), P(.590, a - 2.2, s * .182), P(.620, a + 2.2, s * .182), P(.624, a + 15, s * .100)], .0175, "copper", n=4, bend=0, heat=.15) for s in (-1, 1)]          # a coil comes out of one slot in the inner layer, bends over and goes back into another in the outer one: a closed row of loops
         for s in (-1, 1): nuts(k, [way(36 * i + 18) * .735 + Z * s * .149 for i in range(10)], Z * s, .015); k.lathe([(.592, s * .197), (.620, s * .197), (.606, s * .217)][::s], "rope", n=30, closed=True)
         for i in range(18): o = way(20 * i + 10); k.loft([[o * q + Z.cross(o) * t + Z * z for t, q in ((.036, .655), (.028, .752), (.012, .764), (-.012, .764), (-.028, .752), (-.036, .655))] for z in (-.095, .095)], "paint", heat=.12)
         for s in (-1, 1): k.casting([(s * y, z) for y, z in ((.36, -.824), (.80, -.824), (.80, -.775), (.70, -.745), (.735, -.52), (.755, -.28), (.62, -.28), (.50, -.56), (.36, -.72))][::s], (0, 0, -.120), (0, 0, .120), "paint", up=Y, flange=.030, web=.55); nuts(k, [(s * .755, -.778, z) for z in (-.07, .07)], Y, .018)
