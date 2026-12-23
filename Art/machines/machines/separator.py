@@ -100,7 +100,7 @@ def build(k):
     with k.moves("rich_rows", (.89, A.y, A.z), X, motion.loop(0, 160, 45)):
         for p in (-3, 42, 87, 132):
             k.add([pol(x, p + q, R + .003) for x, q in dust], [[2 * i + 1, 2 * i + 3, 2 * i + 2, 2 * i] for i in range(18)], "scale", loose=True, back=False, soot=.6)
-            [shard(x + r(-.008, .008), p + q + r(-.6, .6), lean, l * r(.85, 1.05), g * r(.9, 1.1), BLACK[int(r(7, 23.99))]) for x, q, lean, l, g in spots]
+            [shard(x + r(-.008, .008), p + q + r(-.6, .6), lean, l * r(1.15, 1.75), g * r(1.25, 1.75), BLACK[int(r(7, 23.99))]) for x, q, lean, l, g in spots]
     lie = [(.31 + (i * 5 % 11 + r(.1, .9)) * 1.16 / 11, r(-2.2, 2.2), r(.034, .062)) for i in range(11)]
     with k.moves("waste_stones", (.89, A.y, A.z), X, motion.loop(0, 320, 22.5)):
         for p, many in ((6.5, 11), (29, 10), (51.5, 8), (74, 6)): stones([(pol(x + r(-.024, .024), p + q, R), out(p + q), s * r(.85, 1.15)) for x, q, s in lie[:many]], PALE[14:27])      # some leave it sooner, some later
