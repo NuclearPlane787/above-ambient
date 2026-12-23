@@ -112,9 +112,10 @@ def build(k):
         for p in V: o = (p - S).xy; q = min(1, .346 / o.length); b = a + (math.degrees(math.atan2(o.y, o.x)) - a + 180) % 360 - 180; out.append(Vector((S.x + o.x * q, S.y + o.y * q, max(p.z, helix(b) + .011))))      # inside the bars, and not through the flight
         return out
     with k.moves("rock", S, Z, motion.loop(pitch, rpm)):
-        T = [(-126 + 1244 * i / 68, q) for i in range(69) for q in (.088, .20, .285, .345)]; k.add([S + cs(a) * q + Z * (helix(a) + .008 + (load(a, q) - .003 if q < .3 and -126 < a < 1118 else 0)) for a, q in T], [[c, c + 1, c + 5, c + 4] for i in range(68) for j in range(3) for c in [4 * i + j]], "ore", soot=.72, tone=.1, loose=True, back=False)
-        for (_, a, q), s in [((0, (j + r(-.3, .3)) * 24, .345 - .44 * s), s) for j in range(15) for s in [r(.055, .115)]] + pack(((.13, .16, 3), (.075, .105, 10), (.043, .062, 24), (.02, .03, 18)), place, r):
-            V, F, _, o = stone(S + cs(a) * q + Z * (helix(a) + .010 + min(load(a, q) + s * .22 - .014, (.345 - q) * 1.15)), s, r, lambda V: seat(V, a))
+        T = [(-126 + 1244 * i / 68, q) for i in range(69) for q in (.088, .20, .285, .345)]; k.add([S + cs(a) * q + Z * (helix(a) + .008 + (load(a, q) * .52 if q < .3 and -126 < a < 1118 else 0)) for a, q in T], [[c, c + 1, c + 5, c + 4] for i in range(68) for j in range(3) for c in [4 * i + j]], "ore", soot=.72, tone=.1, loose=True, back=False)
+        low = [((0, (j + r(-.3, .3)) * 18, .345 - .44 * s), s, .42) for j in range(20) for s in [r(.07, .115)]] + [(c, s, .42) for c, s in pack(((.12, .15, 3), (.08, .11, 12), (.05, .07, 12)), place, r)]                 # stones that lie on the flight and lean against the bars
+        for (_, a, q), s, lie in low + [((0, (j + r(-.3, .3)) * 24, .345 - .44 * s), s, .66) for j in range(15) for s in [r(.05, .10)]] + [(c, s, .52 + min(.28, s * 2.4)) for c, s in pack(((.12, .15, 3), (.075, .105, 11), (.043, .062, 24), (.02, .03, 16)), place, r)]:          # and those on top of them
+            V, F, _, o = stone(S + cs(a) * q + Z * (helix(a) + .010 + min(load(a, q) * lie + s * .22 - .014, (.345 - q) * 1.15 + .02 * (lie > .6))), s, r, lambda V: seat(V, a))
             for i in range(6):
                 if .465 < helix(a) + pitch * i < (1.83 if 255 < a < 318 else 1.87) and max(v.z for v in V) + pitch * i < 2.05: k.add([v + Z * pitch * (i - 1) for v in V], F, "ore", **o)      # the same stones on every turn: so nobody sees where the loop begins.
     # 7. mast: a lattice of angle irons on two sole beams, two rails before its front legs, braces to the back corners of the skid
