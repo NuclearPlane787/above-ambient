@@ -99,14 +99,14 @@ def build(k):
         for a, b, a0, a1 in ((s0, s1, 0, 360), (s1, s2, 195, 435), (s2, long, 0, 360)): k.lathe([(r, a + (b - a) * z) for r, z in tube], "paint", n=20 if a1 == 360 else 14, a0=math.radians(a0), a1=math.radians(a1), closed=True)
         for s in (s1, s2, long - .012): k.lathe([(.080, s - .012), (.112, s - .012), (.112, s + .012), (.080, s + .012)], "cast_iron", n=20, closed=True)
         for a in (75, 195): o = Vector((math.cos(math.radians(a)), math.sin(math.radians(a)), 0)) * .079; k.rod(o + Z * s1, o + Z * s2, .009, "steel", n=6)
-        for s in (s1 + .13, s1 + .26, s1 + .39): k.lathe([(.083, s - .013), (.091, s - .013), (.091, s + .013), (.083, s + .013)], "steel", n=9, a0=math.radians(68), a1=math.radians(202), closed=True)
+        for s in (s1 + .213, s1 + .427): k.lathe([(.083, s - .015), (.091, s - .015), (.091, s + .015), (.083, s + .015)], "cast_iron", n=9, a0=math.radians(68), a1=math.radians(202), closed=True)
         k.lathe([(0, long), (.080, long), (.080, long + .008), (.045, long + .014), (.040, long + .050), (0, long + .052)], "cast_iron", n=16, cap=False)
-        for i in range(14): k.lump(((-.022, .030)[i % 2], (-.030, -.022)[i % 2], s1 + .035 + i * .043), .062, "dark")
+        for i in range(14): k.lump(((-.020, .032)[i % 2], (-.026, -.018)[i % 2], s1 + .035 + i * .043), .070, "scale", soot=.35)
     with k.moves("coal_screw", G, -d, motion.turn(75)), k.face(G, d):
-        k.rod((0, 0, .02), (0, 0, long + .03), .016, "steel", n=8); m, p = 53, .125; vs = [(r * math.cos(i * tau / 10), r * math.sin(i * tau / 10), s1 - .01 + p * i / 10 + z) for i in range(m + 1) for r, z in ((.014, -.004), (.067, -.003), (.067, .003), (.014, .004))]; k.add(vs, [[4 * i + j, 4 * i + (j + 1) % 4, 4 * i + 4 + (j + 1) % 4, 4 * i + 4 + j] for i in range(m) for j in range(4)] + [[0, 1, 2, 3][::-1], [4 * m + j for j in range(4)]], "steel", smooth=True)
+        k.rod((0, 0, .02), (0, 0, long + .03), .016, "steel", n=8); m, p = 53, .125; vs = [(r * math.cos(i * tau / 10), r * math.sin(i * tau / 10), s1 - .01 + p * i / 10 + z) for i in range(m + 1) for r, z in ((.014, -.009), (.071, -.007), (.071, .007), (.014, .009))]; k.add(vs, [[4 * i + j, 4 * i + (j + 1) % 4, 4 * i + 4 + (j + 1) % 4, 4 * i + 4 + j] for i in range(m) for j in range(4)] + [[0, 1, 2, 3][::-1], [4 * m + j for j in range(4)]], "steel", smooth=True)
     # the chute from the tube into the hopper: sheet, square, as wide as the tube, with a flange where it is bolted on and a rim round its mouth
     def square(c, t, a, b, r=.014): u = Y.cross(Vector(t).normalized()); return [Vector(c) + u * x + Y * y for x, y in ((a / 2, r - b / 2), (a / 2, b / 2 - r), (a / 2 - r, b / 2), (r - a / 2, b / 2), (-a / 2, b / 2 - r), (-a / 2, r - b / 2), (r - a / 2, -b / 2), (a / 2 - r, -b / 2))]
-    q = at(long - .135); k.loft([square(q + low * .04, low, .19, .150), square(q + low * .118, low, .19, .150), square((1.430, .484, 1.8425), (.608, 0, -.794), .189, .160), square((1.447, .487, 1.752), -Z, .172, .170)], "paint")
+    q = at(long - .135); k.loft([square(q + low * .04, low, .19, .150), square(q + low * .118, low, .19, .150), square((1.430, .484, 1.8425), (.608, 0, -.794), .189, .160), square((1.447, .487, 1.752), -Z, .172, .170)], "steel", soot=.25)
     k.loft([square(q + low * z, low, .236, .196) for z in (.106, .122)], "cast_iron"); [k.bolt(q + low * .122 + d * e + Y * f, low, .010) for e in (-.106, .106) for f in (-.05, .05)]; k.loft([square((1.447, .487, z), -Z, .196, .194) for z in (1.776, 1.752)], "cast_iron")
     with k.face(at(1.30), d): k.lathe([(.083, -.018), (.095, -.018), (.095, .018), (.083, .018)], "cast_iron", n=20, closed=True)
     k.bar(at(1.30) + Y * .085, Vector((at(1.30).x, F + .005, at(1.30).z)), .034, .014, "cast_iron", up=X); k.box((.07, .014, .07), "cast_iron", at=(at(1.30).x, F - .006, at(1.30).z - .035), bevel=.003)
@@ -123,7 +123,7 @@ def build(k):
     with k.place((.970, F, 1.655), mirror=True):
         k.glass_gauge((0, 0, 0), -Y, .34)
         with k.face((0, 0, 0), -Y): k.rod((0, -.150, .070), (0, .035, .070), .0125, "water", n=10, bevel=0); k.rod((0, .035, .070), (0, .150, .070), .0125, "porcelain", n=10, bevel=0)          # the kit's glass is not clear: so the water shows dark and the steam above it white, as in a real one with a ribbed glass
-    k.gauge((1.955, F - .045, 1.735), -Y, .105, name="pressure"); n = Vector((0, -.864, -.504)); k.nameplate(Vector((1.501, .391, 1.646)) + n * .0115, n, .19)          # the plate sits on the front of the hopper, at the height of the eyes
+    k.rod((1.995, F + .01, 1.755), (1.995, F - .115, 1.755), .020, "brass", n=8, bevel=0); k.gauge((1.995, F - .125, 1.755), -Y, .105, name="pressure"); n = Vector((0, -.864, -.504)); k.nameplate(Vector((1.501, .391, 1.646)) + n * .0115, n, .19)          # the plate sits on the front of the hopper, at the height of the eyes
     # 9. brick setting: the side walls run through to front and back, the front wall is cut round the shell; coping, plinth, corner irons
     k.box((L1 - L0 + .20, B1 - B0 + .14, .070), "concrete", at=((L0 + L1) / 2, (B0 + B1) / 2 + .03, 0), bevel=.012); h = TOP - .07
     def brick(x0, x1, y0, y1, o, e=.015): k.add([(x, y, h) for g, h in ((0, -e), (e, o)) for x, y in ((x0 + g, y0 + g), (x1 - g, y0 + g), (x1 - g, y1 - g), (x0 + g, y1 - g))], [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], "firebrick", back=False)
