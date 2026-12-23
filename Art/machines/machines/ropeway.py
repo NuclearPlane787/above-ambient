@@ -36,7 +36,7 @@ def hanging(k, tub="tub", run=0, ore="ore", catch=True):
     for s in (-1, 1):
         k.lathe([(0, -.028), (.063, -.028), (.063, -.019), (.050, -.013), (.050, .013), (.063, .019), (.063, .028), (0, .028)], "trim", at=(-RAIL, s * .10, AXLE), rot=onto(X), n=16, cap=False); k.rod((-.02, s * .10, AXLE), (-RAIL - .040, s * .10, AXLE), .013, "steel", n=8); k.bolt((-RAIL - .038, s * .10, AXLE), -X, .014)
     # hanger: a flat bar that goes out round the wheels of the towers and comes back under the rope; on its pin the bow whose legs carry the tub at both ends
-    with k.face((0, 0, 0), -Y): k.band([(-.02, .064, 0), (-.086, .064, 0), (-ARM, .050, 0), (-ARM, -.60, 0), (-.080, -.68, 0), (-.030, -.735, 0), (0, -.765, 0), (0, -.86, 0)], .022, .064, "cast_iron", edge=.004)
+    with k.face((0, 0, 0), -Y): k.band([(-.02, .068, 0), (-.094, .068, 0), (-ARM - .010, .050, 0), (-ARM - .010, -.60, 0), (-.086, -.68, 0), (-.032, -.735, 0), (0, -.768, 0), (0, -.86, 0)], .042, .070, "cast_iron", edge=.006)
     with k.face((0, 0, 0), X): k.band([(-.45, -PIN, 0), (-.45, -1.00, 0), (-.425, -.915, 0), (-.365, -.850, 0), (-.28, -.825, 0), (.28, -.825, 0), (.365, -.850, 0), (.425, -.915, 0), (.45, -1.00, 0), (.45, -PIN, 0)], .018, .064, "cast_iron", edge=.004)
     k.box((.078, .120, .080), "cast_iron", at=(0, 0, -.872), bevel=.010); k.rod((-.052, 0, -.806), (.052, 0, -.806), .017, "steel", n=10); [k.rod((0, s * .432, -PIN), (0, s * .470, -PIN), .050, "cast_iron", n=14, bevel=0) for s in (-1, 1)]
     T = RIM - PIN
@@ -58,7 +58,7 @@ def hanging(k, tub="tub", run=0, ore="ore", catch=True):
             for a, b, n in zip(line, line[1:], (2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2)): [k.rivet((q.x * .93, s * .402, -PIN + q.y * .93), Y * s, .010) for q in [a.lerp(b, (i + .5) / n) for i in range(n)]]
         for s in (-1, 1): k.box((.014, .014, .105), "steel", at=(s * .026, -.424, T - .005), bevel=0)
     if ore:                                                                                    # goes down as the game empties the tub
-        with k.moves(ore, (0, 0, -PIN), Z, motion.level(.30)): k.rubble(lambda u, v, h: ((u - .5) * .545, (v - .5) * .755, T - .10 + h), lambda u, v: .055 + .165 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2), (7, 10), (.045, .075), 7, "ore", .020, soot=mixed("tub"))
+        with k.moves(ore, (0, 0, -PIN), Z, motion.level(.30)): k.rubble(lambda u, v, h: ((u - .5) * .545, (v - .5) * .755, T - .10 + h), lambda u, v: .055 + .165 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2), (7, 10), (.045, .075), 7, "ore", .020, soot=mixed("tub"), broken=True)
 
 def bucket(k):
     with k.place((.5, .5, 2.0)): hanging(k); k.port("rope", "clip", (0, 0, 0), "+z"); k.hand("tip", (-.20, -.47, RIM - PIN + .05), "-y")
@@ -207,12 +207,12 @@ def station(k):
     # 9. ore comes in: port, lift, hopper with a gate, and a runner that turns towards the waiting tub
     k.item_port("+y", 3, "items", "in", deep=.55, legs=2, fine=True)
     with k.on("+y", 3.55, into=.55): k.lift(spout=(.70, 3.545), port=-.05, drive=-1)
-    H = Vector((.38, 6.45, 3.0)); k.hopper(H, (.28, .26), (.50, .62), .46, shift=(-.015, .16)); k.rubble(filled(H, (.28, .26), (.50, .62), .46, (-.015, .16), .34), lambda u, v: .03 + .11 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1.1) ** 2 * .8), (6, 7), (.04, .07), 6, soot=mixed("store"))
+    H = Vector((.38, 6.45, 3.0)); k.hopper(H, (.28, .26), (.50, .62), .46, shift=(-.015, .16)); k.rubble(filled(H, (.28, .26), (.50, .62), .46, (-.015, .16), .34), lambda u, v: .03 + .11 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1.1) ** 2 * .8), (6, 7), (.04, .07), 6, soot=mixed("store"), broken=True)
     for y, x1 in ((6.262, .68), (6.985, .68)): k.beam((.07, y, 3.395), (x1, y, 3.395), .07, "L", up=Z)
     k.beam((.07, 6.262, .045), (.07, 6.262, 3.42), .065, "L", up=Y); k.foot((.075, 6.262, 0), .13); k.rod((.655, 6.258, 3.345), (.700, 6.520, 4.140), .013, "steel", n=8); k.bolt((.655, 6.258, 3.348), -Z, .016)
     foot = k.trough((.38, 6.585, 2.965), -Y, (.512, 5.815, 2.425), (.52, -.85, 0), (.27, .21), .125)
     for s in (-1, 1): k.box((.010, .31, .23), "steel", at=(.38 + s * .146, 6.445, 2.795), bevel=0)
-    k.box((.31, .010, .19), "steel", at=(.38, 6.590, 2.945), bevel=0); k.rubble(lambda u, v, h: foot((1 - 2 * v) * .74, .04 + u * .90) + Vector((0, 0, h + .001)), lambda u, v: .030 * (1 - (2 * v - 1) ** 2) + .012, (10, 4), (.03, .05), 6, "ore", .010)
+    k.box((.31, .010, .19), "steel", at=(.38, 6.590, 2.945), bevel=0); k.rubble(lambda u, v, h: foot((1 - 2 * v) * .74, .04 + u * .90) + Vector((0, 0, h + .001)), lambda u, v: .030 * (1 - (2 * v - 1) ** 2) + .012, (10, 4), (.03, .05), 6, "ore", .010, broken=True)
     e = sorted((foot(q, .70) - Z * .017 for q in (-1, 1)), key=lambda p: p.x); k.bar(e[0] + (e[0] - e[1]) * .06, e[1] + (e[1] - e[0]) * .06, .040, .012); k.beam((.085, 6.235, 2.10), e[0].lerp(e[1], .22) - Z * .020, .045, "L", up=Y)                # a prop under it, from the hopper's leg
     k.box((.262, .012, .20), "cast_iron", at=(.38, 6.278, 2.875), bevel=.003); k.rod((.38, 6.278, 3.06), (.38, 6.278, 3.30), .012, "steel", n=8)
     k.bar((.10, 6.225, 3.24), (.42, 6.225, 3.30), .034, .012, "steel", up=Y); k.rod((.30, 6.262, 3.277), (.30, 6.205, 3.277), .013, "steel", n=8); k.rope([(.115, 6.225, 3.235), (.115, 6.225, 1.462)], .008, "rope"); [k.rod((.115, 6.225, z), (.115, 6.225, z + .032), .015, "rope", n=7) for z in (1.474, 3.196)]; k.lathe([(.045 + .009 * math.cos(a), .009 * math.sin(a)) for a in [i * math.tau / 6 for i in range(6)]], "steel", at=(.115, 6.225, 1.42), rot=onto(Y), n=14, closed=True)
@@ -221,7 +221,7 @@ def station(k):
     with k.place((3.25, 4.5, HIGH + LIFTED), 180): hanging(k, "tub", run=1, ore=None)
     U = Vector((3.22, 4.5, .86)); k.hopper(U, (.34, .42), (1.0, 1.05), .56, shift=(.11, 0)); k.item_port("+x", 4, "items out", "out", deep=.56, fine=True)
     a, b = Vector((3.02, 4.5, .845)), Vector((3.47, 4.5, .515)); k.chute(a, b, .44, .17); k.box((.012, .46, .20), "steel", at=(3.022, 4.5, .80), bevel=0); k.box((.014, .43, .17), "cast_iron", at=(3.405, 4.5, .745), bevel=.003); [k.box((.38, .010, .20), "steel", at=(3.215, 4.5 + s * .223, .74), bevel=0) for s in (-1, 1)]
-    k.rubble(filled(U, (.34, .42), (1.0, 1.05), .56, (.11, 0), .33), lambda u, v: .03 + .10 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2), (9, 9), (.045, .08), 8, soot=mixed("below")); d = (b - a).normalized(); up = Vector((-d.z, 0, d.x)); k.rubble(lambda u, v, h: a + (b - a) * (.12 + .86 * u) + Y * (v - .5) * .40 + up * (h + .001), lambda u, v: .025 * (1 - (2 * v - 1) ** 2) + .010, (6, 5), (.04, .07), 4)
+    k.rubble(filled(U, (.34, .42), (1.0, 1.05), .56, (.11, 0), .33), lambda u, v: .03 + .10 * (1 - (2 * u - 1) ** 2) * (1 - (2 * v - 1) ** 2), (9, 9), (.045, .08), 8, soot=mixed("below"), broken=True); d = (b - a).normalized(); up = Vector((-d.z, 0, d.x)); k.rubble(lambda u, v, h: a + (b - a) * (.12 + .86 * u) + Y * (v - .5) * .40 + up * (h + .001), lambda u, v: .025 * (1 - (2 * v - 1) ** 2) + .010, (6, 5), (.04, .07), 4, broken=True)
     for x in (2.85, 3.80):
         for y in (4.0, 5.0): k.beam((x, y, .045), (x, y, 1.40), .055, "L", up=Y if (x < 3) == (y < 4.5) else -Y); k.foot((x, y, 0), .13)
         k.bar((x, 4.0, .30), (x, 5.0, .30), .045, .010, up=X) if x < 3 else None
