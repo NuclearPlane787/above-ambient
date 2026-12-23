@@ -35,6 +35,8 @@ try {
 Write-Host "$done files built in $([int]$clock.Elapsed.TotalSeconds) s"
 if ($bad) { Write-Host "FAIL: $($bad -join ', ')"; exit 1 }
 if ($Unreal) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here '..\..\Tools\harness\build.ps1')           # the project's own code, which the map needs; seconds if it is up to date
+    if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL: the project does not build'; exit 1 }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'unreal\import.ps1') -Style $Style -Layout $Layout -TimeoutSec ([math]::Max(60, $TimeoutSec - [int]$clock.Elapsed.TotalSeconds))
     if ($LASTEXITCODE -ne 0) { Write-Host 'FAIL: not all of it is in Unreal'; exit 1 }
 }
