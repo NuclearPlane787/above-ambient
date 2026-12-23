@@ -105,6 +105,7 @@ def check(name, info, meshes):
         for i, (p, q) in enumerate(((b.min.x, b.max.x), (b.min.y, b.max.y), (b.min.z, b.max.z))): lo[i] = min(lo[i], p / 100 + at[i]); hi[i] = max(hi[i], q / 100 + at[i])
     off = max(abs(a - b) for i in range(3) for a, b in ((lo[i], info["size"][i][0]), (hi[i], info["size"][i][1]))) * 100; W, D, H = info["cells"]
     if off > 1: wrong(f"{name}: its size differs from Blender's by {off:.2f} cm")
+    if info.get("item"): lo, hi = ([q + s / 2 if i < 2 else q for i, (q, s) in enumerate(zip(p, (W, D, H)))] for p in (lo, hi))          # an item's origin is the middle of its foot
     if min(lo) < -.005 or hi[0] > W + .005 or hi[1] > D + .005 or hi[2] > H + 1.005: wrong(f"{name}: stands outside its cells, {lo} to {hi}, cells {W} x {D} x {H}")
     body = meshes[info["body"]]; boxes_in = len(body.get_editor_property("body_setup").get_editor_property("agg_geom").get_editor_property("box_elems"))
     if boxes_in != len(info["collision"]): wrong(f"{name}: {boxes_in} collision boxes, {len(info['collision'])} wanted")

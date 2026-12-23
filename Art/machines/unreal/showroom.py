@@ -14,6 +14,8 @@ MAP = "Machines"
 # What stands in the working line: a machine or piece, which of its ports joins, and what it joins: the number of an earlier one in this list and that one's port
 LINE = [("crusher",), ("belt_1", "in", 0, "crushed ore"), ("belt_right", "in", 1, "out"), ("belt_4", "in", 2, "out"), ("belt_slope", "in", 3, "out")]
 
+LAID = ("belts", "hot_belt", "pipes")          # sets whose pieces lie end to end: in the field of 200 they are no machines, but run along its rows
+
 def cm(p): return V(p[0] * 100, p[1] * 100, p[2] * 100)
 
 def shape(kind, at, size, material=None, label=None, hidden=False, rot=None):
@@ -192,17 +194,18 @@ def line(room, job):
     for name, way in (("line-front", (-.3, -1)), ("line-back", (.3, 1)), ("line-left", (-1, -.25)), ("line-right", (1, -.25))): room.frame(name, lo, hi, way, max(2.2, (hi[2] - lo[2]) * .8))
 
 def field(room, job):
-    """200 machines in rows, each kind as often as the others, a third of them hot, a belt in front of every row. All of them are in the picture from `field`."""
-    belt = "belt_4" if "belt_4" in job["names"] else None; pieces = [p for q in room.sets.values() if "belt_4" in q["pieces"] for p in q["pieces"]]; names = [n for n in job["names"] if n != "test_bars" and n not in pieces]
-    many = {n: ([], []) for n in names + [belt] if n}; count = job.get("count", 200); cells = lambda i: room.infos[names[i % len(names)]]["cells"]
-    area = sum((cells(i)[0] + 1.5) * (cells(i)[1] + 2) for i in range(count)); wide = max(24, (area * 2.2) ** .5); i, y, belts = 0, 0, 0
+    """200 machines in rows, each kind as often as the others, a third of them hot, a belt, a hot belt or a pipe in front of every row, in turn. All of them are in the picture from `field`."""
+    flat = {p for g, q in room.sets.items() if g in LAID for p in q["pieces"]}; laid = [n for n in job["names"] if n in flat and room.infos[n]["cells"] == [1, 4, 1]]; names = [n for n in job["names"] if n != "test_bars" and n not in flat]
+    many = {n: ([], []) for n in names + laid}; count = job.get("count", 200); cells = lambda i: room.infos[names[i % len(names)]]["cells"]
+    area = sum((cells(i)[0] + 1.5) * (cells(i)[1] + 2) for i in range(count)); wide = max(24, (area * 2.2) ** .5); i, y, belts, rows = 0, 0, 0, 0
     while i < count:
         row, x = [], 0
         while i < count and (not row or x + cells(i)[0] <= wide): row.append((i, x)); x += cells(i)[0] + 1; i += 1
         for j, at in row: n = names[j % len(names)]; many[n][0].append((round(at - x / 2), y + 2, 0, 2)); many[n][1].append((1.0 if j % 3 == 0 else 0.0, 0.0, 1.0, 0.0))
-        if belt:
+        if laid:
+            belt = laid[rows % len(laid)]; rows += 1
             for b in range(int(x // 4)): many[belt][0].append((round(b * 4 - x / 2), y, 0, 1)); many[belt][1].append((0.0, 0.0, 1.0, 0.0)); belts += 4
         y += max(cells(j)[1] for j, _ in row) + 3; names = names[1:] + names[:1]                            # so that no kind stands behind itself
     for n, (places, data) in many.items():
         if places: room.many(n, places, data)
-    room.frame("field", (-wide / 2, 0, 0), (wide / 2, y, 2), (0, -1), wide * .26, .97); room.stand("field-low", (-3, -5, 1.6), (3, y * .6, 1.0)); unreal.log(f"machines: {count} machines and {belts} m of belt on {wide:.0f} x {y:.0f} m")
+    room.frame("field", (-wide / 2, 0, 0), (wide / 2, y, 2), (0, -1), wide * .26, .97); room.stand("field-low", (-3, -5, 1.6), (3, y * .6, 1.0)); unreal.log(f"machines: {count} machines of {len(names)} kinds and {belts} m of {', '.join(laid)} on {wide:.0f} x {y:.0f} m")
