@@ -56,7 +56,7 @@ def build(k):
         with k.moves("fire_door", hinge, Y, motion.setting(0, 100, run=0)):
             o, i = pane(M.x - .186, 1.060, M.x + .186, 1.272, .025, 2), circle(Vector((M.x, 0, mid[1])), .070, 12); edge = lambda p: max(abs(p.x - M.x) / .186, abs(p.z - mid[1]) / .106) > .93
             holed(k, [(o, .030), (o, .044), (pane(M.x - .180, 1.066, M.x + .180, 1.266, .022, 2), .050), (i, .050), (i, .030), (pane(M.x - .164, 1.082, M.x + .164, 1.250, .020, 2), .030)], mid, "cast_iron", heat=lambda p: .29 if p.y < F - .036 else .52 if edge(p) else .37, frost=.4)
-            k.lathe([(.066, .036), (.066, .056), (.071, .061), (.082, .061), (.087, .052), (.087, .046)], "cast_iron", at=(*mid, 0), n=24, closed=True, heat=.29, frost=.4)
+            k.lathe([(.066, .036), (.066, .056), (.071, .061), (.082, .061), (.087, .052), (.087, .046)], "cast_iron", at=(*mid, 0), n=18, closed=True, heat=.29, frost=.4)
             for j in range(6): a = j * tau / 6 + .26; k.extrude([(mid[0] + r * math.cos(a + e), mid[1] + r * math.sin(a + e)) for r, e in ((.014, -.6), (.070, -.27), (.070, .27), (.014, .6))], (0, 0, .040), (0, 0, .048), "cast_iron", up=Y, edge=0, heat=.32, frost=.4)
             k.lathe([(.020, .038), (.020, .054), (.012, .062), (0, .063)], "brass", at=(*mid, 0), n=12, cap=False)
             for z in straps: k.bar((hinge.x, z, .054), (M.x + .045, z, .054), .024, .009, "cast_iron", up=Z, heat=.28); k.bolt((M.x + .075, z, .058), Z, .010, heat=.28); k.rod((hinge.x, z - .011, hinge.z), (hinge.x, z + .011, hinge.z), .0155, "cast_iron", n=10, heat=.28)
@@ -86,7 +86,7 @@ def build(k):
     k.casting([(.706, 1.150), (.706, 1.285), (.478, 1.285), (.478, 1.262), (.560, 1.240), (.660, 1.150)], (1.935, 0, 0), (1.965, 0, 0), "cast_iron", up=Z, edge=.004); k.box((.11, .15, .016), "cast_iron", at=(1.95, .545, 1.276), bevel=.004); k.box((.09, .014, .17), "cast_iron", at=(1.95, .697, 1.135), bevel=.004); [k.bolt((1.95 + s * .030, .690, z), -Y, .011) for s in (-1, 1) for z in (1.158, 1.285)]; k.bearing((1.95, S.y, S.z), X, .020, .100)
     with k.moves("stoker_shaft", S, X, motion.turn(90)):
         k.rod((1.225, S.y, S.z), (2.125, S.y, S.z), .017, "steel", n=12); k.pulley((2.07, S.y, S.z), X, .13, .06)
-        with k.face((1.25, S.y, S.z), X): k.lathe([(.078, -.016), (.096, -.018), (.100, 0), (.096, .018), (.078, .016)], "trim", n=24, closed=True); k.lathe([(0, -.022), (.028, -.022), (.028, .022), (0, .022)], "trim", n=12, cap=False); [k.bar((.02 * math.cos(a), .02 * math.sin(a), 0), (.082 * math.cos(a), .082 * math.sin(a), 0), .022, .014, "trim", up=Z, edge=0) for a in [.4 + i * tau / 5 for i in range(5)]]
+        with k.face((1.25, S.y, S.z), X): k.lathe([(.078, -.016), (.096, -.018), (.100, 0), (.096, .018), (.078, .016)], "trim", n=20, closed=True); k.lathe([(0, -.022), (.028, -.022), (.028, .022), (0, .022)], "trim", n=12, cap=False); [k.bar((.02 * math.cos(a), .02 * math.sin(a), 0), (.082 * math.cos(a), .082 * math.sin(a), 0), .022, .014, "trim", up=Z, edge=0) for a in [.4 + i * tau / 5 for i in range(5)]]
     # 6. coal: port, boot, the screw in its tube with a long opening, the spout over the hopper; gears and motor at its foot
     k.item_port("-y", 0, "coal", "in", deep=.34, fine=True)          # its inner end lies on the boot, which has legs of its own
     G, E = Vector((.415, .50, .115)), Vector((1.340, .48, 2.060)); d = (E - G).normalized(); long = (E - G).length; at = lambda s: G + d * s; low = Y.cross(d)       # low: across the tube, down and to the right

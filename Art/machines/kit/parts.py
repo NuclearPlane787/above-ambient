@@ -148,7 +148,7 @@ class Kit(Shared, Heavy):
 
     def wheel(self, at, axis, r, mat="trim", spokes=5, **k):
         """A handwheel."""
-        rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); w = r * .13; self.lathe([(r + w * math.cos(i * math.tau / 8), w * math.sin(i * math.tau / 8)) for i in range(8)], mat, at=at, rot=rot, n=22, closed=True, **k)
+        rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); w = r * .13; self.lathe([(r + w * math.cos(i * math.tau / 8), w * math.sin(i * math.tau / 8)) for i in range(8)], mat, at=at, rot=rot, n=22 if r < .18 else 30, closed=True, **k)
         for i in range(spokes): b = i * math.tau / spokes; self.rod(Vector(at), Vector(at) + rot @ Vector((math.cos(b) * r, math.sin(b) * r, 0)), w * .55, mat, n=6, **k)
         self.rod(Vector(at) - rot @ Vector((0, 0, r * .35)), Vector(at) + rot @ Vector((0, 0, r * .2)), r * .2, mat, n=10, **k)
 

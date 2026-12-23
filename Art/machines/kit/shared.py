@@ -386,13 +386,13 @@ class Shared:
             with self.place((x, y, h + .118), rot=Matrix.Rotation(math.radians(28), 3, "X")): self.box((.13, .15, .010), "paint", at=(0, 0, -.010), bevel=.003, frost=.3); self.arrow((0, 0, 0), way, .115)       # it leans, so that one can read it from the front and from above; little frost, or a cream arrow would vanish on it
             self.box((.045, .020, .150), "paint", at=(x, y + .004, h - .040), bevel=.004); q = arrow * (half(y) + .017); self.box((abs(x - q) + .02, .013, .028), "paint", at=((x + q) / 2, y + .004, h - .034), bevel=.003)
 
-    def pipe_port(self, side, cell, name, way, deep=.30, mat="paint", stand=True, r=.125):
-        """Where a pipe meets the machine: a cream flange on the edge of the cells, its axis at PORT_HEIGHT. deep: how far in the stub reaches."""
+    def pipe_port(self, side, cell, name, way, deep=.30, mat="paint", stand=True, r=.125, plain=False):
+        """Where a pipe meets the machine: a cream flange on the edge of the cells, with a raised ring that seals and holes for the bolts, its axis at PORT_HEIGHT. deep: how far in the stub reaches; plain: no ring and no holes, 130 triangles fewer, for drafts."""
         from .parts import PORT_HEIGHT as h
         with self.on(side, cell + .5):
             with self.place((0, 0, h), rot=onto((0, -1, 0))):                                                              # z now points out of the machine
                 self.lathe([(r - .002, -.030), (r, -.045), (r, -deep), (0, -deep)], mat, n=24, cap=False); self.lathe([(r - .015, -.004), (r - .015, -.14), (0, -.14)], "dark", n=24, cap=False)
-                self.lathe([(r - .016, 0), (r * 1.60, 0), (r * 1.62, -.004), (r * 1.62, -.026), (r + .01, -.030), (r - .004, -.040), (r - .016, -.006)], "trim", n=24, closed=True); [self.bolt((math.cos(a) * r * 1.35, math.sin(a) * r * 1.35, -.028), (0, 0, -1), .015) for a in [(i + .5) * tau / 8 for i in range(8)]]
+                self.lathe([(r - .016, 0), *([(r * 1.60, 0), (r * 1.62, -.004)] if plain else [(r * 1.17, 0), (r * 1.19, -.005), (r * 1.60, -.005), (r * 1.62, -.009)]), (r * 1.62, -.026), (r - .004, -.036), (r - .016, -.006)], "trim", n=24, closed=True); plain or [self.lathe([(.0145, -.0035), (0, -.0035)], "dark", at=(math.cos(a) * r * 1.40, math.sin(a) * r * 1.40, 0), n=6, cap=False, back=False, loose=True) for a in [(i + .5) * tau / 8 for i in range(8)]]; [self.bolt((math.cos(a) * r * 1.40, math.sin(a) * r * 1.40, -.028), (0, 0, -1), .015) for a in [(i + .5) * tau / 8 for i in range(8)]]
             if stand: self.box((.05, .05, h - r - .045), "paint", at=(0, min(.15, deep * .6), .045), bevel=.005); self.foot((0, min(.15, deep * .6), 0), .13); self.box((.16, .07, .03), "paint", at=(0, min(.15, deep * .6), h - r - .022), bevel=.006)
             self.box((.13, .14, .010), "paint", at=(0, .135, h + r - .003), bevel=.003); self.arrow((0, .135, h + r + .007), way, .11); self.port("pipe", name, (0, 0, h), "-y", way=way)
 
