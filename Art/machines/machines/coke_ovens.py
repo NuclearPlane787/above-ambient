@@ -54,7 +54,7 @@ def frame(k, shut=True):
 
 def leaf(k, off=False):
     """An oven door: cast plate with ribs, levelling door, two bars with their screws, an eye to lift it by. off: it hangs free, so its brick lining shows."""
-    warm = lambda p: .31 + .05 * max(0, 1 - abs(p.z - 1.65) / .9); q = dict(heat=warm, frost=.8)
+    q = dict(heat=.27, frost=.8)          # hot, but behind its brick lining it does not glow
     k.casting([(-.193, S + .017), (.193, S + .017), (.193, T - .017), (-.193, T - .017)], (0, -.064, 0), (0, -.094, 0), "cast_iron", up=Z, edge=.004, flange=.030, web=.5, **q)
     for x in (-.085, .085): k.box((.020, .032, 1.27), "cast_iron", at=(x, -.100, S + .055), bevel=0, **q)
     for z in (S + .05, S + .24, S + .56, S + .80, S + 1.18, S + 1.32): k.box((.336, .024, .022), "cast_iron", at=(0, -.096, z), bevel=0, **q)
@@ -174,10 +174,10 @@ def build(k):
     for i, x in enumerate(STAYS): k.beam((x, .950, 3.262), (x, .555, 3.262), .08, "T", "paint", up=-Z); k.bar((x, .952, 3.52), (x, .60, 3.30), .034, .012, "steel", up=X); k.box((.10, .014, .17), "paint", at=(x, .940, 3.20), bevel=.003); [k.bolt((x + s * .032, .933, z), -Y, .011) for s in (-1, 1) for z in (3.225, 3.345)]
     ry, xd, yd = .725, 3.20, .80; xh = xd + .037; k.beam((.40, ry, 3.161), (4.90, ry, 3.161), .12, "I", "paint", wide=.09); [k.box((.02, .11, .15), "cast_iron", at=(x, ry, 3.085), bevel=.004) for x in (.405, 4.895)]
     for e in (-1, 1): k.box((.22, .012, .20), "cast_iron", at=(xh, ry + e * .062, 2.945), bevel=.003); [k.rod((xh + s * .065, ry + e * .012, 3.124), (xh + s * .065, ry + e * .078, 3.124), .021, "steel", n=12, bevel=0) for s in (-1, 1)]
-    k.rod((xh - .13, ry, 2.985), (xh + .32, ry, 2.985), .055, "paint", n=14); k.rod((xh + .24, ry - .105, 2.985), (xh + .24, ry - .03, 2.985), .020, "steel", n=10, bevel=0); k.chain([(xh, ry - .003, 2.94), (xh, ry - .003, T + .14)], .05, .0055, "cast_iron")
+    k.rod((xh - .13, ry, 2.985), (xh + .32, ry, 2.985), .055, "paint", n=14); k.rod((xh + .24, ry - .105, 2.985), (xh + .24, ry - .03, 2.985), .020, "steel", n=10, bevel=0); k.chain([(xh, ry - .003, 2.94), (xh, ry - .003, T + .14)], .075, .009, "cast_iron")
     with k.place((xd, yd, .09), 25): leaf(k, off=True)                                                   # it hangs free, so it turns a little and shows its brick lining
     c, xw = ry - .084, xh + .24; k.lathe([(0, -.022), (.084, -.022), (.084, -.014), (.066, -.005), (.066, .005), (.084, .014), (.084, .022), (0, .022)], "trim", at=(xw, c, 2.985), rot=Matrix.Rotation(math.pi / 2, 3, "X"), n=18, cap=False, smooth=False)
-    k.rope([(xw + .073 * math.cos(t), c, 2.985 + .073 * math.sin(t)) for t in rows(7, 0, math.pi)] + [(xw - .068, c, 2.2)] + [(xw - .062 * math.cos(t), c, 1.56 - .075 * math.sin(t)) for t in rows(6, 0, math.pi)] + [(xw + .068, c, 2.2), (xw + .073, c, 2.985)], .010, "rope")      # an endless rope: a person pulls it, the hoist winds the chain
+    k.rope([(xw + .073 * math.cos(t), c, 2.985 + .073 * math.sin(t)) for t in rows(7, 0, math.pi)] + [(xw - .068, c, 2.2)] + [(xw - .062 * math.cos(t), c, 1.56 - .075 * math.sin(t)) for t in rows(9, 0, math.pi)] + [(xw + .068, c, 2.2), (xw + .073, c, 2.985)], .007, "cast_iron")      # an endless wire rope: a person pulls it, the hoist winds the chain
     k.pipe([(.60, .60, 3.10), (4.98, .60, 3.10), (4.98, 1.03, 3.10), (4.98, 1.03, .02)], .026, "copper", n=10, bend=.10); k.box((.17, .15, .055), "concrete", at=(4.98, 1.015, 0), bevel=.010); k.flange((4.98, 1.03, .066), Z, .030, "cast_iron"); k.flange((.605, .60, 3.10), X, .026, "cast_iron")
     for x in STAYS: k.box((.030, .012, .12), "steel", at=(x, .60, 3.115), bevel=0)
     for i in range(14): x = .85 + .29 * i; k.lathe([(0, 0), (.010, 0), (.010, -.040), (.026, -.066), (0, -.060)], "brass", at=(x, .60, 3.082), n=8, cap=False)
