@@ -309,12 +309,14 @@ class Shared:
         self.box((size, size, .022), mat, at=at, bevel=.006, **k); self.box((size * .78, size * .78, .030), mat, at=Vector(at) + Z * .021, bevel=.008, taper=.93, **k); [self.bolt(Vector(at) + Vector((e * size * .43, e * size * .43, .022)), (0, 0, 1), .010) for e in (-1, 1)]
 
     def nameplate(self, at, axis=(0, -1, 0), wide=.24, **k):
-        """The maker's plate, in brass. Every machine has one, on its front, where a person can read it."""
-        h = wide * .52
+        """The maker's plate in brass and black enamel: the works' mark, two mountains in a ring. No letters, and nothing that stands for them. Every machine has one, on its front, where a person can see it."""
+        h, w = wide * .52, wide / 2
         with self.face(at, axis):
-            self.box((wide, h, .008), "brass", bevel=.002, **k); flat = lambda x0, x1, y0, y1: self.add([(x * wide, y * h, .0103) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))], [[0, 1, 2, 3]], "dark", tone=.5)
-            for y, t, words in ((.17, .15, ((-.33, -.06), (-.02, .33))), (.00, .055, ((-.24, -.10), (-.07, .06), (.09, .24))), (-.13, .055, ((-.30, -.16), (-.13, .02), (.05, .13), (.16, .30))), (-.27, .055, ((-.17, -.02), (.02, .17)))): [flat(a, b, y - t / 2, y + t / 2) for a, b in words]
-            for sx in (-1, 1): [self.bolt((sx * wide * .42, sy * h * .36, .007), (0, 0, 1), .010, "brass") for sy in (-1, 1)]
+            self.box((wide, h, .0064), "brass", bevel=.002, **k); flat = lambda pts, z, mat: self.add([(x, y, z) for x, y in pts], [list(range(len(pts)))], mat, tone=.5, back=False); u, v, c = w * .92, h * .42, h * .19
+            flat([(-u, c - v), (c - u, -v), (u - c, -v), (u, c - v), (u, v - c), (u - c, v), (c - u, v), (-u, v - c)], .0092, "dark"); ring = [(math.cos(a), math.sin(a)) for a in [i * tau / 16 for i in range(16)]]
+            self.add([(x * r * h, y * r * h, .0118) for r in (.34, .275) for x, y in ring], [[i, (i + 1) % 16, 16 + (i + 1) % 16, 16 + i] for i in range(16)], "brass", tone=.5, back=False); flat([(x * h, y * h) for x, y in ((-.225, -.12), (.225, -.12), (.11, .07), (.05, .0), (-.06, .16))], .0118, "brass")
+            for e in (-1, 1): q = [(.42 * h, -.045 * h), (u - .06 * h, -.012 * h), (u - .06 * h, .012 * h), (.42 * h, .045 * h)]; flat(q if e > 0 else [(-x, y) for x, y in q[::-1]], .0118, "brass")
+            for sx in (-1, 1): [self.bolt((sx * wide * .42, sy * h * .36, .006), (0, 0, 1), .010, "brass") for sy in (-1, 1)]
 
     def lamp(self, at, axis, r=.034, mat="lamp", **k):
         """A signal lamp: a lens in a brass ring, with a groove cut into it, so that it does not turn into a white disc when it is lit. The game lights it. mat: "lamp" cool white, "signal" green; never a warm colour, that means heat."""

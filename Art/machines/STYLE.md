@@ -76,4 +76,8 @@ Each machine was shown to somebody who didn't know it. These things came up agai
 - **Small things need a floor.** Ore, slag, coal and lime fall through between two rollers: `item_port(..., fine=True)`. A runner or chute falls visibly, all the way.
 - **What a person reads hangs before their eyes,** 1.6 m up, more on a platform. No hood, pipe or handle between.
 - **A shaft that meets a disc or a web has a boss there,** a lid has a shape that fits its hole, a foot is wider than its post.
+- **Broken stone is single stones,** no two alike, with dark gaps between them and a cone under the chute: `k.rubble`. A creased sheet reads as folded paper.
+- **The same thing looks the same on every machine.** Feet, arrow plates, switch, motor, nameplate, hopper, chain come from the kit as they are; one that is a little different is seen right beside the proper one.
+- **No letters, and nothing that stands for them.** The nameplate carries the works' mark, gauges have strokes.
+- **The outline alone names it.** The lift is the highest thing on many machines and says nothing: let the parts the machine is known by stand clear of it, with light between.
 - **The back is a front too.** The belt comes in there, and a player walks past it.
