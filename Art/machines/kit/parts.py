@@ -291,10 +291,10 @@ def ball(n, seed=7):
 
 def eyes(cells, across, shift):
     """Rays as eyes all round a machine send them, from the height of the floor to nearly overhead: (from, direction)."""
-    W, D, H = cells; mid, r = Vector((W / 2, D / 2, H / 2)), max(W, D, H) * .95 + .3
+    W, D, H = cells; mid, r = Vector((W / 2, D / 2, H / 2)), max(W, D, H) * .95 + .3; far = max(8, mid.length + .5)          # outside of every machine
     for up in (.04, .25, .60, 1.15):
         for i in range(10):
-            a = (i + shift) * math.tau / 10 + up; d = Vector((math.cos(a) * math.cos(up), math.sin(a) * math.cos(up), math.sin(up))); s = d.cross(Vector((0, 0, 1))).normalized() * (2 * r / across); q = s.cross(d); row = mid + d * 8 - (s + q) * (across / 2 - shift)
+            a = (i + shift) * math.tau / 10 + up; d = Vector((math.cos(a) * math.cos(up), math.sin(a) * math.cos(up), math.sin(up))); s = d.cross(Vector((0, 0, 1))).normalized() * (2 * r / across); q = s.cross(d); row = mid + d * far - (s + q) * (across / 2 - shift)
             for x in range(across):
                 for y in range(across): yield row + s * x + q * y, -d
 
