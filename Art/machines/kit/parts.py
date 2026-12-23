@@ -263,31 +263,46 @@ def eyes(cells, across, shift):
             for x in range(across):
                 for y in range(across): yield row + s * x + q * y, -d
 
+def looks(cells, n, seed=5):
+    """Looks of somebody who walks round a machine and into its openings, .15 to 2.5 m away, sometimes from above: (eye, direction)."""
+    W, D, H = cells; rng = random.Random(seed); r = rng.uniform
+    for i in range(n):
+        a, far = r(0, math.tau), r(.15, 2.5); x, y = math.cos(a), math.sin(a); k = min((W / 2 + far) / max(abs(x), 1e-6), (D / 2 + far) / max(abs(y), 1e-6)); eye = Vector((W / 2 + x * k, D / 2 + y * k, r(.3, 2.0) if i % 3 else r(1.0, H + 2.5)))
+        yield eye, (Vector((r(.02, W - .02), r(.02, D - .02), r(0, H))) - eye).normalized()
+
 def unseen(me, cells, rays=60):
-    """Faces nobody will ever see: no ray gets out from them, and no eye outside meets them first."""
-    t, dirs, out = tree(me), ball(rays, 3), set()
-    for q in me.polygons:
-        n, c = q.normal, q.center; pts = [c] + [c.lerp(me.vertices[v].co, .8) for v in q.vertices]; free = False
-        for i, d in enumerate(dirs):
-            if d.dot(n) < 0: d = -d
-            if t.ray_cast(pts[i % len(pts)] + n * .003, d, 30)[0] is None: free = True; break
-        if not free or (n.z < -.99 and c.z < .003): out.add(q.index)
-    for o, d in eyes(cells, 70, .31):
-        h = t.ray_cast(o, d)
-        if h[0] is not None and h[2] in out and h[1].dot(d) < 0: out.discard(h[2])
-    # a face beside a seen one often shows a strip along their edge, as the sides of bricks do in a joint: look again from there
-    beside, seen_first = {}, set(out)
-    for q in me.polygons:
-        for e in q.edge_keys: beside.setdefault(e, []).append(q.index)
+    """Faces of the body nobody will ever see: no ray gets out from them, and no eye outside meets them first. What a moving part hides counts as seen: it will move."""
+    group = me.attributes["group"].data; body = [q for q in me.polygons if group[q.index].value == 0]; V = [v.co for v in me.vertices]; t = BVHTree.FromPolygons(V, [q.vertices[:] for q in body]); dirs, out, rng = ball(512, 3), set(), random.Random(9); first = dirs[:rays]
+    def spot(q):
+        """A point anywhere on a face."""
+        p = [V[v] for v in q.vertices]; k = rng.randrange(len(p) - 2); a, b = rng.random(), rng.random()
+        if a + b > 1: a, b = 1 - a, 1 - b
+        return p[0] + (p[k + 1] - p[0]) * a + (p[k + 2] - p[0]) * b
+    for i, q in enumerate(body):
+        n, c = q.normal, q.center
+        if n.z < -.99 and c.z < .003: out.add(i); continue
+        pts = [c] + [c.lerp(V[v], .8) for v in q.vertices]; free = any(t.ray_cast(pts[j % len(pts)] + n * .003, d if d.dot(n) >= 0 else -d, 30)[0] is None for j, d in enumerate(first))
+        if not free:                                                            # a large face may show only in a joint or through a small opening: more points, more straight out
+            for _ in range(min(300, int(q.area * 12000))):
+                d = rng.choice(dirs); d = (n * rng.choice((.2, 1.2)) + d).normalized()
+                if t.ray_cast(spot(q) + n * .003, d if d.dot(n) >= 0 else -d, 30)[0] is None: free = True; break
+        if not free: out.add(i)
+    for source in (eyes(cells, 70, .31), looks(cells, 60000)):
+        for o, d in source:
+            h = t.ray_cast(o, d)
+            if h[0] is not None and h[2] in out and h[1].dot(d) < 0: out.discard(h[2])
+    # a face beside a seen one often shows a strip along their edge, as the sides of bricks do in a joint: look again from there. Faces are neighbours by where they are: many have corners of their own
+    key = [tuple(round(c * 2000) for c in v) for v in V]; beside, seen_first = {}, set(out)
+    for i, q in enumerate(body):
+        for a, b in q.edge_keys: beside.setdefault((min(key[a], key[b]), max(key[a], key[b])), []).append(i)
     for i in seen_first:
-        q = me.polygons[i]; n = q.normal
+        q = body[i]; n = q.normal
         if n.z < -.99 and q.center.z < .003: continue
-        for e in q.edge_keys:
-            if i not in out or all(j in seen_first for j in beside[e]): continue
-            a, b = (me.vertices[v].co for v in e)
-            for j, d in enumerate(dirs):
-                if t.ray_cast(a.lerp(b, (.15, .5, .85)[j % 3]).lerp(q.center, .05) + n * .001, d if d.dot(n) >= 0 else -d, 30)[0] is None: out.discard(i); break
-    return out
+        for a, b in q.edge_keys:
+            if i not in out or all(j in seen_first for j in beside[(min(key[a], key[b]), max(key[a], key[b]))]): continue
+            for j, d in enumerate(first):
+                if t.ray_cast(V[a].lerp(V[b], (.15, .5, .85)[j % 3]).lerp(q.center, .05) + n * .001, d if d.dot(n) >= 0 else -d, 30)[0] is None: out.discard(i); break
+    return {body[i].index for i in out}
 
 def bake_dirt(me, rays=20, reach=0.35):
     """How open each vertex is, from 0 (deep in a corner) to 1: rays into the half-sphere above it."""

@@ -2,6 +2,7 @@
 
 layout "rows"   for each machine a bay with three of it: frozen, idle, hot. Then all machines together, three times: frozen, idle, hot. A set, as the belts, stands together as its LAYOUT says.
 layout "field"  200 machines in view with belts between them, as instanced meshes, for the frame time.
+layout "line"   one working line, put together port to port: LINE below. It fails if two ports do not meet.
 Everything stands on whole metres with its lowest corner on a grid point, as in the game; fronts face +y. Where to stand for a picture of
 each is written to out/places.json as x,y,z,pitch,yaw for the game's -AAView."""
 import json, math, os
@@ -10,6 +11,8 @@ import unreal
 STATES = (("frozen", 0.0, 1.0), ("idle", 0.0, 0.0), ("hot", 1.0, 0.0))          # name, heat, frost
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem); V = unreal.Vector
 MAP = "Machines"
+# What stands in the working line: a machine or piece, which of its ports joins, and what it joins: the number of an earlier one in this list and that one's port
+LINE = [("crusher",), ("belt_1", "in", 0, "crushed ore"), ("belt_right", "in", 1, "out"), ("belt_4", "in", 2, "out"), ("belt_slope", "in", 3, "out")]
 
 def cm(p): return V(p[0] * 100, p[1] * 100, p[2] * 100)
 
@@ -81,7 +84,7 @@ class Room:
 
     def machine(self, name, at, heat=0.0, frost=0.0, material=None, t=0.0, running=True, to_sun=True, run=1.0, quarters=0):
         """One machine with its moving parts, each a mesh of its own. at: its lowest corner, in metres. to_sun: turned half round inside its cells, so the front faces -y, where the sun is; the game turns pieces the same way.
-        t: how far its moving parts are through their cycle. running: they move, its belts run at `run` metres a second, its lamps are lit. quarters: turned by so many quarters, seen from above, in place of to_sun."""
+        t: how far its moving parts are through their cycle. running: they move, its belts run at `run` times their full speed, its lamps are lit. quarters: turned by so many quarters, seen from above, in place of to_sun."""
         info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; q = quarters % 4 or (2 if to_sun else 0); shift = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}[q]; whole = unreal.Transform(location=cm((at[0] + shift[0], at[1] + shift[1], at[2])), rotation=unreal.Rotator(yaw=90.0 * q))
         for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]]:
             own = moved(part, t) if part else unreal.Transform(); own = L.compose_transforms(own, whole)
@@ -131,7 +134,7 @@ def build(root, job, infos, sets, say):
     if not levels.new_level(path): raise RuntimeError("could not create " + path)
     env = actors.spawn_actor_from_class(unreal.load_class(None, "/Script/AboveAmbient.AAEnvironment"), V(0, 0, 0), unreal.Rotator()); env.set_actor_label("Environment")
     shape("Cube", (0, 0, -5), (1200, 1200, 10), unreal.load_asset(root + "/Look/M_Grid"), "Floor"); room = Room(root, infos, sets)
-    dict(field=field, rows=rows)[job["layout"]](room, job)
+    dict(field=field, rows=rows, line=line)[job["layout"]](room, job)
     start = actors.spawn_actor_from_class(unreal.PlayerStart, V(0, -1500, 100), unreal.Rotator(roll=0, pitch=0, yaw=90)); start.set_actor_label("PlayerStart")
     if not levels.save_current_level(): raise RuntimeError("could not save " + path)
     json.dump(room.places, open(os.path.join(job["out"], "places.json"), "w"), indent=1); say(f"map {path}, layout {job['layout']}, {len(actors.get_all_level_actors())} actors")
@@ -161,6 +164,27 @@ def rows(room, job):
             for n in l: x -= room.size(n)[0]; room.group(n, (x, round(y), 0), heat, frost); x -= 1          # from -y, x runs to the left: the first one stands on the left
             y += max(room.size(n)[1] for n in l) + 1.5
         person((-30 - full - .6, y0 + .3, 0)); room.frame("line-" + state, (-31 - full, y0, 0), (-30, y0 + deep, high * .8), (.18, -1), 2.4 + full * .16)
+
+def line(room, job):
+    """A working line: each machine is turned and moved until its port meets the one before it. Every joint has to meet to 1 cm, face to face, at one height; no two may want the same cell."""
+    side = {"+x": (1, 0), "-x": (-1, 0), "+y": (0, 1), "-y": (0, -1)}; port = lambda n, p: next(q for q in room.infos[n]["ports"] if q["name"] == p); stand, taken, worst = [], {}, 0.0
+    def turned(p, q, W, D): x, y = p; return [(x, y), (D - y, x), (W - x, D - y), (y, W - x)][q]                                    # a point of a machine after q quarter turns, seen from above, its lowest corner back at 0, 0
+    def spin(v, q): x, y = v; return [(x, y), (-y, x), (-x, -y), (y, -x)][q]
+    for i, (name, *joint) in enumerate(LINE):
+        W, D, H = room.infos[name]["cells"]
+        if not joint: at, q = (0, 0, 0), 0
+        else:
+            mine, k, theirs = joint; other, oat, oq = stand[k]; a, b = port(name, mine), port(other, theirs); OW, OD, _ = room.infos[other]["cells"]; ox, oy = turned(b["at"][:2], oq, OW, OD); goal = (oat[0] + ox, oat[1] + oy, oat[2] + b["at"][2]); face = spin(side[b["facing"]], oq)
+            q = next(q for q in range(4) if spin(side[a["facing"]], q) == (-face[0], -face[1])); x, y = turned(a["at"][:2], q, W, D); at = (goal[0] - x, goal[1] - y, goal[2] - a["at"][2]); grid = tuple(round(c) for c in at); off = max(abs(c - g) for c, g in zip(at, grid)); worst = max(worst, off); at = grid
+            if off > .01: raise RuntimeError(f"{name}.{mine} does not meet {other}.{theirs}: {off * 100:.1f} cm off")
+            if a["way"] == b["way"] != "both": raise RuntimeError(f"{name}.{mine} and {other}.{theirs} both go {a['way']}")
+        stand.append((name, at, q)); w, d = (D, W) if q % 2 else (W, D)
+        for c in ((at[0] + x, at[1] + y, at[2] + z) for x in range(w) for y in range(d) for z in range(H)):
+            if c in taken: raise RuntimeError(f"{name} ({i}) and {LINE[taken[c]][0]} ({taken[c]}) both want the cell {c}")
+            taken[c] = i
+        room.machine(name, at, 1.0 if room.infos[name]["family"] == "heat" else 0.0, 0.0, quarters=q, to_sun=False)
+    lo = [min(c[j] for c in taken) for j in range(3)]; hi = [max(c[j] for c in taken) + 1 for j in range(3)]; person((hi[0] + .6, lo[1] + .3, 0)); unreal.log(f"machines: a line of {len(LINE)}, {len([1 for l in LINE if len(l) > 1])} joints, at most {worst * 100:.2f} cm off")
+    for name, way in (("line-front", (-.3, -1)), ("line-back", (.3, 1)), ("line-left", (-1, -.25)), ("line-right", (1, -.25))): room.frame(name, lo, hi, way, max(2.2, (hi[2] - lo[2]) * .8))
 
 def field(room, job):
     """200 machines in rows, each kind as often as the others, a third of them hot, a belt in front of every row. All of them are in the picture from `field`."""

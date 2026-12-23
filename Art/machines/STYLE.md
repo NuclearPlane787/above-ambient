@@ -58,4 +58,4 @@ Works machinery of about 1900 to 1930, looked after by people who are proud of i
 - Slow enough to follow: large wheels 30 to 90 turns a minute, small ones up to 240, hammers and slides 10 to 40 strokes.
 
 ## Every machine has
-Its ports from the kit, a nameplate on its front, feet or a bed, oil cups on its bearings, one gauge or lever a person would use. No writing anywhere, no arrows but those on ports, no lights but `lamp`, no logos, no cables lying on the floor.
+Its ports from the kit, a nameplate on its front, feet or a bed, oil cups on the bearings a person can reach (those higher up are closed and greased), one gauge or lever a person would use. Wires come in on top of a post or of the lift, 1.9 m up or higher, so that nobody walks into them. No writing anywhere, no arrows but those on ports, no lights but `lamp`, no logos, no cables lying on the floor.

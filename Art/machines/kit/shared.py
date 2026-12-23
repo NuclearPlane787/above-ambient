@@ -312,22 +312,22 @@ class Shared:
         s = 1 if way == "in" else -1; h = size / 2; pts = [(-.35 * h, -h), (.35 * h, -h), (.35 * h, .05 * h), (h * .9, .05 * h), (0, h), (-h * .9, .05 * h), (-.35 * h, .05 * h)]; pts = pts if s > 0 else [(-x, -y) for x, y in pts]
         n = len(pts); at = Vector(at); self.add([at + Vector((x, y, z)) for z in (0, .005) for x, y in pts], [list(range(n))[::-1], list(range(n, 2 * n))] + [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)], mat, tone=.5)
 
-    def item_port(self, side, cell, name, way, deep=.36, legs=True):
+    def item_port(self, side, cell, name, way, deep=.36, legs=True, arrow=1):
         """Where a belt meets the machine. Rollers level with the belt between two cheeks; "in" opens like a funnel, "out" is straight; a cream arrow shows the way.
         side: "-y" front, "+y" back, "-x", "+x". cell: which cell of that side, 0 is the first from the left as you stand before it. deep: how far in it reaches; there the machine takes over.
-        legs: False, True (a pair near the edge) or 2 (one more pair at its inner end; for deep ones)."""
+        legs: False, True (a pair near the edge) or 2 (one more pair at its inner end; for deep ones). arrow: its plate is on the right (1) or the left (-1)."""
         from .parts import PORT_HEIGHT as h
         w, r = .32, .032
         with self.on(side, cell + .5):
             n = max(2, round((deep - .02) / .10)); f = min(.20, deep * .6); half = lambda y: w + .012 + (.09 * max(0, 1 - (y - .012) / (f - .012)) if way == "in" else 0)
             for y in [.040 + i * (deep - .08) / (n - 1) for i in range(n)]: self.rod((.006 - half(y), y, h - r), (half(y) - .006, y, h - r), r, "steel", n=10); self.rod((-half(y) - .004, y, h - r), (half(y) + .004, y, h - r), .010, "steel", n=6)
             for s in (-1, 1):
-                flare = .09 if way == "in" else 0; a, b, c = Vector((s * (w + .016 + flare), .012, 0)), Vector((s * (w + .016), f, 0)), Vector((s * (w + .016), deep, 0))
+                flare = .09 if way == "in" else 0; a, b, c = Vector((s * (w + .016 + flare), max(.012, .027 * flare / math.hypot(flare, f - .02)), 0)), Vector((s * (w + .016), f, 0)), Vector((s * (w + .016), deep, 0))
                 for p, q in ((a, b), (b, c)):
                     d = (q - p).normalized(); u = Z; self.bar(p + Z * (h - .025), q + Z * (h - .025) + d * (.004 if q == b else 0), .20, .026, "paint", up=(d.y, -d.x, 0)); self.bar(p + Z * (h + .082), q + Z * (h + .082) + d * (.006 if q == b else 0), .050, .018, "trim", edge=.005)
                 for y in ([min(.11, deep * .4)] if legs else []) + ([deep - .08] if legs == 2 else []): x = s * (w + .03); self.beam((x, y, .045), (x, y, h - .10), .05, "L", "paint", up=(0, 1, 0)); self.foot((x, y, 0), .11)
             self.box((2 * w + .02, deep - .02, .012), "paint", at=(0, deep / 2, h - .115), bevel=0); self.box((2 * w + .04, .020, .05), "paint", at=(0, .022, h - .118), bevel=.004)
-            self.box((.13, .15, .010), "paint", at=(w + .095, max(.14, f + .02) + .03, h + .082), bevel=.003); self.arrow((w + .095, max(.14, f + .02) + .03, h + .092), way, .115); self.port("item", name, (0, 0, h), "-y", way=way)
+            self.box((.13, .15, .010), "paint", at=(arrow * (w + .095), max(.14, f + .02) + .03, h + .082), bevel=.003); self.arrow((arrow * (w + .095), max(.14, f + .02) + .03, h + .092), way, .115); self.port("item", name, (0, 0, h), "-y", way=way)
 
     def pipe_port(self, side, cell, name, way, deep=.30, mat="paint", stand=True, r=.125):
         """Where a pipe meets the machine: a cream flange on the edge of the cells, its axis at PORT_HEIGHT. deep: how far in the stub reaches."""
@@ -381,8 +381,9 @@ class Shared:
                     else: self.box((width - .11, lip * .8, .003), "dark", at=(0, y0 + s * lip * .47, z - .1115 if way < 0 else z + .1085), bevel=0)
         with self.moves(f"{name}_wheel", (0, cy, top), (-1, 0, 0), motion.turn(round(speed / (tau * (r + .005)), 1)), bearing=.09):
             self.lathe([(0, -w + .02), (r - .002, -w + .02), (r - .002, w - .02), (0, w - .02)], "cast_iron", at=b, rot=onto(X), n=16, cap=False); self.rod((-X0 - .075, cy, top), (X0 + .075, cy, top), .018, "steel", n=10)
-            if drive: self.pulley((-drive * (X0 + .085), cy, top), X, .070, .045)
-        if drive:
+            if drive: self.gear((-drive * (X0 + .064), cy, top), X, .060, .018, teeth=14, mat="trim")
+        if drive:                                                                                               # a ratchet on the other end of the shaft: it keeps the full side from running back when the power fails
+            q = -drive * (X0 + .064); self.bar((q, cy + .074, top - .060), (q, cy + .058, top + .016), .016, .014, "steel", up=X, loose=True); self.rod((-drive * (X0 + .030), cy + .074, top - .056), (q - drive * .012, cy + .074, top - .056), .007, "steel", n=8, loose=True)
             x = X0 + .075 + .13; self.motor((drive * x, cy, top), (-drive, 0, 0), r=.075, length=.21, shaft=.03, drop=.105); self.box((.24, .20, .014), "paint", at=(drive * (x - .02), cy, top - .119), bevel=.003)
             for y in (cy - .08, cy + .08): self.bar((drive * (X0 + .01), y, top - .30), (drive * (x + .06), y, top - .119), .022, .010, "paint", up=(0, 1, 0)); self.bar((drive * (X0 + .004), y, top - .32), (drive * (X0 + .004), y, top - .10), .024, .008, "paint", up=(1, 0, 0))
         if spout:

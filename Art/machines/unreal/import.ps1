@@ -2,13 +2,14 @@
 #   import.ps1                            every machine in export/, style C, the map with rows
 #   import.ps1 -Names bloomery,belts      only these (the map then shows only these); belts is a set: all its pieces
 #   import.ps1 -Layout field              200 machines in view, for the frame time
+#   import.ps1 -Layout line               one working line, port to port; fails if two ports do not meet
 #   import.ps1 -Steps map                 only the map (steps: palette, material, import, map)
 # Writes Content/Machines (not committed), unreal/out/unreal.json (sizes, triangles, problems) and unreal/out/places.json.
 # Exit code 0 only if nothing was wrong. Time cap: -TimeoutSec.
 param(
     [string[]]$Names,
     [ValidateSet('A', 'B', 'C', 'D')][string]$Style = 'C',
-    [ValidateSet('rows', 'field')][string]$Layout = 'rows',
+    [ValidateSet('rows', 'field', 'line')][string]$Layout = 'rows',
     [string[]]$Steps = @('palette', 'material', 'import', 'map'),
     [ValidateRange(1, 2000)][int]$Count = 200,
     [ValidateRange(60, 3600)][int]$TimeoutSec = 900

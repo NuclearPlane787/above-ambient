@@ -28,7 +28,7 @@ def build(name, mod, style):
     """All pieces of a file: a machine is one, a set has several."""
     kits = []
     for n, p in getattr(mod, "PIECES", {name: dict(cells=getattr(mod, "CELLS", None), build=getattr(mod, "build", None))}).items():
-        k = Kit(n, p["cells"], style, p.get("family", mod.FAMILY)); k.limit, k.floor = p.get("triangles", 0), p.get("floor", True); p["build"](k); k.mesh(); kits.append(k)
+        k = Kit(n, p["cells"], style, p.get("family", mod.FAMILY)); k.limit, k.floor = p.get("triangles", 10000 if mod.__name__.startswith("drafts.") else 0), p.get("floor", True); p["build"](k); k.mesh(); kits.append(k)
     return kits
 
 def arrange(kits, layout):

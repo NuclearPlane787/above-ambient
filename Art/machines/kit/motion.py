@@ -11,7 +11,7 @@ A moving part is a mesh about its `pivot`, with an `axis`. t is time in cycles: 
   crank_rod    the rod between them: pivot is the crank pin, axis the crank's own axis, `along` points from the crank to the piston
   level        contents: t = 1 is full, as modelled; at t = 0 they stand `metres` lower along the axis. The game sets it
   set          a lever, valve, needle or damper the game sets: round the axis from `low` to `high` degrees
-  run          a belt: it stands still, its surface runs. UV 1 holds metres along it; the material's Run is metres a second"""
+  run          a belt: it stands still, its surface runs. UV 1 holds metres along it and its speed at full run, metres a second"""
 import math
 from mathutils import Matrix, Vector
 
