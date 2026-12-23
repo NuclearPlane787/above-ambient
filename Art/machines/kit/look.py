@@ -32,7 +32,10 @@ def material(kit, name, heat, run=False):
     else: b.inputs["Roughness"].default_value = r; b.inputs["Metallic"].default_value = metal
     if name == "lamp" and run: b.inputs["Emission Color"].default_value = (.78, .90, 1, 1); b.inputs["Emission Strength"].default_value = 5
     elif heat > 0:
-        x = math_("MULTIPLY", sep.outputs[1], heat); over = math_("MAXIMUM", math_("SUBTRACT", x, 0.30), 0.0); bb = N("ShaderNodeBlackbody"); L(math_("ADD", 820.0, math_("MULTIPLY", x, 1050.0)), bb.inputs[0]); L(bb.outputs[0], b.inputs["Emission Color"])
+        x = math_("MULTIPLY", sep.outputs[1], heat); fire = N("ShaderNodeMapRange"); fire.interpolation_type = "SMOOTHSTEP"; L(x, fire.inputs["Value"]); fire.inputs["From Min"].default_value = .5; fire.inputs["From Max"].default_value = .8
+        geo = N("ShaderNodeNewGeometry"); sx = N("ShaderNodeSeparateXYZ"); L(geo.outputs["Normal"], sx.inputs[0]); crust = math_("ADD", math_("ADD", math_("MULTIPLY", a.outputs[1], .22), math_("MULTIPLY", math_("ADD", math_("MULTIPLY", sx.outputs[2], .5), .5), .17)), math_("MULTIPLY", sep.outputs[0], .11))
+        x = math_("MULTIPLY", x, math_("SUBTRACT", 1.0, math_("MULTIPLY", fire.outputs["Result"], crust)))                # in a fire no two coals are alike: what lies open is cooler than the gaps between
+        over = math_("MAXIMUM", math_("SUBTRACT", x, 0.30), 0.0); bb = N("ShaderNodeBlackbody"); L(math_("ADD", 820.0, math_("MULTIPLY", x, 1050.0)), bb.inputs[0]); L(bb.outputs[0], b.inputs["Emission Color"])
         L(math_("MULTIPLY", math_("POWER", over, 2.6), math_("ADD", 4.0, math_("MULTIPLY", nz, 24.0))), b.inputs["Emission Strength"])
     L(col, b.inputs["Base Color"]); return m
 

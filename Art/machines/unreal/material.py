@@ -22,7 +22,8 @@ float rough = Surface.r, metal = Surface.g;
 float f = saturate(saturate((NormalZ * 0.55 + n * 0.9 - 0.28) * 2.6 * Frost) * FrostK * (0.35 + Clean));   // frost lies on top, thinner in corners
 c = lerp(c, float3(0.80, 0.87, 0.93), f);
 OutRoughness = lerp(rough, 0.75, f); OutMetallic = metal * (1 - f);
-float x = HeatK * Heat, T = 820 + 1050 * x;                                                      // 820 to 1870 kelvin
+float x = HeatK * Heat; x *= 1 - smoothstep(0.5, 0.8, x) * (0.22 * ToneK + 0.17 * (NormalZ * 0.5 + 0.5) + 0.11 * Clean);     // in a fire no two coals are alike: what lies open is cooler than the gaps between
+float T = 820 + 1050 * x;                                                                        // 820 to 1870 kelvin
 float u = (0.860117757 + 1.54118254e-4 * T + 1.28641212e-7 * T * T) / (1.0 + 8.42420235e-4 * T + 7.08145163e-7 * T * T);
 float v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1.0 - 2.89741816e-5 * T + 1.61456053e-7 * T * T);
 float3 xyY = float3(3 * u, 2 * v, 0) / (2 * u - 8 * v + 4); float3 XYZ = float3(xyY.x, xyY.y, 1 - xyY.x - xyY.y) / xyY.y;
