@@ -31,7 +31,7 @@ def angle(k, a, b, h, g, long=.10, wide=None, **q):
 
 def crust(k, x0, x1, y, z0, z1, grid=(8, 1)):
     """The side of a heap as it presses into a row of gaps: a wall of single stones that looks to the front."""
-    k.rubble(lambda u, v, h: (x0 + (x1 - x0) * u, y + .030 - h, z0 + (z1 - z0) * v), lambda u, v: .030, grid, (.04, .05), 0, "ore", .007, heat=.1)
+    k.rubble(lambda u, v, h: (x0 + (x1 - x0) * u, y + .030 - h, z0 + (z1 - z0) * v), lambda u, v: .030, grid, (.04, .05), 0, "ore", .007, heat=.1, broken=True)
 
 def along(t, *line):
     """Straight lines through the points (t, value), level beyond the last ones."""
@@ -44,7 +44,7 @@ def ore(k, plan, top, grid, foot=.06, rough=.018, big=(0, .1, .12)):
     low = foot if callable(foot) else lambda x, y: top(x, y) - foot
     def spot(u, v, h): x, y = plan(u, v); return x, y, low(x, y) + h
     def rise(u, v): x, y = plan(u, v); return top(x, y) - low(x, y)
-    k.rubble(spot, rise, grid, big[1:], big[0], "ore", rough, heat=.1)
+    k.rubble(spot, rise, grid, big[1:], big[0], "ore", rough, heat=.1, broken=True)
 
 def crate(k):
     x0, x1, y0, y1, T, top = .07, .93, .05, .95, .035, .985; a0, a1, b0, b1 = x0 + T, x1 - T, y0 + T, y1 - T; low, high = .16, .865          # planks outside and inside; contents along the walls, empty and full
