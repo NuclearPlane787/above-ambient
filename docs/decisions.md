@@ -21,3 +21,8 @@
 - 2026-12-20 — Throughput (lead's default, reversible): limits come from physics. Belts carry volume and have a temperature rating; pipe flow comes from pump head and friction; machines are limited by the heat their room can remove; power lines trip when overloaded.
 - 2026-12-20 — Sim limits: temperatures stop at 0 K and 1e6 K; negative machine watts are allowed (coolers, heat-absorbing recipes); fluid needs a composition, like lots.
 - 2026-12-20 — Saves: may break until the first build players touch; from then on every update loads older saves.
+- 2026-12-23 — World: map F, "Three summits", from the mockup (github.com/NuclearPlane787/above-ambient-mockup, `world/export/`). No single centre; several biomes with in-between ones.
+- 2026-12-24 — Machine look: C, "Enamel", for now. Paint shows the kind of work; red, orange and yellow are kept for heat. The look is one table, so it can change later.
+- 2026-12-24 — Belts and item ports: the top of every belt is at 0.5 m, and items enter and leave machines at that height, in the middle of a cell's edge. A belt and its load then fit in one 1 m layer of cells, and a player can hop over it.
+- 2026-12-24 — Machine models: the front faces +Y, and the lowest grid corner is the origin. The game turns them (walls use rotation 0 = +X, 1 = +Y).
+- 2026-12-24 — Era 1 sizes in cells, width x depth x height: stove 1x1x1, bloomery 2x2x3, crusher 2x3x2, kiln 3x3x3, press 2x2x3, assembler 3x3x2, generator 2x3x2, crate 1x1x1, bin 2x2x2, controls 1x1x2. Only a flue or mast may rise up to 1 m above that, so everything fits under a 4 m wall.
