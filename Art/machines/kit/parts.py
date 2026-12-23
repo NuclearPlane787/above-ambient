@@ -245,11 +245,13 @@ class Kit(Shared, Heavy):
 
     def tris(self): return sum(len(q.vertices) - 2 for o in self.objects for q in o.data.polygons)
 
+FILES = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), q) for q in ("machines", "drafts")]
+
 def made_by(mat):
     """Which call in a machine's file is at work, for the messages of the check: 'box of cast_iron, line 93', and the line that called it if it sits in a function of that file."""
     f, via, lines = sys._getframe(2), "add", []
     while f:
-        if os.path.basename(os.path.dirname(f.f_code.co_filename)) in ("machines", "drafts"): lines.append(f.f_lineno)
+        if os.path.dirname(os.path.abspath(f.f_code.co_filename)) in FILES: lines.append(f.f_lineno)
         elif not lines: via = f.f_code.co_name
         f = f.f_back
     lines = [n for i, n in enumerate(lines) if n not in lines[:i]]; return f"{via} of {mat}" + (f", line {lines[0]}" if lines else "") + (f" called in {lines[1]}" if len(lines) > 1 and lines[1] != lines[0] else "")

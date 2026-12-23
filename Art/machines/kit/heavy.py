@@ -69,10 +69,10 @@ class Heavy:
                 """A thin dark mark, widest two fifths along, on the face that looks to `out`."""
                 p, q, out = Vector(p), Vector(q), Vector(out); s = (q - p).cross(out).normalized() * thick / 2; m = p.lerp(q, .4); self.add([v + out * .0018 for v in (p, m + s, q, m - s)], [[0, 1, 2, 3]], mat, soot=1, tone=0, back=False, **o)
             for x, e in ((0, -1), (L, 1)):
-                c = Vector((x, r(-.2, .2) * wide, r(-.2, .2) * high)); s = min(w, h); wild = [r(.88, 1.12) for _ in range(9)]
-                for q in (.36, .72): self.add([c * 1 + Vector((e * .0018, math.cos(i * math.tau / 9) * g * wild[i], math.sin(i * math.tau / 9) * g * wild[i])) for g in (s * q, s * q + .005) for i in range(9)], [[i, 9 + i, 9 + (i + 1) % 9, (i + 1) % 9][::e] for i in range(9)], mat, soot=1, tone=0, back=False)
+                s = min(w, h); c = Vector((x, r(-.2, .2) * s, r(-.2, .2) * s)); wild = [r(.88, 1.12) for _ in range(9)]
+                for q in (.34, .64): self.add([c * 1 + Vector((e * .0018, math.cos(i * math.tau / 9) * g * wild[i], math.sin(i * math.tau / 9) * g * wild[i])) for g in (s * q, s * q + .005) for i in range(9)], [[i, 9 + i, 9 + (i + 1) % 9, (i + 1) % 9][::e] for i in range(9)], mat, soot=1, tone=0, back=False)
                 g = r(0, math.tau)
-                for t, l in ((g, .8), (g + r(2, 4), .5)): crack(c, c + Vector((0, math.cos(t), math.sin(t))) * s * l, .010, (e, 0, 0))
+                for t, l in ((g, .72), (g + r(2, 4), .5)): crack(c, c + Vector((0, math.cos(t), math.sin(t))) * s * l, .010, (e, 0, 0))
             for out, across, far, n in (((0, 0, 1), (0, 1, 0), h, 4), ((0, 1, 0), (0, 0, 1), w, 3), ((0, -1, 0), (0, 0, 1), w, 3)):
                 for i in range(n): g = r(.25, .6) * min(L, 1.4); x = r(.02, L - g - .02); y = ((i + r(.2, .8)) / n - .5) * 1.7 * (w if far == h and out[2] else h); p = Vector(out) * far + Vector(across) * y; crack(p + X * x, p + X * (x + g) + Vector(across) * r(-.008, .008), r(.006, .013), out)
 
@@ -214,7 +214,7 @@ class Heavy:
             if name:
                 with self.moves(name, (0, 0, drop), (1, 0, 0), motion.turn(per_minute), bearing=.10): q(); self.pulley((g, 0, drop), (1, 0, 0), r * 1.5, .06)
             else: q(); self.pulley((g, 0, drop), (1, 0, 0), r * 1.5, .06)
-            self.rod((.18, y - .02, .27), (g + .06, y - .02, .27), .022, "steel", n=10); self.pulley((g, y - .02, .27), (1, 0, 0), .07, .06); self.belt_drive((g, 0, drop), r * 1.5, (g, y - .02, .27), .07, (1, 0, 0), .045)
+            self.rod((.18, y - .02, .27), (g + .06, y - .02, .27), .022, "steel", n=10); self.pulley((g, y - .02, .27), (1, 0, 0), .07, .06); self.belt_drive((g, 0, drop), r * 1.5, (g, y - .02, .27), .07, (1, 0, 0), .045, turns=per_minute)
 
     # ---- buildings' parts ----
     def stairs(self, at, axis, rise, wide=.70, rail=(1, 1), mat="paint", **k):

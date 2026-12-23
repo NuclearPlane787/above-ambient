@@ -61,10 +61,11 @@ def clear(keep):
     for group in (bpy.data.worlds, bpy.data.lights, bpy.data.cameras):
         for x in list(group): group.remove(x)
 
-def stage(night=False, snow=False, across=(2, 2)):
+def stage(night=False, snow=False, across=(2, 2), behind=False):
+    """behind: the sun stands behind the machine, for a picture of its back."""
     sc = bpy.context.scene; device = graphics_card(); sc.render.engine = "CYCLES"; sc.cycles.device = "CPU" if device == "CPU" else "GPU"; sc.render.threads_mode = "FIXED"; sc.render.threads = min(6, os.cpu_count() or 1); sc.cycles.use_denoising = True; sc.cycles.samples = 24; sc.view_settings.view_transform = "AgX"; sc.view_settings.look = "AgX - Medium High Contrast"
     w = bpy.data.worlds.new("w"); sc.world = w; w.use_nodes = True; bg = w.node_tree.nodes["Background"]; bg.inputs[0].default_value = (0.42, 0.55, 0.72, 1) if not night else (0.10, 0.145, 0.24, 1); bg.inputs[1].default_value = 0.75 if not night else 0.55
-    s = bpy.data.lights.new("sun", "SUN"); s.energy = 3.6 if not night else 0.45; s.color = (1, .91, .80) if not night else (.7, .8, 1); s.angle = .05; o = bpy.data.objects.new("sun", s); o.rotation_euler = (math.radians(52), 0, math.radians(-38)); sc.collection.objects.link(o)
+    s = bpy.data.lights.new("sun", "SUN"); s.energy = 3.6 if not night else 0.45; s.color = (1, .91, .80) if not night else (.7, .8, 1); s.angle = .05; o = bpy.data.objects.new("sun", s); o.rotation_euler = (math.radians(52), 0, math.radians(-38 + 180 * behind)); sc.collection.objects.link(o)
     def flat(name, c, r=.9): m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes["Principled BSDF"]; b.inputs["Base Color"].default_value = (*c, 1); b.inputs["Roughness"].default_value = r; return m
     X, Y = across; bpy.ops.mesh.primitive_plane_add(size=80 + 6 * max(X, Y), location=(X / 2, Y / 2, -.002)); bpy.context.object.data.materials.append(flat("floor", (.27, .28, .29) if not snow else (.62, .66, .70)))
     line = flat("line", (.16, .17, .18) if not snow else (.50, .55, .60))

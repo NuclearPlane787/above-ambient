@@ -37,7 +37,7 @@ def main():
     for k in kits:
         for o in k.objects: o.hide_render = True
     for i, shot in enumerate(s for s in shots if s not in ("export", "check")):
-        t = time.time(); shot, _, when = shot.partition("@"); free = "/" in shot; tag = (f"eye{i + 1}" if free else shot) + (f"-at{when}" if when else ""); look.clear([o for k in kits for o in k.objects]); stand = look.stage(shot == "night", shot == "cold", (W, D)); free or look.person(stand, (beside(shot, far), .15)); runs = shot in ("near", "night") or free and "r" in shot; pose(scene, float(when) if when else .34 if shot == "night" else 0, on=runs, all=bool(when))
+        t = time.time(); shot, _, when = shot.partition("@"); free = "/" in shot; tag = (f"eye{i + 1}" if free else shot) + (f"-at{when}" if when else ""); look.clear([o for k in kits for o in k.objects]); stand = look.stage(shot == "night", shot == "cold", (W, D), shot == "back"); free or look.person(stand, (beside(shot, far), .15)); runs = shot in ("near", "night") or free and "r" in shot; pose(scene, float(when) if when else .34 if shot == "night" else 0, on=runs, all=bool(when))
         for k in kits:
             for m in k.slots: look.material(k, m, HEAT.get(shot, 1.0 if "h" in shot and free else 0.0), run=runs)
         eye, aim, lens = camera(shot, far, kits[0].cells if len(scene) > 1 and layout is None else None); look.shoot(os.path.join(HERE, "out", f"{only or name}-{tag}-{style}.jpg"), eye, aim, lens=lens)

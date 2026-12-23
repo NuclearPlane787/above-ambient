@@ -90,7 +90,7 @@ class Shared:
         for i in range(n): self.bolt(Vector(a).lerp(Vector(b), i / (n - 1) if n > 1 else .5), axis, r, mat, **k)
 
     def rivet(self, at, axis, r=.011, mat="paint", **k):
-        r *= self.style.bolt; self.lathe([(r, 0), (r * .72, r * .55), (0, r * .75)], mat, at=at, rot=onto(axis), n=6, cap=False, **k)
+        r *= self.style.bolt; self.lathe([(r, 0), (r * .72, r * .55), (0, r * .75)], mat, at=at, rot=onto(axis), n=6, cap=False, **{"back": False, **k})
 
     def rivets(self, a, b, axis, gap=.09, r=.011, mat="paint", **k):
         """A row of rivets from a to b, about `gap` apart."""
@@ -295,7 +295,7 @@ class Shared:
 
     def oiler(self, at, axis=(0, 0, 1), **k):
         """A brass cup that feeds oil to a bearing."""
-        self.lathe([(.007, 0), (.007, .022), (.022, .026), (.025, .034), (.025, .062), (.014, .074), (0, .078)], "brass", at=at, rot=onto(axis), n=12, cap=False, **k)
+        self.lathe([(.007, 0), (.007, .022), (.022, .026), (.025, .034), (.025, .062), (.014, .074), (0, .078)], "brass", at=at, rot=onto(axis), n=12, cap=False, **{"back": False, **k})
 
     def link(self, a, ra, b, rb, axis, thick=.04, mat="steel", **k):
         """A rod with an eye at each end (a crank rod, a toggle): ra and rb are the eyes."""
@@ -341,7 +341,7 @@ class Shared:
         """Two rails and rungs .28 apart. at: middle of its foot on the wall; axis: away from the wall; off: how far before the wall it stands. The rails go 0.9 m higher than what you climb onto only if you make it so."""
         with self.face(at, axis):
             for e in (-1, 1): self.bar((e * wide / 2, 0, off), (e * wide / 2, height, off), .012, .055, mat, up=(1, 0, 0), **k); [self.box((.03, .04, off), mat, at=(e * wide / 2, y, 0), bevel=.004, **k) for y in [.35 + i * (height - .6) / max(1, round(height / 1.6)) for i in range(max(1, round(height / 1.6)) + 1)]]
-            for i in range(int((height - .15) / .28) + 1): self.rod((-wide / 2, .22 + i * .28, off), (wide / 2, .22 + i * .28, off), .013, "steel", n=6)
+            for i in range(int((height - .27) / .28) + 1): self.rod((-wide / 2, .22 + i * .28, off), (wide / 2, .22 + i * .28, off), .013, "steel", n=6)
 
     def railing(self, points, mat="paint", height=1.05, **k):
         """A hand rail and a knee rail on posts, along points at floor height."""
@@ -354,6 +354,7 @@ class Shared:
         """A floor to walk on, its top at z: planks of ribbed plate in a frame. lo, hi: its corners (x, y)."""
         (x0, y0), (x1, y1) = lo, hi; h = .10
         for a, b in (((x0, y0), (x1, y0)), ((x1, y0 + .042), (x1, y1 - .042)), ((x1, y1), (x0, y1)), ((x0, y1 - .042), (x0, y0 + .042))): d = Vector((b[0] - a[0], b[1] - a[1], 0)).normalized(); i = Vector((-d.y, d.x, 0)) * .02; self.beam(Vector((*a, z - h / 2)) + i, Vector((*b, z - h / 2)) + i, h, "U", frame, wide=.04, **k)
+        for x in (x0 + .008, x1 - .008): [self.box((.010, .034, h - .010), frame, at=(x, y, z - h + .005), bevel=0, **k) for y in (y0 + .020, y1 - .020)]                    # the ends of the front and back iron are closed
         L, W = (x1 - x0, y1 - y0) if slats == "x" else (y1 - y0, x1 - x0); n = max(1, round((W - .08) / .24)); s = (W - .08) / n
         for i in range(n): c = .04 + (i + .5) * s; self.box((L - .08, s - .008, .022) if slats == "x" else (s - .008, L - .08, .022), mat, at=((x0 + x1) / 2, y0 + c, z - .022) if slats == "x" else (x0 + c, (y0 + y1) / 2, z - .022), bevel=.004, **k)
 
