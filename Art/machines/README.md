@@ -5,6 +5,7 @@ All machines are built from Python code in Blender: no downloads, no hand work. 
 |---|---|
 | `STYLE.md` | the look, on one page: sizes, shapes, materials, colours, heat |
 | `machines/*.py` | one file per machine: `CELLS`, `FAMILY`, `build(k)`, if you like `TRIANGLES`, a limit of its own. Sets of pieces (belts, storage) have `PIECES` |
+| `drafts/*.py` | rough drafts of the buildings of Eras 4 to 8, at most 10,000 triangles each: size, outline, ports, what stands where. They never go into Unreal |
 | `kit/parts.py` | the kit: places, basic shapes, moving parts, ports, collision, export |
 | `kit/shared.py` | what machines share: ports, lift, motor, belt drive, flywheel, bearing, door, feet, profiles, bricks, heaps, decks |
 | `kit/heavy.py` | more of them, mostly for larger machines: chute, trough that turns, roller table, fan of rollers, flue, valve, switch post, snail casing, mast, rope wheel, winch, stairs, roof |
@@ -23,7 +24,7 @@ Blender 5.2 LTS, from this folder:
 
     & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --python-exit-code 1 -P make.py -- bloomery front,back,near,cold,night,above,export
 
-That is: machine, pictures wanted, style (C if left out). `export` alone checks and exports without a picture. Pictures go to `out/`, models to `export/`; neither is committed. A look from anywhere is `ex/ey/ez/ax/ay/az`: from the eye to the aim, with `h` behind it for hot, `r` for running, `hr` for both; the person is left out there. `front@.3` shows everything that moves at that part of its cycle, contents at that level. `check` only checks. `belts:belt_end` is one piece of a set by itself.
+That is: machine, pictures wanted, style (C if left out). `export` alone checks and exports without a picture. Pictures go to `out/`, models to `export/`, those of drafts to `export/drafts/`; none of it is committed. A draft is called `drafts.reactor`. A look from anywhere is `ex/ey/ez/ax/ay/az`: from the eye to the aim, with `h` behind it for hot, `r` for running, `hr` for both; the person is left out there. `front@.3` shows everything that moves at that part of its cycle, contents at that level. `check` only checks. `belts:belt_end` is one piece of a set by itself.
 
 What is that spot in the picture, and which line made it? Which parts run through each other? What does each line cost?
 
@@ -32,7 +33,7 @@ What is that spot in the picture, and which line made it? Which parts run throug
     ... -P ask.py -- bloomery triangles
 
 At most three runs at once on one computer; further ones wait. A run ends after ten minutes. Exit code 1: a check failed.
-Everything at once, from nothing to the map in Unreal: `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Unreal`.
+Everything at once, from nothing to the map in Unreal: `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Unreal`. `-Names crusher,separator` or `-Drafts` builds only those.
 
 ## A new machine
 ```python
@@ -59,13 +60,14 @@ def build(k):
 - Round parts with fewer than 10 sides look faceted: edges over 38 degrees stay sharp.
 - Hidden faces of the body are dropped by themselves, those of moving parts are not. The floor counts as closed. Cheap small boxes: `bevel=0` (12 triangles instead of 44); the style makes other bevels 1.4 times as large, and leaves out bolts under r .010; a `lathe` profile that does not start and end on the axis is a sheet and counts twice.
 - Round brickwork: `k.brick_round(at, line, cuts=[(degrees, half width, where the round top begins)])` cuts the bricks along an opening; set a `k.arch` into it.
+- Loose ore, coal, slag: `k.heap` for a mound, `k.rubble(spot, rise, grid)` for a bed between slanting walls. `broken=True`: rock fresh from the rock face, ten faces a stone, for ore that lies in the open where one stands before it.
 - Shapes that grow or bend: `k.loft([ring, ring, ...], mat)`, with rings from `k.oblong(at, wide, deep, r)`: beds, hoods, tapered castings. A bar bent round corners: `k.band(points, wide, high)`. Timber: `k.balk`, `k.planks`; angle irons: `k.angle`.
 - Stones, bricks and cracks fall the same way every time, by their place: a change somewhere else doesn't move them. For chance of your own: `r = k.dice("what", at).uniform`.
 - A fire: `k.embers(spot, rise, grid)`, a bed of coals whose faces glow each in its own tone; `k.ember` is one lump, coal or iron.
 - A switch that opens when the machine is off: `k.switch_post(..., moves="main_switch", needle="load_needle")`; `opens=30` where there is little room before it (51 degrees is the usual); a needle the game sets: `k.gauge(..., name="pressure")`.
 - A window with something to see behind it stays open between its bars: `glass` is not clear.
 
-**Ports.** Items and pipes meet the machine in the middle of a cell's edge, .5 m above the floor (`PORT_HEIGHT`). Use `item_port`, `pipe_port`, `wire_port`: they make the shape and tell the game. `item_port(..., fine=True)` where ore, slag, coal or lime lies loose on it: plates between the rollers; `arrow=-1` puts its arrow on the left, `arrow=0` leaves it out where the machine has its own. A belt and a pipe never share an edge of a cell. `k.hand(name, at)` marks a place where a person puts something in or works something. Rope points: `k.port("rope", name, at, facing)`.
+**Ports.** Items and pipes meet the machine in the middle of a cell's edge, .5 m above the floor (`PORT_HEIGHT`). Use `item_port`, `pipe_port`, `wire_port`: they make the shape and tell the game. A pipe port costs about 1,100 triangles with its stand and its arrow; `plain=True` leaves out ring and bolt holes and saves 140, for drafts. `item_port(..., fine=True)` where ore, slag, coal or lime lies loose on it: plates between the rollers; `arrow=-1` puts its arrow on the left, `arrow=0` leaves it out where the machine has its own. A belt and a pipe never share an edge of a cell. `k.hand(name, at)` marks a place where a person puts something in or works something. Rope points: `k.port("rope", name, at, facing)`.
 - A machine two cells wide has its middle on the line between two cells, but things come in at x .5 or 1.5. Let them in at the back on one side and out in front on the other, straight through the middle at a slant; or let a chute turn (`k.trough`), or a fan of rollers (`k.fan`).
 - A machine fed from the top has a lift: `k.item_port("+y", 0, "ore", "in", deep=.55, legs=2)`, then `with k.on("+y", .5, into=.55): k.lift(spout=(1.0, 1.9), port=0)`. It finds its own height, and boards lead things into its mouth. The spout may turn to one side: `(x, y, z)`. What lies in the buckets: `load="ore"`, or a function `(at, size)` that makes one lump. Ore slides from 35 degrees on.
 - Room a part needs, in metres: lift of width .28: .48 from its middle to the motor's side, .29 to the other, .45 deep, and .23 above its upper shaft. `valve` of radius .039: .22 from the pipe's axis to the front of its wheel. `switch_post(post=False)`, board .20 x .28: .24 x .32, stands out .16; with its post: .30 wide, its handle .19 before the middle of the post. Wire port: .17 high, .13 across.
@@ -78,6 +80,10 @@ def build(k):
 - Every motor gets its wire: a steel pipe (`k.pipe`, radius .012) from the switch to its box.
 
 **Sets.** A file with several pieces that join, as the belts, has `PIECES` (each with `cells`, `build`, its own limit of `triangles`) in place of `CELLS` and `build`, and a `LAYOUT` for the pictures. Pieces join on the edge of a cell without a gap: what runs on ends exactly on the edge, and both sides have the same section there.
+
+**Drafts.** As a machine, but one round and one repair: the top of the file says how the thing works and why it has this size, and which size the spec proposed. A machine that takes the draft's place starts from its file, keeps its ports if it can, and moves to `machines/`.
+
+**Large machines,** over 20 cells of floor or over 4 m tall: may have 80,000 triangles and 16 boxes instead of 40,000 and 8; `kit/check.py` sees it by `CELLS`.
 
 **Collision.** 1 to 8 boxes, `k.collide(low corner, high corner)`, up to 1 m above the cells where a mast or a lift stands there. A person walks along every side with a shoulder on the machine and is never caught: mostly one box over the whole outline up to 1.9 m, and others above it.
 
