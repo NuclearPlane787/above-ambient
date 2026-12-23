@@ -71,4 +71,9 @@ Each machine was shown to somebody who didn't know it. These things came up agai
 - **What comes in goes somewhere.** Rollers end at a stop, a table or a chute; whatever leaves the machine was seen inside it; the way from one to the other can be followed with a finger, and nothing stands in it.
 - **Gears have teeth, windings have turns as thick as their wire, covers have a joint and bolts.** A smooth drum or box reads as unfinished.
 - **Lit means switched on:** where a lamp burns, the switch is closed and the needle stands up.
+- **Nothing moves by itself.** What swings, slides or lifts shows its motor, its rope or the wheel a hand turns.
+- **A fire is a heap of single coals,** black where they lie open, bright below and between: `k.embers`. A smooth glowing face reads as plastic, and glow where no fire can be reads as a mistake.
+- **Small things need a floor.** Ore, slag, coal and lime fall through between two rollers: `item_port(..., fine=True)`. A runner or chute falls visibly, all the way.
+- **What a person reads hangs before their eyes,** 1.6 m up, more on a platform. No hood, pipe or handle between.
+- **A shaft that meets a disc or a web has a boss there,** a lid has a shape that fits its hole, a foot is wider than its post.
 - **The back is a front too.** The belt comes in there, and a player walks past it.

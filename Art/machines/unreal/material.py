@@ -19,7 +19,7 @@ float rib = 0; if (kind > 0.75) { float s = frac((Along.x - Along.y * (Phase + R
 float3 c = paint * (0.89 - 0.17 * Tone + ToneK * 0.34 * Tone + n * 0.24);                       // neighbouring bricks and planks differ
 c = lerp(c, paint * 0.22 + 0.004, saturate((1 - Clean) * (0.55 + n) * Dirt));                    // soot and grime, in corners first
 float rough = Surface.r, metal = Surface.g;
-float f = saturate(saturate((NormalZ * 0.55 + n * 0.9 - 0.28) * 2.6 * Frost) * FrostK * (0.35 + Clean)) * (1 - 0.5 * rib);   // frost lies on top, thinner in corners and on the ribs of a belt
+float f = saturate(saturate((max(NormalZ, NormalZ * 0.3) * 0.55 + n * 0.9 - 0.28) * 2.6 * Frost) * FrostK * (0.35 + Clean)) * (1 - 0.5 * rib);   // frost lies on top, less on walls and least below, thinner in corners and on the ribs of a belt
 c = lerp(c, float3(0.80, 0.87, 0.93), f);
 OutRoughness = lerp(rough, 0.75, f); OutMetallic = metal * (1 - f);
 float x = HeatK * Heat; x *= 1 - smoothstep(0.5, 0.8, x) * (0.22 * ToneK + 0.17 * (NormalZ * 0.5 + 0.5) + 0.11 * Clean);     // in a fire no two coals are alike: what lies open is cooler than the gaps between

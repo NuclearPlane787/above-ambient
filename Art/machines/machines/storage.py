@@ -29,11 +29,9 @@ def angle(k, a, b, h, g, long=.10, wide=None, **q):
     a, b, h, g = (Vector(p) for p in (a, b, h, g)); w = wide or long; c = h * long / 2 + g * w / 2; first = h.cross(b - a).dot(g) > 0
     k.beam(a - c, b - c, long if first else w, "L", "paint", wide=w if first else long, up=-h if first else -g, **q)
 
-def crust(k, x0, x1, y, z0, z1, nu=9, nv=2):
-    """The side of a heap as it presses into a row of gaps: a sheet of uneven facets in five shades that looks to the front, leans back at the top and is narrower at its foot."""
-    r = k.rng.uniform; P = [[Vector((x0 + (x1 - x0) * (i + (0 < i < nu) * r(-.3, .3)) / nu + (j == 0) * .036 * (1 - 2 * i / nu), y - r(0, .010) + (.016 if j == nv else 0), z0 + (z1 - z0) * (j + (0 < j < nv) * r(-.3, .3)) / nv)) for j in range(nv + 1)] for i in range(nu + 1)]
-    F = [(P[i][j], P[i + a][j + 1 - a], P[i + 1][j + 1]) for i in range(nu) for j in range(nv) for a in (1, 0)]; k.rng.shuffle(F)
-    for some in (F[g::5] for g in range(5)): k.add([q for f in some for q in f], [[i, i + 1, i + 2] for i in range(0, 3 * len(some), 3)], "ore", loose=True, heat=.1)
+def crust(k, x0, x1, y, z0, z1, grid=(8, 1)):
+    """The side of a heap as it presses into a row of gaps: a wall of single stones that looks to the front."""
+    k.rubble(lambda u, v, h: (x0 + (x1 - x0) * u, y + .030 - h, z0 + (z1 - z0) * v), lambda u, v: .030, grid, (.04, .05), 0, "ore", .007, heat=.1)
 
 def along(t, *line):
     """Straight lines through the points (t, value), level beyond the last ones."""
@@ -41,33 +39,12 @@ def along(t, *line):
         if t <= b: return p + (q - p) * max(0, (t - a) / (b - a))
     return line[-1][1]
 
-def ore(k, plan, top, grid, kinds, foot, dark=0):
-    """A bed of broken ore. plan(u, v): the places it covers, u and v from 0 to 1; top(x, y): how high it lies there; foot(x, y): where its sides end; or a number: they run to a point that far under the middle.
-    The bed is one closed sheet: the corners of the fields lie low and dark, out of two fields in three a small stone stands up. On it lie single stones. dark: how much darker the bed is.
-    kinds: (how many, from, to) metres, the largest first; each stone lies on the bed where the others leave room."""
-    r = random.Random(1).uniform; nu, nv = grid; q = dict(loose=True, heat=.1); at = lambda i, j: i * (nv + 1) + j; P, F, S, lie = [], [], [], []
-    size = [math.dist(plan(*a), plan(*b)) for a, b in (((0, .5), (1, .5)), ((.5, 0), (.5, 1)))]; d = math.sqrt(size[0] / nu * size[1] / nv)
-    def put(i, j, low, high): x, y = plan(i / nu, j / nv); h = r(low, high); P.append(Vector((x, y, top(x, y) + d * h))); S.append(min(1, max(0, .55 + dark - 1.5 * h + r(-.1, .1)))); return len(P) - 1
-    for i in range(nu + 1):
-        for j in range(nv + 1): a, b = 0 < i < nu, 0 < j < nv; put(i + a * r(-.22, .22), j + b * r(-.22, .22), *((-.36, .02) if a and b else (-.06, 0)))
-    for i in range(nu):
-        for j in range(nv):
-            a = at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)
-            if (i + j) % 2 and r(0, 1) < .6: F += [a[:3], (a[0], *a[2:])]
-            else: c = put(i + r(.33, .67), j + r(.33, .67), 0, .5); F += [(a[g], a[g - 3], c) for g in range(4)]
-    rim = [at(i, 0) for i in range(nu)] + [at(nu, j) for j in range(nv)] + [at(i, nv) for i in range(nu, 0, -1)] + [at(0, j) for j in range(nv, 0, -1)]; m, n = len(rim), len(P)
-    if callable(foot): P += [Vector((P[i].x, P[i].y, foot(P[i].x, P[i].y))) for i in rim]; F += [(rim[i], n + i, n + (i + 1) % m, rim[(i + 1) % m]) for i in range(m)] + [tuple(range(n, n + m))]
-    else: P.append(sum(P, Vector()) / n - Z * foot); F += [(rim[i], n, rim[(i + 1) % m]) for i in range(m)]
-    S = iter(S + m * [.5]); bed = BVHTree.FromPolygons(P, F); k.add(P, F, "ore", tone=.45, soot=lambda p: next(S), **q)
-    for s in [r(a, b) for n, a, b in kinds for _ in range(n)]:
-        for _ in range(30):
-            x, y = plan(*(r(min(.5, .42 * s / l), max(.5, 1 - .42 * s / l)) for l in size)); z = top(x, y); p = bed.ray_cast(Vector((x, y, z + .3)), -Z)[0]
-            if p and all((p - o).length > .38 * (s + c) for o, c in lie): lie.append((Vector((x, y, min(p.z, z) + min(.2 * s, .018))), s)); break
-    for p, s in lie:                                                                                                # a stone is the hull of some corners spread over an egg: broken faces, no two alike
-        x, y, e = p.x, p.y, .01; up = Vector((top(x - e, y) - top(x + e, y), top(x, y - e) - top(x, y + e), 2 * e)).normalized(); turn = up.to_track_quat("Z", "Y").to_matrix() @ Euler((r(-.5, .5), r(-.5, .5), r(0, math.tau))).to_matrix()
-        n = 6 if s < .05 else 7 if s < .09 else 9 if s < .13 else 11; b, h = r(.62, .95), r(.55, .85); bm = bmesh.new()
-        for i in range(n): z = 1 - (2 * i + 1) / n; a = i * 2.4 + r(-.6, .6); o = math.sqrt(1 - z * z); bm.verts.new(p + turn @ Vector((math.cos(a) * o, math.sin(a) * o * b, z * h)) * s * r(.42, .55))
-        bmesh.ops.convex_hull(bm, input=bm.verts[:]); bm.verts.index_update(); V = [v.co.copy() for v in bm.verts]; b = r(.2, .6); S = iter([max(0, b - 1.2 * (v - p).dot(up) / s) for v in V]); k.add(V, [[v.index for v in f.verts] for f in bm.faces], "ore", tone=r(0, 1), soot=lambda p: next(S), **q); bm.free()
+def ore(k, plan, top, grid, foot=.06, rough=.018, big=(0, .1, .12)):
+    """A bed of broken ore. plan(u, v): the places it covers, u and v from 0 to 1; top(x, y): how high it lies there; foot(x, y): where its sides end, or how far below the top. big: how many larger stones lie on it, and their size."""
+    low = foot if callable(foot) else lambda x, y: top(x, y) - foot
+    def spot(u, v, h): x, y = plan(u, v); return x, y, low(x, y) + h
+    def rise(u, v): x, y = plan(u, v); return top(x, y) - low(x, y)
+    k.rubble(spot, rise, grid, big[1:], big[0], "ore", rough, heat=.1)
 
 def crate(k):
     x0, x1, y0, y1, T, top = .07, .93, .05, .95, .035, .985; a0, a1, b0, b1 = x0 + T, x1 - T, y0 + T, y1 - T; low, high = .16, .865          # planks outside and inside; contents along the walls, empty and full
@@ -86,14 +63,14 @@ def crate(k):
     # 3. rope handles, each through a cleat with a knot at both ends
     for s, x in ((-1, x0), (1, x1)):
         k.box((.046, .42, .075), "timber", at=(x + s * .021, .5, .70), bevel=.010); r = x + s * .024
-        k.pipe([(r, .37, .78), (r, .37, .68), (r + s * .008, .40, .60), (r + s * .010, .46, .565), (r + s * .010, .54, .565), (r + s * .008, .60, .60), (r, .63, .68), (r, .63, .78)], .013, "rope", n=6, bend=0)
+        k.pipe([(r, .37, .78), (r, .37, .68), (r + s * .006, .385, .625), (r + s * .010, .425, .580), (r + s * .011, .47, .561), (r + s * .011, .53, .561), (r + s * .010, .575, .580), (r + s * .006, .615, .625), (r, .63, .68), (r, .63, .78)], .013, "rope", n=5, bend=0)
         for y in (.37, .63): k.lathe([(0, 0), (.022, .008), (.022, .022), (0, .032)], "rope", at=(r, y, .770), n=8, cap=False)
     # 4. contents: a heap; behind the gaps its side in four strips, one under the other, that close up like a telescope as it sinks and end inside the runner
     for i in range(4):
         go = (high - low) * (1 - i / 4); z = low + go
         with k.moves(f"contents_{i + 1}" if i else "contents", (.5, .5, z), Z, motion.level(round(go, 4))):
-            if not i: ore(k, lambda u, v: (a0 + (a1 - a0) * u, b0 + (b1 - b0) * v), lambda x, y: z + .035 * (1 - max(abs(x - .5) / .395, abs(y - .5) / .415) ** 1.7), (9, 9), ((3, .12, .14), (18, .075, .10), (28, .035, .055)), lambda x, y: z - .022)
-            crust(k, x0 + .006, x1 - .006, y0 + .024 + .0015 * i, z - .148, z + .004)
+            if not i: ore(k, lambda u, v: (a0 + (a1 - a0) * u, b0 + (b1 - b0) * v), lambda x, y: z + .035 * (1 - max(abs(x - .5) / .395, abs(y - .5) / .415) ** 1.7), (7, 7), lambda x, y: z - .022, .016, (2, .11, .13))
+            crust(k, x0 + .006, x1 - .006, y0 + .053 + .0015 * i, z - .148, z + .004)
     k.nameplate((.5, y0, .910), wide=.20); k.hand("open top", (.5, .05, .985)); k.collide((.02, .03, 0), (.98, .97, 1))
 
 def bin_(k):
@@ -157,12 +134,12 @@ def bin_(k):
     for x in (1.47, 1.53): k.rod((x, y0 + .009, 1.27), (x, y0 + .009, 1.91), .006, "steel", n=6, bevel=0)
     # 5. contents: a bed that lies highest under the chute, and the side of it behind the slot; the heap that runs out
     with k.moves("contents", (1.125, .76, high), Z, motion.level(round(high - low, 4))):
-        ore(k, lambda u, v: (a0 + .003 + (a1 - a0 - .006) * u, .299 + (b1 - .302) * v), lambda x, y: high + .028 + .020 * (a1 - x) / (a1 - a0) + .040 * max(0, 1 - math.hypot((x - .52) / .62, (y - .80) / .50)), (15, 9), ((5, .15, .18), (30, .08, .12), (40, .045, .065)), .27)
-        with k.face((1.5, .318, high - .600), -Y): ore(k, lambda u, v: (.30 * u - .15, (.63 + .016 * math.sin(17 * u)) * v), lambda x, y: 0, (3, 8), ((6, .065, .08), (10, .04, .055)), .11)
+        ore(k, lambda u, v: (a0 + .003 + (a1 - a0 - .006) * u, .299 + (b1 - .302) * v), lambda x, y: high - .015 + .150 * max(0, 1 - math.hypot((x - .52) / 1.05, (y - .80) / .80)), (17, 11), .09, .022, (5, .12, .16))
+        with k.face((1.5, .318, high - .600), -Y): ore(k, lambda u, v: (.30 * u - .15, (.63 + .016 * math.sin(17 * u)) * v), lambda x, y: 0, (4, 9), .05, .012)
     with slid("gate_ore", (0, -.9304, -.3665), .213), k.place((0, .1982, .0781)):                                                      # made as it lies in front of the open gate, then set back behind it: on its way it keeps under the gate's edge, to 2 cm
         half = lambda y: along(y, (.022, .10), (.07, .20), (.10, .232), (.128, .216), (.18, .216), (.196, .197)); floor = lambda x, y: along(y, (.122, .503), (.128, .520), (.208, .577), (.210, .581), (.36, .581), (.40, .613))
         def lie(x, y): f = floor(x, y); return f + (along(y, (.022, .515), (.07, .548), (.12, .590), (.212, .672), (.33, .760)) - f) * (1 - along(y, (.022, 1), (.10, .85), (.13, .55), (.196, .25), (.24, .10)) * min(1, abs(x - 1.5) / half(y)) ** 2.2)
-        ore(k, lambda u, v: (1.5 + (2 * u - 1) * half(.022 + .308 * v), .036 + .294 * v + .014 * (1 - v) * math.sin(11 * u)), lie, (4, 5), ((5, .09, .11), (20, .055, .08), (26, .035, .05)), floor, dark=.3)
+        ore(k, lambda u, v: (1.5 + (2 * u - 1) * half(.022 + .308 * v), .036 + .294 * v + .014 * (1 - v) * math.sin(11 * u)), lie, (6, 6), floor, .012)
     # 6. ports and lift: boards lead things from the rollers into its mouth; switch, wire and conduits; the chute, bolted to its head and carried by two struts
     k.item_port("+y", 1, "in", "in", deep=.255, arrow=-1); k.item_port("-y", 1, "out", "out", deep=.28, arrow=-1, fine=True)
     with k.on("+y", 1.5):
@@ -179,7 +156,7 @@ def bin_(k):
             k.chute((0, 0, 0), (0, .611, 0), .285, .11, end=.235); k.bar((0, -.205, .112), (0, .135, .112), .31, .010, up=Z); k.bar((-.165, .122, .1215), (.165, .122, .1215), .030, .012, up=Z); [k.rivet((x, y, h), Z, .012) for y, h in ((-.186, .117), (.122, .1275)) for x in (-.12, 0, .12)]
             for e in (-1, 1): k.extrude([(-.03, -.02), (.06, -.02), (.06, .110), (-.185, .110)], (e * .148 - .0065, 0, 0), (e * .148 + .0065, 0, 0), "paint", up=Z, edge=0); [k.rivet((e * .1545, .035, h), X * e, .012) for h in (.015, .080)]
             k.beam((-.168, .36, -.028), (.168, .36, -.028), .036, "L", up=-Z, edge=0)
-            ore(k, lambda u, v: ((2 * u - 1) * (.1315 - .025 * v), .03 + .575 * v), lambda x, y: .012 + .030 * (1 - (x / .14) ** 2), (4, 8), ((4, .06, .08), (8, .04, .055), (8, .028, .038)), lambda x, y: -.004)
+            ore(k, lambda u, v: ((2 * u - 1) * (.1315 - .025 * v), .03 + .575 * v), lambda x, y: .012 + .030 * (1 - (x / .14) ** 2), (4, 9), lambda x, y: -.004, .010)
     for e in (-1, 1): x = .5 + e * .148; k.beam(*[(x, 1.245, 2.0), (x, 1.0691, 2.2057)][::-e], .036, "L", up=X * -e, edge=0); k.rivet((x + e * .018, 1.0855, 2.1865), X * e, .011); k.box((.076, .062, .010), "paint", at=(x, 1.244, 1.994), bevel=.003); k.bolt((x - e * .024, 1.226, 2.004), Z, .011)      # struts from the rim to the angle under the chute
     for w, z in ((.40, 1.30), (.40, 1.95)): k.box((w, .028, .045), "paint", at=(.5, y1 + .020, z), bevel=.004)
     # 7. for people

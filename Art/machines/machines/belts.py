@@ -91,10 +91,14 @@ def stay(k, p, a, u, sides=(-1, 1)):
     d = a.cross(u)
     for s in sides: m = Matrix((d, a, u)).transposed(); k.box((.036, .012, .086), "paint", at=p + a * s * (RAIL + .004) + u * -.010, rot=m, bevel=0); nut(k, p + a * s * (RAIL + .010) + u * .030, a * s, .010)
 
+def shoe(k, at, rot, way, bolts):
+    """The cast shoe that all posts stand in, in two steps, with half the triangles of the kit's. way: where its bolts lie."""
+    k.box((.12, .12, .016), "cast_iron", at=at, rot=rot, bevel=0); k.box((.092, .092, .026), "cast_iron", at=at + Z * .016, rot=rot, bevel=0, taper=.86); [nut(k, at + way.normalized() * e * .066 + Z * .016, Z, .010, 5) for e in bolts]
+
 def legs(k, p, a, sides=(-1, 1), tie=True):
     """A pair of legs under the rails at p."""
     d = a.cross(Z); m = Matrix((a, Z.cross(a), Z)).transposed()
-    for s in sides: q = p + a * s * (RAIL + .006); f = Vector((q.x, q.y, 0)) + a * s * .012; k.beam((q.x, q.y, .010), (q.x, q.y, p.z - .02), .046, "L", up=d if s > 0 else -d, edge=0); k.box((.12, .12, .014), "cast_iron", at=f, rot=m, bevel=0); [nut(k, f + (a * s - d * s) * e * .042 + Z * .014, Z) for e in (-1, 1)]
+    for s in sides: q = p + a * s * (RAIL + .006); f = Vector((q.x, q.y, 0)) + a * s * .012; k.beam((q.x, q.y, .010), (q.x, q.y, p.z - .02), .046, "L", up=d if s > 0 else -d, edge=0); shoe(k, f, m, a * s - d * s, (-1, 1))
     if tie: [k.box((2 * RAIL + .054, .010, .040), "paint", at=(p.x, p.y, z), rot=m, bevel=0) for z in ([.14] if p.z < .8 else [.14, .62])]
 
 def sign(k, at, turn=0, rot=None, side=1):
@@ -107,10 +111,10 @@ def ends(k, *ways):
     """Ports: (name, way, place, facing)."""
     for name, way, at, facing in ways: k.port("item", name, at, facing, way=way)
 
-def motor(k, at, axis, r, half, up):
+def motor(k, at, axis, r, half, up, ribs=9):
     """An electric motor with a fifth of the triangles of the kit's: ribs, two end shields, and on the side `up` the box where the wire comes in, in a pipe out of the floor."""
     with k.face(at, axis, up):
-        k.extrude([(q * math.cos(i * math.pi / 12), q * math.sin(i * math.pi / 12)) for i in range(24) for q in [r * (.98 - .16 * (i % 2))]], (0, 0, -half * .62), (0, 0, half * .62), "paint", up=Y, edge=0, heat=.12); k.box((r * .8, r * .44, half * .66), "paint", at=(0, r * 1.06, -half * .33), bevel=0, heat=.12)
+        k.extrude([(q * math.cos(i * math.pi / ribs), q * math.sin(i * math.pi / ribs)) for i in range(2 * ribs) for q in [r * (.99 - .19 * (i % 2))]], (0, 0, -half * .62), (0, 0, half * .62), "paint", up=Y, edge=0, heat=.12); k.box((r * .8, r * .44, half * .66), "paint", at=(0, r * 1.06, -half * .33), bevel=0, heat=.12)
         for e in (-1, 1): k.lathe([(r, e * half * .56), (r, e * half * .76), (r * .62, e * half)], "paint", n=10, heat=.12)
     p = Vector(at) + Vector(up) * r * 1.12; k.lathe([(.012, 0), (.012, p.z)], "steel", at=(p.x, p.y, 0), n=6); k.lathe([(.030, 0), (.024, .024)], "cast_iron", at=(p.x, p.y, 0), n=6)
 
@@ -157,19 +161,19 @@ def table(k, belts, ways):
     for q, way in enumerate(ways):
         with k.place((.5, .5, 0), turn=q * 90):
             if q in belts: k.box((.87, .010, .040), "paint", at=(0, -.438, .14), bevel=0)
-            else: k.beam((-.488, -.478, H - .100), (.488, -.478, H - .100), .076, "U", wide=.036, edge=0); [roller(k, Vector((0, y, H)), X, .028, .350, 0, n=8) for y in (-.4655, -.4075)]
-            c = Vector((-.438, -.438, 0)); k.beam(c + Z * .010, c + Z * (H - .007), .052, "O", edge=.005); k.box((.11, .11, .014), "cast_iron", at=c, bevel=0); nut(k, c + Vector((-.040, -.040, .014)), Z, .011); k.extrude([(-.4985, H - .140), (-.362, H - .140), (-.362, H + .066), (-.4985, H - .012)], (.362, 0, 0), (.4985, 0, 0), "paint", up=Z, edge=0)      # the box on it, its lid slanted like a desk
+            else: k.beam((-.488, -.478, H - .100), (.488, -.478, H - .100), .076, "U", wide=.036, edge=0); [roller(k, Vector((0, y, H)), X, .028, .350, 0, n=7) for y in (-.4655, -.4075)]
+            c = Vector((-.438, -.438, 0)); k.beam(c + Z * .010, c + Z * (H - .007), .052, "O", edge=.005); shoe(k, c, None, X + Y, (-1,)); k.extrude([(-.4985, H - .140), (-.362, H - .140), (-.362, H + .066), (-.4985, H - .012)], (.362, 0, 0), (.4985, 0, 0), "paint", up=Z, edge=0)      # the head of plate bolted on it, slanted like a desk
             path = [(Vector((-RAIL, -.5, H)), X, Z), (Vector((-RAIL, -RAIL, H)), X + Y, Z), (Vector((-.5, -RAIL, H)), Y, Z)]; sweep(k, path, [(-.030, -.135), (0, -.135), (0, .075), (-.030, .075)], "paint"); sweep(k, path, GUIDE, "trim", tone=.5)
-            with k.place((.43, -.43, H + .027), rot=Matrix.Rotation(math.atan2(.078, .1365), 3, "X")): k.arrow((0, 0, 0), way, .105)
+            with k.place((.43, -.43, H + .029), rot=Matrix.Rotation(math.atan2(.078, .1365), 3, "X")): k.box((.116, .128, .009), "paint", at=(0, 0, -.004), bevel=0); k.arrow((0, 0, .005), way, .100); [nut(k, (e * .046, -.053, .005), Z, .007, 4) for e in (-1, 1)]      # the enamel plate with the arrow, as on every port
 
 def splitter(k):
     table(k, (), ("out", "out", "in", "out")); C = Vector((.5, .5, 0))
     for q in range(4):                                                                      # plates between the round table and the rollers
-        with k.place(C, turn=q * 90): k.extrude([(-.376, -.376), (0, -.376)] + [(-.341 * math.sin(i * math.pi / 12), -.341 * math.cos(i * math.pi / 12)) for i in range(7)] + [(-.376, 0)], (0, 0, H - .020), (0, 0, H - .009), "cast_iron", up=Y, edge=0)
+        with k.place(C, turn=q * 90): k.extrude([(-.376, -.376), (0, -.376)] + [(-.346 * math.sin(i * math.pi / 8), -.346 * math.cos(i * math.pi / 8)) for i in range(5)] + [(-.376, 0)], (0, 0, H - .020), (0, 0, H - .009), "cast_iron", up=Y, edge=0)
     with k.moves("turntable", C + Z * H, (0, 0, 1), motion.setting(-90, 90, run=.5)):
-        k.lathe([(0, .446), (.334, .446), (.334, .478), (.313, .478)], "trim", at=C, n=24, cap=False, tone=.5); k.lathe([(.313, .478), (0, .478)], "paint", at=C, n=24, cap=False); k.arrow(C + Vector((0, -.281, .478)), "out", .055)
-        for i in (-2, -1, 0, 1, 2): y = i * .112; half = math.sqrt(.312 ** 2 - y * y); k.extrude([(.026 * math.cos(j * math.pi / 5), .026 * math.sin(j * math.pi / 5)) for j in range(6)], C + Vector((-half, y, .474)), C + Vector((half, y, .474)), "steel", up=Z, edge=0, smooth=True)      # the upper half of a roller; the table hides the rest
-    k.bar(C - X * .475 + Z * .372, C + X * .475 + Z * .372, .10, .03, up=Z); k.lathe([(.06, .380), (.06, .448)], "cast_iron", at=C, n=10); motor(k, C + Z * .262, Z, .066, .098, -Y)
+        k.lathe([(0, .446), (.334, .446), (.334, .478), (.313, .478)], "trim", at=C, n=20, cap=False, tone=.5); k.lathe([(.313, .478), (0, .478)], "paint", at=C, n=20, cap=False); k.arrow(C + Vector((0, -.281, .478)), "out", .055)
+        for i in (-2, -1, 0, 1, 2): y = i * .112; half = math.sqrt(.312 ** 2 - y * y); k.extrude([(.026 * math.cos(j * math.pi / 4), .026 * math.sin(j * math.pi / 4)) for j in range(5)], C + Vector((-half, y, .474)), C + Vector((half, y, .474)), "steel", up=Z, edge=0, smooth=True)      # the upper half of a roller; the table hides the rest
+    k.bar(C - X * .475 + Z * .372, C + X * .475 + Z * .372, .10, .03, up=Z); k.lathe([(.06, .380), (.06, .448)], "cast_iron", at=C, n=10); motor(k, C + Z * .262, Z, .066, .098, -Y, 7)
     ends(k, ("in", "in", (.5, 1, H), "+y"), ("out", "out", (.5, 0, H), "-y"), ("left", "out", (0, .5, H), "-x"), ("right", "out", (1, .5, H), "+x")); k.collide((.02, .02, 0), (.98, .98, .52))
 
 def merger(k):
@@ -192,9 +196,9 @@ def end(k):
     bearing(k, c, -X); bearing(k, c, X, cap=False); k.lathe([(.026, 0), (.024, .034)], "cast_iron", at=c + X * (RAIL + .004), rot=turn, n=8); k.lathe([(.009, 0), (.009, .018)], "brass", at=c + Vector((RAIL + .026, 0, .024)), n=5)
     m = Vector((.725, .47, .175)); motor(k, m, X, .075, .14, -Y); k.box((.20, .13, .09), "paint", at=(m.x, m.y, .012), bevel=0, taper=(1, .75)); k.box((.27, .20, .014), "cast_iron", at=(m.x, m.y, 0), bevel=0); [nut(k, m + Vector((e * .115, e * .080, .014 - m.z)), Z) for e in (-1, 1)]
     k.lathe([(.013, .12), (.013, .204)], "steel", at=m, rot=turn, n=6); k.lathe([(.036, -.018), (.036, .018)], "trim", at=(.905, m.y, m.z), rot=turn, n=10); drive(k, c + X * .405, r, Vector((.905, m.y, m.z)), .036, 142)
-    for mat, w, o, e in (("timber", .366, (.105, .150, .508, .655), .006), ("paint", .363, (.092, .107, .511, .648), .003)): k.extrude([(o[0], o[2]), (o[1], o[2]), (o[1], o[3]), (o[0], o[3])], (.5 - w, 0, 0), (.5 + w, 0, 0), mat, up=Z, edge=e)      # the buffer, close above the belt, and its plate
+    for mat, w, o, e in (("timber", .366, (.105, .150, .508, .655), .006), ("paint", .363, (.092, .107, .511, .648), 0)): k.extrude([(o[0], o[2]), (o[1], o[2]), (o[1], o[3]), (o[0], o[3])], (.5 - w, 0, 0), (.5 + w, 0, 0), mat, up=Z, edge=e)      # the buffer, close above the belt, and its plate
     for s in (-1, 1): k.box((.030, .034, .080), "paint", at=(.5 + s * RAIL, .127, .490), bevel=0); nut(k, (.5 + s * .24, .092, H + .08), -Y, .012)
-    k.box((.17, .004, .085), "brass", at=(.5, .091, H + .038), bevel=0); [k.add([(.5 + e * w / 2, .0874, H + z + g * .0045) for e, g in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [[0, 1, 2, 3]], "dark", back=False) for w, z in ((.12, .096), (.09, .080), (.10, .064))]
+    k.box((.17, .004, .085), "brass", at=(.5, .091, H + .038), bevel=0); [k.add([(.5 + e * w / 2, .0874, H + z + g * (.0075 if w > .11 else .004)) for e, g in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [[0, 1, 2, 3]], "dark", back=False) for w, z in ((.12, .094), (.09, .076), (.10, .062))]; [k.add([(.5 + x * .073 + a, .0874, H + .0805 + z * .030 + b) for a, b in ((-.005, 0), (0, -.005), (.005, 0), (0, .005))], [[0, 1, 2, 3]], "dark", back=False) for x in (-1, 1) for z in (-1, 1)]
     sign(k, (.085, .62, H + .085), side=-1); ends(k, ("in", "in", (.5, 1, H), "+y")); k.hand("take off", (.5, .3, H + .1)); k.collide((.06, .06, 0), (.94, 1, .60))
 
 def drive(k, a, ra, b, rb, turns, wide=.030, thick=.009):

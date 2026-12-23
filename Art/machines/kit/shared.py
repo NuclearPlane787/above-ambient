@@ -74,14 +74,15 @@ class Shared:
         a, b = Vector(a), Vector(b); rot = onto(b - a); L = (b - a).length; self.pipe([a + rot @ Vector((r * math.cos(i * tau / 9), r * math.sin(i * tau / 9), L * i / (turns * 9))) for i in range(turns * 9 + 1)], wire, mat, n=5, bend=0, **k)
 
     def chain(self, points, link=.06, wire=.007, mat="steel", **k):
-        """Links along the points."""
-        P = [Vector(p) for p in points]; turn = 0; k.setdefault("loose", True); vs, fs = [], []; h, w = link / 2 - wire, link * .27
+        """Links along the points, each a quarter turn from the last. Wire of 6 mm and more has round ends (120 triangles a link), thinner is simpler (48)."""
+        P = [Vector(p) for p in points]; turn = 0; k.setdefault("loose", True); vs, fs = [], []; h, w = link / 2 - wire, link * .27; m = 5 if wire >= .006 else 4; fine = m == 5
+        line = [(math.cos(t) * w, math.sin(t) * w + (h - w) * (1 if j < 6 else -1), math.cos(t), math.sin(t)) for j in range(12) for t in [(j // 6 + j % 6 / 5) * math.pi]] if fine else [(x, z, *Vector((x, z * .6)).normalized()) for x, z in ((w, -h * .55), (w, h * .55), (0, h), (-w, h * .55), (-w, -h * .55), (0, -h))]; n = len(line)
         for a, b in zip(P, P[1:]):
-            n = max(1, round((b - a).length / (link * .72))); s = (b - a) / n; rot = onto(s)
-            for i in range(n):
-                o = a + s * (i + .5); q = rot @ Matrix.Rotation(turn * math.pi / 2, 3, "Z"); turn += 1; c = len(vs)
-                for x, z in ((w, -h * .55), (w, h * .55), (0, h), (-w, h * .55), (-w, -h * .55), (0, -h)): out = Vector((x, 0, z * .6)).normalized(); vs += [o + q @ v for v in (Vector((x, 0, z)) + out * wire, Vector((x, wire, z)), Vector((x, 0, z)) - out * wire, Vector((x, -wire, z)))]
-                fs += [[c + j * 4 + e, c + ((j + 1) % 6) * 4 + e, c + ((j + 1) % 6) * 4 + (e + 1) % 4, c + j * 4 + (e + 1) % 4] for j in range(6) for e in range(4)]
+            c = max(1, round((b - a).length / (link * (.77 if fine else .72)))); s = (b - a) / c; rot = onto(s)
+            for i in range(c):
+                o = a + s * (i + .5); q = rot @ Matrix.Rotation(turn * math.pi / 2, 3, "Z"); turn += 1; f = len(vs)
+                for x, z, u, v in line: vs += [o + q @ Vector((x + u * wire * math.cos(e * tau / m), wire * math.sin(e * tau / m), z + v * wire * math.cos(e * tau / m))) for e in range(m)]
+                fs += [[f + j * m + e, f + (j + 1) % n * m + e, f + (j + 1) % n * m + (e + 1) % m, f + j * m + (e + 1) % m] for j in range(n) for e in range(m)]
         self.add(vs, fs, mat, smooth=True, **k)
 
     def bolts(self, a, b, n, axis, r=.013, mat="steel", **k):
@@ -114,12 +115,15 @@ class Shared:
                 z = e * length / 2; R = r - .004; self.lathe([(R, z), (R, z + e * .03), (R * .93, z + e * ends * .55), (R * .6, z + e * ends * .9), (0, z + e * ends)] if dish else [(R, z), (R, z + e * .02), (R - .02, z + e * .03), (0, z + e * .03)], mat, n=N, cap=False, **k)
 
     def hopper(self, at, bottom, top, height, mat="steel", shift=(0, 0), thick=.012, **k):
-        """A funnel of sheet with a rolled rim and straps on its corners. at: middle of its lower opening; bottom, top: (wide, deep) inside; shift: how far the upper opening lies off the lower."""
+        """A funnel of sheet with a rolled rim and angle iron riveted over its corners. at: middle of its lower opening; bottom, top: (wide, deep) inside; shift: how far the upper opening lies off the lower."""
         at = Vector(at); q = lambda s, d, z: [at + Vector((x * s[0] / 2 + d[0], y * s[1] / 2 + d[1], z)) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; B, T = q(bottom, (0, 0), 0), q(top, shift, height)
         for i in range(4):
             j = (i + 1) % 4; p = [B[i], B[j], T[j], T[i]]; out = (p[1] - p[0]).cross(p[3] - p[0]).normalized() * thick
-            self.add(p + [v + out for v in p], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, **k); self.rod(T[i] + out * .5, T[j] + out * .5, thick * 1.5, mat, n=8, **k); self.rod(B[i] + out * .5, T[i] + out * .5, thick * 1.1, mat, n=8, **k); q = thick * 1.7; self.lathe([(0, -q), (q * .8, -q * .6), (q, 0), (q * .8, q * .6), (0, q)], mat, at=T[i] + (T[i] - (T[0] + T[2]) / 2).normalized() * thick * .6, n=8, cap=False, **k)
+            self.add(p + [v + out for v in p], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, **k); self.rod(T[i] + out * .5, T[j] + out * .5, thick * 1.5, mat, n=8, **k); q = thick * 1.7; self.lathe([(0, -q), (q * .8, -q * .6), (q, 0), (q * .8, q * .6), (0, q)], mat, at=T[i] + (T[i] - (T[0] + T[2]) / 2).normalized() * thick * .6, n=8, cap=False, **k)
             for e in (.2, .5, .8): self.bolt(B[i].lerp(B[j], e) + (p[3] - p[0]).normalized() * .05 + out, out, .012)
+            for a, b, c in ((B[i], T[i], B[j]), (B[j], T[j], B[i])):                      # angle iron over the corner, riveted to both sheets
+                d = (b - a).normalized(); v = c - a; v = (v - d * v.dot(d)).normalized(); w = min(.050, (B[j] - B[i]).length * .16); o = out.normalized(); f = lambda t, y, z: a + d * t + v * y + o * (thick + z); L = (b - a).length - thick * 1.4
+                self.add([f(t, y, z) for t in (.004, L) for y, z in ((-thick * .9, 0), (w, 0), (w, .006), (-thick * .55, .006))], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, **k); self.rivets(f(.035, w * .58, .005), f(L - .03, w * .58, .005), out, .11, .010, mat, **k)
 
     # ---- what machines hold ----
     def lump(self, at, size, mat="ore", **k):
@@ -140,20 +144,21 @@ class Shared:
         self.rubble(spot, rise, m, size, round(n * .4), mat, min(size[1] * .25, height * .25), **k)
 
     def rubble(self, spot, rise, grid=(10, 10), size=(.04, .10), stones=16, mat="ore", rough=.018, **k):
-        """A bed of broken stone on any floor. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. grid: how many stones lie side by side both ways (10 triangles each; they are open underneath, below the bed); stones: loose ones on top, `size` metres; rough: how uneven it is."""
-        nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); r = self.dice("rubble", spot(0, 0, 0), spot(1, 1, 0), nu, nv).uniform; inside = lambda t, n: min(1 - r(.02, .25) / n, max(r(.02, .25) / n, t))
-        P = [spot(i / nu, j / nv, max(.001, rise(i / nu, j / nv) - rough * .9)) for i in range(nu + 1) for j in range(nv + 1)]                # what shows between the stones
+        """A bed of broken stone on any floor: single stones with sharp corners, no two alike, dark gaps between them. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. No stone leaves the floor's edge.
+        grid: how many stones lie side by side both ways (12 triangles each, less what nobody sees); stones: loose ones on top, `size` metres; rough: how much higher or lower than its neighbours a stone lies."""
+        nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); r = self.dice("rubble", spot(0, 0, 0), spot(1, 1, 0), nu, nv).uniform; hold = lambda t: min(1, max(0, t))
+        wide, deep = ((spot(*p, 0) - spot(*q, 0)).length for p, q in (((1, .5), (0, .5)), ((.5, 1), (.5, 0)))); d = min(wide / nu, deep / nv, .16)
+        P = [spot(i / nu, j / nv, max(.001, rise(i / nu, j / nv) - d * .34 - rough * .3)) for i in range(nu + 1) for j in range(nv + 1)]                # what shows between the stones
         turned = (P[nv + 1] - P[0]).cross(P[1] - P[0]).dot(spot(.5, .5, 1) - spot(.5, .5, 0)) < 0; way = (lambda f: f[::-1]) if turned else (lambda f: f)
         rim = [i * (nv + 1) for i in range(nu + 1)] + [nu * (nv + 1) + j for j in range(1, nv + 1)] + [i * (nv + 1) + nv for i in range(nu - 1, -1, -1)] + list(range(nv - 1, 0, -1)); foot = len(P); P += [spot(c // (nv + 1) / nu, c % (nv + 1) / nv, 0) for c in rim]; q = len(rim)
-        self.add(P, [way([c, c + nv + 1, c + nv + 2, c + 1]) for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j]] + [way([rim[i], foot + i, foot + (i + 1) % q, rim[(i + 1) % q]]) for i in range(q)], mat, soot=.75, tone=.0, back=False, **k)
+        self.add(P, [way([c, c + nv + 1, c + nv + 2, c + 1]) for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j]] + [way([rim[i], foot + i, foot + (i + 1) % q, rim[(i + 1) % q]]) for i in range(q)], mat, soot=.80, tone=.0, back=False, **k)
         for i in range(nu):
             for j in range(nv):
-                u, v, a, up = (i + .5 + r(-.18, .18)) / nu, (j + .5 + r(-.18, .18)) / nv, r(0, tau), r(.5, 1.7) * rough; lean = r(-.7, .7) * rough, r(-.7, .7) * rough; low, high = [], []
-                for q in range(4):
-                    e = a + (q + r(-.22, .22)) * tau / 4; x, y = math.cos(e), math.sin(e); f, g = r(.66, .84), r(.30, .56); p, w = (inside(u + x * f / nu, nu), inside(v + y * f / nv, nv)), (inside(u + x * g / nu, nu), inside(v + y * g / nv, nv))
-                    low.append(spot(*p, max(-.004, rise(*p) - rough * r(1.4, 2.0)))); high.append(spot(*w, max(.004, rise(*w) + up + x * lean[0] + y * lean[1])))
-                self.add(low + high, [way(f) for f in ([4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, back=False, **k)
-        wide, deep = ((spot(*p, 0) - spot(*q, 0)).length for p, q in (((1, .5), (0, .5)), ((.5, 1), (.5, 0))))
+                u, v = (i + .5 + r(-.26, .26)) / nu, (j + .5 + r(-.26, .26)) / nv; e = .3 / max(nu, nv); lu, lv = max(1e-4, (spot(hold(u + e), v, 0) - spot(hold(u - e), v, 0)).length / (hold(u + e) - hold(u - e))), max(1e-4, (spot(u, hold(v + e), 0) - spot(u, hold(v - e), 0)).length / (hold(v + e) - hold(v - e)))
+                big = r(.80, 1.30); a, b, c = d * big * r(.62, .80), d * big * r(.44, .62), d * big * r(.34, .52); m = Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.55, .55), 3, "X") @ Matrix.Rotation(r(-.4, .4), 3, "Y"); top = rise(u, v) + r(-1, .6) * rough - c * .35; vs = []
+                for z in (-1, 1):
+                    for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1)): w = m @ Vector((x * a * r(.55, 1.08), y * b * r(.50, 1.08), z * c * r(.60, 1.10))); vs.append(spot(hold(u + max(-.95 / nu, min(.95 / nu, w.x / lu))), hold(v + max(-.95 / nv, min(.95 / nv, w.y / lv))), max(.001, top + w.z)))
+                self.add(vs, [way(f) for f in ([3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, back=False, **k)
         for i in range(stones): s = r(*size); u, v = (r(min(.5, s / d), max(.5, 1 - s / d)) for d in (wide, deep)); self.lump(spot(u, v, rise(u, v) - rough * .3 + s * .06), s, mat, **k)          # their own size away from the walls
 
     def ember(self, at, size, hot, mat="dark", fine=1, rough=.16, turn=None, wild=.07, crust=(), **k):
@@ -165,11 +170,15 @@ class Shared:
         for f in b.faces: e = r(-wild, wild) - sum(c * min(1, max(0, f.normal.dot(p) - .7) * 6) for p, c in crust); vs += [v.co.copy() for v in f.verts]; hs += [min(1, max(.2, warm(v.co) + .8 * (1 - w[v]) - .08 * f.normal.z + e)) for v in f.verts]
         b.free(); each = iter(hs); self.add(vs, [[i, i + 1, i + 2] for i in range(0, len(vs), 3)], mat, heat=lambda p: next(each), loose=True, back=False, **{"frost": .1, **k})
 
-    def embers(self, spot, rise, grid=(6, 4), size=.08, hot=.78, crust=.24, mat="dark", **k):
-        """A bed of glowing coals on any floor: dark on top, bright in the gaps. spot, rise and grid as in rubble(); size: of a coal; hot: a number or a function of the place; crust: how much cooler the tops are. About 15 triangles a coal."""
-        nu, nv = grid; r = self.dice("embers", Vector(spot(0, 0, 0)), Vector(spot(1, 1, 0)), nu, nv).uniform; k = {"frost": .1, **k}; place = lambda u, v, h: Vector(spot(u, v, h)); self.rubble(spot, lambda u, v: max(.002, rise(u, v) - size * .18), (nu, nv), (.01, .02), 0, mat, size * .05, heat=hot, **k)
+    def embers(self, spot, rise, grid=(6, 4), size=None, hot=.84, mat="dark", **k):
+        """A bed of glowing coals on any floor. Some are black where they stand out of the bed, some dull red, a few bright; below and between them it glows. spot, rise and grid as in rubble(); size: of a coal, else as large as the grid asks for; hot: how hot the brightest are, a number or a function of the place. About 25 triangles a coal."""
+        nu, nv = grid; r = self.dice("embers", Vector(spot(0, 0, 0)), Vector(spot(1, 1, 0)), nu, nv).uniform; k = {"frost": .1, **k}; place = lambda u, v, h: Vector(spot(u, v, h)); warm = hot if callable(hot) else lambda p: hot; up = (place(.5, .5, 1) - place(.5, .5, 0)).normalized()
+        size = size or 1.25 * math.sqrt((place(1, .5, 0) - place(0, .5, 0)).length * (place(.5, 1, 0) - place(.5, 0, 0)).length / nu / nv); edge = lambda t: 1 - .5 * max(0, abs(2 * t - 1) - .7) / .3
+        self.rubble(spot, lambda u, v: max(.002, rise(u, v) * edge(u) * edge(v) - size * .26), (nu, nv), (.01, .02), 0, mat, size * .05, heat=lambda p: max(.34, min(.60, warm(p) * .74)) * r(.80, 1), **k)
         for i in range(nu):
-            for j in range(nv): u, v = (i + .5 + r(-.2, .2)) / nu, (j + .5 + r(-.2, .2)) / nv; self.ember(place(u, v, max(size * .2, rise(u, v) + size * r(-.12, .12))), (size * r(.9, 1.2), size * r(.8, 1.05), size * r(.6, .85)), hot, mat, crust=((Z, crust),), **k)
+            for j in range(nv):
+                u, v = (i + .5 + r(-.25, .25)) / nu, (j + .5 + r(-.25, .25)) / nv; q, t = size * r(.72, 1.35), r(0, 1); t = (13 if t < .42 else 8 if t < .78 else 4) * .08 / size; c = place(u, v, max(size * .2, rise(u, v) + size * r(-.22, .06))); a = warm(c) * r(.88, 1)
+                self.ember(c, (q * r(.95, 1.25), q * r(.8, 1.05), q * r(.65, .95)), lambda p, a=a, c=c, t=t: max(.24, a - t * max(0, (p - c).dot(up) + size * .07)), mat, **k)
 
     # ---- masonry ----
     def brick_round(self, at, line, thick=.10, course=.13, wide=.30, mat="firebrick", cuts=(), hole=None, joint=.017, odd=0, **k):
@@ -234,7 +243,7 @@ class Shared:
         h = hub or max(.045, r * .2); R = r - rim; w = width / 2
         with self.face(at, axis):
             self.lathe([(R, -w), (r - .012, -w), (r, .012 - w), (r, w - .012), (r - .012, w), (R, w), (R - .015, w - .02), (R - .015, .02 - w)], mat, n=max(24, min(48, round(r * 90))), closed=True, **k); self.lathe([(0, -w * 1.25), (h - .01, -w * 1.25), (h, .01 - w * 1.25), (h, w * 1.25 - .01), (h - .01, w * 1.25), (0, w * 1.25)], mat, n=20, cap=False, **k)
-            for i in range(spokes): a = turned + i * tau / spokes; o = Vector((math.cos(a), math.sin(a), 0)); self.box((width * .42, max(.03, r * .17), R - h + .01), mat, at=o * (h - .012), rot=Matrix((Z, o.cross(Z), o)).transposed(), bevel=.010, taper=.75, **k)
+            for i in range(spokes): a = turned + i * tau / spokes; o = Vector((math.cos(a), math.sin(a), 0)); q = o.cross(Z); b, c = max(.03, r * .17) / 2, width * .21; self.loft([[o * u + q * (b * g * x) + Z * (c * f * z) for x, z in ((1, .5), (.62, 1), (-.62, 1), (-1, .5), (-1, -.5), (-.62, -1), (.62, -1), (1, -.5))] for u, g, f in ((h - .012, 1.35, 1.25), (h + (R - h) * .14, 1, 1), (h + (R - h) * .86, .72, .85), (R - .004, 1.05, 1.1))], mat, **k)
 
     def pulley(self, at, axis, r, width=.09, mat="trim", **k):
         """For a flat belt: a crowned rim; above .09 m with holes that show it turns."""
@@ -370,7 +379,7 @@ class Shared:
             self.port("item", name, (0, 0, h), "-y", way=way)
             if not arrow: return
             y = max(.085, min(max(.17, f + .05), deep - .078)); x = arrow * (w + .108 + (.09 * max(0, 1 - (y - .085) / (f - .012)) if way == "in" else 0)); x = max(-.43, min(.43, x))
-            with self.place((x, y, h + .118), rot=Matrix.Rotation(math.radians(38), 3, "X")): self.box((.13, .15, .010), "paint", at=(0, 0, -.010), bevel=.003, frost=.3); self.arrow((0, 0, 0), way, .115)       # it leans, so that one can read it from the front and from above; little frost, or a cream arrow would vanish on it
+            with self.place((x, y, h + .118), rot=Matrix.Rotation(math.radians(28), 3, "X")): self.box((.13, .15, .010), "paint", at=(0, 0, -.010), bevel=.003, frost=.3); self.arrow((0, 0, 0), way, .115)       # it leans, so that one can read it from the front and from above; little frost, or a cream arrow would vanish on it
             self.box((.045, .020, .150), "paint", at=(x, y + .004, h - .040), bevel=.004); q = arrow * (half(y) + .017); self.box((abs(x - q) + .02, .013, .028), "paint", at=((x + q) / 2, y + .004, h - .034), bevel=.003)
 
     def pipe_port(self, side, cell, name, way, deep=.30, mat="paint", stand=True, r=.125):

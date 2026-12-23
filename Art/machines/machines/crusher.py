@@ -5,7 +5,7 @@ Every bite pushes the front wall and the beam across the back apart. So the wall
 The cheeks carry bearings and hopper as well; the left one is cut away in front, where the chute goes through.
 The flywheels keep the push going between two bites; the belt from the motor drives the right one, and the weight between their spokes balances the jaw.
 Behind the jaw's foot lies the toggle plate, loose in its seats: it hands the push on to the beam at the back, and breaks first if iron gets in. A rod with a spring keeps jaw and toggle together.
-The motor stands on rails, and the screw behind it pulls the belt tight. In front on the right is the starter: a switch and a meter on slate, and a lamp; the wire comes in on top of its post and goes on in a pipe to both motors."""
+The motor stands on rails, and the screw behind it pulls the belt tight. In front on the right is the starter: a switch, a meter and two lamps on slate; the wire comes in on top of its post and goes on in a pipe to both motors."""
 CELLS, FAMILY = (2, 3, 2), "break"
 import math
 from mathutils import Matrix, Vector
@@ -31,8 +31,8 @@ def build(k):
                 g = rnd(.25, .75) if i % 3 else rnd(.18, .40); at = rnd(x + .02, 1.94 - g); d = -.085 + .17 * (i + rnd(.2, .8)) / n; p, q = ((at, y + d, .162), (at + g, y + d + rnd(-.01, .01), .162)) if out == Z else ((at, y + out.y * .11, .08 + d * .75), (at + g, y + out.y * .11, .08 + d * .75 + rnd(-.01, .01)))
                 streak(p, q, rnd(.008, .015), out, "timber", soot=.9, tone=0) if i % 3 else streak(p, q, .006, out)
     for x, y0, y1 in ((.585, .08, 1.96), (1.415, .08, 2.90), (1.75, 1.72, 2.90)):
-        k.beam((x, y0, .26), (x, y1, .26), .20, "I", "steel", wide=.16, soot=.25); [k.bolt((x + e * .052, y, .178), Z, .015) for y, _ in timbers if y0 < y < y1 for e in ((-1, 1) if y < .5 else (-1,) if x < 1 else (1,))]
-    k.beam((.60, .62, .28), (1.40, .62, .28), .14, "U", "steel", soot=.25)
+        k.beam((x, y0, .26), (x, y1, .26), .20, "I", "paint", wide=.16, soot=.25); [k.bolt((x + e * .052, y, .178), Z, .015) for y, _ in timbers if y0 < y < y1 for e in ((-1, 1) if y < .5 else (-1,) if x < 1 else (1,))]
+    k.beam((.60, .62, .28), (1.40, .62, .28), .14, "U", "paint", soot=.25)
     # 3. body: cheeks with a flange round the edge and ribs; the front wall lies before them and between them; a beam across the back, tie rods in tubes that keep the cheeks apart
     def cast(outline, profile, mat, **q):                         # outline: (y, z), anticlockwise as seen from the right; profile, from one face to the other: (how far in from the edge, x)
         P = [Vector(p) for p in outline]; n = len(P); E = [(P[(i + 1) % n] - P[i]).normalized() for i in range(n)]; N = [Vector((-E[i - 1].y - E[i].y, E[i - 1].x + E[i].x)) / (1 + E[i - 1].dot(E[i])) for i in range(n)]; m = len(profile) - 1
@@ -85,14 +85,10 @@ def build(k):
     for x, y, z in ((.585, .60, .355), (.64, .82, .355), (.86, .62, .345)): k.beam((x, y, z), (x, y, fl(y) - .022), .045, "L", "steel", up=Y, edge=0)
     def slide(u, v, h): y0 = .408 + .485 * v; y, z = y0 - .592 * h, fl(y0) + .806 * h; f = min(1, max(0, (z - fl(y)) / (.995 - (y - .70) * .325 - fl(y)))) * min(1, max(0, (y - .70) / .12)); return (left(y) + (right(y) + (1.35 - right(y)) * f - left(y)) * u, y, z)      # h square to the floor
     k.rubble(slide, lambda u, v: .012 + .022 * min(1, v * 4) + .025 * u * v, (12, 11), (.03, .07), 26, rough=.016)
-    # 9. starter: post, slate with a knife switch and a meter, a lamp that is lit when it runs, the wire on top, the pipe with the wire along the skid to the motor and up to the lift's
-    k.foot((1.74, .34, .16), .15); k.beam((1.74, .34, .20), (1.74, .34, 1.80), .07, "O"); k.box((.11, .11, .015), "paint", at=(1.74, .34, 1.795), bevel=.004); k.wire_port("motor", (1.74, .34, 1.81)); k.lamp((1.74, .307, 1.54), (0, -1, 0), .026); k.box((.30, .13, .44), "paint", at=(1.74, .25, 1.0), bevel=.010)
-    with k.face((1.74, .186, 1.22), (0, -1, 0)):
-        k.box((.25, .38, .014), "slate", bevel=.003); k.gauge((0, .108, .030), Z, .062, name="load_needle"); [k.box((.022, .030, .034), "brass", at=(x, y, .013), bevel=.003, loose=y > -.1) for x in (-.05, .05) for y in (-.13, -.005)]
-        with k.moves("switch", (0, -.13, .035), X, motion.setting(0, -50)):
-            tip = Vector((0, -.13 + .15 * math.cos(math.radians(50)), .035 + .15 * math.sin(math.radians(50)))); [k.bar((x, -.13, .035), tip + X * x, .020, .010, "brass", up=X) for x in (-.05, .05)]; k.rod(tip - X * .075, tip + X * .075, .015, "timber", n=10)
+    # 9. starter: the common post with switch, meter and lamps, the wire on top, the pipe with the wire along the skid to the motor and up to the lift's
+    k.switch_post((1.74, .34, .162), -Y, "motor", high=1.06, moves="switch", needle="load_needle")
     k.hand("switch", (1.74, .05, 1.17))
-    k.pipe([(1.81, .23, 1.01), (1.81, .23, .177), (1.54, .23, .177), (1.54, 2.12, .177), (1.54, 2.12, .81), (1.54, 2.45, .81)], .014, "steel", n=8, bend=.06); k.box((.07, .07, .07), "cast_iron", at=(1.54, 2.12, .34), bevel=.008)
+    k.pipe([(1.845, .284, 1.03), (1.845, .284, .180), (1.54, .284, .180), (1.54, 2.12, .180), (1.54, 2.12, .81), (1.54, 2.45, .81)], .014, "steel", n=8, bend=.06); k.box((.07, .07, .07), "cast_iron", at=(1.54, 2.12, .34), bevel=.008)
     k.bar((.585, 1.90, .364), (.585, 2.012, .364), .05, .008, "steel", up=Z, edge=0); k.pipe([(1.54, 2.10, .374), (1.54, 1.995, .374), (.40, 1.995, .374), (.40, 1.995, 2.06), (.219, 2.10, 2.16), (.219, 2.10, 2.409), (.219, 2.21, 2.409)], .012, "steel", n=8, bend=.05); [(k.box((.066, .032, .026), "cast_iron", at=(.410, 1.994, z), bevel=.003), k.bolt((.430, 1.978, z + .013), -Y, .009)) for z in (.72, 1.27, 1.82)]
     # 10. collision: one box to walk along, the hopper's rim, the head of the lift with its spout
     k.collide((0, 0, 0), (2, 3, 1.9)); k.collide((.38, .42, 1.9), (1.62, 1.64, 2.0)); k.collide((.10, 1.54, 1.9), (.83, 2.46, 2.56))

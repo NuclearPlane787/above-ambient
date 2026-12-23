@@ -24,8 +24,8 @@ def trough(k, a, ea, b, eb, wide, wall, mat="steel", n=4, t=.012, **q):
     for i in range(n + 1):
         l, r = foot(-1, i / n), foot(1, i / n); d = (r - l).normalized() * t; h = Z * wall
         vs += [l - d + h, l - d - Z * t, r + d - Z * t, r + d + h, r + h, r, l, l + h]; rims[0].append(l - d / 2 + h); rims[1].append(r + d / 2 + h)
-    k.add(vs, [[8 * i + j, 8 * i + (j + 1) % 8, 8 * i + 8 + (j + 1) % 8, 8 * i + 8 + j] for i in range(n) for j in range(8)] + [[8 * i + j for j in c] for i in (0, n) for c in ((0, 1, 6, 7), (1, 2, 5, 6), (2, 3, 4, 5))], mat, **q)
-    for e in rims: k.pipe(e, .010, mat, n=6, bend=0, **q)
+    k.add(vs, [[8 * i + j, 8 * i + (j + 1) % 8, 8 * i + 8 + (j + 1) % 8, 8 * i + 8 + j] for i in range(n) for j in range(8)] + [[8 * i + j for j in c] for i in (0, n) for c in ((0, 1, 6, 7), (1, 2, 5, 6), (2, 3, 4, 5))], mat, smooth=True, **q)
+    for e in rims: k.pipe(e, .011, mat, n=6, bend=0, **q)
     return foot
 
 def sponge(k, at, size, turn):
@@ -162,7 +162,7 @@ def build(k):
         k.pipe([(-.03, .222, zl + .226), (-.371, .222, zl + .226), (-.371, .222, zl + .09)], .012, "steel", n=6, bend=.05); k.pipe([(.03, .27, zl + .216), (.196, .375, zl + .216), (.196, .375, 1.53), (.196, .30, 1.46), (.196, .30, 1.37)], .012, "steel", n=6, bend=.05)
         k.switch_post((.183, .222, 1.26), X, post=False, wire=False, board=(.20, .28), moves="main_switch", needle="load_needle")
     k.pipe([(.255, 1.54, 1.15), (.255, 1.54, .95), (b.x, 1.25, .95), (b.x, 1.25, .69)], .012, "steel", n=6, bend=.05)
-    o = Vector((.71, -.477, 0)).normalized(); trough(k, Vector((.46, 1.412, zl - .055)), -Y, C - o * .47 + Z * 2.84, o, (.27, .22), .12, n=5); k.box((.05, .16, .03), "cast_iron", at=C - o * .575 + Z * 2.852, rot=Matrix((o, Z.cross(o), Z)).transposed(), bevel=.005)
+    o = Vector((.71, -.477, 0)).normalized(); trough(k, Vector((.46, 1.412, zl - .055)), -Y, C - o * .47 + Z * 2.84, o, (.27, .22), .12, n=8); k.box((.05, .16, .03), "cast_iron", at=C - o * .575 + Z * 2.852, rot=Matrix((o, Z.cross(o), Z)).transposed(), bevel=.005)
     for z in (1.76, 2.19): k.beam((.630, 1.410, z), C - o * (R(z) + .02) + Z * z, .045, "L", "paint")
     # 10. for people: a nameplate, a gauge on the ring main
     n = way(247) + Z * .098

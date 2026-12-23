@@ -88,17 +88,18 @@ def build(k):
             o, d = way(deg), far(deg, zs); deep = lambda a, b: lambda p: a + (b - a) * min(1, max(0, (F - .05 - (p - C).dot(o)) / .41))               # heat a in front, b at the back
             ring = lambda q: [(q, .0035)] + [(q * math.cos(i * math.pi / 14), zs + q * math.sin(i * math.pi / 14)) for i in range(15)] + [(-q, .0035)]
             k.extrude(ring(r + .026) + ring(r + .0045)[::-1], (0, -.98, 0), (0, .088 - F, 0), "firebrick", up=Z, edge=0, smooth=True, heat=lambda p: deep(.36, .64)(p) if d(p) < r + .015 or (p - C).dot(o) > F - .12 else .16, frost=0, tone=.5)          # the lining reaches in under the arch stones: no edge of it shows
-            k.box((2 * r + .02, .04, zs + r + .01), "firebrick", at=(0, -.99, 0), bevel=0, heat=.84, frost=0)
+            [k.box((2 * r + .02, .04, h), "firebrick", at=(0, -.99, z), bevel=0, heat=q, frost=0) for z, h, q in ((0, .30, .52), (.30, zs + r - .29, .80))]
             for i in range(6): k.box((.024, .40, .045), "cast_iron", at=(-.14 + .056 * i, -1.19, .285), bevel=0, heat=deep(.42, .75), frost=.2)
             k.box((2 * r + .008, .045, .085), "cast_iron", at=(0, .07 - F, .245), bevel=.008, heat=.42, frost=.5); k.box((2 * r + .008, .40, .02), "dark", at=(0, -1.2, .005), bevel=0, heat=lambda p: deep(.30, .55)(p) if p.z > .015 else .1, frost=0)
             bed = lambda x, y: .338 + (.02 + .15 * min(1, y / .30) + .03 * math.cos(x * 9)) * min(1, .35 + y / .10)                                  # how high the coal lies, y behind the front of the grate
-            glow = lambda p: min(.95, max(.24, .86 - 11 * (p.z - bed((p - C).dot(Z.cross(o)), F - .095 - (p - C).dot(o)) + .012) - .34 * max(0, 1 - (F - .095 - (p - C).dot(o)) / .08)))      # bright below and between the coals, black where they lie open; the front lies dark, it burns further in
-            k.add([(-.19 + .38 * i / 6, .095 - F + .056 * j, bed(-.19 + .38 * i / 6, .056 * j) - .022) for j in range(7) for i in range(7)], [[7 * j + i, 7 * j + i + 1, 7 * j + i + 8, 7 * j + i + 7] for j in range(6) for i in range(6)], "dark", heat=lambda p: .88 - .30 * max(0, 1 - (F - .095 - (p - C).dot(o)) / .06), frost=0, tone=0, loose=True)
+            k.add([(-.19 + .38 * i / 6, .095 - F + .056 * j, bed(-.19 + .38 * i / 6, .056 * j) - .022) for j in range(7) for i in range(7)], [[7 * j + i, 7 * j + i + 1, 7 * j + i + 8, 7 * j + i + 7] for j in range(6) for i in range(6)], "dark", heat=lambda p: max(.40, min(.70, .72 - .34 * max(0, 1 - (F - .095 - (p - C).dot(o)) / .10))) * rnd(.82, 1), frost=0, tone=0, loose=True)
             for j in range(7):
-                for i in range(6 - j % 2): x, y = -.155 + .062 * (i + j % 2 / 2) + rnd(-.010, .010), .012 + .050 * j + rnd(-.010, .010); lump(k, (x, .095 - F + y, bed(x, y) + rnd(-.013, .006)), rnd(.055, .075) if j < 1 else rnd(.070, .098), "scale" if (i + j) % 3 else "dark", rough=.22, hot=glow, frost=.1)
+                for i in range(6 - j % 2):
+                    x, y, q = -.158 + .063 * (i + j % 2 / 2) + rnd(-.018, .018), .010 + .050 * j + rnd(-.018, .018), rnd(.050, .070) if j < 1 else rnd(.058, .108); z = bed(x, y) + rnd(-.016, .010); a, t = max(.58, min(.86, .84 - .30 * max(0, 1 - y / .10))) * rnd(.86, 1), rnd(0, 1); t = 13 if t < .42 else 8 if t < .78 else 4
+                    k.ember((x, .095 - F + y, z), (q * rnd(.95, 1.25), q * rnd(.8, 1.05), q * rnd(.65, .95)), lambda p, a=a, t=t, z=z: max(.24, a - t * max(0, p.z - z + .006)), frost=.1)      # a coal is dark where it stands out of the bed and bright below: some black, some dull red, a few bright
             q = Matrix.Rotation(math.radians(14), 3, "X"); k.box((.362, .016, .175), "cast_iron", at=(0, .045 - F, .020), rot=q, bevel=.005, heat=.36, frost=.6); k.rod((-.192, .045 - F, .024), (.192, .045 - F, .024), .012, "steel", n=8)
             with k.place((0, .045 - F, .020), rot=q):
-                for x in (-.09, 0, .09): k.box((.026, .003, .09), "dark", at=(x, -.0085, .045), bevel=0, heat=.85, frost=0)
+                for x in (-.09, 0, .09): k.box((.026, .003, .09), "dark", at=(x, -.0085, .045), bevel=0, heat=.60, frost=0)
                 k.rod((0, -.006, .155), (0, -.045, .155), .008, "steel", n=8); k.lathe([(0, 0), (.016, .004), (.021, .016), (.014, .032), (0, .036)], "timber", at=(0, -.040, .155), rot=(-Y).to_track_quat("Z", "Y").to_matrix(), n=10, cap=False)
                 k.rod((.13, -.006, .150), (.13, -.034, .150), .007, "steel", n=8)
             k.rod((.13, .050 - F, .291), (.13, .022 - F, .291), .007, "steel", n=8); k.chain([(.13, .034 - F, .281), (.13, -.013 - F, .171)], .046, .005)                                                                    # it hangs in a chain from the front bar: hooked in shorter, less air
@@ -131,7 +132,7 @@ def build(k):
             for x in (-.17, 0, .15): k.box((.040, .045, .040), "cast_iron", at=(x, .230, z - .020), bevel=0, heat=.3); k.bolt((x, .196, z), -Y, .012)
         z = .995; k.bar((.02, .200, z), (.56, .200, z), .036, .016, "steel", up=-Y); k.box((.040, .045, .036), "cast_iron", at=(.05, .230, z - .018), bevel=0, heat=.3); k.bolt((.05, .192, z), -Y, .014)
         k.box((.05, .085, .020), "cast_iron", at=(.53, .222, z - .040), bevel=.004); k.box((.05, .018, .060), "cast_iron", at=(.53, .182, z - .040), bevel=.004); k.rod((.36, .194, z), (.36, .150, z), .009, "steel", n=8); k.lathe([(0, 0), (.018, .004), (.024, .020), (.018, .038), (0, .044)], "timber", at=(.36, .152, z), rot=(-Y).to_track_quat("Z", "Y").to_matrix(), n=12, cap=False)
-        with k.face((-.10, .255, z), -Y): k.lathe([(.026, 0), (.042, 0), (.042, .030), (.026, .030)], "brass", n=16, closed=True); k.lathe([(0, .012), (.028, .012)], "dark", n=12, cap=False, heat=.95, frost=0); k.box((.062, .062, .006), "brass", at=(.052, -.050, .028), bevel=.002); k.bolt((.034, -.022, .032), Z, .010, "brass")
+        with k.face((-.10, .255, z), -Y): k.lathe([(.026, 0), (.042, 0), (.042, .030), (.026, .030)], "brass", n=16, closed=True); k.lathe([(0, .012), (.028, .012)], "dark", n=12, cap=False, heat=.95, frost=0); k.bar((.031, -.020, .033), (.062, -.066, .033), .016, .005, "brass", up=Z, edge=0); k.lathe([(0, 0), (.036, 0), (.036, .006), (.012, .008), (.010, .016), (0, .017)], "brass", at=(.062, -.066, .030), n=16, cap=False); k.bolt((.031, -.020, .034), Z, .010, "brass")      # its lid, turned aside
     # 5. bands round the wall, bolted to the posts of the door. The lower two meet the porches of the fires: a hoop over each porch, bolted to their turned ends, hands the pull on to the other side
     def band(z, r, a, b, h=.08, t=.022): k.lathe([(r, z - h / 2), (r + t, z - h / 2 + .004), (r + t, z + h / 2 - .004), (r, z + h / 2)], "paint", at=C, n=round((b - a) / 8), a0=math.radians(a), a1=math.radians(b), closed=True, heat=.12)
     band(.935, R + .003, front + 25, front + 335)
@@ -151,6 +152,12 @@ def build(k):
     k.lathe([(.28, 1.88), (.43, 1.88), (.43, 1.955), (.415, 1.975), (.28, 1.975)], "cast_iron", at=C, n=30, closed=True, heat=.2)
     k.lathe([(.29, 1.973), (.40, 1.973), (.40, 1.998), (.345, 2.004), (.340, 2.03), (.465, 2.26), (.495, 2.26), (.495, 2.315), (.455, 2.315), (.30, 2.03)], "paint", at=C, n=30, closed=True, heat=.12)
     for i in range(8): k.bolt(C + way(45 * i + 20) * .375 + Z * 1.998, Z, .015)
+    cone = lambda z, o=0: Vector((.340 + (z - 2.03) * .5435 + .8786 * o, 0, z - .4775 * o)); n = Vector((.8786, 0, -.4775))          # four plates, their seams under riveted straps, rivets below the rim, ribs to the ring: as on the bloomery
+    for i in range(4):
+        with k.place(C, 20 + 90 * i): k.bar(cone(2.052, .004), cone(2.250, .004), .075, .012, "paint", up=n, heat=.12); [k.rivets(cone(2.070, .009) + Y * y, cone(2.235, .009) + Y * y, n, .08) for y in (-.023, .023)]
+        for e in (38, 56, 74, 92):
+            with k.place(C, e + 90 * i): k.rivet(cone(2.235, -.001), n)
+        with k.place(C, 65 + 90 * i): k.extrude([(.350, 1.997), (.396, 1.997), (.396, 2.010), (.413, 2.140), (.394, 2.140)], (0, .007, 0), (0, -.007, 0), "paint", up=Z, edge=0, heat=.15)
     k.heap(C + Z * 2.235, .42, .42, .20, "limestone", 0, (.12, .18), soot=.45)
     for i in range(18): p = way(137.5 * i) * .37 * math.sqrt((i + .5) / 18); broken(k, C + p + Z * (2.255 + .19 * (1 - (p.length / .42) ** 1.7)), rnd(.10, .15), soot=.4)
     # 7. lift: from the rollers at the back to the hopper; a slanting board narrows the way to its mouth, a trough turns to the crown
@@ -167,9 +174,9 @@ def build(k):
     q = Vector((L.x - .166, L.y - .426, .935)); d = flat(q - C).normalized(); k.bar(C + d * (R + .01) + Z * .935, q, .07, .012, "paint", up=Z)
     # 8. duct and chimney: its flue under a stone lid, a stack of brick on a stone foot, bands, a head that stands out, the damper, a door for the soot
     K = Vector((.32, 2.68, 0)); size = lambda z: .50 - .026 * (z - .34); g = math.degrees(math.atan2(K.y - C.y, K.x - C.x))
-    def four(z, h, s, t, mat, flip, bevel=.011, **q):                                                            # a course of four, each with its end against the next one's side
+    def four(z, h, s, t, mat, flip, bevel=.007, **q):                                                            # a course of four, each with its end against the next one's side
         for i in range(4):
-            with k.place(K + Z * z, 90 * i): k.box((s - t - .011, t, h - .010), mat, at=((t if flip else -t) / 2, (t - s) / 2 + rnd(-.003, .003), 0), bevel=bevel, **q)
+            with k.place(K + Z * z, 90 * i): k.box((s - t - .005, t, h - .005), mat, at=((t if flip else -t) / 2, (t - s) / 2 + rnd(-.004, .004), 0), bevel=bevel, **q)
     with k.place(C, g - 270):
         for i in (0, 1):
             for s in (-1, 1):

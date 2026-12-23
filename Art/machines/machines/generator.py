@@ -73,10 +73,10 @@ def build(k):
     with k.face((ex, 2.066, .80), Y): k.lathe([(0, 0), (.190, 0), (.196, .006), (.196, .056), (.188, .064), (0, .064)], "cast_iron", n=24, cap=False, heat=.25); nuts(k, [way(a + b) * .166 + Z * .063 for a in (0, 180) for b in (-40, 0, 40)], Z, .017)
     cock(k, (1.055, 1.93, .70), -X)
     # 5. crankshaft with flywheel and pulley; rod; piston
-    pin, wrist = C + Y * r, C + Y * (r + L); web = [(r + .050 * math.cos(a), .050 * math.sin(a)) for a in [math.radians(d) for d in (-80, -40, 0, 40, 80)]] + [(.03, .062)] + [(.20 * math.cos(a), .20 * math.sin(a)) for a in [math.radians(d) for d in (116, 137, 158, 180, 202, 223, 244)]] + [(.03, -.062)]
+    pin, wrist = C + Y * r, C + Y * (r + L); web = [(r + .050 * math.cos(a), .050 * math.sin(a)) for a in [math.radians(d) for d in (-80, -40, 0, 40, 80)]] + [(.03, .062)] + [(.20 * math.cos(a), .20 * math.sin(a)) for a in [math.radians(116 + 8 * i) for i in range(17)]] + [(.03, -.062)]
     with k.moves("wheel", C, X, motion.turn(N), bearing=.10):
         k.rod((.655, C.y, C.z), (1.21, C.y, C.z), .040, "steel", n=16, bevel=0); k.rod((1.39, C.y, C.z), (1.962, C.y, C.z), .040, "steel", n=16, bevel=0); k.bolt((1.960, C.y, C.z), X, .022); k.rod(pin - X * .09, pin + X * .09, .036, "steel", n=16, bevel=0)
-        for s in (-1, 1): k.casting(web, C + X * (s * .080 - .024), C + X * (s * .080 + .024), "steel", up=Z, edge=.006)
+        for s in (-1, 1): [k.casting(web, C + X * (s * .080 - .024), C + X * (s * .080 + .024), "steel", up=Z, edge=.006), k.rod(C + X * s * .100, C + X * s * .118, .060, "steel", n=16)]      # a boss round the shaft: without it the two run into each other like a trumpet
         k.flywheel((1.86, C.y, C.z), X, .66, .14); k.pulley((.76, C.y, C.z), X, .30, .11)
     with k.moves("rod", pin, X, motion.crank_rod(r, L, N, Y), mates=("wheel", "piston")):
         k.casting([(-.068, -.042), (-.042, -.072), (.045, -.072), (.092, -.042), (.092, .042), (.045, .072), (-.042, .072), (-.068, .042)], pin - X * .046, pin + X * .046, "steel", up=Z, edge=.006); k.rod(pin - X * .0515, pin + X * .0515, .050, "brass", n=14, bevel=0)
@@ -136,7 +136,7 @@ def build(k):
     o = way(218)
     with k.face(Q + o * .185 + Z * .45, o): k.box((.285, .305, .080), "cast_iron", bevel=.008, heat=.25)
     k.door(Q + o * .262 + Z * .45, o, .18, .20, heat=.83, hinge=1); o = way(236)
-    with k.face(Q + o * .232 + Z * .95, o): k.lathe([(.036, 0), (.060, 0), (.060, .030), (.049, .040), (.036, .036)], "brass", n=16, closed=True); k.lathe([(0, .018), (.0365, .018)], "dark", n=16, cap=False, heat=.95, frost=0)
+    with k.face(Q + o * .232 + Z * .95, o): k.lathe([(.036, 0), (.060, 0), (.060, .030), (.049, .040), (.036, .036)], "brass", n=16, closed=True); k.lathe([(0, .018), (.0365, .018)], "dark", n=16, cap=False, heat=.66, frost=0)      # only a dull red: up here is gas, the fire lies below
     # 12. the charcoal's way in: from the rollers down a steel chute, between cheeks bolted to the port's and to a cast mouth with a hanging flap
     slope = lambda y: .328 + (y - 2.610) * .8434; slab = lambda p, out, mat: k.add(p + [q + out for q in p], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat)
     k.bar((.5 - .345, 2.7725, .425), (.5 + .345, 2.7725, .425), .040, .012, "paint", up=Y); slab([Vector((.5 + s * x, y, slope(y))) for s, x, y in ((-1, .333, 2.780), (1, .333, 2.780), (1, .140, 2.632), (-1, .140, 2.632))], Z * -.010, "steel")
@@ -155,6 +155,7 @@ def build(k):
         k.lathe([(.212, -.20), (.250, -.20)] + fins + [(.250, .20), (.212, .20)], "paint", n=27, closed=True, heat=.18)
         k.lathe([(.246, .194), (.268, .194), (.268, .212), (.246, .212)], "steel", n=32, closed=True); k.lathe([(0, .200), (.250, .200), (.248, .224), (.206, .226), (.196, .238), (.050, .246), (.050, .288), (0, .288)], "paint", n=26, cap=False, heat=.18)
         nuts(k, [way(60 * i + 30) * .228 + Z * .224 for i in range(6)], Z, .011); [k.box((.016, .014, .140), "paint", at=way(60 * i) * .056 + Z * .243, rot=Matrix((Z.cross(way(60 * i)), Z * -1, way(60 * i))).transposed(), bevel=0, heat=.18) for i in range(6)]
+    p = D + Z * .283; k.lathe([(0, 0), (.026, 0), (.026, .010), (.014, .016), (0, .016)], "steel", at=p, n=10, cap=False); k.lathe([(.017, -.007), (.031, -.007), (.031, .007), (.017, .007)], "steel", at=p + Z * .040, rot=onto(X), n=12, closed=True)      # an eye to lift it by
     with k.face(D - X * .20, -X):                                                                 # the open end: z runs out of the machine
         k.lathe([(.205, -.004), (.268, -.004), (.268, .012), (.262, .018), (.205, .018)], "steel", n=32, closed=True); k.lathe([(0, -.094), (.2125, -.094)], "dark", n=24, cap=False)
         for a in (90, 210, 330): o = way(a); p, q = o * .240 + Z * .014, o * .040 + Z * .115; u = Z.cross(o).cross(q - p).normalized(); k.bar(p, q, .052, .020, "paint", up=u); k.bolt(p + (q - p) * .11 + u * .009, u, .014)

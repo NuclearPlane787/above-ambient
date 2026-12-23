@@ -137,11 +137,9 @@ def build(k):
                         loft(k, [[(e - q if q is not None else x - r * c * slope, y + r * c, .468 + r * s) for c, s in [(math.cos(j * math.tau / 14), math.sin(j * math.tau / 14)) for j in range(14)]] for r, q in ((.021, None), (.021, .005), (.017, 0))], mat); k.lathe([(.012, -.002), (.012, .005), (.009, .007), (0, .007)], "brass", at=(e, y, .468), rot=axle, n=12, cap=False)
                     k.casting([(.254, .262), (.254, .548), (.100, .556), (.078, .540), (.078, .404), (.104, .388), (.140, .370), (.172, .340), (.192, .302), (.200, .262)], (.350, 0, 0), (.374, 0, 0), "cast_iron", up=Z, edge=.005, flange=.014, web=.45); [k.bolt((.367, .120, z), X, .010) for z in (.413, .523)]
                     k.box((.050, .012, .284), "cast_iron", at=(.330, .245, .263), bevel=.004); [k.bolt((.322, .239, z), -Y, .012) for z in (.290, .520)]
-            with k.face(P[0] + d * .040 + Z * .675, o):                                                 # the arrow stands upright in a brass frame on a cast foot, to be read from both sides
-                loft(k, cut(oblong(-.0595, -.0505, .0595, .0505, .012, 2, inward=True), [(0, -.005), (0, .005), (-.004, .008), (-.0132, .006), (-.0132, -.006), (-.004, -.008)]), "brass", closed=True); k.box((.098, .085, .0065), "paint", at=(0, 0, -.0025), bevel=0)
-                loft(k, [[(x, h, y) for x, y in oblong(-a, -b, a, b, .007, 2)] for a, b, h in ((.046, .017, -.085), (.046, .017, -.070), (.037, .012, -.066), (.027, .0085, -.057), (.025, .008, -.044))], "cast_iron"); [k.rivet((e, -.070, 0), Y, .0045, "steel") for e in (-.0405, .0405)]
-                for z, e in ((.004, 1), (-.0025, -1)):
-                    with k.place((0, 0, z), rot=Matrix(((0, 1, 0), (-e, 0, 0), (0, 0, e)))): k.arrow((0, 0, 0), "in", .075)
+            q = P[0] + d * .082                                                                             # the arrow, on the same leaning plate as on every port, bolted to the coping
+            with k.place(q + Z * .652, rot=Matrix.Rotation(math.radians(28), 3, "X")): k.box((.115, .13, .010), "paint", at=(0, 0, -.010), bevel=.003, frost=.3); k.arrow((0, 0, 0), "in", .10)
+            k.bar(q + Z * .592, q + Z * .645, .034, .012, "cast_iron", up=o, edge=0)
     k.ports[-1]["at"][1] = 1.0
     U = [(.838, .322, .462, .574), (.766, .240, .405, .613), (.698, .240, .352, .613)]; t = .010                # the throat's stations: y, half its width, height of floor and rim
     loft(k, [[(.5 - w - t, y, r), (.5 - w - t, y, f - t), (.5 + w + t, y, f - t), (.5 + w + t, y, r), (.5 + w, y, r), (.5 + w, y, f), (.5 - w, y, f), (.5 - w, y, r)] for y, w, f, r in U], "steel", smooth=False, heat=lambda p: .5 if p.y < .72 else .2)
