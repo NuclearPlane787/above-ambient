@@ -28,11 +28,17 @@ def blank(k, at, hot):
         k.lathe([(.110, .004), (.139, 0), (.146, .008), (.147, .052), (.141, .060), (.112, .060)], "scale", n=20, closed=True, **q); k.lathe([(.019, 0), (.050, 0), (.054, .066), (.019, .066)], "scale", n=12, closed=True, **q)
         for i in range(5): o = way(72 * i + 36); k.box((.040, .046, .068), "scale", at=o * .048 + Z * .032, rot=radial(o), bevel=0, taper=(.86, .9), **q)
 
+def skin(k, rings, mat, first=False, last=False, **q):
+    """A part of a closed skin over rings, with a floor at its first or its last ring if asked for."""
+    n, m = len(rings[0]), len(rings); k.add([p for r in rings for p in r], [[i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j] for i in range(m - 1) for j in range(n)] + [list(range(n))[::-1]] * first + [[(m - 1) * n + j for j in range(n)]] * last, mat, smooth=True, back=False, **q)
+
 def mould(k, i):
     """One of the ten, made along x from the wheel's middle: an iron box in two halves, clamped together at the sides, with a round pit, five cores and a core for the bore, bolted to its arm; under it the pin that lifts the casting."""
     hot = HOT[i] if i < len(HOT) else 0; out = i == len(HOT); warm = .27 if i < 6 else .14; r0, h0, h1, low, pit = .645, .180, .272, TOP - .20, TOP - .085; R = .147; c = [V((r0, -h0, 0)), V((RO, -h1, 0)), V((RO, h1, 0)), V((r0, h0, 0))]; m = V((RM, 0, 0))
     edge = [c[j].lerp(c[(j + 1) % 4], t) for j in range(4) for t in (.05, .35, .65, .95)]; part = TOP - .105; own = lambda q, z: [m + (p - m) * q + Z * z for p in edge]; round_ = [(p - m).normalized() for p in edge]
-    k.loft([own(.965, low), own(1, part), own(.945, part + .004), own(.925, TOP - .014), own(.885, TOP), [m + o * (R + .012) + Z * TOP for o in round_], [m + o * R + Z * (TOP - .012) for o in round_], [m + o * R * .95 + Z * pit for o in round_]], "cast_iron", heat=warm)
+    burnt = dict(heat=warm, soot=.15 + .5 * k.dice("burnt", i).random(), tone=k.dice("tone", i).random()); a, b, c_, d, e_ = own(.965, low), own(1, part), own(.945, part + .004), own(.925, TOP - .014), own(.885, TOP); lip = [m + o * (R + .030) + Z * TOP for o in round_]
+    skin(k, [a, b], "rust", first=True, **burnt); skin(k, [b, c_, d, e_, lip], "rust", **burnt)
+    skin(k, [lip, [m + o * (R + .004) + Z * (TOP + .003) for o in round_], [m + o * R * .95 + Z * pit for o in round_]], "sand", last=True, heat=warm, soot=.25)          # moulding sand, tamped round the pattern
     for e in (-1, 1): t = Matrix.Rotation(e * math.atan2(h1 - h0, RO - r0), 3, "Z"); k.box((.062, .034, .064), "cast_iron", at=(RM, e * .222, part - .030), rot=t, bevel=0, heat=warm)      # the clamps over the joint
     for j in range(5): a = 72 * j; k.extrude([(m.x + r * way(a + e).x, r * way(a + e).y) for r, e in ((.056, 13), (.056, -13), (.109, -26), (.113, 0), (.109, 26))][::-1], (0, 0, pit - .004), (0, 0, TOP - .006), "cast_iron", up=Y, edge=0, heat=max(warm, hot * .45))
     k.rod(m + Z * (pit - .004), m + Z * (TOP - .004), .019, "cast_iron", n=6, bevel=0, heat=max(warm, hot * .45))
