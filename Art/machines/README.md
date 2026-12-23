@@ -58,6 +58,7 @@ def build(k):
 - `machines/crusher.py` shows how things cross a machine two cells wide: in at the back on one side, out in front on the other, by a slanting chute.
 
 **Moving parts.** `with k.moves(name, pivot, axis, motion.turn(60)):` everything inside becomes a mesh of its own. See `kit/motion.py`. The check moves each part through its whole cycle; it may touch what holds it only within `bearing` metres of its axis (.12 if you say nothing). What lies loose in a machine (`heap`, `rubble`, `lump`, `belt_drive`, or `loose=True`) may be touched; give `loose=True` also to a spring or to the clip a switch blade drops into.
+- What the game sets (`motion.setting`: switches, valves, needles, dampers) stands as modelled while the machine is off. `run`, 0 to 1, says where it stands while it runs; left out, a switch is on, a door shut, the rest at .6. The pictures `near` and `night` show it so.
 - A drive belt needs no `k.moves`: `k.belt_drive(a, ra, b, rb, axis, turns=60)` with axis and turns of the wheel at a; its surface runs by itself.
 - `per_minute` of two wheels on one belt goes against their radii. A crank that turns `per_minute` moves its piston, slide or jaw at the same `per_minute`; name them in each other's `mates`.
 - Every motor gets its wire: a steel pipe (`k.pipe`, radius .012) from the switch to its box.

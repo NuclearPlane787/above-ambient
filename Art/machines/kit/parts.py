@@ -14,7 +14,7 @@ from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 from .heavy import Heavy
-from .motion import pose, setting
+from .motion import at_work, pose, setting
 from .shared import Shared
 from .style import BASE as MATERIALS, COLUMNS, FAMILIES, ROWS, STYLES, palette
 
@@ -64,7 +64,7 @@ class Kit(Shared, Heavy):
     def box(self, size, mat, at=(0, 0, 0), rot=None, bevel=0.012, taper=1.0, **k):
         """A box with chamfered edges, standing on `at` (middle of its underside). taper: width of the top against the bottom, or two numbers for x and y."""
         tx, ty = taper if isinstance(taper, tuple) else (taper, taper)
-        x, y, z = (s / 2 for s in size); b = min(bevel * self.style.edge, x * .49, y * .49, z * .49); vs, idx = [], {}; m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix())
+        x, y, z = (s / 2 for s in size); b = min(bevel * self.style.edge * (.45 if mat == "timber" else 1), x * .49, y * .49, z * .49); vs, idx = [], {}; m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix())
         if b < 1e-5: q = [(sx * x * (tx if sz else 1), sy * y * (ty if sz else 1), sz * 2 * z) for sz in (0, 1) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; return self.add(q, [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, m=m, **k)      # bevel=0: 12 triangles
         for sx in (-1, 1):
             for sy in (-1, 1):
@@ -138,6 +138,7 @@ class Kit(Shared, Heavy):
         """A round dial in brass. name: its needle becomes a part the game can set, from the left stop to the right one."""
         rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); self.lathe([(0, -.05), (r * .4, -.05), (r * .4, -.02), (r, -.02), (r, .018), (r * .86, .024), (r * .84, .014), (0, .014)], "brass", at=at, rot=rot, n=22, cap=False, **k)
         self.lathe([(0, .0145), (r * .82, .0145)], "porcelain", at=at, rot=rot, n=22, cap=False, **k); needle = lambda: self.box((r * .07, r * .75, .004), "dark", at=Vector(at) + rot @ Vector((r * .15, r * .2, .0155)), rot=rot @ Matrix.Rotation(-.6, 3, "Z"), bevel=.001, **k)
+        for i in range(9): c, s = math.cos(math.pi * (1.25 - i * 1.5 / 8)), math.sin(math.pi * (1.25 - i * 1.5 / 8)); w = .045 if i % 4 else .07; self.add([Vector(at) + rot @ Vector((c * a * r - s * b * r * w, s * a * r + c * b * r * w, .0166)) for a, b in ((.56 if i % 4 else .50, -1), (.76, -1), (.76, 1), (.56 if i % 4 else .50, 1))], [[0, 1, 2, 3]], "dark", tone=.5, **k)
         if name:
             with self.moves(name, Vector(at) + rot @ Vector((0, 0, .0155)), axis, setting(90, -90), bearing=r): needle()
         else: needle()
@@ -215,6 +216,7 @@ class Kit(Shared, Heavy):
         for m in self.moving:
             x, y, z = m["axis"]; motion = dict(m["motion"]); straight = motion["kind"] in ("slide", "loop", "crank_slide", "level", "screw")
             if motion["kind"] == "screw": motion["degrees"] = -motion["degrees"]                            # Unreal's space is Blender's in a mirror: a right-hand thread turns the other way
+            if motion["kind"] == "set": motion["run"] = at_work(m)
             if "along" in motion: q = motion["along"]; motion["along"] = [q[0], -q[1], q[2]]
             moving.append(dict(name=m["name"], mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[x, -y, z] if straight else [-x, y, -z], motion=motion))     # turning by a positive angle about this axis in Unreal is the same movement
         moved = {}                                                                     # where each moving part is a third of the way through its cycle: Unreal checks its own way of moving against this

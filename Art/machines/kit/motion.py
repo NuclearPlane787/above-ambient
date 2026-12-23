@@ -10,7 +10,7 @@ A moving part is a mesh about its `pivot`, with an `axis`. t is time in cycles: 
   crank_slide  along the axis, as a piston does: the crank has `radius`, its rod has `rod` metres
   crank_rod    the rod between them: pivot is the crank pin, axis the crank's own axis, `along` points from the crank to the piston
   level        contents: t = 1 is full, as modelled; at t = 0 they stand `metres` lower along the axis. The game sets it
-  set          a lever, valve, needle or damper the game sets: round the axis from `low` to `high` degrees
+  set          a lever, valve, needle or damper the game sets: round the axis from `low` to `high` degrees. `run`, 0 to 1: where it stands while the machine runs; left out, a switch is at 1, a door at 0, the rest at .6
   run          a belt: it stands still, its surface runs. UV 1 holds metres along it and its speed at full run, metres a second"""
 import math
 from mathutils import Matrix, Vector
@@ -24,9 +24,13 @@ def loop(metres, per_minute, degrees=0): return dict(kind="loop", metres=metres,
 def crank_slide(radius, rod, per_minute): return dict(kind="crank_slide", radius=radius, rod=rod, per_minute=per_minute)
 def crank_rod(radius, rod, per_minute, along): return dict(kind="crank_rod", radius=radius, rod=rod, per_minute=per_minute, along=list(along))
 def level(metres): return dict(kind="level", metres=metres)
-def setting(low, high): return dict(kind="set", low=low, high=high)
+def setting(low, high, run=None): return dict(kind="set", low=low, high=high, **({} if run is None else dict(run=run)))
 def run(): return dict(kind="run")
 KINDS = ("turn", "swing", "rock", "slide", "screw", "loop", "crank_slide", "crank_rod", "level", "set", "run")
+
+def at_work(part):
+    """Where a part the game sets stands while the machine runs, 0 to 1."""
+    n = part["name"].lower(); return part["motion"].get("run", 1.0 if any(w in n for w in ("switch", "contactor")) else 0.0 if any(w in n for w in ("door", "hatch", "lid")) else .6)
 
 def pose(part, t):
     """The part's move at time t as a matrix, to be done about its pivot (that is: on the mesh as exported)."""

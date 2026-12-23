@@ -34,7 +34,7 @@ def main():
         y += deep + 1.5
     for shot in shots:
         if shot == "outlines": continue
-        t = time.time(); look.clear(keep); look.person(look.stage(shot == "night", shot == "cold", (far.x, far.y)), (far.x + .55, .15)); pose(everything, .34 if shot == "night" else 0)
+        t = time.time(); look.clear(keep); look.person(look.stage(shot == "night", shot == "cold", (far.x, far.y)), (far.x + .55, .15)); pose(everything, .34 if shot == "night" else 0, on=shot == "night")
         for k in kits:
             for m in k.slots: look.material(k, m, HEAT.get(shot, 0.0), run=shot == "night")
         aim = (far.x / 2, far.y / 2, far.z * .30); eye, aim = far_enough((-.22, -.97), max(3.2, far.y * .34 + 1.5), aim, far, 34, 1000 / 1800); look.shoot(os.path.join(HERE, "out", f"group-{shot}-{style}.jpg"), eye, aim, 34, (1800, 1000)); print(f"group-{shot}-{style}.jpg in {time.time() - t:.0f} s")

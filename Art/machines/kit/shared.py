@@ -120,23 +120,29 @@ class Shared:
 
     def heap(self, at, rx, ry, height, mat="ore", n=60, size=(.04, .10), square=False, **k):
         """A mound of broken stone. at: middle of its foot; rx, ry: half its size; square: fills a box instead of a round. n: loose stones on it, `size` metres. For a bed between slanting walls see rubble()."""
-        at = Vector(at); top = lambda x, y: height * (1 - (max(abs(x), abs(y)) if square else min(1, math.hypot(x, y))) ** 1.7); m = max(8, min(16, round(2 * max(rx, ry) / (sum(size) * .55))))
+        at = Vector(at); top = lambda x, y: height * (1 - (max(abs(x), abs(y)) if square else min(1, math.hypot(x, y))) ** 1.7); m = [max(5, min(15, round(2 * q / (sum(size) * .60)))) for q in (rx, ry)]
         def spot(u, v, h):
             x, y = 2 * u - 1, 2 * v - 1
             if not square: q = max(abs(x), abs(y)) / (math.hypot(x, y) or 1); x, y = x * q, y * q                                          # a square grid pulled into a round one
             return at + Vector((x * rx, y * ry, h))
         def rise(u, v): p = spot(u, v, 0) - at; return top(p.x / rx, p.y / ry) * .95
-        self.rubble(spot, rise, (m, m), size, n, mat, min(size[1] * .22, height * .2), **k)
+        self.rubble(spot, rise, m, size, round(n * .4), mat, min(size[1] * .25, height * .25), **k)
 
-    def rubble(self, spot, rise, grid=(14, 14), size=(.04, .10), stones=40, mat="ore", rough=.015, **k):
-        """A bed of broken stone on any floor. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. grid: its faces both ways; stones: loose ones on top, `size` metres."""
-        r = self.rng.uniform; nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); place = spot; spot = lambda *q: Vector(place(*q))
-        P = [spot(u, v, max(.003, rise(u, v) + (r(-rough, rough) if 0 < i < nu and 0 < j < nv else 0))) for i in range(nu + 1) for j in range(nv + 1) for u, v in [((i + (0 < i < nu) * r(-.3, .3)) / nu, (j + (0 < j < nv) * r(-.3, .3)) / nv)]]
-        turned = (P[nv + 1] - P[0]).cross(P[1] - P[0]).dot(spot(.5, .5, 1) - spot(.5, .5, 0)) < 0
-        facets = [f if not turned else f[::-1] for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j] for f in ((c, c + nv + 1, c + nv + 2), (c, c + nv + 2, c + 1))]; self.rng.shuffle(facets)
-        for some in (facets[g::5] for g in range(5)): self.add([P[i] for f in some for i in f], [[i, i + 1, i + 2] for i in range(0, 3 * len(some), 3)], mat, soot=soot, **k)          # corners of their own keep them flat, five shades make them stones
+    def rubble(self, spot, rise, grid=(10, 10), size=(.04, .10), stones=16, mat="ore", rough=.018, **k):
+        """A bed of broken stone on any floor. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. grid: how many stones lie side by side both ways (10 faces each); stones: loose ones on top, `size` metres; rough: how uneven it is."""
+        r = self.rng.uniform; nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); inside = lambda t, n: min(1 - r(.02, .25) / n, max(r(.02, .25) / n, t))
+        P = [spot(i / nu, j / nv, max(.001, rise(i / nu, j / nv) - rough * .9)) for i in range(nu + 1) for j in range(nv + 1)]                # what shows between the stones
+        turned = (P[nv + 1] - P[0]).cross(P[1] - P[0]).dot(spot(.5, .5, 1) - spot(.5, .5, 0)) < 0; way = (lambda f: f[::-1]) if turned else (lambda f: f)
+        self.add(P, [way([c, c + nv + 1, c + nv + 2, c + 1]) for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j]], mat, soot=.75, tone=.0, **k)
+        for i in range(nu):
+            for j in range(nv):
+                u, v, a, up = (i + .5 + r(-.18, .18)) / nu, (j + .5 + r(-.18, .18)) / nv, r(0, tau), r(.5, 1.7) * rough; lean = r(-.7, .7) * rough, r(-.7, .7) * rough; low, high = [], []
+                for q in range(4):
+                    e = a + (q + r(-.22, .22)) * tau / 4; x, y = math.cos(e), math.sin(e); f, g = r(.66, .84), r(.30, .56); p, w = (inside(u + x * f / nu, nu), inside(v + y * f / nv, nv)), (inside(u + x * g / nu, nu), inside(v + y * g / nv, nv))
+                    low.append(spot(*p, max(-.004, rise(*p) - rough * r(1.4, 2.0)))); high.append(spot(*w, max(.004, rise(*w) + up + x * lean[0] + y * lean[1])))
+                self.add(low + high, [way(f) for f in ([4, 5, 6, 7], [3, 2, 1, 0], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, **k)
         wide, deep = ((spot(*p, 0) - spot(*q, 0)).length for p, q in (((1, .5), (0, .5)), ((.5, 1), (.5, 0))))
-        for i in range(stones): s = r(*size); u, v = (r(min(.5, s / d), max(.5, 1 - s / d)) for d in (wide, deep)); self.lump(spot(u, v, rise(u, v) + s * .1 - rough * .4), s, mat, **k)          # their own size away from the walls
+        for i in range(stones): s = r(*size); u, v = (r(min(.5, s / d), max(.5, 1 - s / d)) for d in (wide, deep)); self.lump(spot(u, v, rise(u, v) - rough * .3 + s * .06), s, mat, **k)          # their own size away from the walls
 
     # ---- masonry ----
     def brick_round(self, at, line, thick=.13, course=.13, wide=.30, mat="firebrick", hole=None, joint=.010, lining=True, **k):
@@ -264,7 +270,8 @@ class Shared:
         """The maker's plate, in brass. Every machine has one, on its front, where a person can read it."""
         h = wide * .52
         with self.face(at, axis):
-            self.box((wide, h, .008), "brass", bevel=.002, **k); [self.box((wide * w, h * .11, .0015), "dark", at=(0, h * y, .0078), bevel=0) for w, y in ((.70, .22), (.52, -.02), (.60, -.24))]
+            self.box((wide, h, .008), "brass", bevel=.002, **k); flat = lambda x0, x1, y0, y1: self.add([(x * wide, y * h, .0103) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))], [[0, 1, 2, 3]], "dark", tone=.5)
+            for y, t, words in ((.17, .15, ((-.33, -.06), (-.02, .33))), (.00, .055, ((-.24, -.10), (-.07, .06), (.09, .24))), (-.13, .055, ((-.30, -.16), (-.13, .02), (.05, .13), (.16, .30))), (-.27, .055, ((-.17, -.02), (.02, .17)))): [flat(a, b, y - t / 2, y + t / 2) for a, b in words]
             for sx in (-1, 1): [self.bolt((sx * wide * .42, sy * h * .36, .007), (0, 0, 1), .010, "brass") for sy in (-1, 1)]
 
     def lamp(self, at, axis, r=.034, **k):
@@ -320,13 +327,13 @@ class Shared:
         w, r = .32, .032
         with self.on(side, cell + .5):
             n = max(2, round((deep - .02) / .10)); f = min(.20, deep * .6); half = lambda y: w + .012 + (.09 * max(0, 1 - (y - .012) / (f - .012)) if way == "in" else 0)
-            for y in [.040 + i * (deep - .08) / (n - 1) for i in range(n)]: self.rod((.006 - half(y), y, h - r), (half(y) - .006, y, h - r), r, "steel", n=10); self.rod((-half(y) - .004, y, h - r), (half(y) + .004, y, h - r), .010, "steel", n=6)
+            for y in [.040 + i * (deep - .08) / (n - 1) for i in range(n)]: self.rod((.006 - half(y), y, h - r), (half(y) - .006, y, h - r), r, "steel", n=10); q = half(y) + (.036 if y > f else .044 if way == "in" else .036); self.rod((-q, y, h - r), (q, y, h - r), .011, "steel", n=6, bevel=0)
             for s in (-1, 1):
                 flare = .09 if way == "in" else 0; a, b, c = Vector((s * (w + .016 + flare), max(.012, .027 * flare / math.hypot(flare, f - .02)), 0)), Vector((s * (w + .016), f, 0)), Vector((s * (w + .016), deep, 0))
                 for p, q in ((a, b), (b, c)):
                     d = (q - p).normalized(); u = Z; self.bar(p + Z * (h - .025), q + Z * (h - .025) + d * (.004 if q == b else 0), .20, .026, "paint", up=(d.y, -d.x, 0)); self.bar(p + Z * (h + .082), q + Z * (h + .082) + d * (.006 if q == b else 0), .050, .018, "trim", edge=.005)
                 for y in ([min(.11, deep * .4)] if legs else []) + ([deep - .08] if legs == 2 else []): x = s * (w + .03); self.beam((x, y, .045), (x, y, h - .10), .05, "L", "paint", up=(0, 1, 0)); self.foot((x, y, 0), .11)
-            self.box((2 * w + .02, deep - .02, .012), "paint", at=(0, deep / 2, h - .115), bevel=0); self.box((2 * w + .04, .020, .05), "paint", at=(0, .022, h - .118), bevel=.004)
+            self.box((2 * w + .02, deep - .02, .012), "paint", at=(0, deep / 2, h - .115), bevel=0); self.box((2 * half(.036) + .010, .020, .05), "paint", at=(0, .036, h - .118), bevel=.004)
             self.box((.13, .15, .010), "paint", at=(arrow * (w + .095), max(.14, f + .02) + .03, h + .082), bevel=.003); self.arrow((arrow * (w + .095), max(.14, f + .02) + .03, h + .092), way, .115); self.port("item", name, (0, 0, h), "-y", way=way)
 
     def pipe_port(self, side, cell, name, way, deep=.30, mat="paint", stand=True, r=.125):
@@ -349,7 +356,7 @@ class Shared:
     # ---- the lift: what brings things from belt height to the top of a machine ----
     def lift(self, top=None, width=.30, load="ore", spout=None, drive=1, name="lift", heat=0.0, port=None):
         """A bucket lift. Made in the space of a port (x to the right, y into the machine, its front at y 0): with k.on("+y", .5, into=.2): k.lift(2.3, spout=(.75, 2.1)).
-        It needs width + .10 by .44 m of floor. Things roll in at the front at PORT_HEIGHT, so an item_port goes before it; best k.item_port(side, cell, ..., deep=.55, legs=2), then into=.55 and port=0.
+        It needs width + .18 by .44 m of floor. Things roll in at the front at PORT_HEIGHT, so an item_port goes before it; best k.item_port(side, cell, ..., deep=.55, legs=2), then into=.55 and port=0.
         port: where the port's middle lies, seen from the lift's: boards then lead things from its .64 m to the lift's mouth. None: no boards.
         spout: where it throws them, (y, z) or, to one side, (x, y, z), seen from its own front; at least as steep as 35 degrees. top: height of the upper wheel's shaft, it ends .23 higher; left out: as high as the spout needs.
         drive: which side its motor is on, 1 right, -1 left, 0 none; its box wants a pipe with the wire (k.pipe, r .012) from the machine's switch.
@@ -367,6 +374,10 @@ class Shared:
         self.box((width + .02, .012, .30), "paint", at=(0, .014, .02), bevel=.003); self.box((width + .02, .012, .44), "paint", at=(0, D - .010, .02), bevel=.003); self.box((width + .03, D - .02, .012), "paint", at=(0, D / 2, .012), bevel=0)                       # boot
         hood = [(cy + q * math.cos(a), top + q * math.sin(a)) for q in (.215, .207) for a in [math.pi * (i / 12) for i in range(13)]]; hood = hood[:13] + hood[13:][::-1]; vs = [(sx * (w + .012), y, z) for sx in (-1, 1) for y, z in hood]; m = 26
         self.add(vs, [[i, (i + 1) % m, m + (i + 1) % m, m + i] for i in range(m)] + [[i, i + 1, 24 - i, 25 - i] for i in range(12)] + [[m + i + 1, m + i, m + 25 - i, m + 24 - i] for i in range(12)], "paint", smooth=True); self.box((width + .02, .010, .10), "paint", at=(0, cy - .212, top - .098), bevel=.002)
+        self.box((width * .56, .012, .066), "cast_iron", at=(0, cy - .220, top - .084), bevel=.003); [self.bolt((s * width * .20, cy - .226, top - .051), (0, -1, 0), .010, "brass") for s in (-1, 1)]
+        for sx in (-1, 1):
+            for s in (-1, 1): f0, f1 = Vector((sx * (w + .013), cy + s * .062, top)), Vector((sx * (w + .013), cy + s * .210, top)); self.bar(f0, f1, .034, .014, "paint", up=X, edge=0); [self.bolt(f0.lerp(f1, e) + X * sx * .007, (sx, 0, 0), .009) for e in (.3, .8)]
+            self.box((.034, .070, .070), "cast_iron", at=(sx * (w + .034), cy, zb - .035), bevel=.005); self.rod((sx * (w + .034), cy, zb + .03), (sx * (w + .034), cy, zb + .165), .008, "steel", n=6, bevel=0); self.box((.044, .080, .014), "cast_iron", at=(sx * (w + .036), cy, zb + .125), bevel=0); self.bolt((sx * (w + .034), cy, zb + .139), Z, .013)      # the lower shaft's bearings slide; a screw keeps the belt tight
         if port is not None:
             for s in (-1, 1): e, g = Vector((port + s * .322, -.35, .565)), Vector((s * (w + .006), .012, .565)); self.bar(e, g, .12, .012, "steel", up=(g - e).cross(Z))
         a, b = Vector((0, cy, zb)), Vector((0, cy, top)); self.belt_drive(a, r, b, r, -X, width=width - .07, turns=speed / (tau * r)); self.lathe([(0, -w + .02), (r - .002, -w + .02), (r - .002, w - .02), (0, w - .02)], "cast_iron", at=a, rot=onto(X), n=16, cap=False); self.rod((-X0 - .02, cy, zb), (X0 + .02, cy, zb), .018, "steel", n=10)
@@ -384,10 +395,14 @@ class Shared:
             if drive: self.gear((-drive * (X0 + .064), cy, top), X, .060, .018, teeth=14, mat="trim")
         if drive:                                                                                               # a ratchet on the other end of the shaft: it keeps the full side from running back when the power fails
             q = -drive * (X0 + .064); self.bar((q, cy + .074, top - .060), (q, cy + .058, top + .016), .016, .014, "steel", up=X, loose=True); self.rod((-drive * (X0 + .030), cy + .074, top - .056), (q - drive * .012, cy + .074, top - .056), .007, "steel", n=8, loose=True)
-            x = X0 + .075 + .13; self.motor((drive * x, cy, top), (-drive, 0, 0), r=.075, length=.21, shaft=.03, drop=.105); self.box((.24, .20, .014), "paint", at=(drive * (x - .02), cy, top - .119), bevel=.003)
+            x = X0 + .075 + .13; self.motor((drive * x, cy, top), (-drive, 0, 0), r=.075, length=.21, shaft=.03, drop=.105); u, v = X0 + .010, x + .10; self.box((v - u, .20, .014), "paint", at=(drive * (u + v) / 2, cy, top - .119), bevel=.003); self.bar((drive * (X0 + .004), .02, top - .31), (drive * (X0 + .004), D - .02, top - .31), .035, .010, "paint", up=X)
+            self.lathe([(0, X0 + .044), (.050, X0 + .044), (.062, X0 + .052), (.084, X0 + .056), (.084, X0 + .070), (.074, X0 + .076), (.074, X0 + .104), (0, X0 + .104)], "paint", at=(0, cy, top), rot=onto(X * drive), n=16, cap=False); [self.bolt((drive * (X0 + .056), cy + .073 * math.cos(a), top + .073 * math.sin(a)), (-drive, 0, 0), .009) for a in [(i + .5) * tau / 6 for i in range(6)]]      # its gears: a bucket belt runs slowly
             for y in (cy - .08, cy + .08): self.bar((drive * (X0 + .01), y, top - .30), (drive * (x + .06), y, top - .119), .022, .010, "paint", up=(0, 1, 0)); self.bar((drive * (X0 + .004), y, top - .32), (drive * (X0 + .004), y, top - .10), .024, .008, "paint", up=(1, 0, 0))
         if spout:
             y0, z0 = cy + .206, top - .055; q = abs(sx1) * w / (y1 - y0) / math.hypot(sx1, y1 - y0) if sx1 else 0; e = Vector((0, y0, z0)).lerp((sx1, y1, z1), q); self.chute(e, (sx1, y1, z1), width - .015, .12, heat=heat * .4)
             if q: g = Vector((0, e.y + .07, e.z - .07 * (z0 - e.z) / (e.y - y0) + .015)); f = Vector((0, y0 + .003, z0 + .007)); self.bar(f, g, width - .036, .009, "steel", up=(g - f).cross(X), heat=heat * .4)      # a turned spout begins further out: this leads onto it
             self.box((2 * X0, .030, .045), "paint", at=(0, D - .012, z0 - .048), bevel=.004)
+            if load in ("ore", "dark", "limestone", "sand", "scale"):
+                g = Vector((sx1, y1, z1)); d = (g - e).normalized(); s = Vector((d.y, -d.x, 0)).normalized(); up = s.cross(d); up = up if up.z > 0 else -up
+                self.rubble(lambda a, b, h: e.lerp(g, .10 + a * .88) + s * (b - .5) * (width - .075) + up * (h + .001), lambda a, b: .016 * (1 - (2 * b - 1) ** 2), (max(3, round((g - e).length / .075)), 3), (.035, .055), 5, load, .012, heat=heat)
         return p

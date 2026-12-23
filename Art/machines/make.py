@@ -33,7 +33,7 @@ def main():
     for k in kits:
         for o in k.objects: o.hide_render = True
     for i, shot in enumerate(s for s in shots if s != "export"):
-        t = time.time(); free = "/" in shot; tag = f"eye{i + 1}" if free else shot; look.clear([o for k in kits for o in k.objects]); look.person(look.stage(shot == "night", shot == "cold", (W, D)), (W + .55, .15)); pose(scene, .34 if shot == "night" else 0)
+        t = time.time(); free = "/" in shot; tag = f"eye{i + 1}" if free else shot; look.clear([o for k in kits for o in k.objects]); look.person(look.stage(shot == "night", shot == "cold", (W, D)), (W + .55, .15)); pose(scene, .34 if shot == "night" else 0, on=shot in ("near", "night"))
         for k in kits:
             for m in k.slots: look.material(k, m, HEAT.get(shot, 1.0 if shot.endswith("h") else 0.0), run=shot in ("night", "near"))
         aim = (W / 2, D / 2, H * .45)

@@ -1,6 +1,6 @@
 """Builds /Game/Machines/Machines, the map that shows the machines. Runs inside Unreal (see in_unreal.py).
 
-layout "rows"   for each machine a bay with three of it: frozen, idle, hot. Then all machines together, three times: frozen, idle, hot. A set, as the belts, stands together as its LAYOUT says.
+layout "rows"   for each machine a bay with three of it: frozen, idle (off), hot (running). Then all machines together, three times. A set, as the belts, stands together as its LAYOUT says.
 layout "field"  200 machines in view with belts between them, as instanced meshes, for the frame time.
 layout "line"   one working line, put together port to port: LINE below. It fails if two ports do not meet.
 Everything stands on whole metres with its lowest corner on a grid point, as in the game; fronts face +y. Where to stand for a picture of
@@ -87,12 +87,16 @@ class Room:
         t: how far its moving parts are through their cycle. running: they move, its belts run at `run` times their full speed, its lamps are lit. quarters: turned by so many quarters, seen from above, in place of to_sun."""
         info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; q = quarters % 4 or (2 if to_sun else 0); shift = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}[q]; whole = unreal.Transform(location=cm((at[0] + shift[0], at[1] + shift[1], at[2])), rotation=unreal.Rotator(yaw=90.0 * q))
         for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]]:
-            own = moved(part, t) if part else unreal.Transform(); own = L.compose_transforms(own, whole)
+            on = running and frost == 0
+            if not part: own = unreal.Transform()
+            elif part["motion"]["kind"] == "set": own = moved(part, part["motion"]["run"]) if on else unreal.Transform(location=cm(pivot))              # what the game sets stands as modelled while the machine is off
+            else: own = moved(part, t)
+            own = L.compose_transforms(own, whole)
             a = actors.spawn_actor_from_class(unreal.StaticMeshActor, own.translation, own.rotation.rotator()); c = a.static_mesh_component; c.set_static_mesh(self.mesh(name, mesh)); a.set_actor_label(f"{mesh}")
             if part: c.set_mobility(unreal.ComponentMobility.MOVABLE)
             if material: c.set_material(0, material)
             c.set_default_custom_primitive_data_float(0, heat); c.set_default_custom_primitive_data_float(1, frost)
-            on = running and frost == 0; c.set_default_custom_primitive_data_float(2, run if on else 0.0)
+            c.set_default_custom_primitive_data_float(2, run if on else 0.0)
             if not on or not part: continue
             m, back = part["motion"], part["motion"]["kind"] in ("slide", "crank_slide", "screw")
             if m["kind"] == "turn": turning(a, part["axis"], m["per_minute"])
@@ -144,7 +148,7 @@ def rows(room, job):
     names = room.groups(job["names"]); y = 0
     for name in names:
         W, D, H = room.size(name); gap = 1 if W < 3 else 2; x = 60
-        for k, (state, heat, frost) in enumerate(STATES): at = x + (2 - k) * (W + gap); room.group(name, (at, y, 0), heat, frost); words(state, (at + W / 2, y - .35, .12), 14)
+        for k, (state, heat, frost) in enumerate(STATES): at = x + (2 - k) * (W + gap); room.group(name, (at, y, 0), heat, frost, running=heat > 0); words(state, (at + W / 2, y - .35, .12), 14)
         wide = 3 * W + 2 * gap; mid = x + wide / 2; person((x + wide + .6, y + .3, 0)); d = max(wide * .60, H * 1.35) + .5
         lo, hi = (x, y, 0), (x + wide + .9, y + D, H); room.frame("bay-" + name, lo, hi, (-.28, -1), max(1.75, H * .42)); room.frame("back-" + name, lo, hi, (.28, 1), max(1.75, H * .42))
         room.stand("close-" + name, (x + W / 2 + .5, y - 1.6, 1.6), (x + W / 2, y + D / 2, min(1.0, H / 2))); y += D + round(d) + 6
@@ -161,7 +165,7 @@ def rows(room, job):
         y0 = y = 100 + round(k * (deep + full * 1.2 + 20))
         for l in lines:
             x = -30 - round((full - sum(room.size(n)[0] + 1 for n in l) + 1) / 2)
-            for n in l: x -= room.size(n)[0]; room.group(n, (x, round(y), 0), heat, frost); x -= 1          # from -y, x runs to the left: the first one stands on the left
+            for n in l: x -= room.size(n)[0]; room.group(n, (x, round(y), 0), heat, frost, running=heat > 0); x -= 1          # from -y, x runs to the left: the first one stands on the left
             y += max(room.size(n)[1] for n in l) + 1.5
         person((-30 - full - .6, y0 + .3, 0)); room.frame("line-" + state, (-31 - full, y0, 0), (-30, y0 + deep, high * .8), (.18, -1), 2.4 + full * .16)
 

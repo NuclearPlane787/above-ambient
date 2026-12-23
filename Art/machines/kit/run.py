@@ -41,12 +41,12 @@ def arrange(kits, layout):
         W, D, H = by[n].cells; R = Matrix.Rotation(q * math.pi / 2, 4, "Z"); c = R @ Vector((W, D, 0)); M = Matrix.Translation(Vector(at) - Vector((min(0, c.x), min(0, c.y), 0))) @ R; out.append((by[n], M)); e = Vector(at) + Vector((abs(c.x), abs(c.y), max(H, max(p.z for p in by[n].v)))); far = Vector([max(p, r) for p, r in zip(far, e)])
     return out, far
 
-def pose(scene, t):
-    """Shows every piece where it stands, its moving parts at time t. Returns the objects in the picture."""
+def pose(scene, t, on=False):
+    """Shows every piece where it stands, its moving parts at time t; on: switches, valves and needles as they stand while it runs. Returns the objects in the picture."""
     shown = []
     for k, M in scene:
         for i, o in enumerate(k.objects):
-            c = bpy.data.objects.new("shown", o.data); bpy.context.scene.collection.objects.link(c); P = Matrix.Translation(o.location); c.matrix_world = M @ P @ (motion.pose(k.moving[i - 1], t) if i and t else Matrix()); shown.append(c)
+            c = bpy.data.objects.new("shown", o.data); bpy.context.scene.collection.objects.link(c); P = Matrix.Translation(o.location); q = k.moving[i - 1] if i else None; put = q and q["motion"]["kind"] == "set"; c.matrix_world = M @ P @ (motion.pose(q, motion.at_work(q)) if put and on else motion.pose(q, t) if q and t and not put else Matrix()); shown.append(c)
     return shown
 
 def far_enough(way, z, aim, far, lens, ratio=.75, fill=.46):
