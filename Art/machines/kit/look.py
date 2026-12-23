@@ -4,6 +4,8 @@ import math, os
 import bpy
 from mathutils import Vector
 
+CEILING = 1.9                                  # the brightest one colour of a glow can get, before the camera
+
 def material(kit, name, heat, run=False):
     c, rough, metal = kit.palette[name]; st = kit.style; m = bpy.data.materials.get(kit.called(name)) or bpy.data.materials.new(kit.called(name)); m.use_nodes = True; t = m.node_tree; t.nodes.clear(); N, L = t.nodes.new, t.links.new
     out, b, a, sep = N("ShaderNodeOutputMaterial"), N("ShaderNodeBsdfPrincipled"), N("ShaderNodeVertexColor"), N("ShaderNodeSeparateColor"); a.layer_name = "aa"; L(a.outputs[0], sep.inputs[0]); L(b.outputs[0], out.inputs[0])
@@ -35,8 +37,12 @@ def material(kit, name, heat, run=False):
         x = math_("MULTIPLY", sep.outputs[1], heat); fire = N("ShaderNodeMapRange"); fire.interpolation_type = "SMOOTHSTEP"; L(x, fire.inputs["Value"]); fire.inputs["From Min"].default_value = .5; fire.inputs["From Max"].default_value = .8
         geo = N("ShaderNodeNewGeometry"); sx = N("ShaderNodeSeparateXYZ"); L(geo.outputs["Normal"], sx.inputs[0]); crust = math_("ADD", math_("ADD", math_("MULTIPLY", a.outputs[1], .22), math_("MULTIPLY", math_("ADD", math_("MULTIPLY", sx.outputs[2], .5), .5), .17)), math_("MULTIPLY", sep.outputs[0], .11))
         x = math_("MULTIPLY", x, math_("SUBTRACT", 1.0, math_("MULTIPLY", fire.outputs["Result"], crust)))                # in a fire no two coals are alike: what lies open is cooler than the gaps between
-        over = math_("MAXIMUM", math_("SUBTRACT", x, 0.30), 0.0); bb = N("ShaderNodeBlackbody"); L(math_("ADD", 820.0, math_("MULTIPLY", x, 1050.0)), bb.inputs[0]); L(bb.outputs[0], b.inputs["Emission Color"])
-        L(math_("MULTIPLY", math_("POWER", over, 2.6), math_("ADD", 4.0, math_("MULTIPLY", nz, 24.0))), b.inputs["Emission Strength"])
+        over = math_("MAXIMUM", math_("SUBTRACT", x, 0.30), 0.0); bb = N("ShaderNodeBlackbody"); L(math_("ADD", 820.0, math_("MULTIPLY", x, 1050.0)), bb.inputs[0]); bright = math_("MULTIPLY", math_("POWER", over, 2.6), math_("ADD", 8.0, math_("MULTIPLY", nz, 44.0)))
+        rgb, light = N("ShaderNodeSeparateColor"), N("ShaderNodeCombineColor"); L(bb.outputs[0], rgb.inputs[0])                            # each colour has a ceiling, red reaches it first: so what is hotter turns from red to orange to yellow, as in the eye, and never pink
+        for i in range(3): L(math_("MULTIPLY", CEILING, math_("SUBTRACT", 1.0, math_("EXPONENT", math_("MULTIPLY", math_("MULTIPLY", rgb.outputs[i], bright), -1.0 / CEILING)))), light.inputs[i])
+        L(light.outputs[0], b.inputs["Emission Color"]); b.inputs["Emission Strength"].default_value = 1.0
+        hot = N("ShaderNodeMapRange"); hot.interpolation_type = "SMOOTHSTEP"; L(x, hot.inputs["Value"]); hot.inputs["From Min"].default_value = .36; hot.inputs["From Max"].default_value = .62                # what glows is scale and gives back little daylight
+        col = mix(math_("MULTIPLY", hot.outputs["Result"], .85), col, (.012, .009, .008)); L(math_("MULTIPLY", metal, math_("SUBTRACT", 1.0, hot.outputs["Result"])), b.inputs["Metallic"]); L(math_("ADD", r, math_("MULTIPLY", hot.outputs["Result"], max(0, .8 - r))), b.inputs["Roughness"])
     L(col, b.inputs["Base Color"]); return m
 
 def graphics_card():

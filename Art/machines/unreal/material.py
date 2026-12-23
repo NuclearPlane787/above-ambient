@@ -28,8 +28,9 @@ float u = (0.860117757 + 1.54118254e-4 * T + 1.28641212e-7 * T * T) / (1.0 + 8.4
 float v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1.0 - 2.89741816e-5 * T + 1.61456053e-7 * T * T);
 float3 xyY = float3(3 * u, 2 * v, 0) / (2 * u - 8 * v + 4); float3 XYZ = float3(xyY.x, xyY.y, 1 - xyY.x - xyY.y) / xyY.y;
 float3 glow = max(0, float3(dot(XYZ, float3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, float3(-0.9692660, 1.8760108, 0.0415560)), dot(XYZ, float3(0.0556434, -0.2040259, 1.0572252))));
-OutGlow = glow * pow(max(x - 0.30, 0), 2.6) * (4 + 24 * n) * Glow;
-if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += Palette.rgb / max(max(Palette.r, Palette.g), max(Palette.b, 0.01)) * float3(0.78, 0.90, 1.0) * 5 * Glow;       // a lamp lights in the colour of its glass
+glow *= pow(max(x - 0.30, 0), 2.6) * (8 + 44 * n); OutGlow = @C@ * (1 - exp(-glow / @C@)) * Glow;      // each colour has a ceiling, red reaches it first: so what is hotter turns from red to orange to yellow, never pink
+float hot = smoothstep(0.36, 0.62, x); c = lerp(c, float3(0.012, 0.009, 0.008), 0.85 * hot); OutMetallic *= 1 - hot; OutRoughness = lerp(OutRoughness, max(OutRoughness, 0.8), hot);      // what glows is scale and gives back little daylight
+if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += Palette.rgb / max(max(Palette.r, Palette.g), max(Palette.b, 0.01)) * float3(0.78, 0.90, 1.0) * 2;       // a lamp lights in the colour of its glass
 return c;
 """
 
@@ -81,7 +82,7 @@ def make(folder, palette, surface, style, save):
     noise = node(m, "Noise", -900, 300, scale=.09, quality=1, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D, turbulence=False, levels=3, output_min=0.0, output_max=1.0, level_scale=2.0); join(shift, "", noise, "World Position")
     along = node(m, "TextureCoordinate", -900, -120, coordinate_index=1); clock = node(m, "Time", -900, 1250); normal = node(m, "VertexNormalWS", -1200, 520); up = node(m, "ComponentMask", -900, 520, r=False, g=False, b=True, a=False); join(normal, "", up, "")
     number = lambda name, value, y: node(m, "ScalarParameter", -900, y, parameter_name=name, default_value=value)
-    c = code(m, "Machine", SHADE, dict(Palette=(look[0], "RGB"), Surface=(look[1], "RGB"), Clean=(vc, "R"), HeatK=(vc, "G"), FrostK=(vc, "B"), ToneK=(vc, "A"), Noise=(noise, ""), NormalZ=(up, ""), Along=(along, ""), Seconds=(clock, ""),
+    c = code(m, "Machine", SHADE.replace("@C@", str(CEILING)), dict(Palette=(look[0], "RGB"), Surface=(look[1], "RGB"), Clean=(vc, "R"), HeatK=(vc, "G"), FrostK=(vc, "B"), ToneK=(vc, "A"), Noise=(noise, ""), NormalZ=(up, ""), Along=(along, ""), Seconds=(clock, ""),
         Heat=(per_instance(m, "Heat", 0, 650), ""), Frost=(per_instance(m, "Frost", 1, 750), ""), Run=(per_instance(m, "Run", 2, 850), ""), Phase=(per_instance(m, "Phase", 3, 950), ""), Tone=(number("Tone", style.tone, 1050), ""), Dirt=(number("Dirt", style.dirt, 1120), ""), Glow=(number("Glow", GLOW, 1190), "")), -300, 0, (("OutRoughness", 1), ("OutMetallic", 1), ("OutGlow", 3)))
     to(m, c, "", P.MP_BASE_COLOR); to(m, c, "OutRoughness", P.MP_ROUGHNESS); to(m, c, "OutMetallic", P.MP_METALLIC); to(m, c, "OutGlow", P.MP_EMISSIVE_COLOR); mel.recompile_material(m); save(m)
     # for the test: vertex colours G, B and A as they reach the pixel, as a base colour
@@ -92,4 +93,5 @@ def make(folder, palette, surface, style, save):
     # the person beside the machines
     h = fresh(folder, "M_Person"); to(h, node(h, "Constant3Vector", -300, 0, constant=unreal.LinearColor(.42, .32, .23, 1)), "", P.MP_BASE_COLOR); to(h, node(h, "Constant", -300, 200, r=.9), "", P.MP_ROUGHNESS); mel.recompile_material(h); save(h)
 
-GLOW = 0.4       # how bright "as hot as it gets" is against the game's daylight (sun 8 lux); set by eye on the pictures of stage 1
+CEILING = 1.9    # the brightest one colour of a glow can get, before Glow; the same number as in kit/look.py
+GLOW = 0.6       # how bright a glow is against the game's daylight (sun 8 lux); set by eye
