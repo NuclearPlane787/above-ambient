@@ -2,7 +2,10 @@
 
 In  UV 0           a place in the palette (T_MachinePalette: colour, T_MachineSurface: roughness, metal), written by the export of kit/parts.py
     vertex colour  R clean, G heat, B frost, A tone
-    Heat, Frost    two numbers per instance, 0 to 1. For instanced meshes: per-instance custom data 0 and 1. For a mesh of its own: custom primitive data 0 and 1
+    UV 1           belts only: metres along, and metres a second when Run is 1. A belt runs towards larger metres
+    Four numbers per instance. For instanced meshes: per-instance custom data 0 to 3. For a mesh of its own: custom primitive data 0 to 3
+      0 Heat   0 to 1          2 Run    1 at full speed, 0 standing; above 0 its lamps are lit
+      1 Frost  0 to 1          3 Phase  seconds the belts have run already: they stand at (Phase + Run x time) x their own speed, so they can stop and start without a jump
 
 Vertex colours arrive as they were in Blender, to 1 part in 255: the glTF importer turns them round once and building the mesh turns them back.
 So nothing is undone here. unreal/check-bars.ps1 proves it on the pixels of the running game."""
@@ -11,7 +14,8 @@ mel, eal = unreal.MaterialEditingLibrary, unreal.EditorAssetLibrary
 
 SHADE = r"""
 float n = saturate(Noise);
-float3 paint = Palette.rgb;
+float3 paint = Palette.rgb; float kind = Surface.b;                                                // kind: 1 a belt, 0.5 a lamp
+if (kind > 0.75) { float s = frac((Along.x - Along.y * (Phase + Run * Seconds)) / 0.25); paint *= 1 + 1.8 * smoothstep(0.0, 0.015, s) * (1 - smoothstep(0.085, 0.10, s)); }       // ribs across, 0.25 m apart
 float3 c = paint * (0.89 - 0.17 * Tone + ToneK * 0.34 * Tone + n * 0.24);                       // neighbouring bricks and planks differ
 c = lerp(c, paint * 0.22 + 0.004, saturate((1 - Clean) * (0.55 + n) * Dirt));                    // soot and grime, in corners first
 float rough = Surface.r, metal = Surface.g;
@@ -24,6 +28,7 @@ float v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1.0 - 2.8
 float3 xyY = float3(3 * u, 2 * v, 0) / (2 * u - 8 * v + 4); float3 XYZ = float3(xyY.x, xyY.y, 1 - xyY.x - xyY.y) / xyY.y;
 float3 glow = max(0, float3(dot(XYZ, float3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, float3(-0.9692660, 1.8760108, 0.0415560)), dot(XYZ, float3(0.0556434, -0.2040259, 1.0572252))));
 OutGlow = glow * pow(max(x - 0.30, 0), 2.6) * (4 + 24 * n) * Glow;
+if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += float3(0.78, 0.90, 1.0) * 5 * Glow;
 return c;
 """
 
@@ -73,10 +78,10 @@ def make(folder, palette, surface, style, save):
         t = node(m, "TextureSampleParameter2D", -900, y, parameter_name=name, texture=tex, sampler_type=kind, mip_value_mode=unreal.TextureMipValueMode.TMVM_MIP_LEVEL, const_mip_value=0); join(uv, "", t, "UVs"); look.append(t)
     place = node(m, "LocalPosition", -1500, 300, local_origin=unreal.LocalPositionOrigin.INSTANCE); luck = node(m, "PerInstanceRandom", -1500, 420); far = node(m, "Multiply", -1350, 420, const_b=1777.0); join(luck, "", far, "A"); shift = node(m, "Add", -1200, 330); join(place, "", shift, "A"); join(far, "", shift, "B")
     noise = node(m, "Noise", -900, 300, scale=.09, quality=1, noise_function=unreal.NoiseFunction.NOISEFUNCTION_GRADIENT_TEX3D, turbulence=False, levels=3, output_min=0.0, output_max=1.0, level_scale=2.0); join(shift, "", noise, "World Position")
-    normal = node(m, "VertexNormalWS", -1200, 520); up = node(m, "ComponentMask", -900, 520, r=False, g=False, b=True, a=False); join(normal, "", up, "")
+    along = node(m, "TextureCoordinate", -900, -120, coordinate_index=1); clock = node(m, "Time", -900, 1250); normal = node(m, "VertexNormalWS", -1200, 520); up = node(m, "ComponentMask", -900, 520, r=False, g=False, b=True, a=False); join(normal, "", up, "")
     number = lambda name, value, y: node(m, "ScalarParameter", -900, y, parameter_name=name, default_value=value)
-    c = code(m, "Machine", SHADE, dict(Palette=(look[0], "RGB"), Surface=(look[1], "RGB"), Clean=(vc, "R"), HeatK=(vc, "G"), FrostK=(vc, "B"), ToneK=(vc, "A"), Noise=(noise, ""), NormalZ=(up, ""),
-        Heat=(per_instance(m, "Heat", 0, 650), ""), Frost=(per_instance(m, "Frost", 1, 800), ""), Tone=(number("Tone", style.tone, 950), ""), Dirt=(number("Dirt", style.dirt, 1050), ""), Glow=(number("Glow", GLOW, 1150), "")), -300, 0, (("OutRoughness", 1), ("OutMetallic", 1), ("OutGlow", 3)))
+    c = code(m, "Machine", SHADE, dict(Palette=(look[0], "RGB"), Surface=(look[1], "RGB"), Clean=(vc, "R"), HeatK=(vc, "G"), FrostK=(vc, "B"), ToneK=(vc, "A"), Noise=(noise, ""), NormalZ=(up, ""), Along=(along, ""), Seconds=(clock, ""),
+        Heat=(per_instance(m, "Heat", 0, 650), ""), Frost=(per_instance(m, "Frost", 1, 750), ""), Run=(per_instance(m, "Run", 2, 850), ""), Phase=(per_instance(m, "Phase", 3, 950), ""), Tone=(number("Tone", style.tone, 1050), ""), Dirt=(number("Dirt", style.dirt, 1120), ""), Glow=(number("Glow", GLOW, 1190), "")), -300, 0, (("OutRoughness", 1), ("OutMetallic", 1), ("OutGlow", 3)))
     to(m, c, "", P.MP_BASE_COLOR); to(m, c, "OutRoughness", P.MP_ROUGHNESS); to(m, c, "OutMetallic", P.MP_METALLIC); to(m, c, "OutGlow", P.MP_EMISSIVE_COLOR); mel.recompile_material(m); save(m)
     # for the test: vertex colours G, B and A as they reach the pixel, as a base colour
     q = fresh(folder, "M_MachineProbe"); q.set_editor_properties(dict(used_with_instanced_static_meshes=True, used_with_nanite=True)); vc = vertex_colour(q)

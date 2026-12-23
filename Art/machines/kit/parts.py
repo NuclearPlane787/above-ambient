@@ -13,43 +13,71 @@ import bmesh, bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
-from .style import BASE as MATERIALS, COLUMNS, FAMILIES, STYLES, palette
+from .heavy import Heavy
+from .motion import pose, setting
+from .shared import Shared
+from .style import BASE as MATERIALS, COLUMNS, FAMILIES, ROWS, STYLES, palette
+
+SIDES = {"-y": 0, "+x": 90, "+y": 180, "-x": 270}                    # how far a part made for the front has to be turned to stand on that side
+PORT_HEIGHT = 0.5                                                    # metres: the top of every belt, and the axis of every pipe, in the middle of a cell's edge
 
 def mesh_name(machine, part=None): return machine if not part else f"{machine}__{part}"      # what the mesh is called in Unreal
 
-class Kit:
-    def __init__(self, name, cells, style="A", family="", seed=1):
+class Kit(Shared, Heavy):
+    def __init__(self, name, cells, style="C", family="", seed=1):
+        if family not in FAMILIES: raise ValueError(f"no family {family!r}; there are {FAMILIES}")
         self.name, self.cells, self.family, self.rng = name, cells, family, random.Random(seed); self.style, self.palette = STYLES[style], palette(style, family)
-        self.v, self.f, self.mat, self.smooth, self.data, self.group = [], [], [], [], [], []   # data per vertex: heat, frost, tone, soot
-        self.slots, self.ports, self.moving, self.boxes, self.now = [], [], [], [], 0
+        self.v, self.f, self.mat, self.smooth, self.data, self.group, self.piece, self.uv = [], [], [], [], [], [], [], {}   # data per vertex: heat, frost, tone, soot; piece: which call made a face; uv: metres along a belt
+        self.slots, self.ports, self.moving, self.boxes, self.now, self.pieces, self.frame, self.loose = [], [], [], [], 0, 0, Matrix(), set()
+        self.limit, self.floor, self.hidden = 0, True, set()        # limit: most triangles, if not the usual; floor: False for what hangs on a wall or a rope
+
+    # ---- where things go ----
+    @contextmanager
+    def place(self, at=(0, 0, 0), turn=0.0, rot=None, mirror=False):
+        """Everything inside is made in a space of its own: standing at `at`, turned by `turn` degrees about z (or by the matrix `rot`), or mirrored in x. Ports, boxes and pivots too. Can be nested.
+        A part made for the front (outwards is -y) stands on another side with turn=SIDES["+x"] and so on; see also `on`."""
+        keep = self.frame; m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix.Rotation(math.radians(turn), 4, "Z"))
+        self.frame = keep @ m @ (Matrix.Scale(-1, 4, (1, 0, 0)) if mirror else Matrix())
+        try: yield
+        finally: self.frame = keep
+
+    def on(self, side, along, z=0.0, into=0.0):
+        """A space on one side of the cells, for whoever stands before that side: x to the right, -y towards them, y = 0 on the edge of the cells. along: metres from the left corner as they see it."""
+        W, D, _ = self.cells; c = {"-y": (along, into), "+x": (W - into, along), "+y": (W - along, D - into), "-x": (into, D - along)}[side]; return self.place((*c, z), SIDES[side])
 
     # ---- the one place where geometry comes in ----
-    def add(self, verts, faces, mat, heat=0.0, frost=1.0, soot=0.0, m=None, smooth=False, tone=None):
+    def add(self, verts, faces, mat, heat=0.0, frost=1.0, soot=0.0, m=None, smooth=False, tone=None, along=None, loose=False):
+        """heat, soot: a number, or a function of the place in the machine's own space. along: for belts, for each vertex (metres along, metres a second at full speed). loose: moving parts may touch it, as a jaw does with ore."""
         n = len(self.v); t = self.rng.random() if tone is None else tone
+        if mat not in MATERIALS: raise ValueError(f"no material {mat!r}; there are {', '.join(MATERIALS)}")
         if mat not in self.slots: self.slots.append(mat)
-        k = self.slots.index(mat)
-        for p in verts:
-            p = m @ Vector(p) if m else Vector(p); self.v.append(p); self.data.append((heat(p) if callable(heat) else heat, frost, t, soot(p) if callable(soot) else soot))
+        k = self.slots.index(mat); m = self.frame @ m if m else self.frame; self.pieces += 1
+        if loose: self.loose.add(self.pieces)
+        for i, p in enumerate(verts):
+            p = m @ Vector(p); self.v.append(p); self.data.append((heat(p) if callable(heat) else heat, frost, t, soot(p) if callable(soot) else soot))
+            if along: self.uv[n + i] = along[i]
         for f in faces:
             f = [i for j, i in enumerate(f) if i != f[j - 1]]                                                          # at the axis of a turned shape two corners are one point
-            if len(f) > 2: self.f.append([n + i for i in f]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now)
+            if len(f) > 2: self.f.append([n + i for i in f]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now); self.piece.append(self.pieces)
 
     # ---- parts ----
     def box(self, size, mat, at=(0, 0, 0), rot=None, bevel=0.012, taper=1.0, **k):
-        """A box with chamfered edges, standing on `at` (middle of its underside). taper: width of the top against the bottom."""
-        x, y, z = (s / 2 for s in size); b = min(bevel * self.style.edge, x * .49, y * .49, z * .49); vs, idx = [], {}
+        """A box with chamfered edges, standing on `at` (middle of its underside). taper: width of the top against the bottom, or two numbers for x and y."""
+        tx, ty = taper if isinstance(taper, tuple) else (taper, taper)
+        x, y, z = (s / 2 for s in size); b = min(bevel * self.style.edge, x * .49, y * .49, z * .49); vs, idx = [], {}; m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix())
+        if b < 1e-5: q = [(sx * x * (tx if sz else 1), sy * y * (ty if sz else 1), sz * 2 * z) for sz in (0, 1) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; return self.add(q, [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, m=m, **k)      # bevel=0: 12 triangles
         for sx in (-1, 1):
             for sy in (-1, 1):
                 for sz in (-1, 1):
-                    t = taper if sz > 0 else 1.0
+                    t, u = (tx, ty) if sz > 0 else (1.0, 1.0)
                     for a, p in enumerate(((x, y - b, z - b), (x - b, y, z - b), (x - b, y - b, z))):
-                        idx[sx, sy, sz, a] = len(vs); vs.append((sx * p[0] * t, sy * p[1] * t, sz * p[2] + z))
+                        idx[sx, sy, sz, a] = len(vs); vs.append((sx * p[0] * t, sy * p[1] * u, sz * p[2] + z))
         fs = []; g = lambda *q: [idx[i] for i in q]
         for s in (-1, 1):
             fs += [g((s, -1, -1, 0), (s, 1, -1, 0), (s, 1, 1, 0), (s, -1, 1, 0)), g((-1, s, -1, 1), (-1, s, 1, 1), (1, s, 1, 1), (1, s, -1, 1)), g((-1, -1, s, 2), (1, -1, s, 2), (1, 1, s, 2), (-1, 1, s, 2))]
             for q in (-1, 1): fs += [g((s, q, -1, 0), (s, q, 1, 0), (s, q, 1, 1), (s, q, -1, 1)), g((s, -1, q, 0), (s, 1, q, 0), (s, 1, q, 2), (s, -1, q, 2)), g((-1, s, q, 1), (1, s, q, 1), (1, s, q, 2), (-1, s, q, 2))]
         fs += [g((a, b2, c, 0), (a, b2, c, 1), (a, b2, c, 2)) for a in (-1, 1) for b2 in (-1, 1) for c in (-1, 1)]
-        m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix()); self.add(vs, fs, mat, m=m, **k)
+        self.add(vs, fs, mat, m=m, **k)
 
     def lathe(self, profile, mat, at=(0, 0, 0), rot=None, n=24, a0=0.0, a1=math.tau, closed=False, cap=True, **k):
         """A profile of (radius, height) turned round z. closed: the profile is a loop, as for a ring."""
@@ -60,11 +88,12 @@ class Kit:
         if cap and not closed and full:
             for q in (0, p - 1):
                 if profile[q][0] > 1e-4: fs.append([i * p + q for i in range(c)])
+        if closed and not full: fs += [list(range(p)), [(c - 1) * p + q for q in range(p)][::-1]]                         # the two ends of part of a ring
         m = Matrix.Translation(at) @ (rot.to_4x4() if rot else Matrix()); k.setdefault("smooth", True); self.add(vs, fs, mat, m=m, **k)
 
     def rod(self, a, b, r, mat, n=12, bevel=None, **k):
         a, b = Vector(a), Vector(b); d = b - a; L = d.length; c = min(bevel if bevel is not None else r * .18, L * .4)
-        self.lathe([(0, 0), (r - c, 0), (r, c), (r, L - c), (r - c, L), (0, L)], mat, at=a, rot=d.to_track_quat("Z", "Y").to_matrix(), n=n, cap=False, **k)
+        self.lathe([(0, 0), (r - c, 0), (r, c), (r, L - c), (r - c, L), (0, L)] if c > 1e-5 else [(0, 0), (r, 0), (r, L), (0, L)], mat, at=a, rot=d.to_track_quat("Z", "Y").to_matrix(), n=n, cap=False, **k)
 
     def pipe(self, path, r, mat, n=14, bend=0.12, flanges=(), **k):
         """A round pipe through the points, with rounded bends; flanges: indices of points that get a bolted flange."""
@@ -81,7 +110,7 @@ class Kit:
         for i in flanges:
             t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized(); self.flange(pts[i], t, r, **k)
 
-    def flange(self, at, axis, r, mat="cast_iron", bolts=6, **k):
+    def flange(self, at, axis, r, mat="paint", bolts=6, **k):
         rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); R = r * 1.75; self.lathe([(0, -.014), (R - .004, -.014), (R, -.010), (R, .010), (R - .004, .014), (0, .014)], mat, at=at, rot=rot, n=20, cap=False, **k)
         for i in range(bolts): a = i * math.tau / bolts; self.bolt(Vector(at) + rot @ Vector((math.cos(a) * r * 1.4, math.sin(a) * r * 1.4, .013)), axis, .011, **k)
 
@@ -90,7 +119,7 @@ class Kit:
         r *= self.style.bolt
         self.lathe([(0, 0), (r, 0), (r, r * .7), (r * .75, r), (0, r)], mat, at=at, rot=Vector(axis).to_track_quat("Z", "Y").to_matrix(), n=6, cap=False, smooth=False, **{q: w for q, w in k.items() if q != "smooth"})
 
-    def hoop(self, z, r, mat="cast_iron", h=.07, t=.016, at=(0, 0), lugs=2, a=0.0, **k):
+    def hoop(self, z, r, mat="paint", h=.07, t=.016, at=(0, 0), lugs=2, a=0.0, **k):
         """An iron band round something, closed by bolted lugs."""
         t *= self.style.band; h *= self.style.band ** .5
         self.lathe([(r, z - h / 2), (r + t, z - h / 2 + .004), (r + t, z + h / 2 - .004), (r, z + h / 2)], mat, at=(*at, 0), n=40, closed=True, **k)
@@ -99,41 +128,62 @@ class Kit:
             for e in (-1, 1): self.box((.022, .055, h * .95), mat, at=Vector((*at, z - h * .475)) + o * (r + t + .02) + s * e * .032, rot=rot, bevel=.004, **k)
             self.rod(Vector((*at, z)) + o * (r + t + .026) - s * .075, Vector((*at, z)) + o * (r + t + .026) + s * .075, .010, "steel", n=8, **k)
 
-    def wheel(self, at, axis, r, mat="paint", spokes=5, **k):
+    def wheel(self, at, axis, r, mat="trim", spokes=5, **k):
         """A handwheel."""
         rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); w = r * .13; self.lathe([(r + w * math.cos(i * math.tau / 8), w * math.sin(i * math.tau / 8)) for i in range(8)], mat, at=at, rot=rot, n=22, closed=True, **k)
         for i in range(spokes): b = i * math.tau / spokes; self.rod(Vector(at), Vector(at) + rot @ Vector((math.cos(b) * r, math.sin(b) * r, 0)), w * .55, mat, n=6, **k)
         self.rod(Vector(at) - rot @ Vector((0, 0, r * .35)), Vector(at) + rot @ Vector((0, 0, r * .2)), r * .2, mat, n=10, **k)
 
-    def gauge(self, at, axis, r=.06, **k):
+    def gauge(self, at, axis, r=.06, name=None, **k):
+        """A round dial in brass. name: its needle becomes a part the game can set, from the left stop to the right one."""
         rot = Vector(axis).to_track_quat("Z", "Y").to_matrix(); self.lathe([(0, -.05), (r * .4, -.05), (r * .4, -.02), (r, -.02), (r, .018), (r * .86, .024), (r * .84, .014), (0, .014)], "brass", at=at, rot=rot, n=22, cap=False, **k)
-        self.lathe([(0, .0145), (r * .82, .0145)], "mortar", at=at, rot=rot, n=22, cap=False, **k); self.box((r * .07, r * .75, .004), "dark", at=Vector(at) + rot @ Vector((r * .15, r * .2, .0155)), rot=rot @ Matrix.Rotation(-.6, 3, "Z"), bevel=.001, **k)
+        self.lathe([(0, .0145), (r * .82, .0145)], "porcelain", at=at, rot=rot, n=22, cap=False, **k); needle = lambda: self.box((r * .07, r * .75, .004), "dark", at=Vector(at) + rot @ Vector((r * .15, r * .2, .0155)), rot=rot @ Matrix.Rotation(-.6, 3, "Z"), bevel=.001, **k)
+        if name:
+            with self.moves(name, Vector(at) + rot @ Vector((0, 0, .0155)), axis, setting(90, -90), bearing=r): needle()
+        else: needle()
 
     # ---- what the game needs to know ----
-    def port(self, kind, name, at, facing): self.ports.append(dict(kind=kind, name=name, at=[round(c, 3) for c in at], facing=facing))
-    def collide(self, lo, hi): self.boxes.append([[round(c, 3) for c in lo], [round(c, 3) for c in hi]])
+    def port(self, kind, name, at, facing, **more):
+        """kind: item, pipe, wire or rope. The kit's item_port, pipe_port and wire_port make the shape and call this."""
+        at = self.frame @ Vector(at); d = Vector((0, 0, 0)); d["xyz".index(facing[1])] = 1 if facing[0] == "+" else -1; d = self.frame.to_3x3() @ d; i = max(range(3), key=lambda i: abs(d[i]))
+        self.ports.append(dict(kind=kind, name=name, at=[round(c, 3) for c in at], facing=("+" if d[i] > 0 else "-") + "xyz"[i], **more))
+
+    def hand(self, name, at, facing="-y"):
+        """Where a person puts something in, takes something out or works something: a door, a lid, a switch. facing: the side they stand on."""
+        self.port("hand", name, at, facing)
+
+    def collide(self, lo, hi):
+        a, b = self.frame @ Vector(lo), self.frame @ Vector(hi); self.boxes.append([[round(min(p, q), 3) for p, q in zip(a, b)], [round(max(p, q), 3) for p, q in zip(a, b)]])
 
     @contextmanager
-    def moves(self, name, pivot, axis, motion):
-        """Everything added inside this block becomes a part of its own, turning or sliding about `pivot` along `axis`."""
-        self.moving.append(dict(name=name, pivot=[round(c, 3) for c in pivot], axis=list(axis), motion=motion)); self.now = len(self.moving)
+    def moves(self, name, pivot, axis, motion, bearing=.12, mates=()):
+        """Everything added inside this block becomes a part of its own that moves about `pivot` along or round `axis`; motion: see kit/motion.py.
+        For the check: within `bearing` metres of its axis a turning part may touch what holds it; `mates` are moving parts it may touch, as gears do."""
+        p = self.frame @ Vector(pivot); a = (self.frame.to_3x3() @ Vector(axis)).normalized(); motion = dict(motion)
+        if "along" in motion: motion["along"] = [round(c, 6) for c in (self.frame.to_3x3() @ Vector(motion["along"])).normalized()]
+        self.moving.append(dict(name=name, pivot=[round(c, 4) for c in p], axis=[round(c, 6) for c in a], motion=motion, bearing=bearing, mates=list(mates))); self.now = len(self.moving)
         try: yield
         finally: self.now = 0
 
     # ---- into Blender ----
+    def called(self, mat): return f"{mat}@{self.family}" if mat in self.style.families.get(self.family, {}) else mat       # Blender's name for a material: paint is another one in each family
+
     def mesh(self, trim=True, rays=20):
         """One object, and one more for each moving part. trim: drop the faces nobody can ever see (behind bricks, inside pipes)."""
         me = bpy.data.meshes.new(self.name); me.from_pydata(self.v, [], self.f)
-        for m in self.slots: me.materials.append(bpy.data.materials.get(m) or bpy.data.materials.new(m))
+        for m in self.slots: me.materials.append(bpy.data.materials.get(self.called(m)) or bpy.data.materials.new(self.called(m)))
         me.polygons.foreach_set("material_index", self.mat); me.polygons.foreach_set("use_smooth", self.smooth); g = me.attributes.new("group", "INT", "FACE"); g.data.foreach_set("value", self.group); me.update()
+        if self.uv:
+            u = me.uv_layers.new(name="run").data
+            for l in me.loops: u[l.index].uv = self.uv.get(l.vertex_index, (0, 0))
         came = both_sides(me); R = bake_dirt(me, rays); a = me.color_attributes.new("aa", "FLOAT_COLOR", "POINT")
         for i, c in enumerate(came): h, f, t, so = self.data[c]; a.data[i].color = (R[i] * (1 - so), h, f, t)
-        self.before = sum(len(q.vertices) - 2 for q in me.polygons); hidden = unseen(me, self.cells) if trim else set(); out = []
+        self.before = sum(len(q.vertices) - 2 for q in me.polygons); hidden = self.hidden = unseen(me, self.cells) if trim else set(); out = []
         for n in range(len(self.moving) + 1):
             bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table(); lay = bm.faces.layers.int["group"]
             bmesh.ops.delete(bm, geom=[q for q in bm.faces if q[lay] != n or (q.index in hidden and not n)], context="FACES")
             m2 = bpy.data.meshes.new(self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"); piv = Vector(self.moving[n - 1]["pivot"]) if n else Vector((0, 0, 0)); bmesh.ops.translate(bm, verts=bm.verts, vec=-piv); bm.to_mesh(m2); bm.free(); m2.set_sharp_from_angle(angle=math.radians(38))
-            for m in self.slots: m2.materials.append(bpy.data.materials[m])
+            for m in self.slots: m2.materials.append(bpy.data.materials[self.called(m)])
             nm = self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"; o = bpy.data.objects.new(nm, m2); o.location = piv; bpy.context.scene.collection.objects.link(o); out.append(o)
         bpy.data.meshes.remove(me); self.objects = out; return out
 
@@ -146,22 +196,32 @@ class Kit:
         The .json is already in the game's axes, in metres: nothing in it has to be turned."""
         names = list(MATERIALS); row = FAMILIES.index(self.family); one = bpy.data.materials.get("machine") or bpy.data.materials.new("machine"); keep = [(o, o.data, o.location.copy()) for o in self.objects]; bpy.ops.object.select_all(action="DESELECT"); D = self.cells[1]
         for i, (o, me, loc) in enumerate(keep):
-            c = me.copy(); uv = c.uv_layers.new(name="palette"); slot = [names.index(m.name) for m in c.materials]; name = mesh_name(self.name, self.moving[i - 1]["name"] if i else None)
+            c = me.copy(); belt = [tuple(l.uv) for l in c.uv_layers["run"].data] if "run" in c.uv_layers else None
+            if belt: c.uv_layers.remove(c.uv_layers["run"])
+            uv = c.uv_layers.new(name="palette"); slot = [names.index(m.name.split("@")[0]) for m in c.materials]; name = mesh_name(self.name, self.moving[i - 1]["name"] if i else None)
             me.name = "kept." + name; c.name = name
             for q in c.polygons:
-                for l in q.loop_indices: uv.data[l].uv = ((slot[q.material_index] + .5) / COLUMNS, 1 - (row + .5) / len(FAMILIES))
+                for l in q.loop_indices: uv.data[l].uv = ((slot[q.material_index] + .5) / COLUMNS, 1 - (row + .5) / ROWS)
                 q.material_index = 0
+            if belt: u = c.uv_layers.new(name="run"); [setattr(u.data[i], "uv", (x, 1 - y)) for i, (x, y) in enumerate(belt)]
             c.materials.clear(); c.materials.append(one); o.data = c; o.select_set(True)
             if i: o.location.y -= D
             else: c.transform(Matrix.Translation((0, -D, 0)))
         path = os.path.join(folder, self.name); bpy.ops.export_scene.gltf(filepath=path + ".glb", export_format="GLB", use_selection=True, export_yup=True, export_vertex_color="NAME", export_vertex_color_name="aa", export_all_vertex_colors=False, export_attributes=False)
         for o, me, loc in keep: c = o.data; o.data = me; o.location = loc; bpy.data.meshes.remove(c); me.name = me.name.removeprefix("kept.")
-        at = lambda p: [p[0], round(D - p[1], 3), p[2]]; turn = {"-y": "+y", "+y": "-y"}
+        at = lambda p: [p[0], round(D - p[1], 4), p[2]]; turn = {"-y": "+y", "+y": "-y"}
         ports = [dict(p, at=at(p["at"]), facing=turn.get(p["facing"], p["facing"])) for p in self.ports]
-        moving = [dict(m, mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[-m["axis"][0], m["axis"][1], -m["axis"][2]]) for m in self.moving]     # turning by a positive angle about this axis in Unreal is the same movement
+        moving = []
+        for m in self.moving:
+            x, y, z = m["axis"]; motion = dict(m["motion"]); straight = motion["kind"] in ("slide", "loop", "crank_slide", "level", "screw")
+            if motion["kind"] == "screw": motion["degrees"] = -motion["degrees"]                            # Unreal's space is Blender's in a mirror: a right-hand thread turns the other way
+            if "along" in motion: q = motion["along"]; motion["along"] = [q[0], -q[1], q[2]]
+            moving.append(dict(name=m["name"], mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[x, -y, z] if straight else [-x, y, -z], motion=motion))     # turning by a positive angle about this axis in Unreal is the same movement
+        moved = {}                                                                     # where each moving part is a third of the way through its cycle: Unreal checks its own way of moving against this
+        for m, o in zip(self.moving, self.objects[1:]): M = Matrix.Translation(m["pivot"]) @ pose(m, .34); q = [M @ v.co for v in o.data.vertices]; b = [(min(c), max(c)) for c in zip(*q)]; moved[m["name"]] = [[round(b[0][0], 4), round(b[0][1], 4)], [round(D - b[1][1], 4), round(D - b[1][0], 4)], [round(b[2][0], 4), round(b[2][1], 4)]]
         boxes = [[[a[0], round(D - b[1], 3), a[2]], [b[0], round(D - a[1], 3), b[2]]] for a, b in self.boxes]
         size = [[round(min(c), 4), round(max(c), 4)] for c in zip(*[o.location + v.co for o in self.objects for v in o.data.vertices])]; size[1] = [round(D - size[1][1], 4), round(D - size[1][0], 4)]
-        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, body=mesh_name(self.name), size=size, ports=ports, moving=moving, collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
+        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, body=mesh_name(self.name), size=size, ports=ports, moving=moving, moved=dict(t=.34, boxes=moved), collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
 
     def tris(self): return sum(len(q.vertices) - 2 for o in self.objects for q in o.data.polygons)
 

@@ -1,9 +1,19 @@
 """What every machine has to pass before anybody looks at it. problems(kit) returns a list of sentences; empty means it passes."""
-from mathutils import Vector
+import math
+from collections import defaultdict
+import numpy as np
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
-from .parts import MATERIALS, eyes, tree
+from mathutils.geometry import tessellate_polygon
+from .motion import KINDS, pose
+from .parts import MATERIALS, PORT_HEIGHT, eyes, tree
 
-MAX_TRIS, MAX_BOXES, FLUE = 40000, 8, 1.0      # a flue or mast may stand up to FLUE metres above the cells
+FLUE = 1.0                                     # a flue or mast may stand up to FLUE metres above the cells
+def limits(k):
+    """Triangles and collision boxes: more for machines over 20 cells of floor or over 4 m tall."""
+    W, D, H = k.cells; large = W * D > 20 or H > 4; return k.limit or (80000 if large else 40000), 16 if large else 8
+
+def r2(p): return tuple(round(float(c), 2) for c in p)
 
 def whole(k):
     """The machine as one tree for rays, with the normal and object of each face."""
@@ -18,25 +28,143 @@ def seen_from_behind(k):
         h = t.ray_cast(o, d)
         if h[0] is None: continue
         looks += 1
-        if h[1].dot(d) > .06 and not any(n.dot(d) < 0 for _, n, _, _ in t.find_nearest_range(h[0], 2e-4)): bad.append((who[h[2]][0], tuple(round(c, 2) for c in h[0])))
+        if h[1].dot(d) > .06 and not any(n.dot(d) < 0 for _, n, _, _ in t.find_nearest_range(h[0], 2e-4)): bad.append((who[h[2]][0], r2(h[0])))
     return bad, looks
 
+def floating(k, gap=.004):
+    """Pieces that hang in the air: joined to the floor by nothing that touches, to 4 mm. A piece is what one call to box, lathe and so on made. Returns (material, where, how many pieces hang together)."""
+    up = list(range(k.pieces + 1)); who = k.piece
+    def find(i):
+        while up[i] != i: up[i] = up[up[i]]; i = up[i]
+        return i
+    t = BVHTree.FromPolygons(k.v, k.f); verts, faces = defaultdict(set), defaultdict(list)
+    for i, (f, p) in enumerate(zip(k.f, who)): verts[p].update(f); faces[p].append(i)
+    for a, b in t.overlap(t):
+        if who[a] != who[b]: up[find(who[a])] = find(who[b])
+    held = {n for n, m in enumerate(k.moving, 1) if m["motion"]["kind"] == "level"}                  # contents rest on whatever is in there
+    for p, vs in verts.items():
+        if min(k.v[i].z for i in vs) < .008 or k.group[faces[p][0]] in held: up[find(p)] = find(0)
+    for near in (False, True):                                                         # small pieces mostly touch with their corners, large ones with the small one's corners
+        for p, vs in verts.items():
+            if find(p) == find(0): continue
+            for i in vs:
+                for _, _, j, _ in t.find_nearest_range(k.v[i], gap):
+                    if who[j] != p: up[find(who[j])] = find(p)
+    alone = [i for i, p in enumerate(who) if find(p) != find(0)]
+    if alone:                                                                          # and the other way round: a small thing that carries a large one, as a roller does a belt
+        t = BVHTree.FromPolygons(k.v, [k.f[i] for i in alone])
+        for f, p in zip(k.f, who):
+            for i, j in zip(f, f[1:] + f[:1]):
+                a, b = k.v[i], k.v[j]; n = 1 if (b - a).length < .04 else 5
+                for q in range(n):
+                    for _, _, h, _ in t.find_nearest_range(a.lerp(b, q / n), gap):
+                        if who[alone[h]] != p: up[find(who[alone[h]])] = find(p)
+    lost = defaultdict(list); [lost[find(p)].append(p) for p in verts if find(p) != find(0)]; out = []
+    for ps in lost.values():
+        fs = [i for p in ps for i in faces[p]]
+        if all(i in k.hidden for i in fs): continue
+        vs = [k.v[i] for p in ps for i in verts[p]]; out.append((k.slots[k.mat[fs[0]]], r2(sum(vs, Vector()) / len(vs)), len(ps)))
+    return out
+
+def triangles(k, faces):
+    out = []
+    for i in faces:
+        f = k.f[i]
+        if len(f) == 3: out.append((f, i))
+        elif len(f) == 4: out += [((f[0], f[1], f[2]), i), ((f[0], f[2], f[3]), i)]
+        else: out += [(tuple(f[j] for j in t), i) for t in tessellate_polygon([[k.v[j] for j in f]])]
+    return out
+
+def crossings(A, B):
+    """Points where the edges of triangles A go through triangles B, both arrays of (n, 3, 3)."""
+    pts = []
+    for e in range(3):
+        p, d = A[:, e], A[:, (e + 1) % 3] - A[:, e]; e1, e2 = B[:, 1] - B[:, 0], B[:, 2] - B[:, 0]; h = np.cross(d, e2); det = (e1 * h).sum(1); ok = np.abs(det) > 1e-13; det = np.where(ok, det, 1); s = p - B[:, 0]; u = (s * h).sum(1) / det; q = np.cross(s, e1); v = (d * q).sum(1) / det; t = (e2 * q).sum(1) / det
+        ok &= (u >= 0) & (v >= 0) & (u + v <= 1) & (t >= 0) & (t <= 1); pts.append((p + d * t[:, None])[ok])
+    return np.concatenate(pts)
+
+def hits(k, steps=16):
+    """Moving parts that run into something on their way: (part, what, where, when)."""
+    out, by = [], defaultdict(list); [by[g].append(i) for i, g in enumerate(k.group)]
+    for n, part in enumerate(k.moving, 1):
+        kind = part["motion"]["kind"]
+        if kind == "run": continue
+        P, A, reach = Vector(part["pivot"]), Vector(part["axis"]).normalized(), part["bearing"]; far = lambda p: ((p - P) - A * (p - P).dot(A)).length
+        mine = [(t, i) for t, i in triangles(k, [i for i in by[n] if k.piece[i] not in k.loose]) if max(far(k.v[v]) for v in t) > reach]
+        skip = {n} | {j for j, m in enumerate(k.moving, 1) if m["name"] in part["mates"] or part["name"] in m["mates"]}; rest = triangles(k, [i for g in by if g not in skip for i in by[g] if k.piece[i] not in k.loose])
+        if not mine or not rest: continue
+        solid = BVHTree.FromPolygons(k.v, [t for t, _ in rest], all_triangles=True); ids = sorted({v for t, _ in mine for v in t}); at = {v: i for i, v in enumerate(ids)}; tri = [[at[v] for v in t] for t, _ in mine]; B = np.array([[k.v[v] for v in t] for t, _ in rest]); found = None
+        for s in range(steps):
+            t = s / (steps - 1) if kind in ("level", "set") else (s + .13 * (s > 0)) / steps; M = Matrix.Translation(P) @ pose(part, t) @ Matrix.Translation(-P); vs = [M @ k.v[v] for v in ids]; pairs = BVHTree.FromPolygons(vs, tri, all_triangles=True).overlap(solid)[:20000]
+            if not pairs: continue
+            V = np.array(vs); a = V[np.array(tri)[[i for i, _ in pairs]]]; b = B[[j for _, j in pairs]]; i = np.array([j for _, j in pairs]); pts = np.concatenate([crossings(a, b), crossings(b, a)])
+            if len(pts): q = pts - np.array(P); q = q - np.outer(q @ np.array(A), np.array(A)); pts = pts[np.linalg.norm(q, axis=1) > reach + .001]
+            if len(pts):
+                near = solid.find_nearest(Vector(pts[0])); f = rest[near[2]][1]; found = (part["name"], k.slots[k.mat[f]] + (f" of {k.moving[k.group[f] - 1]['name']}" if k.group[f] else ""), r2(pts[0]), round(t, 2)); break
+        if found: out.append(found)
+    return out
+
+def catches(k):
+    """Where somebody who walks along a side with a shoulder on the machine is stopped: the boxes step out by more than .12 m after less than 1 m."""
+    W, D, _ = k.cells; tall = [b for b in k.boxes if b[1][2] > .35 and b[0][2] < 1.85]; out = []
+    for side, L, far in (("-y", W, lambda b, s: b[0][1] if b[0][0] <= s <= b[1][0] else 9), ("+y", W, lambda b, s: D - b[1][1] if b[0][0] <= s <= b[1][0] else 9), ("-x", D, lambda b, s: b[0][0] if b[0][1] <= s <= b[1][1] else 9), ("+x", D, lambda b, s: W - b[1][0] if b[0][1] <= s <= b[1][1] else 9)):
+        n = round(L / .05); d = [min([far(b, (i + .5) * .05) for b in tall] + [9]) for i in range(n)]
+        for q in (d, d[::-1]):
+            start = next((i for i, x in enumerate(q) if x < 9), None)
+            if start is None: continue
+            for i in range(start + 1, n):
+                if q[i - 1] - q[i] > .12:
+                    j = i - 1
+                    while j > 0 and q[j - 1] - q[i] > .12: j -= 1
+                    if (i - j) * .05 < 1.0 and (j > 0 or start == 0): s = (i if q is d else n - i) * .05; out.append((side, round(s, 2), round(min(q[i - 1], 1) - q[i], 2))); break
+    return out
+
+def ports(k):
+    out, W, e, taken = [], k.cells, .002, {}
+    for p in k.ports:
+        ax, s = "xyz".index(p["facing"][1]), p["facing"][0]; at = p["at"]; name = f"port {p['name']}"
+        if p["kind"] in ("wire", "rope"):
+            if any(at[i] < -e or at[i] > W[i] + (FLUE if i == 2 else 0) + e for i in range(3)): out.append(f"{name} lies outside the cells")
+            continue
+        if p["kind"] == "hand":
+            if any(at[i] < -e or at[i] > W[i] + (FLUE if i == 2 else 0) + e for i in range(3)): out.append(f"{name} lies outside the cells")
+            continue
+        if p["kind"] not in ("item", "pipe"): out.append(f"{name}: no such kind {p['kind']}; item, pipe, wire, rope or hand"); continue
+        if p.get("way") not in ("in", "out"): out.append(f"{name} does not say in or out")
+        if ax == 2: out.append(f"{name} faces {p['facing']}; belts and pipes come from the side"); continue
+        if abs(at[ax] - (W[ax] if s == "+" else 0)) > e: out.append(f"{name} is not on the {p['facing']} side of the cells")
+        if abs(at[2] % 1 - PORT_HEIGHT) > e: out.append(f"{name} is at height {at[2]}, not {PORT_HEIGHT} above the floor of a cell")
+        if abs(at[1 - ax] % 1 - .5) > e: out.append(f"{name} is not in the middle of a cell's edge")
+        edge = (p["facing"], int(at[1 - ax]), int(at[2]))
+        if edge in taken: out.append(f"{name} and port {taken[edge]} share one edge of a cell")
+        taken[edge] = p["name"]
+    return out
+
+def outside(k, far=.15):
+    """Pieces at the height of a person that stick out of the collision boxes by more than .15 m."""
+    seen, out = set(), []
+    for i, (f, p) in enumerate(zip(k.f, k.piece)):
+        if p in seen or i in k.hidden: continue
+        c = sum((k.v[v] for v in f), Vector()) / len(f)
+        if not .2 < c.z < 1.8: continue
+        if min((max(max(a[j] - c[j], c[j] - b[j], 0) for j in range(3)) for a, b in k.boxes), default=9) > far: seen.add(p); out.append((k.slots[k.mat[i]], r2(c)))
+    return out
+
 def problems(k):
-    out, W = [], k.cells; pts = [o.location + v.co for o in k.objects for v in o.data.vertices]; lo = [min(p[i] for p in pts) for i in range(3)]; hi = [max(p[i] for p in pts) for i in range(3)]; e = .002
+    out, W = [], k.cells; most, boxes = limits(k); pts = [o.location + v.co for o in k.objects for v in o.data.vertices]; lo = [min(p[i] for p in pts) for i in range(3)]; hi = [max(p[i] for p in pts) for i in range(3)]; e = .002
     if min(lo) < -e or hi[0] > W[0] + e or hi[1] > W[1] + e: out.append(f"sticks out of its cells: {[round(c, 3) for c in lo]} to {[round(c, 3) for c in hi]}, cells {W}")
     if hi[2] > W[2] + FLUE + e: out.append(f"too tall: {hi[2]:.2f} m")
     if hi[2] < W[2] - 1: out.append(f"looks too small for its cells: only {hi[2]:.2f} m tall")
-    if lo[2] > .01: out.append(f"floats {lo[2]:.3f} m above the floor")
-    if k.tris() > MAX_TRIS: out.append(f"{k.tris()} triangles, at most {MAX_TRIS}")
-    if set(k.slots) - set(MATERIALS): out.append(f"unknown materials: {set(k.slots) - set(MATERIALS)}")
-    if not 1 <= len(k.boxes) <= MAX_BOXES: out.append(f"{len(k.boxes)} collision boxes, 1 to {MAX_BOXES} wanted")
+    if lo[2] > .01 and k.floor: out.append(f"floats {lo[2]:.3f} m above the floor")
+    if k.tris() > most: out.append(f"{k.tris()} triangles, at most {most}")
+    if not 1 <= len(k.boxes) <= boxes: out.append(f"{len(k.boxes)} collision boxes, 1 to {boxes} wanted")
     for a, b in k.boxes:
-        if min(a) < -e or any(b[i] > W[i] + e for i in range(3)) or any(b[i] <= a[i] for i in range(3)): out.append(f"bad collision box {a} {b}")
+        if min(a) < -e or any(b[i] > W[i] + (FLUE if i == 2 else 0) + e for i in range(3)) or any(b[i] <= a[i] for i in range(3)): out.append(f"bad collision box {a} {b}")
     if not k.ports: out.append("no ports")
-    for p in k.ports:
-        ax, s = "xyz".index(p["facing"][1]), p["facing"][0]; want = W[ax] if s == "+" else 0
-        if abs(p["at"][ax] - want) > e: out.append(f"port {p['name']} is not on the {p['facing']} side of the cells")
-    flat = [(o.name, tuple(round(c, 2) for c in o.location + q.center)) for o in k.objects for q in o.data.polygons if q.area < 1e-9]
+    out += ports(k)
+    for m in k.moving:
+        if m["motion"].get("kind") not in KINDS: out.append(f"moving part {m['name']}: no such motion {m['motion']}; see kit/motion.py")
+    flat = [(o.name, r2(o.location + q.center)) for o in k.objects for q in o.data.polygons if q.area < 1e-9]
     if flat: out.append(f"{len(flat)} faces without area, first at {flat[:3]}")
     # two faces in the same place flicker
     bad = []
@@ -45,11 +173,17 @@ def problems(k):
         for q in o.data.polygons:
             if q.area < .0015: continue
             h = t.ray_cast(q.center + q.normal * .0012, -q.normal, .0024)
-            if h[0] is not None and h[2] != q.index and h[1].dot(q.normal) > .999: bad.append((o.name, tuple(round(c, 2) for c in o.location + q.center)))
+            if h[0] is not None and h[2] != q.index and h[1].dot(q.normal) > .999: bad.append((o.name, r2(o.location + q.center)))
     if bad: out.append(f"{len(bad)} faces lie on top of others and will flicker, first at {bad[:3]}")
     # Unreal draws no backs: a face seen from behind is a hole there, though Blender shows it
     holes, looks = seen_from_behind(k)
     if len(holes) > looks * .0003 + 2: out.append(f"{len(holes)} of {looks} looks from outside meet the back of a face, a hole in Unreal, for example {holes[::len(holes) // 4 + 1]}")
+    air = floating(k) if k.floor else []
+    if air: out.append(f"{len(air)} pieces touch nothing that stands on the floor: " + "; ".join(f"{m} at {p}" + (f" with {n - 1} more" if n > 1 else "") for m, p, n in air[:6]))
+    for part, what, where, when in hits(k): out.append(f"moving part {part} runs into {what} at {where}, {when} of the way through its cycle")
+    for side, where, step in catches(k): out.append(f"somebody walking along {side} is caught at {where} m: the collision boxes step out by {step} m there")
+    bare = outside(k)
+    if len(bare) > 3: out.append(f"{len(bare)} pieces stand outside the collision boxes, for example " + "; ".join(f"{m} at {p}" for m, p in bare[::len(bare) // 4 + 1]))
     heat = [c for o in k.objects for c in (d.color[1] for d in o.data.color_attributes["aa"].data)]
-    if max(heat) == 0: out.append("nothing in it can glow: give the hot parts heat")
+    if k.family == "heat" and max(heat) < .5: out.append("nothing in it can glow: give the hot parts heat")
     return out

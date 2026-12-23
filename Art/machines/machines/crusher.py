@@ -1,72 +1,92 @@
-"""Jaw crusher, 2 x 3 x 2 m. Ore falls between two ribbed jaws; one swings on an eccentric shaft with a heavy flywheel on each side. Crushed ore slides out in front."""
+"""Jaw crusher, 2 x 3 x 2 m; the head of its lift stands .54 above. It breaks lumps of ore into pieces a furnace can use.
+The lift at the back tips the ore down a spout into the hopper. From there it falls between two ribbed jaws that stand in a V: the front one is fixed, the back one hangs from the shaft.
+The shaft is off centre where the jaw hangs on it, so each turn pushes the jaw forward once: lumps crack, sink, crack again, and leave by the gap at the bottom, onto the chute that slants to the port in front.
+The flywheels keep the push going between two bites; the belt from the motor drives the right one, and the weight between their spokes balances the jaw.
+Behind the jaw's foot lies the toggle plate, loose in its seats: it hands the push on to the beam across the back, and breaks first if iron gets in. A rod with a spring keeps jaw and toggle together.
+The two cast cheeks carry jaws, bearings and hopper; the left one is cut away in front, where the chute goes through.
+The motor stands on rails, and the screw behind it pulls the belt tight. In front on the right is the starter: a switch and a meter on slate, and a lamp; the wire comes in on top of its post and goes on in a pipe to both motors."""
 CELLS, FAMILY = (2, 3, 2), "break"
 import math
 from mathutils import Matrix, Vector
+from kit import motion
 
 def build(k):
-    rx = lambda deg: Matrix.Rotation(math.radians(deg), 3, "X"); X = Vector((1, 0, 0)); rnd = k.rng.uniform
-    # 1. skid: two long I-beams, three cross timbers, bolted down
-    for x in (.42, 1.58):
-        for z, w, h in ((.16, .20, .025), (.185, .035, .15), (.335, .20, .025)): k.box((w, 2.84, h), "steel", at=(x, 1.5, z), bevel=.005, soot=.25)
-    for y in (.28, 1.45, 2.62):
-        k.box((1.92, .22, .16), "timber", at=(1, y, 0), bevel=.014)
-        for x in (.36, .48, 1.52, 1.64): k.bolt((x, y, .185), (0, 0, 1), .017)
-    # 2. body: two cast cheeks with ribs, a front and a back plate between them
-    z0, y0, y1 = .36, .95, 2.15
-    for s in (-1, 1):
-        x = 1 + s * .44
-        k.box((.09, y1 - y0, 1.02), "paint", at=(x, (y0 + y1) / 2, z0), bevel=.018, soot=lambda p: max(0, .75 - p.z) * .9)
-        for y in (1.02, 1.36, 1.70, 2.08): k.box((.06, .055, .92), "paint", at=(x + s * .072, y, z0 + .02), bevel=.010, taper=.8, soot=.1)
-        for z in (.44, 1.27): k.box((.07, y1 - y0 - .04, .06), "paint", at=(x + s * .070, (y0 + y1) / 2, z), bevel=.010)
-        for y in (1.02, 1.36, 1.70, 2.08): k.bolt((x + s * .105, y, 1.30), X * s, .019); k.bolt((x + s * .105, y, .47), X * s, .019)
-        k.box((.12, .30, .13), "cast_iron", at=(x, 1.78, 1.38), bevel=.014); k.box((.13, .24, .11), "cast_iron", at=(x, 1.78, 1.511), bevel=.03)
-        for y in (1.66, 1.90): k.bolt((x, y, 1.51), (0, 0, 1), .022)
-    k.box((.78, .10, .74), "paint", at=(1, y0 + .06, z0 + .28), bevel=.012); k.box((.78, .09, .94), "paint", at=(1, y1 - .055, z0), bevel=.012)
-    # 3. jaws: the fixed one leans on the front plate, the swinging one hangs from the shaft
-    def ribs(y, lean, z, h):
-        k.box((.76, .05, h), "cast_iron", at=(1, y, z), rot=rx(lean), bevel=.006)
-        for i in range(8): x = .69 + i * .0886; k.box((.045, .035, h - .02), "steel", at=Vector((x, y, z)) + rx(lean) @ Vector((0, .040 if lean < 0 else -.040, .01)), rot=rx(lean), bevel=.012, heat=.08)
-    ribs(y0 + .145, -4, z0 + .30, .80)
-    pivot = Vector((1, 1.78, 1.51))
-    with k.moves("jaw", pivot, (1, 0, 0), "rocks 2 degrees each way"): ribs(1.70, 17, z0 + .20, .98); k.box((.70, .13, .92), "cast_iron", at=(1, 1.80, z0 + .22), rot=rx(15), bevel=.02)
-    # 4. shaft and flywheels: the outline you know it by
-    k.rod((.06, pivot.y, pivot.z), (1.94, pivot.y, pivot.z), .055, "steel", n=18)
-    for n, x in (("flywheel_left", .20), ("flywheel_right", 1.80)):
-        with k.moves(n, (x, pivot.y, pivot.z), (1, 0, 0), "turns, 240 a minute"):
-            c = Vector((x, pivot.y, pivot.z)); rot = X.to_track_quat("Z", "Y").to_matrix(); r = .48
-            k.lathe([(r - .09, -.065), (r - .012, -.065), (r, -.053), (r, .053), (r - .012, .065), (r - .09, .065), (r - .105, .045), (r - .105, -.045)], "cast_iron", at=c, rot=rot, n=44, closed=True); k.lathe([(0, -.09), (.105, -.09), (.115, -.08), (.115, .08), (.105, .09), (0, .09)], "cast_iron", at=c, rot=rot, n=24, cap=False)
-            for i in range(6): a = i * math.tau / 6 + .2; o = Vector((0, math.cos(a), math.sin(a))); k.box((.05, .085, r - .19), "cast_iron", at=c + o * .10, rot=rx(math.degrees(a) - 90), bevel=.014, taper=.72)
-            a = 1.3; k.box((.10, .16, .11), "cast_iron", at=c + Vector((0, math.cos(a), math.sin(a))) * .27, rot=rx(math.degrees(a) - 90), bevel=.012)
-    # 5. drive: a motor on the back of the skid and a flat belt up to the right-hand flywheel
-    my, mz = 2.60, .62; k.box((.62, .42, .04), "steel", at=(1.45, my, .36), bevel=.006)
-    k.lathe([(0, -.24), (.13, -.24), (.20, -.20), (.215, -.17), (.215, .17), (.20, .20), (.13, .24), (0, .24)], "paint", at=(1.40, my, mz), rot=X.to_track_quat("Z", "Y").to_matrix(), n=26, cap=False, heat=.20)
-    for i in range(18): a = i * math.tau / 18; o = Vector((0, math.cos(a), math.sin(a))); k.box((.32, .010, .030), "paint", at=Vector((1.40, my, mz)) + o * .205, rot=rx(math.degrees(a) - 90), bevel=.003, heat=.22)
-    for x in (1.26, 1.54): k.box((.06, .36, .10), "paint", at=(x, my, .395), bevel=.010)
-    k.box((.16, .13, .10), "cast_iron", at=(1.40, my, mz + .205), bevel=.012); k.rod((1.62, my, mz), (1.90, my, mz), .028, "steel")
-    with k.moves("pulley", (1.80, my, mz), (1, 0, 0), "turns, 960 a minute"): k.lathe([(0, -.075), (.115, -.075), (.12, -.07), (.12, .07), (.115, .075), (0, .075)], "cast_iron", at=(1.80, my, mz), rot=X.to_track_quat("Z", "Y").to_matrix(), n=26, cap=False)
-    a, b = Vector((0, pivot.y, pivot.z)), Vector((0, my, mz)); R, r = .492, .128; d = b - a; L = d.length; u = d / L; w = Vector((0, -u.z, u.y)); q = math.asin((R - r) / L); loop = []
-    for c0, rad, s, e in ((a, R, math.pi / 2 - q, 3 * math.pi / 2 + q), (b, r, -math.pi / 2 + q, math.pi / 2 - q)): loop += [c0 + (u * math.cos(s + (e - s) * i / 22) + w * math.sin(s + (e - s) * i / 22)) * rad for i in range(23)]
-    n = len(loop); vs = []
-    for i, p0 in enumerate(loop):
-        t = (loop[(i + 1) % n] - loop[i - 1]).normalized(); o = Vector((0, t.z, -t.y)); mid = (a + b) / 2
-        if (p0 - mid).dot(o) < 0: o = -o
-        vs += [Vector((1.755, p0.y, p0.z)), Vector((1.845, p0.y, p0.z)), Vector((1.845, 0, 0)) + p0 + o * .010, Vector((1.755, 0, 0)) + p0 + o * .010]
-    k.add(vs, [[i * 4 + e, ((i + 1) % n) * 4 + e, ((i + 1) % n) * 4 + (e + 1) % 4, i * 4 + (e + 1) % 4] for i in range(n) for e in range(4)], "dark", tone=.9, soot=0)
-    # 6. hopper: flared sheet steel with a rolled rim and corner straps, half full of ore
-    zb, zt = 1.40, 1.98; B = [(.61, 1.00), (1.39, 1.00), (1.39, 1.52), (.61, 1.52)]; T = [(.42, .62), (1.58, .62), (1.58, 1.56), (.42, 1.56)]
-    for i in range(4):
-        j = (i + 1) % 4; p = [Vector((*B[i], zb)), Vector((*B[j], zb)), Vector((*T[j], zt)), Vector((*T[i], zt))]; c = sum(p, Vector()) / 4; nrm = (p[1] - p[0]).cross(p[3] - p[0]).normalized() * .008
-        k.add([v + e for e in (nrm, -nrm) for v in p], [[0, 1, 2, 3], [7, 6, 5, 4], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]], "steel", soot=lambda p: .35 * max(0, 1.9 - p.z)); k.rod(p[3], p[2], .022, "steel", n=10); k.rod(p[0] + nrm, p[3] + nrm, .016, "steel", n=8)
-        for e in (.25, .5, .75): k.bolt(p[0].lerp(p[1], e) + (p[3] - p[0]).normalized() * .05 + nrm, nrm.normalized(), .013)
-    for i in range(70): s = rnd(.07, .17); k.box((s, s * rnd(.6, .9), s * rnd(.5, .9)), "ore", at=(rnd(.62, 1.38), rnd(.86, 1.40), rnd(1.60, 1.76)), rot=Matrix.Rotation(rnd(0, 6), 3, "Z") @ rx(math.degrees(rnd(-.8, .8))), bevel=.022, soot=.30)
-    # 7. chute in front, with crushed ore
-    k.box((.70, .74, .02), "steel", at=(1, .72, .44), rot=rx(24), bevel=.004)
-    for s in (-1, 1): k.box((.02, .74, .15), "steel", at=(1 + s * .35, .72, .44), rot=rx(24), bevel=.004)
-    for i in range(110): y = rnd(.42, 1.0); s = rnd(.025, .055); k.box((s, s, s * .8), "ore", at=(rnd(.70, 1.30), y, .44 + (y - .72) * .445 + .025 + rnd(0, .03)), rot=Matrix.Rotation(rnd(0, 6), 3, "Z") @ rx(math.degrees(rnd(-.8, .8))), bevel=.008, soot=.25)
-    for s in (-1, 1): k.box((.05, .05, .20), "steel", at=(1 + s * .30, .44, .16), bevel=.005)
-    # 8. for people: a guard over the belt side, an oiler on each bearing, a nameplate
-    for x in (.56, 1.44): k.rod((x, 1.78, 1.62), (x, 1.78, 1.68), .010, "brass", n=8); k.lathe([(0, 0), (.028, 0), (.034, .010), (.034, .055), (.020, .07), (0, .075)], "brass", at=(x, 1.78, 1.68), n=14, cap=False)
-    k.box((.30, .012, .14), "brass", at=(1, y0 + .004, 1.02), bevel=.003); [k.bolt((1 + sx * .13, y0 - .003, 1.09 + sz * .05), (0, -1, 0), .008) for sx in (-1, 1) for sz in (-1, 1)]
-    k.port("item", "ore", (1.0, 0.0, 1.9), "-y"); k.port("item", "crushed ore", (1.0, 0.0, .30), "-y"); k.port("power", "motor", (1.0, 3.0, .6), "+y")
-    k.collide((.05, .1, 0), (1.95, 2.9, .36)); k.collide((.1, .9, .36), (1.9, 2.3, 1.98)); k.collide((.4, .6, 1.4), (1.6, .95, 1.98)); k.collide((1.1, 2.35, .36), (1.95, 2.85, .95))
+    X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)); rx = lambda deg: Matrix.Rotation(math.radians(deg), 3, "X"); rnd = k.rng.uniform; low = lambda p: max(0, .9 - p.z) * .4
+    S, M, bites, b = Vector((1, 1.28, 1.50)), Vector((1.50, 2.50, .63)), 40, .012 * k.style.edge                 # middle of the shaft, middle of the motor, turns of the wheels a minute, bevel of castings
+    # 1. ports and lift: boards lead the ore from the port's width into the lift's, which stands .10 nearer to the middle so that it meets the hopper
+    k.item_port("+y", 1, "ore", "in", deep=.55); k.item_port("-y", 0, "crushed ore", "out")
+    with k.on("+y", 1.40, into=.55): k.lift(2.328, spout=(.91, 1.936))
+    with k.on("+y", 1.5):
+        for p, q in ((-.322, -.256), (.322, .056)): p, q = Vector((p, .16, .565)), Vector((q, .56, .565)); k.bar(p, q, .12, .012, "steel", up=(q - p).cross(Z))
+        for x in (-.35, .35): k.beam((x, .47, .045), (x, .47, .40), .05, "L", up=Y); k.foot((x, .47, 0), .11)
+    # 2. skid: rolled beams on timbers; the right one goes on to the back and carries the motor with a shorter one beside it
+    timbers = ((.28, .04), (1.06, .04), (1.80, .04), (2.70, .98))
+    for y, x in timbers: k.box((1.96 - x, .22, .162), "timber", at=((1.96 + x) / 2, y, 0), bevel=.014)
+    for x, y0, y1 in ((.585, .08, 1.96), (1.415, .08, 2.90), (1.75, 1.72, 2.90)):
+        k.beam((x, y0, .26), (x, y1, .26), .20, "I", "steel", wide=.16, soot=.25); [k.bolt((x + e * .052, y, .178), Z, .015) for y, _ in timbers if y0 < y < y1 for e in (-1, 1)]
+    k.beam((.60, .62, .28), (1.40, .62, .28), .14, "U", "steel", soot=.25)
+    # 3. body: cheeks with a flange round the edge and ribs, a front plate, a beam across the back, tie rods
+    def cast(outline, profile, mat, **q):                         # outline: (y, z), anticlockwise as seen from the right; profile, from one face to the other: (how far in from the edge, x)
+        P = [Vector(p) for p in outline]; n = len(P); E = [(P[(i + 1) % n] - P[i]).normalized() for i in range(n)]; N = [Vector((-E[i - 1].y - E[i].y, E[i - 1].x + E[i].x)) / (1 + E[i - 1].dot(E[i])) for i in range(n)]; m = len(profile) - 1
+        k.add([(x, *(P[i] + N[i] * d)) for d, x in profile for i in range(n)], [[j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i] for j in range(m) for i in range(n)] + [list(range(n)), list(range(m * n, m * n + n))], mat, **q)
+    upper = [(1.72, .355), (1.72, 1.14), (1.48, 1.39), (1.08, 1.39), (1.08, 1.58), (.64, 1.58)]
+    for s, lower in ((-1, [(.64, 1.02), (.93, 1.02), (1.02, .90), (1.02, .355)]), (1, [(.64, .355)])):
+        cast(upper + lower, [(d, 1 + s * x) for d, x in ((b, .35), (0, .35 + b), (0, .515 - b), (b, .515), (.030, .515), (.036, .509), (.036, .44))], "paint", soot=low)
+        for y, z, h in ((.86, 1.05 if s < 0 else .385, 1.55), (1.10, .385, 1.36), (1.28, .385, 1.36), (1.46, .385, 1.35)): k.box((.062, .045, h - z), "paint", at=(1 + s * .468, y, z), bevel=.010, soot=low)
+        for y, z, r in ((.71, 1.13, .018), (.71, 1.30, .018), (.71, 1.47, .018), (1.59, 1.05, .018), (1.59, 1.13, .018), (1.19, .50, .028), (1.60, .50, .028)): k.bolt((1 + s * .439, y, z), X * s, r)
+        k.bolts((1 + s * .48, 1.17, .39), (1 + s * .48, 1.54, .39), 2, Z, .017); k.bearing((1 + s * .425, S.y, S.z), X, .05, .112)
+    k.box((.72, .08, .555), "paint", at=(1, .71, 1.022), bevel=.012); [k.box((.69, .036, .045), "paint", at=(1, .663, z), bevel=.010) for z in (1.035, 1.520)]; k.nameplate((1, .671, 1.30), wide=.28)
+    k.box((.72, .15, .18), "paint", at=(1, 1.59, 1.0), bevel=.014); [k.rod((.50, y, .50), (1.50, y, .50), .020, "steel") for y in (1.19, 1.60)]
+    # 4. jaws: a V, .30 wide at the top and .10 at the foot; behind the moving one its toggle, and the rod that pulls it back against a spring
+    def teeth(y, z, deg): [k.box((.045, .034, .53), "steel", at=(.72 + i * .0933, y, z), rot=rx(deg), bevel=0) for i in range(7)]
+    k.box((.66, .045, .54), "cast_iron", at=(1, .762, 1.03), rot=rx(3), bevel=.006); teeth(.785, 1.03, 3)
+    with k.moves("jaw", S, X, motion.swing(2, bites)):
+        cast([(.927, 1.022), (1.043, .985)] + [(S.y + .115 * math.cos(a), S.z + .115 * math.sin(a)) for a in [math.radians(d) for d in range(-60, 151, 30)]] + [(1.097, 1.552)], [(b, .667), (0, .667 + b), (0, 1.333 - b), (b, 1.333)], "paint"); teeth(.914, 1.026, -17.5)
+        for x in (.78, 1, 1.22): k.box((.04, .07, .32), "paint", at=(x, 1.142, 1.102), rot=rx(-35.4), bevel=.008)
+        k.box((.06, .07, .09), "cast_iron", at=(1, 1.055, .925), bevel=.008); k.rod((1, 1.04, .95), (1, 1.93, .95), .014, "steel"); k.rod((1, 1.855, .95), (1, 1.880, .95), .055, "cast_iron", n=16); [k.bolt((1, y, .95), Y, .024) for y in (1.879, 1.903)]
+    k.bar((1, 1.085, 1.045), (1, 1.525, 1.085), .52, .036, "cast_iron", up=Z, loose=True); [k.box((.045, .05, .21), "paint", at=(1 + e * .045, 1.672, .88), bevel=.006) for e in (-1, 1)]; k.spring((1, 1.700, .95), (1, 1.852, .95), .040, 5, .008, loose=True)
+    # 5. shaft and flywheels: the outline you know it by
+    with k.moves("wheels", S, X, motion.turn(bites)):
+        k.rod((.05, S.y, S.z), (1.95, S.y, S.z), .05, "steel", n=16); a = .2 + math.tau / 12
+        for x in (.19, 1.81): k.flywheel((x, S.y, S.z), X, .48, .14, rim=.095); k.box((.10, .20, .095), "trim", at=(x, S.y + .30 * math.cos(a), S.z + .30 * math.sin(a)), rot=rx(math.degrees(a) - 90), bevel=.012)
+        for s in (-1, 1): k.bolt((1 + s * .949, S.y, S.z), X * s, .028)
+    # 6. drive: the motor on its rails, the screw that pulls the belt tight, pulley and belt
+    k.box((.58, .62, .022), "steel", at=(1.53, M.y, .358), bevel=.004); [k.box((.05, .56, .042), "cast_iron", at=(x, M.y, .379), bevel=.006) for x in (1.405, 1.595)]; k.motor(M, X, .17, .42, .16, drop=.21)
+    k.box((.26, .04, .075), "cast_iron", at=(1.50, 2.755, .379), bevel=.006); k.screw((1.50, 2.64, .431), (1.50, 2.80, .431), .013, .025); k.bolt((1.50, 2.80, .431), Y, .020)
+    with k.moves("pulley", (1.81, M.y, M.z), X, motion.turn(bites * 4.8)): k.pulley((1.81, M.y, M.z), X, .10, .10)
+    k.belt_drive((1.81, S.y, S.z), .482, (1.81, M.y, M.z), .102, X, .085, turns=bites)
+    # 7. hopper: flared sheet on the cheeks, two posts under its back, stays to the lift; the ore lies highest under the spout
+    def rubble(spot, nu, nv, rise, rough, stones, size):          # a rough bed with stones in it. spot(u, v, h): the place at u, v (0 to 1), h above the floor; rise(u, v): how high it lies there
+        grid = [spot(u, v, max(.003, rise(u, v) + rnd(-rough, rough))) for i in range(nu + 1) for j in range(nv + 1) for u, v in [((i + (0 < i < nu) * rnd(-.3, .3)) / nu, (j + (0 < j < nv) * rnd(-.3, .3)) / nv)]]
+        facets = [f for i in range(nu) for j in range(nv) for c in [i * (nv + 1) + j] for f in ((c, c + nv + 1, c + nv + 2), (c, c + nv + 2, c + 1))]; k.rng.shuffle(facets)
+        for some in (facets[g::5] for g in range(5)): k.add([grid[i] for f in some for i in f], [[i, i + 1, i + 2] for i in range(0, 3 * len(some), 3)], "ore", soot=.3, loose=True)      # corners of their own keep them flat, five shades make them stones
+        wide, deep = ((Vector(spot(*p, 0)) - Vector(spot(*q, 0))).length for p, q in (((1, .5), (0, .5)), ((.5, 1), (.5, 0))))
+        for i in range(stones): s = rnd(*size); u, v = rnd(s / wide, 1 - s / wide), rnd(s / deep, 1 - s / deep); k.lump(spot(u, v, rise(u, v) + s * .1 - rough * .4), s)      # their own size away from the walls
+    def pile(u, v, h): t = (.21 + h) / .36; front = .756 - .30 * t; return (1 + (2 * u - 1) * (.334 + .25 * t), front + (.328 + .82 * t) * v, 1.80 + h)
+    k.hopper((1, .92, 1.59), (.66, .32), (1.16, 1.14), .36, shift=(0, .11)); rubble(pile, 17, 17, lambda u, v: .03 + .10 * max(0, 1 - 1.2 * math.hypot(u - .30, v - .70)), .022, 60, (.06, .13)); k.box((.67, .045, .022), "steel", at=(1, .736, 1.572), bevel=.004)
+    for s in (-1, 1): k.box((.10, .46, .022), "steel", at=(1 + s * .385, .87, 1.574), bevel=.004); k.beam((1 + s * .40, 1.53, 1.32), (1 + s * .40, 1.53, 1.882), .045, "L", up=Y)
+    for x in (.424, .776): k.bar((x, 2.02, 1.80), (.60, 1.53, 1.80), .035, .010, "paint", up=Z)
+    # 8. chute: from under the jaws it slants to the port and ends on its rollers; sheet with a rolled edge, crushed ore on it
+    floor = lambda y: .512 + (y - .30) * .33 if y < .40 else .545 + (y - .40) * .7455; left = lambda y: .20 + max(0, y - .40) * .8545; right = lambda y: .80 + max(0, y - .40) * .9636
+    def sheet(*p): p = [Vector(q) for q in p]; n = (p[1] - p[0]).cross(p[-1] - p[0]).normalized() * .012; m = len(p); k.add(p + [q - n for q in p], [list(range(m)), list(range(m, 2 * m))[::-1]] + [[i, i + m, (i + 1) % m + m, (i + 1) % m] for i in range(m)], "steel")
+    for y0, y1 in ((.30, .40), (.40, .95)): sheet((left(y0), y0, floor(y0)), (right(y0), y0, floor(y0)), (right(y1), y1, floor(y1)), (left(y1), y1, floor(y1)))
+    for side in (left, right):
+        rim = [(.30, .14), (.40, .14)] + ([(.81, .142), (.95, .04)] if side is left else [(.72, .142), (.755, .05), (.95, .03)]); top = [Vector((side(y), y, floor(y) + h)) for y, h in rim]; way = 1 if side is left else -1
+        for foot in ((.30, .40), (.40, .95)): sheet(*([(side(y), y, floor(y)) for y in foot] + [p for p in reversed(top) if foot[0] - .001 < p.y < foot[1] + .001])[::way])
+        for p, q in zip(top, top[1:3]): k.rod(p, q, .013, "steel", n=8)
+    sheet((1.35, .755, 1.0), (1.35, .95, 1.0), top[4], top[3])     # the chute leaves the right end of the jaws too early: this plate leads back in what falls there
+    for x, z in ((.585, .355), (.98, .345)): k.beam((x, .62, z), (x, .62, .688), .045, "L", "steel", up=Y)
+    def slide(u, v, h): y = .325 + .60 * v - .6 * h; return (left(y) + (right(y) - left(y)) * u, y, floor(y + .6 * h) + .8 * h)      # h square to the floor
+    rubble(slide, 18, 22, lambda u, v: .003 if v < .02 else .026, .013, 105, (.028, .058))
+    # 9. starter: post, slate with a knife switch and a meter, a lamp that is lit when it runs, the wire on top, the pipe with the wire along the skid to the motor and up to the lift's
+    k.foot((1.74, .34, .16), .15); k.beam((1.74, .34, .20), (1.74, .34, 1.80), .07, "O"); k.box((.11, .11, .015), "paint", at=(1.74, .34, 1.795), bevel=.004); k.wire_port("motor", (1.74, .34, 1.81)); k.lamp((1.74, .307, 1.54), (0, -1, 0), .026); k.box((.30, .13, .44), "paint", at=(1.74, .25, 1.0), bevel=.010)
+    with k.face((1.74, .186, 1.22), (0, -1, 0)):
+        k.box((.25, .38, .014), "slate", bevel=.003); k.gauge((0, .108, .030), Z, .062); [k.box((.022, .030, .034), "brass", at=(x, y, .013), bevel=.003, loose=y > -.1) for x in (-.05, .05) for y in (-.13, -.005)]
+        with k.moves("switch", (0, -.13, .035), X, motion.setting(0, -50)):
+            tip = Vector((0, -.13 + .15 * math.cos(math.radians(50)), .035 + .15 * math.sin(math.radians(50)))); [k.bar((x, -.13, .035), tip + X * x, .020, .010, "brass", up=X) for x in (-.05, .05)]; k.rod(tip - X * .075, tip + X * .075, .015, "timber", n=10)
+    k.hand("switch", (1.74, .05, 1.17))
+    k.pipe([(1.81, .23, 1.01), (1.81, .23, .177), (1.54, .23, .177), (1.54, 2.12, .177), (1.54, 2.12, .81), (1.54, 2.45, .81)], .014, "steel", n=8, bend=.06); k.box((.07, .07, .07), "cast_iron", at=(1.54, 2.12, .34), bevel=.008)
+    k.pipe([(1.54, 2.10, .374), (1.54, 1.995, .374), (.40, 1.995, .374), (.40, 1.995, 2.06), (.219, 2.10, 2.16), (.219, 2.10, 2.409), (.219, 2.21, 2.409)], .012, "steel", n=6, bend=.05)
+    # 10. collision: one box to walk along, the hopper's rim, the head of the lift with its spout
+    k.collide((0, 0, 0), (2, 3, 1.9)); k.collide((.38, .42, 1.9), (1.62, 1.64, 2.0)); k.collide((.10, 1.54, 1.9), (.83, 2.46, 2.56))
     return k

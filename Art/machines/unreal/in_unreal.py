@@ -3,7 +3,7 @@
   1. palette    two small pictures from the table in kit/style.py: colour, and roughness with metal
   2. material   M_Machine, the one material of every machine, from the text in material.py
   3. import     every export/<name>.glb with its .json: Nanite, collision boxes, moving parts about their pivots
-  4. check      every machine: size against Blender's, inside its cells, one material slot; test_bars: place and vertex colours
+  4. check      every machine: size against Blender's, inside its cells, one material slot, moving parts; test_bars: place and vertex colours
   5. map        /Game/Machines/Machines, the machines in rows
 
 It can run again at any time: assets are replaced in place and the map is built anew. Everything goes under /Game/Machines.
@@ -13,7 +13,7 @@ import unreal
 
 HERE = os.path.dirname(os.path.abspath(__file__)); KIT = os.path.dirname(HERE); sys.path[:0] = [HERE, KIT]
 from kit import style as looks
-import material as machine_material
+import material as machine_material, showroom
 
 JOB = json.loads(os.environ["AA_MACHINES"]); OUT = JOB["out"]; ROOT = "/Game/Machines"; EXPORT = os.path.join(KIT, "export")
 eal, tools = unreal.EditorAssetLibrary, unreal.AssetToolsHelpers.get_asset_tools()
@@ -42,18 +42,18 @@ def bring_in(files, folder, options=None):
     tools.import_asset_tasks(tasks); return [o for t in tasks for o in t.get_objects()]
 
 def palette():
-    w, h = looks.COLUMNS, len(looks.FAMILIES); colour, surface = bytearray(w * h * 4), bytearray(w * h * 4)
+    w, h = looks.COLUMNS, looks.ROWS; colour, surface = bytearray(w * h * 4), bytearray(w * h * 4)
     for r, family in enumerate(looks.FAMILIES):
         for c, name in enumerate(looks.BASE):
             (rgb, rough, metal), i = looks.palette(JOB["style"], family)[name], (r * w + c) * 4
-            colour[i:i + 4] = bytes([round(srgb(q) * 255) for q in rgb] + [255]); surface[i:i + 4] = bytes([round(rough * 255), round(metal * 255), 0, 255])
+            colour[i:i + 4] = bytes([round(srgb(q) * 255) for q in rgb] + [255]); surface[i:i + 4] = bytes([round(rough * 255), round(metal * 255), round(looks.SPECIAL.get(name, 0) * 255), 255])
     done = []
     for name, data, is_colour in (("T_MachinePalette", colour, True), ("T_MachineSurface", surface, False)):
         path = os.path.join(OUT, name + ".png"); png(path, w, h, data); bring_in([path], ROOT + "/Look"); t = unreal.load_asset(f"{ROOT}/Look/{name}")
         for k, v in dict(compression_settings=unreal.TextureCompressionSettings.TC_EDITOR_ICON, srgb=is_colour, filter=unreal.TextureFilter.TF_NEAREST, mip_gen_settings=unreal.TextureMipGenSettings.TMGS_NO_MIPMAPS, never_stream=True,
                          address_x=unreal.TextureAddress.TA_CLAMP, address_y=unreal.TextureAddress.TA_CLAMP).items(): t.set_editor_property(k, v)
         save(t); done.append(t)
-    say(f"palette of {len(looks.BASE)} materials x {h} kinds of machine, style {JOB['style']}"); return done
+    say(f"palette of {len(looks.BASE)} materials x {len(looks.FAMILIES)} kinds of machine, style {JOB['style']}"); return done
 
 # ---- 3. import ----
 def pipeline():
@@ -115,6 +115,17 @@ def check(name, info, meshes):
     report["machines"][name] = dict(cells=info["cells"], low=[round(c * 100, 2) for c in lo], high=[round(c * 100, 2) for c in hi], off_cm=round(off, 3), triangles_blender=info["triangles"], triangles_nanite=nanite, parts=len(boxes), collision=boxes_in)
     say(f"{name}: {len(boxes)} meshes, {nanite} triangles, x {lo[0] * 100:.1f} to {hi[0] * 100:.1f}, y {lo[1] * 100:.1f} to {hi[1] * 100:.1f}, z {lo[2] * 100:.1f} to {hi[2] * 100:.1f} cm, {off:.3f} cm off Blender's")
 
+def check_moves(name, info, meshes):
+    """Every moving part, moved about its pivot by Unreal's own transforms, fills the box it filled in Blender a third of the way through its cycle."""
+    worst = 0.0
+    for m in info["moving"]:
+        t = showroom.moved(m, info["moved"]["t"]); lo, hi = [1e9] * 3, [-1e9] * 3
+        for p, _ in triangles(meshes[m["mesh"]], unreal.GeometryScriptLODType.SOURCE_MODEL):
+            q = t.transform_location(p); lo = [min(a, b / 100) for a, b in zip(lo, (q.x, q.y, q.z))]; hi = [max(a, b / 100) for a, b in zip(hi, (q.x, q.y, q.z))]
+        off = max(abs(a - b) for (p, q), l, h in zip(info["moved"]["boxes"][m["name"]], lo, hi) for a, b in ((p, l), (q, h))) * 100; worst = max(worst, off)
+        if off > 1: wrong(f"{name}: moving part {m['name']} stands {off:.1f} cm off when it has moved ({m['motion']['kind']})")
+    if info["moving"]: report["machines"][name]["moved_off_cm"] = round(worst, 3); say(f"{name}: {len(info['moving'])} moving parts, moved: {worst:.3f} cm off Blender's")
+
 def check_bars(meshes):
     """test_bars: exactly 100 units wide, posts low to high from x 10 to 90 at the front (+y). The vertex colours are measured in the picture (check-bars.ps1); what the mesh holds is only noted."""
     mesh = meshes["test_bars"]; b = mesh.get_bounding_box(); width = b.max.x - b.min.x; posts = {}; span = lambda v: (min(v), max(v))
@@ -139,10 +150,11 @@ def main():
     if "import" in steps:
         options, keep = pipeline()
         for name in JOB["names"]:
-            info, meshes = import_machine(name, mat, options); check(name, info, meshes)
+            info, meshes = import_machine(name, mat, options); check(name, info, meshes); check_moves(name, info, meshes)
             if name == "test_bars": check_bars(meshes)
     if "map" in steps:
-        import showroom; showroom.build(ROOT, JOB, {n: machine_json(n) for n in JOB["names"]}, say)
+        folder = os.path.join(EXPORT, "sets"); sets = {f[:-5]: json.load(open(os.path.join(folder, f))) for f in os.listdir(folder)} if os.path.isdir(folder) else {}
+        showroom.build(ROOT, JOB, {n: machine_json(n) for n in JOB["names"]}, sets, say)
 
 try:
     main(); done = "OK" if not report["problems"] else f"{len(report['problems'])} PROBLEMS"

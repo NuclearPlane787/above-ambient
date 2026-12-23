@@ -1,6 +1,6 @@
 # Brings the exported machines into Unreal, makes their material and builds the map. Headless; can run again at any time.
 #   import.ps1                            every machine in export/, style C, the map with rows
-#   import.ps1 -Names bloomery,crusher    only these (the map then shows only these)
+#   import.ps1 -Names bloomery,belts      only these (the map then shows only these); belts is a set: all its pieces
 #   import.ps1 -Layout field              200 machines in view, for the frame time
 #   import.ps1 -Steps map                 only the map (steps: palette, material, import, map)
 # Writes Content/Machines (not committed), unreal/out/unreal.json (sizes, triangles, problems) and unreal/out/places.json.
@@ -16,7 +16,7 @@ param(
 . "$PSScriptRoot\..\..\..\Tools\harness\_common.ps1"
 $out = Join-Path $PSScriptRoot 'out'; if (-not (Test-Path $out)) { New-Item -ItemType Directory -Path $out | Out-Null }
 $export = Join-Path $PSScriptRoot '..\export'
-$Names = @($Names | Where-Object { $_ } | ForEach-Object { $_ -split ',' }); $Steps = @($Steps | ForEach-Object { $_ -split ',' })
+$Names = @($Names | Where-Object { $_ } | ForEach-Object { $_ -split ',' } | ForEach-Object { $set = Join-Path $export "sets\$_.json"; if (Test-Path $set) { (Get-Content -Raw $set | ConvertFrom-Json).pieces } else { $_ } }); $Steps = @($Steps | ForEach-Object { $_ -split ',' })
 if (-not $Names) { $Names = @(Get-ChildItem $export -Filter *.json -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.BaseName }) }
 if (-not $Names) { Stop-AAHarness "nothing in $export; build the machines first (build.ps1)" }
 $json = Join-Path $out 'unreal.json'; if (Test-Path $json) { Remove-Item -Force $json }

@@ -1,36 +1,77 @@
 # Machine models
+All machines are built from Python code in Blender: no downloads, no hand work. Change the code, run it, get the machine again. `STYLE.md` says what they look like.
 
-Every machine is a Python file that builds its model from the shared parts in `kit/`. No model files, textures or downloads: the code is the source, the rest is rebuilt from it.
-
-    & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --python-exit-code 1 -P make.py -- bloomery front,back,near,cold,night,export C
-
-That is: machine, pictures wanted, style (C if left out). Pictures go to `out/`, the model for Unreal to `export/` (both git-ignored). `make.py` runs the checks each time and exits with 1 if one fails. At most three run at once on one computer, and each stops itself after ten minutes.
-Without the Blender app: `pip install bpy==5.2.6` (Python 3.13), then `python make.py bloomery front C`.
-
-| File | What it holds |
+| File | What it does |
 |---|---|
-| `kit/parts.py` | the parts (box, rod, pipe, flange, bolt, band, handwheel, gauge, turned shapes), ports, moving parts, collision boxes, dirt, export |
-| `kit/style.py` | the look: edges, bolts, bands, bricks, dirt, and every colour. Styles A to D |
-| `kit/look.py` | the pictures: light, floor with a 1 m grid, a 1.8 m person, the material for frozen, idle and hot |
-| `kit/check.py` | what a machine has to pass before anybody looks at it |
-| `unreal/` | the way into the game: `import.ps1` (models, material, map), `shot.ps1` (a picture from the running game), `check-bars.ps1` (the test of the way in) |
+| `STYLE.md` | the look, on one page: sizes, shapes, materials, colours, heat |
+| `machines/*.py` | one file per machine: `CELLS`, `FAMILY`, `build(k)`. Sets of pieces (belts, storage) have `PIECES` |
+| `kit/parts.py` | the kit: places, basic shapes, moving parts, ports, collision, export |
+| `kit/shared.py` | what machines share: ports, lift, motor, belt drive, flywheel, bearing, door, feet, profiles, bricks, heaps, decks |
+| `kit/heavy.py` | more of them, mostly for larger machines: chute, roller table, flue, valve, switch post, snail casing, mast, rope wheel, winch, stairs, roof |
+| `kit/motion.py` | the kinds of movement, and what they mean |
+| `kit/style.py` | colours and proportions, in one table. A style changes every machine at once |
+| `kit/check.py` | what a machine must pass |
+| `make.py` | builds one machine or set, checks it, takes its pictures, exports it |
+| `build.ps1` | rebuilds all of them with one command, under a time cap; with `-Unreal` up to the finished map |
+| `group.py` | all machines in one picture, and each as a black outline |
 | `sheet.py` | puts pictures side by side, for reports; needs Pillow |
-| `machines/*.py` | one file per machine: `CELLS`, `FAMILY`, `build(k)`. `bloomery` and `crusher` are the samples; `test_bars` tests the way into Unreal |
+| `unreal/` | the way into the game: `import.ps1` (models, material, map), `shot.ps1` (a picture from the running game), `check-bars.ps1` (the test of the way in) |
 
-## Conventions
-- Metres, z up. The machine stands on x 0 to W, y 0 to D, z 0. Its front is the -y side.
-- `heat` says how much a part glows when the machine is hot, `frost` how readily it frosts over, `soot` how dirty it is, `tone` a small difference in shade. They end up in the vertex colour `aa`: R clean, G heat, B frost, A tone.
-- Colours are never written in a machine's file. Name a material from `kit/style.py`.
-- Anything that moves goes in a `with k.moves(name, pivot, axis, motion):` block and becomes a mesh of its own.
-- `export` turns the model for Unreal: there it stands on x 0 to W, y 0 to D, with its front facing +y. The `.json` beside it is in those axes too.
+## Running it
+Blender 5.2 LTS, from this folder:
+
+    & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --python-exit-code 1 -P make.py -- bloomery front,back,near,cold,night,above,export
+
+That is: machine, pictures wanted, style (C if left out). Pictures go to `out/`, models to `export/`; neither is committed. A look from anywhere is `ex/ey/ez/ax/ay/az`: from the eye to the aim, with `h` behind it for hot.
+At most three runs at once on one computer; further ones wait. A run ends after ten minutes. Exit code 1: a check failed.
+Everything at once, from nothing to the map in Unreal: `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -Unreal`.
+
+## A new machine
+```python
+"""Name, w x d x h m. What it does and how the real one works, in up to ten lines; then what each visible part is for."""
+CELLS, FAMILY = (2, 3, 2), "break"
+import math
+from mathutils import Matrix, Vector
+from kit import motion
+
+def build(k):
+    k.box((.5, .4, .3), "paint", at=(1, 1, 0))                      # stands on `at`, the middle of its underside
+    with k.moves("wheel", (1.8, 1, .9), (1, 0, 0), motion.turn(60)): k.flywheel((1.8, 1, .9), (1, 0, 0), .45)
+    k.item_port("+y", 0, "ore", "in", deep=.2)
+    k.collide((0, 0, 0), (2, 3, 1.9))
+```
+- Metres, z up. The machine stands on x 0..W, y 0..D, z 0; **its front is y = 0 and looks to -y.** In Unreal the front looks to +y; `export` turns it.
+- Nothing sticks out of the cells. Only a flue, a mast or the head of a lift may stand up to 1 m above them.
+- `k.on(side, along, into=...)`, `k.place(at, turn)` and `k.face(at, axis)` give you a space to build in, for example to make something once and set it on another side. Read their first lines in the kit.
+- Seen from the front, x runs to the right. `k.on("+y", .5)` is .5 m from the left corner **as seen from behind**, so at x = W - .5.
+- Overlap parts by a few millimetres where they join. Never let two faces lie in the same plane: they flicker. Nothing hangs in the air; the check finds what isn't joined to the floor, to 4 mm.
+- `**k` at the end of every part takes `heat`, `frost`, `soot`, `tone`. Heat and soot can be functions of the place: `heat=lambda p: .9 if p.z < .5 else .3`.
+- Hidden faces are dropped by themselves. Cheap small boxes: `bevel=0` (12 triangles instead of 44).
+
+**Ports.** Items and pipes meet the machine in the middle of a cell's edge, .5 m above the floor (`PORT_HEIGHT`). Use `item_port`, `pipe_port`, `wire_port`: they make the shape and tell the game. A belt and a pipe never share an edge of a cell. `k.hand(name, at)` marks a place where a person puts something in or works something. Rope points: `k.port("rope", name, at, facing)`.
+- A machine two cells wide has its middle on the line between two cells, but things come in at x .5 or 1.5. Let them in at the back on one side and out in front on the other, straight through the middle at a slant; or let a chute turn.
+- A machine fed from the top has a lift: `k.item_port("+y", 0, "ore", "in", deep=.55, legs=2)`, then `with k.on("+y", .5, into=.55): k.lift(spout=(1.0, 1.9), port=0)`. It finds its own height, and boards lead things into its mouth. The spout may turn to one side: `(x, y, z)`. Ore slides from 35 degrees on.
+- `machines/crusher.py` shows how things cross a machine two cells wide: in at the back on one side, out in front on the other, by a slanting chute.
+
+**Moving parts.** `with k.moves(name, pivot, axis, motion.turn(60)):` everything inside becomes a mesh of its own. See `kit/motion.py`. The check moves each part through its whole cycle; it may touch what holds it only within `bearing` metres of its axis (.12 if you say nothing). What lies loose in a machine (`heap`, `rubble`, `lump`, `belt_drive`, or `loose=True`) may be touched; give `loose=True` also to a spring or to the clip a switch blade drops into.
+- A drive belt needs no `k.moves`: `k.belt_drive(a, ra, b, rb, axis, turns=60)` with axis and turns of the wheel at a; its surface runs by itself.
+- `per_minute` of two wheels on one belt goes against their radii. A crank that turns `per_minute` moves its piston, slide or jaw at the same `per_minute`; name them in each other's `mates`.
+- Every motor gets its wire: a steel pipe (`k.pipe`, radius .012) from the switch to its box.
+
+**Sets.** A file with several pieces that join, as the belts, has `PIECES` (each with `cells`, `build`, its own limit of `triangles`) in place of `CELLS` and `build`, and a `LAYOUT` for the pictures. Pieces join on the edge of a cell without a gap: what runs on ends exactly on the edge, and both sides have the same section there.
+
+**Collision.** 1 to 8 boxes, `k.collide(low corner, high corner)`, up to 1 m above the cells where a mast or a lift stands there. A person walks along every side with a shoulder on the machine and is never caught: mostly one box over the whole outline up to 1.9 m, and others above it.
+
+## What `make.py` writes
+One mesh, and one more for each moving part; one material. The `.json` beside it: cells, ports, moving parts with pivot, axis and motion, collision, triangles, all in the game's axes in metres. Vertex colours: red clean, green heat, blue frost, alpha shade. UV 0 is a place in the palette (column = material, row = family); UV 1, where there is one, is metres along and across a belt.
 
 ## Into Unreal
     powershell -NoProfile -ExecutionPolicy Bypass -File unreal\import.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File unreal\shot.ps1 -Place bay-crusher -Hour 11 -Out picture.jpg
 
 `import.ps1` brings in everything in `export/`, headless and as often as you like, into `/Game/Machines` (not committed). It fails if a size is more than 1 cm off Blender's, a machine leaves its cells, or a single triangle is lost on the way.
-- One mesh for the body and one for each moving part, named `<machine>` and `<machine>__<part>`. The body lies on x 0..W, y 0..D; a moving part is placed at its `pivot` from the `.json` and turns about it.
-- One material, `Look/M_Machine`. UV 0 picks a point of the palette: 32 columns for materials, 8 rows for kinds of machine. New colours change two small pictures and no mesh.
+- One mesh for the body and one for each moving part, named `<machine>` and `<machine>__<part>`. The body lies on x 0..W, y 0..D; a moving part is placed at its `pivot` from the `.json` and moves about it.
+- One material, `Look/M_Machine`. UV 0 picks a point of the palette: 32 columns for materials, 16 rows for kinds of machine. New colours change two small pictures and no mesh.
 - Heat and frost, 0 to 1 each: per-instance custom data 0 and 1 on instanced meshes, custom primitive data 0 and 1 on a mesh of its own.
 - Vertex colours reach the material as they were in Blender, to 1 part in 255: the glTF importer converts them once and building the mesh converts them back. `M_Machine` has nothing to undo.
 - Nanite must not mix UVs (`lerp_u_vs` off): a number half way between two materials is a third material.

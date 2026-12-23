@@ -1,7 +1,7 @@
 """Builds /Game/Machines/Machines, the map that shows the machines. Runs inside Unreal (see in_unreal.py).
 
-layout "rows"   for each machine a bay with three of it: frozen, idle, hot. Then all machines in three lines: frozen, idle, hot.
-layout "field"  200 machines in view, as instanced meshes, for the frame time.
+layout "rows"   for each machine a bay with three of it: frozen, idle, hot. Then all machines together, three times: frozen, idle, hot. A set, as the belts, stands together as its LAYOUT says.
+layout "field"  200 machines in view with belts between them, as instanced meshes, for the frame time.
 Everything stands on whole metres with its lowest corner on a grid point, as in the game; fronts face +y. Where to stand for a picture of
 each is written to out/places.json as x,y,z,pitch,yaw for the game's -AAView."""
 import json, math, os
@@ -29,6 +29,32 @@ def person(at):
 def words(text, at, size=22):
     a = actors.spawn_actor_from_class(unreal.TextRenderActor, cm(at), unreal.Rotator(roll=0, pitch=0, yaw=-90)); t = a.text_render; t.set_text(text); t.set_world_size(size); t.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER); t.set_text_render_color(unreal.Color(r=235, g=235, b=235, a=255))
 
+def moved(part, t):
+    """Where a moving part stands at time t of its cycle, in its machine's space: kit/motion.py's pose() done with Unreal's own rotations. This is what the game has to do."""
+    m, a, L = part["motion"], V(*part["axis"]), unreal.MathLibrary; kind, w = m["kind"], math.tau * t; at = cm(part["pivot"]); turn = lambda degrees: L.rotator_from_axis_and_angle(a, degrees); go = V(0, 0, 0); rot = unreal.Rotator()
+    if kind == "turn": rot = turn(360 * t)
+    elif kind == "swing": rot = turn(m["degrees"] * math.sin(w))
+    elif kind == "rock": rot = turn(m["degrees"] * (1 - math.cos(w)) / 2)
+    elif kind == "slide": go = a * (m["metres"] * (1 - math.cos(w)) / 2)
+    elif kind == "screw": s = (1 - math.cos(w)) / 2; go = a * (m["metres"] * s); rot = turn(m["degrees"] * s)
+    elif kind == "loop": go = a * (m["metres"] * (t % 1.0)); rot = turn(m.get("degrees", 0) * (t % 1.0))
+    elif kind == "level": go = a * (m["metres"] * (min(max(t, 0), 1) - 1))
+    elif kind == "set": rot = turn(m["low"] + (m["high"] - m["low"]) * t)
+    elif kind in ("crank_slide", "crank_rod"):
+        r, rod = m["radius"], m["rod"]
+        if kind == "crank_slide": go = a * (r * math.cos(w) + math.sqrt(rod * rod - (r * math.sin(w)) ** 2) - r - rod)
+        else: s = V(*m["along"]); n = L.rotate_angle_axis(s, 90.0, a); go = s * (r * (math.cos(w) - 1)) + n * (r * math.sin(w)); rot = turn(-math.degrees(math.asin(r * math.sin(w) / rod)))
+    return unreal.Transform(location=at + go * 100, rotation=rot)
+
+def sliding(actor, path, seconds, back):
+    """Lets an actor slide along `path` (its own space, metres) in `seconds`, then back again or once more from the start."""
+    subs, lib = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem), unreal.SubobjectDataBlueprintFunctionLibrary; root = subs.k2_gather_subobject_data_for_instance(actor)[0]
+    handle, why = subs.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=root, new_class=unreal.InterpToMovementComponent)); c = lib.get_associated_object(lib.get_data(handle))
+    if c is None: raise RuntimeError(f"no sliding component: {why}")
+    points = []
+    for p in ((0, 0, 0), path): q = unreal.InterpControlPoint(); q.set_editor_properties(dict(position_control_point=cm(p), position_is_relative=True)); points.append(q)
+    c.set_editor_properties(dict(duration=max(seconds, .1), behaviour_type=unreal.InterpToBehaviourType.PING_PONG if back else unreal.InterpToBehaviourType.LOOP_RESET, control_points=points, sweep=False))
+
 def turning(actor, axis, per_minute):
     """Lets an actor turn about its own place, `axis` in its own space."""
     subs, lib = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem), unreal.SubobjectDataBlueprintFunctionLibrary; root = subs.k2_gather_subobject_data_for_instance(actor)[0]
@@ -37,32 +63,49 @@ def turning(actor, axis, per_minute):
     ax, ay, az = axis; c.set_editor_property("rotation_rate", unreal.Rotator(roll=-ax * per_minute * 6, pitch=-ay * per_minute * 6, yaw=az * per_minute * 6))      # a rotator turns the other way round about x and y
 
 class Room:
-    def __init__(self, root, infos): self.root, self.infos, self.places = root, infos, {}
+    def __init__(self, root, infos, sets): self.root, self.infos, self.sets, self.places = root, infos, sets, {}
+    def size(self, name): return self.sets[name]["size"] if name in self.sets else self.infos[name]["cells"]
+    def groups(self, names):
+        """The machines by themselves, and for the pieces of a set the set."""
+        out = []
+        for n in names:
+            whole = next((g for g, q in self.sets.items() if n in q["pieces"] and all(p in names for p in q["pieces"])), n)
+            if whole not in out: out.append(whole)
+        return out
+    def group(self, name, at, *state, **q):
+        """A machine, or a set put together, its front to -y. The set's plan is in Blender's axes, with x to the right as seen from the front; here x runs to the left."""
+        if name not in self.sets: return self.machine(name, at, *state, **q)
+        far = self.sets[name]["size"]
+        for piece, (x, y, z), turns in self.sets[name]["layout"]: W, D, H = self.infos[piece]["cells"]; w = D if turns % 2 else W; self.machine(piece, (at[0] + far[0] - x - w, at[1] + y, at[2] + z), *state, quarters=2 - turns, to_sun=False, **q)
     def mesh(self, machine, name): return unreal.load_asset(f"{self.root}/{machine}/{name}")
 
-    def machine(self, name, at, heat=0.0, frost=0.0, material=None, turned=0.0, running=True, to_sun=True):
+    def machine(self, name, at, heat=0.0, frost=0.0, material=None, t=0.0, running=True, to_sun=True, run=1.0, quarters=0):
         """One machine with its moving parts, each a mesh of its own. at: its lowest corner, in metres. to_sun: turned half round inside its cells, so the front faces -y, where the sun is; the game turns pieces the same way.
-        turned: how far its moving parts are along, in degrees."""
-        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; whole = unreal.Transform(location=cm((at[0] + W, at[1] + D, at[2]) if to_sun else at), rotation=unreal.Rotator(yaw=180.0 if to_sun else 0.0))
+        t: how far its moving parts are through their cycle. running: they move, its belts run at `run` metres a second, its lamps are lit. quarters: turned by so many quarters, seen from above, in place of to_sun."""
+        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; q = quarters % 4 or (2 if to_sun else 0); shift = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}[q]; whole = unreal.Transform(location=cm((at[0] + shift[0], at[1] + shift[1], at[2])), rotation=unreal.Rotator(yaw=90.0 * q))
         for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]]:
-            own = unreal.Transform(location=cm(pivot), rotation=L.rotator_from_axis_and_angle(V(*part["axis"]), turned) if part and turned else unreal.Rotator()); t = L.compose_transforms(own, whole)
-            a = actors.spawn_actor_from_class(unreal.StaticMeshActor, t.translation, t.rotation.rotator()); c = a.static_mesh_component; c.set_static_mesh(self.mesh(name, mesh)); a.set_actor_label(f"{mesh}")
+            own = moved(part, t) if part else unreal.Transform(); own = L.compose_transforms(own, whole)
+            a = actors.spawn_actor_from_class(unreal.StaticMeshActor, own.translation, own.rotation.rotator()); c = a.static_mesh_component; c.set_static_mesh(self.mesh(name, mesh)); a.set_actor_label(f"{mesh}")
             if part: c.set_mobility(unreal.ComponentMobility.MOVABLE)
             if material: c.set_material(0, material)
             c.set_default_custom_primitive_data_float(0, heat); c.set_default_custom_primitive_data_float(1, frost)
-            motion = part and part["motion"]
-            if running and isinstance(motion, dict) and motion.get("kind") == "turn" and frost == 0: turning(a, part["axis"], motion["per_minute"])
+            on = running and frost == 0; c.set_default_custom_primitive_data_float(2, run if on else 0.0)
+            if not on or not part: continue
+            m, back = part["motion"], part["motion"]["kind"] in ("slide", "crank_slide", "screw")
+            if m["kind"] == "turn": turning(a, part["axis"], m["per_minute"])
+            elif back or (m["kind"] == "loop" and m["metres"]): far = m.get("metres") or -2 * m["radius"]; whole_axis = L.transform_direction(whole, V(*part["axis"])); sliding(a, [q * far for q in (whole_axis.x, whole_axis.y, whole_axis.z)], 60 / m["per_minute"] / (2 if back else 1), back)
 
     def many(self, name, places, data):
-        """The same machine many times over, the way the game draws it: one instanced mesh for the body and one for each moving part."""
-        info = self.infos[name]
-        for mesh, pivot in [(info["body"], (0, 0, 0))] + [(m["mesh"], m["pivot"]) for m in info["moving"]]:
+        """The same machine many times over, the way the game draws it: one instanced mesh for the body and one for each moving part. places: lowest corner and quarter turns seen from above. data: heat, frost, run, phase."""
+        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary
+        for mesh, part in [(info["body"], None)] + [(m["mesh"], m) for m in info["moving"]]:
             a = actors.spawn_actor_from_class(unreal.StaticMeshActor, V(0, 0, 0), unreal.Rotator()); a.set_actor_label("many " + mesh); a.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
             subs, lib = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem), unreal.SubobjectDataBlueprintFunctionLibrary; root = subs.k2_gather_subobject_data_for_instance(a)[0]
             handle, why = subs.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=root, new_class=unreal.InstancedStaticMeshComponent)); c = lib.get_associated_object(lib.get_data(handle))
             if c is None: raise RuntimeError(f"no instanced mesh: {why}")
-            c.set_static_mesh(self.mesh(name, mesh)); c.set_num_custom_data_floats(2); c.add_instances([unreal.Transform(location=cm([p + q for p, q in zip(at, pivot)])) for at in places], False)
-            for i, (heat, frost) in enumerate(data): c.set_custom_data_value(i, 0, heat, False); c.set_custom_data_value(i, 1, frost, i == len(data) - 1)
+            c.set_static_mesh(self.mesh(name, mesh)); c.set_num_custom_data_floats(4); own = moved(part, 0) if part else unreal.Transform(); turned = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}; c.add_instances([L.compose_transforms(own, unreal.Transform(location=cm((at[0] + turned[at[3]][0], at[1] + turned[at[3]][1], at[2])), rotation=unreal.Rotator(yaw=90.0 * at[3]))) for at in places], False)
+            for i, numbers in enumerate(data):
+                for j, q in enumerate(numbers): c.set_custom_data_value(i, j, q, i == len(data) - 1 and j == 3)
 
     def stand(self, name, at, look_at):
         """A place to take a picture from: the player's feet are 1.6 m under the eye. Above the floor it gets an unseen block to stand on."""
@@ -70,38 +113,67 @@ class Room:
         if feet > 0: shape("Cube", (x, y, feet / 2 - .01), (1, 1, feet - .02), hidden=True, label="stand " + name)
         self.places[name] = f"{x:.2f},{y:.2f},{feet:.2f},{math.degrees(math.atan2(d[2], math.hypot(d[0], d[1]))):.1f},{math.degrees(math.atan2(d[1], d[0])):.1f}"
 
-def build(root, job, infos, say):
+    def frame(self, name, lo, hi, way, z, fill=.90, ratio=9 / 16):
+        """A place in direction `way` from the box lo..hi, eye at height z, from which the box fills the picture (the game sees 90 degrees wide)."""
+        dot = lambda a, b: sum(p * q for p, q in zip(a, b)); unit = lambda a: [p / math.sqrt(dot(a, a)) for p in a]; way = unit((*way, 0)); mid = [(p + q) / 2 for p, q in zip(lo, hi)]; pts = [(x, y, h) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for h in (lo[2], hi[2])]; near, wide = .5, 400
+        def look(t):
+            eye, at = (mid[0] + way[0] * t, mid[1] + way[1] * t, z), mid
+            for _ in range(4):
+                f = unit([p - q for p, q in zip(at, eye)]); right = unit((-f[1], f[0], 0)); up = (-f[2] * right[1], f[2] * right[0], f[0] * right[1] - f[1] * right[0]); far = [dot([p - q for p, q in zip(c, eye)], f) for c in pts]
+                if min(far) < .3: return eye, at, False
+                u, v = ([dot([p - q for p, q in zip(c, eye)], axis) / d for c, d in zip(pts, far)] for axis in (right, up)); d = math.dist(eye, at); at = [p + (q * (max(u) + min(u)) + r * (max(v) + min(v))) * d / 2 for p, q, r in zip(at, right, up)]
+            return eye, at, max(u) - min(u) < 2 * fill and max(v) - min(v) < 2 * fill * ratio
+        for _ in range(40): t = (near + wide) / 2; near, wide = (near, t) if look(t)[2] else (t, wide)
+        self.stand(name, *look(wide)[:2])
+
+def build(root, job, infos, sets, say):
     path = f"{root}/{MAP}"; levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     if not levels.new_level(path): raise RuntimeError("could not create " + path)
     env = actors.spawn_actor_from_class(unreal.load_class(None, "/Script/AboveAmbient.AAEnvironment"), V(0, 0, 0), unreal.Rotator()); env.set_actor_label("Environment")
-    shape("Cube", (0, 0, -5), (1200, 1200, 10), unreal.load_asset(root + "/Look/M_Grid"), "Floor"); room = Room(root, infos)
-    (field if job["layout"] == "field" else rows)(room, job)
+    shape("Cube", (0, 0, -5), (1200, 1200, 10), unreal.load_asset(root + "/Look/M_Grid"), "Floor"); room = Room(root, infos, sets)
+    dict(field=field, rows=rows)[job["layout"]](room, job)
     start = actors.spawn_actor_from_class(unreal.PlayerStart, V(0, -1500, 100), unreal.Rotator(roll=0, pitch=0, yaw=90)); start.set_actor_label("PlayerStart")
     if not levels.save_current_level(): raise RuntimeError("could not save " + path)
     json.dump(room.places, open(os.path.join(job["out"], "places.json"), "w"), indent=1); say(f"map {path}, layout {job['layout']}, {len(actors.get_all_level_actors())} actors")
 
 def rows(room, job):
     # a bay for each machine: frozen, idle, hot from left to right for somebody at -y, where the sun is
-    for i, name in enumerate(job["names"]):
-        W, D, H = room.infos[name]["cells"]; y = i * 16; gap = 1 if W < 3 else 2; x = 60
-        for k, (state, heat, frost) in enumerate(STATES): at = x + (2 - k) * (W + gap); room.machine(name, (at, y, 0), heat, frost); words(state, (at + W / 2, y - .35, .12), 14)
+    names = room.groups(job["names"]); y = 0
+    for name in names:
+        W, D, H = room.size(name); gap = 1 if W < 3 else 2; x = 60
+        for k, (state, heat, frost) in enumerate(STATES): at = x + (2 - k) * (W + gap); room.group(name, (at, y, 0), heat, frost); words(state, (at + W / 2, y - .35, .12), 14)
         wide = 3 * W + 2 * gap; mid = x + wide / 2; person((x + wide + .6, y + .3, 0)); d = max(wide * .60, H * 1.35) + .5
-        room.stand("bay-" + name, (mid - d * .28, y - d, 1.75), (mid, y + D / 2, H * .44)); room.stand("back-" + name, (mid + d * .28, y + D + d, 1.75), (mid, y + D / 2, H * .44))
-        room.stand("close-" + name, (x + W / 2 + .5, y - 1.6, 1.6), (x + W / 2, y + D / 2, min(1.0, H / 2)))
-    if "test_bars" in job["names"]:                                                                          # the test: vertex colours as a base colour, seen straight from the front (+y), not turned
+        lo, hi = (x, y, 0), (x + wide + .9, y + D, H); room.frame("bay-" + name, lo, hi, (-.28, -1), max(1.75, H * .42)); room.frame("back-" + name, lo, hi, (.28, 1), max(1.75, H * .42))
+        room.stand("close-" + name, (x + W / 2 + .5, y - 1.6, 1.6), (x + W / 2, y + D / 2, min(1.0, H / 2))); y += D + round(d) + 6
+    if "test_bars" in names:                                                                                 # the test: vertex colours as a base colour, seen straight from the front (+y), not turned
         probe = unreal.load_asset(room.root + "/Look/M_MachineProbe"); room.machine("test_bars", (0, 40, 0), material=probe, to_sun=False); room.stand("probe", (.5, 42.2, 1.6), (.5, 40.9, .45))
-    # all of them in three lines
-    line = [n for n in job["names"] if n != "test_bars"]; wide = sum(room.infos[n]["cells"][0] + 1 for n in line) - 1
+    # all of them together, three times: low ones in front, high ones behind
+    order = sorted((n for n in names if n != "test_bars"), key=lambda n: (room.size(n)[2], room.size(n)[0])); total = sum(room.size(n)[0] + 1 for n in order); count = max(1, round((total / 14) ** .5 * .9)) if total > 14 else 1; lines, line, x = [], [], 0
+    for n in order:
+        w = room.size(n)[0]
+        if line and x + w * .5 > total / count and len(lines) < count - 1: lines.append(line); line, x = [], 0
+        line.append(n); x += w + 1
+    lines.append(line); full = max(sum(room.size(n)[0] + 1 for n in l) - 1 for l in lines); high = max(room.size(n)[2] for n in order); deep = sum(max(room.size(n)[1] for n in l) + 1.5 for l in lines)
     for k, (state, heat, frost) in enumerate(STATES):
-        x, y = -30 - wide, k * 40
-        for n in reversed(line): room.machine(n, (x, y, 0), heat, frost); x += room.infos[n]["cells"][0] + 1        # from -y, x runs to the left
-        person((-30, y + .5, 0)); mid = -30 - wide / 2; d = max(6, wide * .56); room.stand("line-" + state, (mid - d * .12, y - d, 2.6 + d * .10), (mid, y + 1, 1.1))
+        y0 = y = 100 + round(k * (deep + full * 1.2 + 20))
+        for l in lines:
+            x = -30 - round((full - sum(room.size(n)[0] + 1 for n in l) + 1) / 2)
+            for n in l: x -= room.size(n)[0]; room.group(n, (x, round(y), 0), heat, frost); x -= 1          # from -y, x runs to the left: the first one stands on the left
+            y += max(room.size(n)[1] for n in l) + 1.5
+        person((-30 - full - .6, y0 + .3, 0)); room.frame("line-" + state, (-31 - full, y0, 0), (-30, y0 + deep, high * .8), (.18, -1), 2.4 + full * .16)
 
 def field(room, job):
-    """200 machines in rows on a street grid, each kind as often as the others, a third of them hot."""
-    names = [n for n in job["names"] if n != "test_bars"]; many = {n: ([], []) for n in names}; count = job.get("count", 200); across = 20; i = 0
+    """200 machines in rows, each kind as often as the others, a third of them hot, a belt in front of every row. All of them are in the picture from `field`."""
+    belt = "belt_4" if "belt_4" in job["names"] else None; pieces = [p for q in room.sets.values() if "belt_4" in q["pieces"] for p in q["pieces"]]; names = [n for n in job["names"] if n != "test_bars" and n not in pieces]
+    many = {n: ([], []) for n in names + [belt] if n}; count = job.get("count", 200); cells = lambda i: room.infos[names[i % len(names)]]["cells"]
+    area = sum((cells(i)[0] + 1.5) * (cells(i)[1] + 2) for i in range(count)); wide = max(24, (area * 2.2) ** .5); i, y, belts = 0, 0, 0
     while i < count:
-        r, c = divmod(i, across); n = names[(c + r * 3) % len(names)]; W, D, H = room.infos[n]["cells"]; many[n][0].append(((c - across / 2) * 4 + (4 - W) // 2, r * 5, 0)); many[n][1].append((1.0 if i % 3 == 0 else 0.0, 0.0)); i += 1
+        row, x = [], 0
+        while i < count and (not row or x + cells(i)[0] <= wide): row.append((i, x)); x += cells(i)[0] + 1; i += 1
+        for j, at in row: n = names[j % len(names)]; many[n][0].append((round(at - x / 2), y + 2, 0, 2)); many[n][1].append((1.0 if j % 3 == 0 else 0.0, 0.0, 1.0, 0.0))
+        if belt:
+            for b in range(int(x // 4)): many[belt][0].append((round(b * 4 - x / 2), y, 0, 1)); many[belt][1].append((0.0, 0.0, 1.0, 0.0)); belts += 4
+        y += max(cells(j)[1] for j, _ in row) + 3; names = names[1:] + names[:1]                            # so that no kind stands behind itself
     for n, (places, data) in many.items():
         if places: room.many(n, places, data)
-    room.stand("field", (0, -26, 14), (0, 20, 0)); room.stand("field-low", (-6, -6, 1.6), (4, 30, 1.2))
+    room.frame("field", (-wide / 2, 0, 0), (wide / 2, y, 2), (0, -1), wide * .26, .97); room.stand("field-low", (-3, -5, 1.6), (3, y * .6, 1.0)); unreal.log(f"machines: {count} machines and {belts} m of belt on {wide:.0f} x {y:.0f} m")
