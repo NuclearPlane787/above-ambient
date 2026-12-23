@@ -233,7 +233,7 @@ class Kit(Shared, Heavy):
         moving = []
         for m in self.moving:
             x, y, z = m["axis"]; motion = dict(m["motion"]); straight = motion["kind"] in ("slide", "loop", "crank_slide", "level", "screw", "shift")
-            if motion["kind"] == "screw": motion["degrees"] = -motion["degrees"]                            # Unreal's space is Blender's in a mirror: a right-hand thread turns the other way
+            if motion["kind"] in ("screw", "loop") and "degrees" in motion: motion["degrees"] = -motion["degrees"]          # Unreal's space is Blender's in a mirror: a right-hand thread turns the other way
             if motion["kind"] in PUT: motion["run"] = at_work(m)
             if "along" in motion: q = motion["along"]; motion["along"] = [q[0], -q[1], q[2]]
             moving.append(dict(name=m["name"], mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[x, -y, z] if straight else [-x, y, -z], motion=motion))     # turning by a positive angle about this axis in Unreal is the same movement

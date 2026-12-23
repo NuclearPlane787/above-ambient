@@ -12,7 +12,7 @@ STATES = (("frozen", 0.0, 1.0), ("idle", 0.0, 0.0), ("hot", 1.0, 0.0))          
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem); V = unreal.Vector
 MAP = "Machines"
 # What stands in the working line: a machine or piece, which of its ports joins, and what it joins: the number of an earlier one in this list and that one's port
-LINE = [("crusher",), ("belt_1", "in", 0, "crushed ore"), ("belt_right", "in", 1, "out"), ("belt_4", "in", 2, "out"), ("belt_slope", "in", 3, "out")]
+LINE = [("drill",), ("belt_4", "in", 0, "ore"), ("crusher", "ore", 1, "out"), ("separator", "crushed ore", 2, "crushed ore"), ("belt_4", "in", 3, "rich ore"), ("blast_furnace", "ore", 4, "out")]
 
 LAID = ("belts", "hot_belt", "pipes")          # sets whose pieces lie end to end: in the field of 200 they are no machines, but run along its rows
 
@@ -103,6 +103,7 @@ class Room:
             if not on or not part: continue
             m, back = part["motion"], part["motion"]["kind"] in ("slide", "crank_slide", "screw")
             if m["kind"] == "turn": turning(a, part["axis"], m["per_minute"])
+            elif m["kind"] == "loop" and not m["metres"]: turning(a, part["axis"], m["per_minute"] * m.get("degrees", 0) / 360)          # a wheel that comes round to the same picture after a few degrees
             elif back or (m["kind"] == "loop" and m["metres"]): far = m.get("metres") or -2 * m["radius"]; whole_axis = L.transform_direction(whole, V(*part["axis"])); sliding(a, [q * far for q in (whole_axis.x, whole_axis.y, whole_axis.z)], 60 / m["per_minute"] / (2 if back else 1), back)
 
     def many(self, name, places, data):
@@ -184,7 +185,8 @@ def line(room, job):
             mine, k, theirs = joint; other, oat, oq = stand[k]; a, b = port(name, mine), port(other, theirs); OW, OD, _ = room.infos[other]["cells"]; ox, oy = turned(b["at"][:2], oq, OW, OD); goal = (oat[0] + ox, oat[1] + oy, oat[2] + b["at"][2]); face = spin(side[b["facing"]], oq)
             q = next(q for q in range(4) if spin(side[a["facing"]], q) == (-face[0], -face[1])); x, y = turned(a["at"][:2], q, W, D); at = (goal[0] - x, goal[1] - y, goal[2] - a["at"][2]); grid = tuple(round(c) for c in at); off = max(abs(c - g) for c, g in zip(at, grid)); worst = max(worst, off); at = grid
             if off > .01: raise RuntimeError(f"{name}.{mine} does not meet {other}.{theirs}: {off * 100:.1f} cm off")
-            if a["way"] == b["way"] != "both": raise RuntimeError(f"{name}.{mine} and {other}.{theirs} both go {a['way']}")
+            if a["kind"] != b["kind"]: raise RuntimeError(f"{name}.{mine} is for {a['kind']}, {other}.{theirs} for {b['kind']}")
+            if a["way"] == b["way"]: raise RuntimeError(f"{name}.{mine} and {other}.{theirs} both go {a['way']}")
         stand.append((name, at, q)); w, d = (D, W) if q % 2 else (W, D)
         for c in ((at[0] + x, at[1] + y, at[2] + z) for x in range(w) for y in range(d) for z in range(H)):
             if c in taken: raise RuntimeError(f"{name} ({i}) and {LINE[taken[c]][0]} ({taken[c]}) both want the cell {c}")
