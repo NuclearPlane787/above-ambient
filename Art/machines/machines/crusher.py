@@ -72,7 +72,7 @@ def build(k):
     k.belt_drive((1.81, S.y, S.z), .482, (1.81, M.y, M.z), .102, X, .085, turns=bites)
     # 7. hopper: flared sheet on the cheeks, two posts under its back, stays to the lift; the ore lies highest under the spout
     def pile(u, v, h): t = (.21 + h) / .36; front = .756 - .30 * t; return (1 + (2 * u - 1) * (.334 + .25 * t), front + (.328 + .82 * t) * v, 1.80 + h)
-    k.hopper((1, .92, 1.59), (.66, .32), (1.16, 1.14), .36, shift=(0, .11)); k.rubble(pile, lambda u, v: .025 + .085 * max(0, 1 - 1.2 * math.hypot(u - .26, v - .74)), (10, 9), (.07, .15), 18, rough=.024); k.box((.67, .045, .022), "steel", at=(1, .736, 1.572), bevel=.004)
+    k.hopper((1, .92, 1.59), (.66, .32), (1.16, 1.14), .36, shift=(0, .11)); k.rubble(pile, lambda u, v: .025 + .085 * max(0, 1 - 1.2 * math.hypot(u - .26, v - .74)), (10, 9), (.07, .15), 18, rough=.024, broken=True); k.box((.67, .045, .022), "steel", at=(1, .736, 1.572), bevel=.004)
     for s in (-1, 1): k.box((.10, .3865, .022), "steel", at=(1 + s * .385, .9068, 1.574), bevel=.004); k.beam((1 + s * .40, 1.53, 1.32), (1 + s * .40, 1.53, 1.882), .045, "L", up=Y); k.box((.10, .10, .014), "paint", at=(1 + s * .405, 1.53, 1.336), rot=rx(-46.2), bevel=.003); k.box((.10, .10, .014), "paint", at=(1 + s * .405, 1.53, 1.8805), rot=rx(34.7), bevel=.003); [k.bolt(Vector((1 + s * .435, 1.53, 1.336)) + rx(-46.2) @ Vector((0, e * .030, .013)), rx(-46.2) @ Z, .010) for e in (-1, 1)]
     [k.lathe([(0, -.021), (.015, -.015), (.021, 0), (.015, .015), (0, .021)], "steel", at=(1 + s * .585, y, 1.9455), n=8) for s in (-1, 1) for y in (.4555, 1.6035)]      # knobs that close the corners of its rim
     for x in (.424, .776): k.bar((x, 2.02, 1.80), (.60, 1.53, 1.80), .035, .010, "paint", up=Z)
@@ -84,7 +84,7 @@ def build(k):
     k.pipe([at(*A, .14), at(*G, .14), at(.66, .905, .14)], .012, "steel", n=8, bend=0); k.pipe([at(*B, .14), at(*C, .14), at(*D, .14), (1.352, .70, 1.10)], .012, "steel", n=8, bend=0)
     for x, y, z in ((.585, .60, .355), (.64, .82, .355), (.86, .62, .345)): k.beam((x, y, z), (x, y, fl(y) - .022), .045, "L", "steel", up=Y, edge=0)
     def slide(u, v, h): y0 = .408 + .485 * v; y, z = y0 - .592 * h, fl(y0) + .806 * h; f = min(1, max(0, (z - fl(y)) / (.995 - (y - .70) * .325 - fl(y)))) * min(1, max(0, (y - .70) / .12)); return (left(y) + (right(y) + (1.35 - right(y)) * f - left(y)) * u, y, z)      # h square to the floor
-    k.rubble(slide, lambda u, v: .012 + .022 * min(1, v * 4) + .025 * u * v, (12, 11), (.03, .07), 26, rough=.016)
+    k.rubble(slide, lambda u, v: .012 + .022 * min(1, v * 4) + .025 * u * v, (12, 11), (.03, .07), 26, rough=.016, broken=True)
     # 9. starter: the common post with switch, meter and lamps, the wire on top, the pipe with the wire along the skid to the motor and up to the lift's
     k.switch_post((1.74, .34, .162), -Y, "motor", high=1.06, moves="switch", needle="load_needle")
     k.hand("switch", (1.74, .05, 1.17))

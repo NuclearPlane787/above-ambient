@@ -143,10 +143,10 @@ class Shared:
         def rise(u, v): p = spot(u, v, 0) - at; return top(p.x / rx, p.y / ry) * .95
         self.rubble(spot, rise, m, size, round(n * .4), mat, min(size[1] * .25, height * .25), **k)
 
-    def rubble(self, spot, rise, grid=(10, 10), size=(.04, .10), stones=16, mat="ore", rough=.018, **k):
+    def rubble(self, spot, rise, grid=(10, 10), size=(.04, .10), stones=16, mat="ore", rough=.018, broken=False, **k):
         """A bed of broken stone on any floor: single stones with sharp corners, no two alike, dark gaps between them. spot(u, v, h): the place at u, v (0 to 1 each) and h above the floor; rise(u, v): how high the bed lies there. No stone leaves the floor's edge.
-        grid: how many stones lie side by side both ways (12 triangles each, less what nobody sees); stones: loose ones on top, `size` metres; rough: how much higher or lower than its neighbours a stone lies."""
-        nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); r = self.dice("rubble", spot(0, 0, 0), spot(1, 1, 0), nu, nv).uniform; hold = lambda t: min(1, max(0, t))
+        grid: how many stones lie side by side both ways (12 triangles each, less what nobody sees); stones: loose ones on top, `size` metres; rough: how much higher or lower than its neighbours a stone lies; broken: rock fresh from the rock face, ten faces a stone and every one of another shade, for ore that lies in the open."""
+        nu, nv = grid; k.setdefault("loose", True); soot = k.pop("soot", .3); k.pop("tone", 0); place = spot; spot = lambda *q: Vector(place(*q)); r = self.dice("rubble", spot(0, 0, 0), spot(1, 1, 0), nu, nv).uniform; hold = lambda t: min(1, max(0, t)); inside = lambda t, n: min(1 - .003 * n, max(.003 * n, t))          # inside: no two corners of a stone on the same spot of the edge
         wide, deep = ((spot(*p, 0) - spot(*q, 0)).length for p, q in (((1, .5), (0, .5)), ((.5, 1), (.5, 0)))); d = min(wide / nu, deep / nv, .16)
         P = [spot(i / nu, j / nv, max(.001, rise(i / nu, j / nv) - d * .34 - rough * .3)) for i in range(nu + 1) for j in range(nv + 1)]                # what shows between the stones
         turned = (P[nv + 1] - P[0]).cross(P[1] - P[0]).dot(spot(.5, .5, 1) - spot(.5, .5, 0)) < 0; way = (lambda f: f[::-1]) if turned else (lambda f: f)
@@ -158,7 +158,8 @@ class Shared:
                 big = r(.80, 1.30); a, b, c = d * big * r(.62, .80), d * big * r(.44, .62), d * big * r(.34, .52); m = Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.55, .55), 3, "X") @ Matrix.Rotation(r(-.4, .4), 3, "Y"); top = rise(u, v) + r(-1, .6) * rough - c * .35; vs = []
                 for z in (-1, 1):
                     for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1)): w = m @ Vector((x * a * r(.55, 1.08), y * b * r(.50, 1.08), z * c * r(.60, 1.10))); vs.append(spot(hold(u + max(-.95 / nu, min(.95 / nu, w.x / lu))), hold(v + max(-.95 / nv, min(.95 / nv, w.y / lv))), max(.001, top + w.z)))
-                self.add(vs, [way(f) for f in ([3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, back=False, **k)
+                if not broken: self.add(vs, [way(f) for f in ([3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7])], mat, soot=soot, back=False, **k)
+                else: vs = [spot(inside(u + max(-.95 / nu, min(.95 / nu, w.x / lu)), q + 2 + 2 * z), inside(v + max(-.95 / nv, min(.95 / nv, w.y / lv)), 5 - q + z), max(.001, top + w.z)) for z in (-1, 1) for q in range(4) for t in [(q + .25 * z + r(-.16, .16)) * tau / 4] for w in [m @ Vector((math.cos(t) * a * r(.85, 1.40), math.sin(t) * b * r(.95, 1.55), z * c * r(.50, 1.25)))]]; self.add(vs, [way(f) for f in [[3, 2, 1, 0], [4, 5, 6, 7]] + [f for q in range(4) for f in ([q, (q + 1) % 4, 4 + q], [(q + 1) % 4, 4 + (q + 1) % 4, 4 + q])]], mat, soot=min(1, max(0, (soot if not callable(soot) else .3) + r(-.35, .5))), back=False, **k)      # its top is turned against its bottom
         for i in range(stones): s = r(*size); u, v = (r(min(.5, s / d), max(.5, 1 - s / d)) for d in (wide, deep)); self.lump(spot(u, v, rise(u, v) - rough * .3 + s * .06), s, mat, **k)          # their own size away from the walls
 
     def ember(self, at, size, hot, mat="dark", fine=1, rough=.16, turn=None, wild=.07, crust=(), **k):
