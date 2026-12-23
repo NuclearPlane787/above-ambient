@@ -93,8 +93,8 @@ def build(k):
 
 def lift(k):
     A, B, R = Vector((.50, 0, .36)), Vector((.82, 0, 1.10)), .045; L = (B - A).length; d = (B - A) / L; n = Vector((-d.z, 0, d.x)); rest = R + .009 + RAW; first = (.5 + RAW - A.z - n.z * rest) / d.z; p = (L - first) / 3; ys = (3.20, 3.62); a_minute = 5; T = p * a_minute / (tau * R)
-    for y in ys: belt(k, A + Y * y, R, B + Y * y, R, .039, -T)
-    def hook(o, s): k.extrude([(0, -.012), (.082, -.012), (.092, .012), (.084, .016), (.076, 0), (0, 0)], o - Y * .013, o + Y * .013, "steel", up=d * s, edge=0)                  # out of the belt, its tip bent up
+    for y in ys: belt(k, A + Y * y, R, B + Y * y, R, .044, -T)
+    def hook(o, s): k.extrude([(0, -.020), (.086, -.020), (.106, .030), (.094, .034), (.080, -.002), (0, -.002)], o - Y * .0215, o + Y * .0215, "trim", up=d * s, edge=0)                  # a broad shelf out of the belt, its tip bent up round the bar
     bar = lambda x, z: axle(k, (x, z), [(0, 3.05), (RAW - .004, 3.05), (RAW, 3.054), (RAW, 3.946), (RAW - .004, 3.95), (0, 3.95)], "cast_iron", 14, loose=True)
     for tag, way, s0 in (("up", 1, first), ("down", -1, .10)):
         with k.moves("bars_" + tag, A + Y * 3.41, d * way, motion.loop(round(p, 4), a_minute)):
@@ -104,9 +104,9 @@ def lift(k):
                 if way > 0: c = A + n * rest + d * (s0 + i * p); bar(c.x, c.z)
     for name, c, y0, y1 in (("low_shaft", A, 3.13, 3.665), ("top_shaft", B, 3.13, 3.79)):
         with k.moves(name, c + Y * 3.5, Y, motion.turn(round(T, 2))):
-            k.rod(c + Y * y0, c + Y * y1, .016, "steel", n=10); [k.lathe([(0, -.024), (R - .002, -.024), (R, 0), (R - .002, .024), (0, .024)], "trim", at=c + Y * y, rot=onto(Y), n=18, cap=False) for y in ys]
+            k.rod(c + Y * y0, c + Y * y1, .016, "steel", n=10); [k.lathe([(0, -.026), (R - .002, -.026), (R, 0), (R - .002, .026), (0, .026)], "trim", at=c + Y * y, rot=onto(Y), n=18, cap=False) for y in ys]
             if c is A: k.pulley(c + Y * 3.42, Y, .062, .04)
-            else: [k.lathe([(.0095, .0245), (0, .0245)], "dark", at=c + Y * y + Matrix.Rotation(a, 3, "Y") @ (X * .029), rot=onto(Y * e), n=8, cap=False, back=False) for y in ys for e in (-1, 1) for a in (.4, .4 + tau / 4, .4 + tau / 2, .4 + tau * .75)]
+            else: [k.lathe([(.0095, .0265), (0, .0265)], "dark", at=c + Y * y + Matrix.Rotation(a, 3, "Y") @ (X * .029), rot=onto(Y * e), n=8, cap=False, back=False) for y in ys for e in (-1, 1) for a in (.4, .4 + tau / 4, .4 + tau / 2, .4 + tau * .75)]
     for y in (3.30, 3.54): k.box((.13, .08, .030), "cast_iron", at=(A.x, y, 0), bevel=.005); k.box((.075, .055, .245), "paint", at=(A.x, y, .026), bevel=.006); k.bearing((A.x, y, A.z), Y, .016, .092, oiler=False)
     for y in (3.30, 3.72):
         # a post for each end: on its head sit the upper shaft's bearing and the trough
