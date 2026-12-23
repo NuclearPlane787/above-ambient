@@ -26,3 +26,5 @@
 - 2026-12-24 — Belts and item ports: the top of every belt is at 0.5 m, and items enter and leave machines at that height, in the middle of a cell's edge. A belt and its load then fit in one 1 m layer of cells, and a player can hop over it.
 - 2026-12-24 — Machine models: the front faces +Y, and the lowest grid corner is the origin. The game turns them (walls use rotation 0 = +X, 1 = +Y).
 - 2026-12-24 — Era 1 sizes in cells, width x depth x height: stove 1x1x1, bloomery 2x2x3, crusher 2x3x2, kiln 3x3x3, press 2x2x3, assembler 3x3x2, generator 2x3x2, crate 1x1x1, bin 2x2x2, controls 1x1x2. Only a flue or mast may rise up to 1 m above that, so everything fits under a 4 m wall.
+- 2026-12-24 — Pipe ports: the pipe's axis is at 0.5 m, in the middle of a cell's edge, like belts. A belt and a pipe never share an edge of a cell.
+- 2026-12-24 — Sizes of Era 2 and 3 machines: the tables in spec A02. Eras 4 to 8 follow from its drafts.
