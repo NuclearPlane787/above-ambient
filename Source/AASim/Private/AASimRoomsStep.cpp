@@ -33,7 +33,13 @@ void FAAHeatWorld::FRooms::UpdateCoefficients()
 	}
 	SlabC = SlabMaterial >= 0 ? W.CellHeatCapacity[SlabMaterial] : 1.0;
 	SlabHalf = SlabMaterial >= 0 ? HalfCell(W.Materials[SlabMaterial].Conductivity) : Never;
+	SlabG = Pass(SlabHalf + SlabHalf);
 	GroundG = Pass(SlabHalf + P.GroundResistance);
+	BodyHalf.SetNum(W.NumMaterials);
+	for (int32 Material = 0; Material < W.NumMaterials; ++Material)
+	{
+		BodyHalf[Material] = HalfCell(W.Materials[Material].Conductivity);
+	}
 
 	WallCoef.SetNum(W.WallTypes.Num());
 	for (int32 Index = 0; Index < WallCoef.Num(); ++Index)
@@ -75,14 +81,9 @@ void FAAHeatWorld::FRooms::FindStableDt()
 			Used.Add(Rec.Material);
 		}
 	}
-	const auto HalfBody = [this](int32 Material)
-	{
-		const double Conductivity = W.Materials[Material].Conductivity;
-		return Conductivity > 0.0 ? 0.5 * Dx / Conductivity : Never;
-	};
 	for (const int32 Material : Used)
 	{
-		LeastBody = FMath::Min(LeastBody, HalfBody(Material));
+		LeastBody = FMath::Min(LeastBody, BodyHalf[Material]);
 	}
 	double LeastWall = Never;  // from the surface of a wall to what holds heat behind it
 	for (const FWallCoef& Coef : WallCoef)
@@ -114,7 +115,7 @@ void FAAHeatWorld::FRooms::FindStableDt()
 	Hold(AirC, 6.0 * BestAirG);
 	for (const int32 Material : Used)
 	{
-		Hold(W.CellHeatCapacity[Material], 6.0 * Best(HalfBody(Material), { AirHalf, LeastBody, SlabHalf, P.IndoorFilm + LeastWall }));
+		Hold(W.CellHeatCapacity[Material], 6.0 * Best(BodyHalf[Material], { AirHalf, LeastBody, SlabHalf, P.IndoorFilm + LeastWall }));
 	}
 	if (SlabMaterial >= 0)
 	{
