@@ -10,6 +10,7 @@ import json
 import math
 import os
 import struct
+import zlib
 
 # One flat colour for each kind of country, as sRGB. PLACEHOLDERS: the ground and snow colours of the map's own planner, mixed
 # at the kind's mean temperature, and pulled apart a little where two neighbours came out the same.
@@ -42,6 +43,49 @@ def to_unreal(x, y, z=0.0):
 def load(folder):
     with open(os.path.join(folder, "world.json"), encoding="utf-8") as file:
         return json.load(file)
+
+
+def read_height(folder, world):
+    """height.png without any other package: how many samples a side, and a function (row, column) -> metres above the sea."""
+    height = world["height"]
+    with open(os.path.join(folder, height["file"]), "rb") as file:
+        png = file.read()
+    if png[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError(height["file"] + " is no PNG")
+    at, packed = 8, b""
+    while at < len(png):
+        size, kind = struct.unpack_from(">I4s", png, at)
+        body = png[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            wide, high, depth, colour, _, _, interlace = struct.unpack(">2I5B", body)
+            if (wide, high) != (height["samples"],) * 2 or (depth, colour, interlace) != (16, 0, 0):
+                raise RuntimeError("%s: %d x %d, %d bits, colour type %d; %d x %d and 16 bits grey expected" % (height["file"], wide, high, depth, colour, height["samples"], height["samples"]))
+        elif kind == b"IDAT":
+            packed += body
+        at += 12 + size
+    raw = zlib.decompress(packed)
+    row = wide * 2
+    rows, above = [], bytearray(row)
+    for r in range(high):
+        start = r * (row + 1)
+        how, line = raw[start], bytearray(raw[start + 1:start + 1 + row])
+        if how == 1:
+            for i in range(2, row):
+                line[i] = (line[i] + line[i - 2]) & 255
+        elif how == 2:
+            line = bytearray((a + b) & 255 for a, b in zip(line, above))
+        elif how == 3:
+            for i in range(row):
+                line[i] = (line[i] + (((line[i - 2] if i > 1 else 0) + above[i]) >> 1)) & 255
+        elif how == 4:
+            for i in range(row):
+                a, b, c = (line[i - 2] if i > 1 else 0), above[i], (above[i - 2] if i > 1 else 0)
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(line)
+        above = line
+    low, span = height["min_m"], height["max_m"] - height["min_m"]
+    return wide, lambda r, c: (rows[r][2 * c] * 256 + rows[r][2 * c + 1]) / 65535.0 * span + low
 
 
 # ---- shapes of the water ----
