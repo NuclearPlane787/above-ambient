@@ -347,7 +347,16 @@ FText AAAHUD::GetUseHint() const
 	{
 		return Piece->bDoorOpen ? NSLOCTEXT("AboveAmbient", "Hint_Shut", "Shut") : NSLOCTEXT("AboveAmbient", "Hint_Open", "Open");
 	}
-	return AABuild::IsMachine(Piece->Type) ? AAPanels::MachineName(*GetWorld(), Piece->Id) : AABuild::DisplayName(Piece->Type);
+	if (!AABuild::IsMachine(Piece->Type))
+	{
+		return AABuild::DisplayName(Piece->Type);
+	}
+	const FText Name = AAPanels::MachineName(*GetWorld(), Piece->Id);
+	// A kiln waits to be told what to make, and nothing else shows it. A stove makes nothing but heat.
+	const UAAHeatBridgeSubsystem* Heat = GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>();
+	FAAMachineView View;
+	return Piece->Type != EAAPieceType::Stove && Heat && Heat->GetMachineView(Piece->Id, View) && View.Work == EAAWork::NoRecipe
+		? FText::Format(NSLOCTEXT("AboveAmbient", "Hint_NothingChosen", "{0}: nothing chosen to make"), Name) : Name;
 }
 
 FText AAAHUD::GetDoorwayHint() const

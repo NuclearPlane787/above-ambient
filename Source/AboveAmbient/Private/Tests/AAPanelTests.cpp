@@ -1801,6 +1801,23 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		Stage.World.Tick(2);
 	}
 
+	// A kiln waits to be told what to make: one sees it without opening its window. A stove that is off waits for nothing.
+	for (const EAAPieceType Type : { EAAPieceType::Kiln, EAAPieceType::Stove })
+	{
+		const int32 Id = Stage.Place(Type, FIntVector(3, 0, 0));
+		Stage.LookAt(FVector(AABuild::GetCells(FAAPiece(Type, FIntVector(3, 0, 0))).Min + AABuild::GetCells(FAAPiece(Type, FIntVector(3, 0, 0))).Max) * 0.5);
+		const FString Name = AABuild::DisplayName(Type).ToString();
+		TestEqual(Name + TEXT(", just placed"), Hint(), Type == EAAPieceType::Kiln ? Name + TEXT(": nothing chosen to make") : Name);
+		TestTrue(Name + TEXT(": beside the crosshair, whole"), Shows(DrawHud(Stage), Hint()));
+		if (Type == EAAPieceType::Kiln)
+		{
+			Stage.Heat->SetRecipes(Id, { TEXT("charcoal") });
+			TestEqual(TEXT("told what to make: its name"), Hint(), Name);
+		}
+		Stage.Build->RemovePiece(Id);
+		Stage.World.Tick(2);
+	}
+
 	// Doors and vents: what E would do now.
 	for (const EAAPieceType Type : { EAAPieceType::DoorWall, EAAPieceType::WallVent })
 	{
