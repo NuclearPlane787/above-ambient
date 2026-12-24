@@ -3,6 +3,7 @@
 #include "AAHUD.h"
 #include "AAHudWindow.h"
 #include "AAPlayerController.h"
+#include "AATimeOfDaySubsystem.h"
 #include "AboveAmbient.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -20,7 +21,8 @@ namespace AAShowViewParts
 		Scene.Name = AABuild::DisplayName(Type);
 		Scene.Recipes = RecipesOf(World, Type);
 		Scene.StoreMetres = 12.0;
-		Scene.ClockHours = 23.4;
+		const UAATimeOfDaySubsystem* Clock = World.GetSubsystem<UAATimeOfDaySubsystem>();
+		Scene.ClockHours = Clock ? Clock->GetHours() : 23.4;
 		FAAMachineView& View = Scene.View;
 		View.PieceId = 1;
 		View.Type = Type;
@@ -68,16 +70,25 @@ namespace AAShowViewParts
 		View.FireKilowatts = Room + Flue;
 	}
 
-	/** Fills the store, and works out how long the fuel in it lasts. */
-	void Stock(FMachineScene& Scene, const FAAGoods& Goods)
+	/** Fills the store, and works out how long the fuel in it lasts, for this fire and so many stoves. */
+	void Stock(const UWorld& World, FMachineScene& Scene, const FAAGoods& Goods, int32 Stoves = 0)
 	{
 		Scene.Store = Goods;
 		for (const FName Fuel : FuelsOf(Scene.View.Type))
 		{
 			Scene.View.Fuel.Add(Fuel, Goods.Count(Fuel));
 		}
-		const FFuelUse Use = FuelUseOf(Scene.View, Scene.Recipes);
-		Scene.FuelMinutes = FuelLastsMinutes(Goods, MakeArrayView(&Use, 1), 0);
+		TArray<AAFuel::FFire> Fires;
+		Fires.Add({ Scene.View, &FireOf(World, Scene.View.Type), Scene.Recipes });
+		for (int32 Stove = 0; Stove < Stoves; ++Stove)
+		{
+			AAFuel::FFire& Fire = Fires.AddDefaulted_GetRef();
+			Fire.View.Type = EAAPieceType::Stove;
+			Fire.View.Work = EAAWork::Working;
+			Fire.View.bBurnsFuel = true;
+			Fire.Kind = &FireOf(World, EAAPieceType::Stove);
+		}
+		Scene.Lasts = AAFuel::Forecast(Goods, Fires, 0);
 	}
 
 	/** The goods of an evening's base. */
@@ -98,7 +109,7 @@ namespace AAShowViewParts
 				FMachineScene Scene = Machine(World, EAAPieceType::Press, EAAWork::Working, 12.4);
 				Take(Scene, TEXT("iron_plate_and_rod"), 0.62);
 				Scene.View.RoomKilowatts = 0.5;
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("PressSlow"), [](const UWorld& World)
@@ -107,7 +118,7 @@ namespace AAShowViewParts
 				Take(Scene, TEXT("wrought_iron"), 0.35);
 				Scene.View.Recipes = { TEXT("wrought_iron") };
 				Scene.View.RoomKilowatts = 0.3;
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("PressCold"), [](const UWorld& World)
@@ -115,34 +126,34 @@ namespace AAShowViewParts
 				FMachineScene Scene = Machine(World, EAAPieceType::Press, EAAWork::TooCold, -21.3);
 				Scene.Name = FText::FromString(TEXT("Press 2"));
 				Take(Scene, TEXT("copper_wire"), 0.8);
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("AssemblerWarm"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Assembler, EAAWork::Working, 78.0);
 				Take(Scene, TEXT("frame"), 0.08);
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("AssemblerHot"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Assembler, EAAWork::TooHot, 92.0);
 				Take(Scene, TEXT("coil"), 0.5);
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("AssemblerWaits"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Assembler, EAAWork::WaitingForGoods, 4.0);
 				Scene.View.Missing = { { TEXT("iron_plate"), 1.0 }, { TEXT("iron_rod"), 4.0 } };
-				Stock(Scene, { { TEXT("iron_plate"), 1.0 } });
+				Stock(World, Scene, { { TEXT("iron_plate"), 1.0 } });
 				return Scene;
 			} },
 			{ TEXT("CrusherOff"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Crusher, EAAWork::Off, -32.0);
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("CrusherNoStore"), [](const UWorld& World)
@@ -154,34 +165,34 @@ namespace AAShowViewParts
 			{ TEXT("Bloomery"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::Working, 24.0);
-				Fire(Scene, 1238.0, 1100.0, 1500.0, 0.0, 12.0, 34.0);
+				Fire(Scene, 1300.0, 1100.0, 1500.0, 0.0, 19.0, 34.0);
 				Take(Scene, TEXT("iron_bloom"), 0.41);
 				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("BloomeryHeats"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::HeatingUp, -11.0);
-				Fire(Scene, 640.0, 1100.0, 1500.0, 2.4, 9.0, 21.0);
+				Fire(Scene, 640.0, 1100.0, 1500.0, 5.04, 9.6, 0.0);
 				Scene.View.BatchesDone = 0;
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("BloomeryWaits"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::WaitingForGoods, 3.0);
-				Fire(Scene, 410.0, 1100.0, 1500.0, 0.0, 3.0, 0.0);
+				Fire(Scene, 410.0, 1100.0, 1500.0, 0.0, 6.1, 0.0);
 				Scene.View.Missing = { { TEXT("crushed_hematite"), 4.0 } };
 				Scene.View.Inside = { { TEXT("charcoal"), 3.2 } };
-				Stock(Scene, { { TEXT("crushed_hematite"), 36.0 }, { TEXT("charcoal"), 60.0 } });
+				Stock(World, Scene, { { TEXT("crushed_hematite"), 36.0 }, { TEXT("charcoal"), 60.0 } });
 				return Scene;
 			} },
 			{ TEXT("BloomeryNoCharcoal"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::NoFuel, -18.0);
-				Fire(Scene, 96.0, 1100.0, 1500.0, 0.0, 0.7, 0.0);
-				Stock(Scene, { { TEXT("crushed_hematite"), 80.0 }, { TEXT("timber"), 300.0 } });
+				Fire(Scene, 96.0, 1100.0, 1500.0, 0.0, 1.5, 0.0);
+				Stock(World, Scene, { { TEXT("crushed_hematite"), 80.0 }, { TEXT("timber"), 300.0 } });
 				return Scene;
 			} },
 			{ TEXT("KilnNew"), [](const UWorld& World)
@@ -189,56 +200,54 @@ namespace AAShowViewParts
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::NoRecipe, -26.0);
 				Fire(Scene, -26.0, 0.0, 0.0, 0.0, 0.0, 0.0);
 				Scene.View.BatchesDone = 0;
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("Kiln"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::Working, 31.0);
 				Scene.View.Recipes = { TEXT("bricks") };
-				Fire(Scene, 1010.0, 900.0, 1200.0, 6.5, 11.0, 32.0);
+				Fire(Scene, 1050.0, 900.0, 1200.0, 4.1, 17.0, 8.5);
 				Take(Scene, TEXT("bricks"), 0.73);
 				Scene.View.Inside = { { TEXT("clay"), 30.0 } };
-				Stock(Scene, Evening());
-				Scene.FuelUsers = 3;
-				Scene.FuelMinutes *= 0.4;
+				Stock(World, Scene, Evening(), 2);
 				return Scene;
 			} },
 			{ TEXT("KilnCools"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::HeatingUp, 18.0);
 				Scene.View.Recipes = { TEXT("charcoal") };
-				Fire(Scene, 1010.0, 300.0, 700.0, 0.0, 14.0, 0.0);
-				Stock(Scene, Evening());
+				Fire(Scene, 1010.0, 300.0, 700.0, 0.0, 16.5, 0.0);
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("KilnNoFuel"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::NoFuel, -9.0);
 				Scene.View.Recipes = { TEXT("quicklime") };
-				Fire(Scene, 210.0, 900.0, 1200.0, 0.0, 2.0, 0.0);
-				Stock(Scene, { { TEXT("limestone"), 400.0 } });
+				Fire(Scene, 210.0, 900.0, 1200.0, 0.0, 3.6, 0.0);
+				Stock(World, Scene, { { TEXT("limestone"), 400.0 } });
 				return Scene;
 			} },
 			{ TEXT("Stove"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Stove, EAAWork::Working, 21.0);
-				Fire(Scene, 0.0, 0.0, 0.0, 1.6, 10.0, 0.0);
-				Stock(Scene, Evening());
+				Fire(Scene, 0.0, 0.0, 0.0, 1.44, 10.0, 0.0);
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("StoveNoFuel"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Stove, EAAWork::NoFuel, 6.0);
 				Fire(Scene, 0.0, 0.0, 0.0, 0.0, 0.4, 0.0);
-				Stock(Scene, { { TEXT("clay"), 100.0 } });
+				Stock(World, Scene, { { TEXT("clay"), 100.0 } });
 				return Scene;
 			} },
 			{ TEXT("StoveOff"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Stove, EAAWork::Off, -2.0);
 				Fire(Scene, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-				Stock(Scene, Evening());
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 		};

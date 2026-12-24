@@ -32,6 +32,23 @@ struct FAARecipeView
 	FAAGoods In;             // for one batch
 	FAAGoods Out;
 	double BatchSeconds = 0.0;  // real seconds at full speed and normal game speed
+	double HeatKilowatts = 0.0; // what a batch gives while it goes on; negative: what it takes
+	double LowCelsius = 0.0, HighCelsius = 0.0;  // the hearth it needs; both 0 for a machine without one
+};
+
+/** What the fire of a kind of machine is like, from Data/machines.json and Data/items.json. */
+struct FAAFireView
+{
+	struct FFuel
+	{
+		FName Item;
+		double MegajoulesPerKg = 0.0;           // on the game's clock, as the kilowatts are
+	};
+	TArray<FFuel> Fuels;                      // first choice first; none: this kind of machine has no fire
+	double MostKilowatts = 0.0;               // of a full fire, with what goes up the flue
+	double FlueShare = 0.0;                   // of that, up the flue
+	double HearthKilojoulesPerKelvin = 0.0;   // what the hearth holds; 0: there is none, as in a stove
+	double ShellKilowattsPerKelvin = 0.0;     // from the hearth to the machine round it
 };
 
 struct FAAMachineView

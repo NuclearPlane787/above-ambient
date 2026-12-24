@@ -369,6 +369,12 @@ void UAAHeatBridgeSubsystem::LearnNames()
 				View.Out.Add(ItemNames[Output.Item], Output.Amount);
 			}
 			View.BatchSeconds = Recipes[Recipe].BatchSeconds;
+			View.HeatKilowatts = Recipes[Recipe].HeatJoules / Recipes[Recipe].BatchSeconds / 1000.0;
+			if (Buildings[Building].Fire.HasHearth())
+			{
+				View.LowCelsius = Recipes[Recipe].TMin - KelvinOffset;
+				View.HighCelsius = Recipes[Recipe].TMax - KelvinOffset;
+			}
 		}
 	}
 }
@@ -847,6 +853,26 @@ TArray<FAARecipeView> UAAHeatBridgeSubsystem::GetRecipesFor(EAAPieceType Type) c
 {
 	const TArray<FAARecipeView>* Views = RecipesOfType.Find(Type);
 	return Views ? *Views : TArray<FAARecipeView>();
+}
+
+FAAFireView UAAHeatBridgeSubsystem::GetFireOf(EAAPieceType Type) const
+{
+	FAAFireView View;
+	const int32* Building = BuildingOfType.Find(Type);
+	if (Building == nullptr || !Sim->Processes.GetBuildings()[*Building].Fire.Exists())
+	{
+		return View;
+	}
+	const FAAFire& Fire = Sim->Processes.GetBuildings()[*Building].Fire;
+	for (const int32 Fuel : Sim->Processes.GetFuels(*Building))
+	{
+		View.Fuels.Add({ ItemNames[Fuel], Sim->Processes.GetItems()[Fuel].FuelHeat / 1.0e6 });
+	}
+	View.MostKilowatts = Fire.MostWatts / 1000.0;
+	View.FlueShare = Fire.FlueShare;
+	View.HearthKilojoulesPerKelvin = Fire.HearthHeatCapacity / 1000.0;
+	View.ShellKilowattsPerKelvin = Fire.ShellConductance / 1000.0;
+	return View;
 }
 
 bool UAAHeatBridgeSubsystem::SetRecipes(int32 PieceId, const TArray<FName>& Recipes)

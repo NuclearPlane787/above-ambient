@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AAFuel.h"
 #include "AAGameViews.h"
 #include "AAGoods.h"
 
@@ -32,6 +33,12 @@ namespace AAPanels
 	FText Kilowatts(double Kilowatts, bool bSigned = false);
 	/** "09:42" */
 	FText ClockText(double Hours);
+	/** Hours of the game's clock in which the sim goes on by this many seconds. Every time a window names goes through here or the next one. */
+	double ClockHours(double SimSeconds);
+	/** What is used up in a minute of the sim, by the hour of the clock. */
+	double PerClockHour(double PerSimMinute);
+	/** How long something takes on the clock: "12 min", "2 h 24 min", "3 h", "17 h", "2.5 days". */
+	FText ClockSpan(double Hours);
 
 	/** Which way a machine that works is held back by the air it feels. */
 	enum class EHeldBack : uint8 { No, Cold, Heat };
@@ -49,23 +56,8 @@ namespace AAPanels
 	/** What a machine is set to make when it is placed (CONTRACT, decision 8), first choice first. Empty for a kiln: that waits to be told. */
 	const TArray<FName>& OwnHabit(EAAPieceType Type);
 
-	/** What one machine takes of the fuel in its store, by the minute at normal speed. */
-	struct FFuelUse
-	{
-		TArray<FName> Burns;            // first choice first
-		double FireMegajoules = 0.0;    // for its fire, a minute, from whatever it burns
-		FName Takes;                    // a fuel that its recipe takes as goods (charcoal in a bloomery)
-		double TakesKg = 0.0;           // a minute
-		bool IsNothing() const { return FireMegajoules <= 0.0 && TakesKg <= 0.0; }
-	};
-	FFuelUse FuelUseOf(const FAAMachineView& View, const TArray<FAARecipeView>& Recipes);
-	/**
-	 * Minutes at normal speed until user Which finds no fuel in the store any more, if all users go on
-	 * as they do now. -1 if that never happens: it uses none.
-	 */
-	double FuelLastsMinutes(const FAAGoods& Store, TArrayView<const FFuelUse> Users, int32 Which);
-	/** "Fuel lasts 30 min, until 09:42.", "Fuel for all 3 fires lasts 2.5 days." Empty for a negative number of minutes. */
-	FText LastsText(double Minutes, double NowHours, int32 Fires = 1);
+	/** "Charcoal lasts 17 h, until 10:12.", "Timber for both fires lasts 2.5 days." Empty if the fire uses none. */
+	FText LastsText(const AAFuel::FForecast& Forecast, double NowHours);
 
 	// ---- Windows (AAMachineWindow.cpp) ----
 
@@ -77,8 +69,7 @@ namespace AAPanels
 		TArray<FAARecipeView> Recipes;    // all it can make
 		FAAGoods Store;                   // what lies in its store
 		double StoreMetres = 0.0;
-		double FuelMinutes = -1.0;        // how long the fuel lasts; -1: none is being used
-		int32 FuelUsers = 1;              // machines that burn from this store now, this one included
+		AAFuel::FForecast Lasts;          // how long its fuel lasts for all the fires that use it
 		double ClockHours = 0.0;
 	};
 
@@ -129,8 +120,9 @@ namespace AAPanels
 	bool GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out);
 	/** "Press", or "Press 2" for the second one that was placed. Asks the game. */
 	FText MachineName(const UWorld& World, int32 PieceId);
-	/** Every recipe of a kind of machine. Asks the bridge once and remembers. */
+	/** Every recipe of a kind of machine, and what its fire is like. They ask the bridge once and remember. */
 	const TArray<FAARecipeView>& RecipesOf(const UWorld& World, EAAPieceType Type);
+	const FAAFireView& FireOf(const UWorld& World, EAAPieceType Type);
 
 	// ---- The room (AARoomPanel.cpp) ----
 

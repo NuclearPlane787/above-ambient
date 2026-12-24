@@ -1,0 +1,48 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AAGameViews.h"
+
+/**
+ * How long the fuel in a store lasts, and when a hearth is hot, worked out from plain views.
+ *
+ * Every fire that lives off the store is played on from where it stands, by the same rules as the sim's
+ * (AASimProcessSystem.cpp, StepHearth): full fire until the hearth has reached the middle of its recipe's window, then
+ * only what the shell loses and the batch does not give, and whole batches of goods at a time. So a hearth that heats
+ * up counts once, and not as if it did so all night. It goes from one change to the next, not step by step: some
+ * hundred changes for ten days.
+ *
+ * What it takes for granted: every machine goes on with what it does now, and has the goods for it that are no fuel.
+ */
+namespace AAFuel
+{
+	/** One fire that works from the store. */
+	struct FFire
+	{
+		FAAMachineView View;
+		const FAAFireView* Kind = nullptr;          // what this kind of fire is like
+		TConstArrayView<FAARecipeView> Recipes;     // all this kind of machine can make
+	};
+
+	/** What the fires do to the fuel that one of them goes through. */
+	struct FForecast
+	{
+		FName Fuel;                // none: the fire that was asked about uses none now
+		int32 Fires = 0;           // how many go through this fuel now, the one that was asked about included
+		double Seconds = 0.0;      // at normal speed, until the first of them finds too little of it in the store
+		bool bLonger = false;      // it is more than that: nobody looks farther ahead than MostSeconds
+	};
+	/** Ten days of the clock. */
+	constexpr double MostSeconds = 24000.0;
+
+	/** Whether a fire takes part: it burns, or it does as soon as its hearth has come down to its recipe. */
+	bool IsLit(const FAAMachineView& View);
+	/** The fuel a fire goes through: what its recipe takes of it as goods, else the first it can burn that is there. None for no fire. */
+	FName FuelOf(const FFire& Fire, const FAAGoods& Store);
+
+	/** For the fire at place Which of the list. Fires that are not lit count for nothing. */
+	FForecast Forecast(const FAAGoods& Store, TConstArrayView<FFire> Fires, int32 Which);
+
+	/** Seconds at normal speed until a hearth at full fire has reached the window of a recipe: 0 if it has. -1 if it never will. */
+	double SecondsToHeat(const FAAFireView& Fire, double WindowLowCelsius, double HearthCelsius, double BodyCelsius);
+}

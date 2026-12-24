@@ -27,12 +27,11 @@ namespace AAPanelWords
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Panel_Degrees", "{0} °C"), Number(Celsius, Digits));
 	}
 
-	/** Real heat values, MJ/kg (spec 004, A5). Only how they compare matters here. */
-	double MegajoulesOf(FName Fuel)
+	/** "Charcoal", to begin a sentence with. */
+	FText Capital(const FText& Word)
 	{
-		static const FName Charcoal(TEXT("charcoal"));
-		static const FName Coal(TEXT("coal"));
-		return Fuel == Charcoal ? 30.0 : Fuel == Coal ? 25.0 : 15.0;
+		const FString Text = Word.ToString();
+		return FText::FromString(Text.Left(1).ToUpper() + Text.Mid(1));
 	}
 
 	/** "No charcoal.", "No timber, charcoal or coal." */
@@ -102,6 +101,35 @@ FText AAPanels::ClockText(double Hours)
 	const double Wrapped = Hours - 24.0 * FMath::FloorToDouble(Hours / 24.0);
 	const int32 Minutes = FMath::Clamp(FMath::FloorToInt32(Wrapped * 60.0 + 1.0e-6), 0, 24 * 60 - 1);
 	return FText::FromString(FString::Printf(TEXT("%02d:%02d"), Minutes / 60, Minutes % 60));
+}
+
+double AAPanels::ClockHours(double SimSeconds)
+{
+	return SimSeconds * UAATimeOfDaySubsystem::ClockSecondsPerSimSecond() / 3600.0;
+}
+
+double AAPanels::PerClockHour(double PerSimMinute)
+{
+	return PerSimMinute / ClockHours(60.0);
+}
+
+FText AAPanels::ClockSpan(double Hours)
+{
+	const double Minutes = FMath::Clamp(FMath::IsFinite(Hours) ? FMath::RoundHalfFromZero(Hours * 60.0) : 0.0, 1.0, 1.0e8);
+	const int32 Whole = static_cast<int32>(Minutes);
+	if (Whole >= 24 * 60)
+	{
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Span_Days", "{0} days"), AAPanelWords::Number(FMath::FloorToDouble(Minutes / 144.0) / 10.0, 1));
+	}
+	if (Whole < 60)
+	{
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Span_Minutes", "{0} min"), FText::AsNumber(Whole));
+	}
+	// From ten hours up the minutes say nothing more.
+	const int32 Rest = Whole % 60;
+	return Whole >= 600 || Rest == 0
+		? FText::Format(NSLOCTEXT("AboveAmbient", "Span_Hours", "{0} h"), FText::AsNumber(FMath::RoundToInt32(Whole / 60.0)))
+		: FText::Format(NSLOCTEXT("AboveAmbient", "Span_HoursMinutes", "{0} h {1} min"), FText::AsNumber(Whole / 60), FText::AsNumber(Rest));
 }
 
 AAPanels::EHeldBack AAPanels::HeldBack(const FAAMachineView& View)
@@ -220,105 +248,21 @@ const TArray<FName>& AAPanels::OwnHabit(EAAPieceType Type)
 	return UAAHeatBridgeSubsystem::GetFirstRecipes(Type);
 }
 
-AAPanels::FFuelUse AAPanels::FuelUseOf(const FAAMachineView& View, const TArray<FAARecipeView>& Recipes)
+FText AAPanels::LastsText(const AAFuel::FForecast& Forecast, double NowHours)
 {
-	FFuelUse Use;
-	Use.Burns = FuelsOf(View.Type);
-	if (Use.Burns.Num() == 0)
-	{
-		return Use;
-	}
-	if (View.FuelKgPerMinute > 0.0)
-	{
-		// The kilograms are of what burns now: its first choice of what the store has.
-		const FName* Burning = Use.Burns.FindByPredicate([&View](FName Fuel) { return View.Fuel.Count(Fuel) > 0.0; });
-		Use.FireMegajoules = View.FuelKgPerMinute * AAPanelWords::MegajoulesOf(Burning ? *Burning : Use.Burns[0]);
-	}
-	const FAARecipeView* Recipe = View.Work == EAAWork::Working && !View.Recipe.IsNone()
-		? Recipes.FindByPredicate([&View](const FAARecipeView& Candidate) { return Candidate.Id == View.Recipe; }) : nullptr;
-	if (Recipe && Recipe->BatchSeconds > 0.0)
-	{
-		for (const FAAGoodsLine& Line : Recipe->In.Lines)
-		{
-			if (Use.Burns.Contains(Line.Item))
-			{
-				Use.Takes = Line.Item;
-				Use.TakesKg = Line.Quantity * 60.0 / Recipe->BatchSeconds * FMath::Clamp(View.Speed, 0.0, 1.0);
-			}
-		}
-	}
-	return Use;
-}
-
-double AAPanels::FuelLastsMinutes(const FAAGoods& Store, TArrayView<const FFuelUse> Users, int32 Which)
-{
-	if (!Users.IsValidIndex(Which) || Users[Which].IsNothing())
-	{
-		return -1.0;
-	}
-	constexpr double None = 1.0e-9;
-	FAAGoods Left = Store;
-	auto Has = [&Left](FName Fuel) { return Left.Count(Fuel) > None; };
-	auto FirstOf = [&Has](const FFuelUse& Use) { const FName* Fuel = Use.Burns.FindByPredicate(Has); return Fuel ? *Fuel : FName(); };
-
-	// From one fuel running out to the next. In each stretch every fire burns its first choice of what is left.
-	double Minutes = 0.0;
-	for (int32 Stretch = 0; Stretch < 16; ++Stretch)
-	{
-		const FFuelUse& Asked = Users[Which];
-		if ((Asked.FireMegajoules > 0.0 && FirstOf(Asked).IsNone()) || (Asked.TakesKg > 0.0 && !Has(Asked.Takes)))
-		{
-			break;
-		}
-		TMap<FName, double> KgPerMinute;
-		for (const FFuelUse& Use : Users)
-		{
-			const FName Burning = FirstOf(Use);
-			if (Use.FireMegajoules > 0.0 && !Burning.IsNone())
-			{
-				KgPerMinute.FindOrAdd(Burning) += Use.FireMegajoules / AAPanelWords::MegajoulesOf(Burning);
-			}
-			if (Use.TakesKg > 0.0 && Has(Use.Takes))
-			{
-				KgPerMinute.FindOrAdd(Use.Takes) += Use.TakesKg;
-			}
-		}
-		double Next = TNumericLimits<double>::Max();
-		FName Empties;
-		for (const TPair<FName, double>& Rate : KgPerMinute)
-		{
-			const double Until = Left.Count(Rate.Key) / Rate.Value;
-			if (Until < Next)
-			{
-				Next = Until;
-				Empties = Rate.Key;
-			}
-		}
-		for (const TPair<FName, double>& Rate : KgPerMinute)
-		{
-			Left.Add(Rate.Key, Rate.Key == Empties ? -Left.Count(Rate.Key) : -Rate.Value * Next);
-		}
-		Minutes += Next;
-	}
-	return Minutes;
-}
-
-FText AAPanels::LastsText(double Minutes, double NowHours, int32 Fires)
-{
-	if (Minutes < 0.0 || !FMath::IsFinite(Minutes))
+	if (Forecast.Fuel.IsNone())
 	{
 		return FText::GetEmpty();
 	}
-	const FText Fuel = Fires > 1
-		? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForFires", "Fuel for all {0} fires"), FText::AsNumber(Fires))
-		: NSLOCTEXT("AboveAmbient", "Fuel_ForOne", "Fuel");
-	const double ClockHours = Minutes * UAATimeOfDaySubsystem::ClockSecondsPerSimSecond() / 60.0;
-	if (ClockHours >= 24.0)
+	const FText Name = AAPanelWords::Capital(AAGoods::ItemName(Forecast.Fuel));
+	const FText Fuel = Forecast.Fires > 2 ? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForAll", "{0} for all {1} fires"), Name, FText::AsNumber(Forecast.Fires))
+		: Forecast.Fires == 2 ? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForBoth", "{0} for both fires"), Name) : Name;
+	const double Hours = ClockHours(Forecast.Seconds);
+	if (Forecast.bLonger)
 	{
-		return FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsDays", "{0} lasts {1} days."), Fuel, AAPanelWords::Number(FMath::FloorToDouble(ClockHours / 24.0 * 10.0) / 10.0, 1));
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsLonger", "{0} lasts more than {1}."), Fuel, ClockSpan(Hours));
 	}
-	const int32 Whole = FMath::FloorToInt32(Minutes + 1.0e-6);
-	return Whole >= 1
-		? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_Lasts", "{0} lasts {1} min, until {2}."), Fuel, FText::AsNumber(Whole), ClockText(NowHours + ClockHours))
-		: FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsSeconds", "{0} lasts less than a minute, until {1}."), Fuel, ClockText(NowHours + ClockHours));
+	return Hours >= 24.0
+		? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsDays", "{0} lasts {1}."), Fuel, ClockSpan(Hours))
+		: FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsUntil", "{0} lasts {1}, until {2}."), Fuel, ClockSpan(Hours), ClockText(NowHours + Hours));
 }

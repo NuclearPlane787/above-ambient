@@ -161,24 +161,25 @@ namespace AAMachineWindowParts
 		Marker(Painter, X, Width, PlaceOf(View.HearthCelsius), BarY, Degrees(View.HearthCelsius), Color);
 	}
 
-	/** What burns now, or that nothing does. */
+	/** What burns now, by the hour of the clock, or that nothing does. */
 	FText BurnsText(const FMachineScene& Scene)
 	{
 		const FAAMachineView& View = Scene.View;
-		const FFuelUse Use = FuelUseOf(View, Scene.Recipes);
-		FAAGoods Burnt;
-		if (View.FuelKgPerMinute > 0.0)
+		const FName Fuel = Scene.Lasts.Fuel;
+		const FAARecipeView* InHand = View.Work == EAAWork::Working ? FindRecipe(Scene.Recipes, View.Recipe) : nullptr;
+		const double Burnt = PerClockHour(View.FuelKgPerMinute);
+		if (View.Type == EAAPieceType::Bloomery && InHand && InHand->In.Count(Fuel) > 0.0)
 		{
-			const FName* Burning = Use.Burns.FindByPredicate([&View](FName Fuel) { return View.Fuel.Count(Fuel) > 0.0; });
-			Burnt.Add(Burning ? *Burning : Use.Burns[0], View.FuelKgPerMinute);
+			// The charcoal that a bloom takes is what heats the hearth, not something beside it. Only while the hearth
+			// is still short of where it is held does the fire burn more.
+			return Burnt > 0.05
+				? FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsBoth", "Burns {0} an hour besides the batch's own."), AAGoods::AmountText(Fuel, Burnt))
+				: FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsBatch", "Burns the batch's {0}, {1} an hour."), AAGoods::AmountText(Fuel, InHand->In.Count(Fuel)),
+					QuantityText(Fuel, InHand->In.Count(Fuel) / ClockHours(InHand->BatchSeconds)));
 		}
-		if (View.Type == EAAPieceType::Bloomery)
+		if (Burnt > 0.0 && !Fuel.IsNone())
 		{
-			Burnt.Add(Use.Takes, Use.TakesKg);  // the charcoal of a bloom is what heats it
-		}
-		if (!Burnt.IsEmpty())
-		{
-			return FText::Format(NSLOCTEXT("AboveAmbient", "Fire_Burns", "Burns {0} a minute."), Burnt.ToText());
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsHour", "Burns {0} an hour."), AAGoods::AmountText(Fuel, Burnt));
 		}
 		return View.Work == EAAWork::Working && View.bHasHearth
 			? NSLOCTEXT("AboveAmbient", "Fire_Itself", "The batch keeps itself hot.")
@@ -266,7 +267,7 @@ namespace AAMachineWindowParts
 			Painter.TextIn(X + Width, Top, Width * 0.24, Row.Has, 18.0, Color, EAAAlign::Right, Row.bLacks);
 			Top += GoodsRowHeight;
 		}
-		Painter.TextIn(X, Top + 6.0, Width, LastsText(Scene.FuelMinutes, Scene.ClockHours, Scene.FuelUsers), 18.0, FAAHudPainter::Ink());
+		Painter.TextIn(X, Top + 6.0, Width, LastsText(Scene.Lasts, Scene.ClockHours), 18.0, FAAHudPainter::Ink());
 	}
 
 	/** The switch in the top right corner of the window. */
@@ -536,7 +537,7 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	constexpr double HeadHeight = 98.0;
 	const double StateHeight = bStove ? 52.0 : 92.0;
 	const double LeftHeight = bStove ? 114.0 : bFire ? 210.0 : 160.0;
-	const double RightHeight = 30.0 + GoodsRowHeight * Rows.Num() + (Scene.FuelMinutes >= 0.0 ? 34.0 : 0.0);
+	const double RightHeight = 30.0 + GoodsRowHeight * Rows.Num() + (Scene.Lasts.Fuel.IsNone() ? 0.0 : 34.0);
 	const double MiddleHeight = FMath::Max(LeftHeight, RightHeight) + 24.0;
 	const double ChoicesHeight = Choices.Num() > 0 ? 36.0 + ChoiceStep * Choices.Num() + 12.0 : 0.0;
 	constexpr double FootHeight = 38.0;
@@ -748,22 +749,44 @@ FText AAPanels::MachineName(const UWorld& World, int32 PieceId)
 	return Night ? Night->GetMachineName(PieceId) : FText::GetEmpty();
 }
 
+namespace AAMachineWindowParts
+{
+	/** What the bridge knows of a kind of machine. It comes from data files that do not change while the game runs. */
+	struct FKind
+	{
+		bool bAsked = false;
+		TArray<FAARecipeView> Recipes;
+		FAAFireView Fire;
+	};
+
+	const FKind& KindOf(const UWorld& World, EAAPieceType Type)
+	{
+		static FKind Known[static_cast<int32>(EAAPieceType::Count)];
+		static const FKind None;
+		const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>();
+		if (!AABuild::IsMachine(Type) || Heat == nullptr || !Heat->IsReady())
+		{
+			return None;
+		}
+		FKind& Kind = Known[static_cast<int32>(Type)];
+		if (!Kind.bAsked)
+		{
+			Kind.bAsked = true;
+			Kind.Recipes = Heat->GetRecipesFor(Type);
+			Kind.Fire = Heat->GetFireOf(Type);
+		}
+		return Kind;
+	}
+}
+
 const TArray<FAARecipeView>& AAPanels::RecipesOf(const UWorld& World, EAAPieceType Type)
 {
-	// They come from data files that do not change while the game runs, and reading them takes the bridge a while.
-	static TMap<EAAPieceType, TArray<FAARecipeView>> Known;
-	static const TArray<FAARecipeView> None;
-	if (Type == EAAPieceType::Stove || !AABuild::IsMachine(Type))
-	{
-		return None;
-	}
-	if (const TArray<FAARecipeView>* Found = Known.Find(Type))
-	{
-		return *Found;
-	}
-	const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>();
-	TArray<FAARecipeView> Asked = Heat ? Heat->GetRecipesFor(Type) : TArray<FAARecipeView>();
-	return Asked.Num() > 0 ? Known.Add(Type, MoveTemp(Asked)) : None;
+	return AAMachineWindowParts::KindOf(World, Type).Recipes;
+}
+
+const FAAFireView& AAPanels::FireOf(const UWorld& World, EAAPieceType Type)
+{
+	return AAMachineWindowParts::KindOf(World, Type).Fire;
 }
 
 bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out)
@@ -795,25 +818,19 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 	Out.StoreMetres = FVector2D::Distance(Middle(*Piece), Middle(*Store));
 
 	// How long the fuel lasts depends on every fire that burns from the same store.
-	if (FuelsOf(Piece->Type).Num() > 0)
+	if (AAFuel::IsLit(Out.View))
 	{
-		TArray<FFuelUse> Users;
-		Users.Add(FuelUseOf(Out.View, Out.Recipes));
+		TArray<AAFuel::FFire, TInlineAllocator<8>> Fires;
+		Fires.Add({ Out.View, &FireOf(World, Piece->Type), Out.Recipes });
 		for (const FAAPiece& Other : Build->GetPieces())
 		{
 			FAAMachineView View;
-			if (Other.Id != PieceId && FuelsOf(Other.Type).Num() > 0 && Heat->GetMachineView(Other.Id, View) && View.StorePieceId == Store->Id)
+			if (Other.Id != PieceId && FuelsOf(Other.Type).Num() > 0 && Heat->GetMachineView(Other.Id, View) && View.StorePieceId == Store->Id && AAFuel::IsLit(View))
 			{
-				View.Type = Other.Type;
-				const FFuelUse Use = FuelUseOf(View, RecipesOf(World, Other.Type));
-				if (!Use.IsNothing())
-				{
-					Users.Add(Use);
-				}
+				Fires.Add({ MoveTemp(View), &FireOf(World, Other.Type), RecipesOf(World, Other.Type) });
 			}
 		}
-		Out.FuelMinutes = FuelLastsMinutes(Out.Store, Users, 0);
-		Out.FuelUsers = Users.Num();
+		Out.Lasts = AAFuel::Forecast(Out.Store, Fires, 0);
 	}
 	return true;
 }

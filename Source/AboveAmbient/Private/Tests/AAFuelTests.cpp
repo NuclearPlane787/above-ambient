@@ -1,0 +1,402 @@
+#include "AABridgeRig.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AAFuel.h"
+#include "AAPanels.h"
+
+// How long the fuel lasts: worked out by hand, and against the sim, which is run on until the fuel is really gone.
+
+namespace AAFuelTests
+{
+	using namespace AAFuel;
+
+	// The numbers of Data/machines.json and Data/items.json, on the game's clock.
+	const FAAFireView& StoveFire()
+	{
+		static const FAAFireView Fire = { { { TEXT("timber"), 15.0 / 36.0 }, { TEXT("charcoal"), 30.0 / 36.0 }, { TEXT("coal"), 25.0 / 36.0 } }, 10.0, 0.0, 0.0, 0.0 };
+		return Fire;
+	}
+	const FAAFireView& KilnFire()
+	{
+		static const FAAFireView Fire = { StoveFire().Fuels, 50.0, 0.3, 1.0, 0.0167 };
+		return Fire;
+	}
+	const FAAFireView& BloomeryFire()
+	{
+		static const FAAFireView Fire = { { { TEXT("charcoal"), 30.0 / 36.0 } }, 70.0, 0.0, 4.0, 0.0156 };
+		return Fire;
+	}
+
+	const TArray<FAARecipeView>& BloomeryMakes()
+	{
+		static const TArray<FAARecipeView> Recipes = { { TEXT("iron_bloom"), FText::GetEmpty(), { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } },
+			{ { TEXT("iron_bloom"), 1.0 } }, 240.0, 460.0e3 / 36.0 / 240.0, 1100.0, 1500.0 } };
+		return Recipes;
+	}
+	const TArray<FAARecipeView>& KilnMakes()
+	{
+		static const TArray<FAARecipeView> Recipes = {
+			{ TEXT("charcoal"), FText::GetEmpty(), { { TEXT("timber"), 100.0 } }, { { TEXT("charcoal"), 25.0 } }, 120.0, 50.0e3 / 36.0 / 120.0, 300.0, 700.0 },
+			{ TEXT("bricks"), FText::GetEmpty(), { { TEXT("clay"), 30.0 } }, { { TEXT("brick"), 9.0 } }, 300.0, -30.0e3 / 36.0 / 300.0, 900.0, 1200.0 } };
+		return Recipes;
+	}
+
+	FFire Stove(double HeldTimber = 0.0)
+	{
+		FFire Fire;
+		Fire.View.Type = EAAPieceType::Stove;
+		Fire.View.Work = EAAWork::Working;
+		Fire.View.bBurnsFuel = true;
+		Fire.View.Inside.Add(TEXT("timber"), HeldTimber);
+		Fire.Kind = &StoveFire();
+		return Fire;
+	}
+
+	/** A fire with a hearth. Progress below 0: no batch in hand. */
+	FFire Hearth(EAAPieceType Type, FName Recipe, double Celsius, double Progress = -1.0)
+	{
+		const bool bBloomery = Type == EAAPieceType::Bloomery;
+		FFire Fire;
+		Fire.View.Type = Type;
+		Fire.View.bBurnsFuel = Fire.View.bHasHearth = true;
+		Fire.View.HearthCelsius = Celsius;
+		Fire.View.BodyCelsius = Fire.View.FeltCelsius = -10.0;
+		Fire.View.Recipes = { Recipe };
+		Fire.View.Work = Progress < 0.0 ? EAAWork::HeatingUp : EAAWork::Working;
+		Fire.Kind = bBloomery ? &BloomeryFire() : &KilnFire();
+		Fire.Recipes = bBloomery ? BloomeryMakes() : KilnMakes();
+		if (Progress >= 0.0)
+		{
+			Fire.View.Recipe = Recipe;
+			Fire.View.Progress = Progress;
+			Fire.View.Inside = Fire.Recipes.FindByPredicate([Recipe](const FAARecipeView& Candidate) { return Candidate.Id == Recipe; })->In;
+		}
+		return Fire;
+	}
+	FFire Bloomery(double Celsius, double Progress = -1.0) { return Hearth(EAAPieceType::Bloomery, TEXT("iron_bloom"), Celsius, Progress); }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFuelForecastTest, "AboveAmbient.Panels.HowLongTheFuelLasts", AATests::Flags)
+bool FAAFuelForecastTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	const FAAGoods Store = { { TEXT("timber"), 100.0 }, { TEXT("charcoal"), 30.0 } };
+
+	// A stove: 10 kW are 1.44 kg of timber in a minute of the sim.
+	TArray<FFire> Fires = { Stove() };
+	FForecast Lasts = Forecast(Store, Fires, 0);
+	TestTrue(TEXT("a stove burns timber first, and says so"), Lasts.Fuel == TEXT("timber") && Lasts.Fires == 1);
+	TestEqual(TEXT("100 kg of it"), Lasts.Seconds, 100.0 / 1.44 * 60.0, 0.5);
+	Fires.Add(Stove());
+	Lasts = Forecast(Store, Fires, 1);
+	TestTrue(TEXT("two fires"), Lasts.Fires == 2);
+	TestEqual(TEXT("half as long"), Lasts.Seconds, 50.0 / 1.44 * 60.0, 1.0);
+	Fires = { Stove() };
+	Lasts = Forecast({ { TEXT("charcoal"), 30.0 } }, Fires, 0);
+	TestTrue(TEXT("without timber it burns charcoal"), Lasts.Fuel == TEXT("charcoal"));
+	TestEqual(TEXT("that gives twice as much"), Lasts.Seconds, 30.0 / 0.72 * 60.0, 0.5);
+	TestTrue(TEXT("nothing there: no fuel to speak of"), Forecast(FAAGoods(), Fires, 0).Fuel.IsNone());
+	Fires = { Stove(0.12) };
+	TestEqual(TEXT("what it has in it already"), Forecast(FAAGoods(), Fires, 0).Seconds, 5.0, 0.1);
+
+	// Nobody asks for a fire that is out.
+	Fires = { Stove() };
+	Fires[0].View.Work = EAAWork::Off;
+	TestTrue(TEXT("switched off"), Forecast(Store, Fires, 0).Fuel.IsNone());
+	TestTrue(TEXT("no such fire"), Forecast(Store, Fires, 3).Fuel.IsNone());
+	TestTrue(TEXT("and no text"), AAPanels::LastsText(FForecast(), 12.0).IsEmpty());
+
+	// A bloomery at work takes 20 kg whole at the start of every batch, and burns nothing besides.
+	const FAAGoods Charcoal = { { TEXT("timber"), 500.0 }, { TEXT("charcoal"), 45.0 } };
+	Fires = { Bloomery(1300.0, 0.5) };
+	Lasts = Forecast(Charcoal, Fires, 0);
+	TestTrue(TEXT("a bloomery lives on charcoal"), Lasts.Fuel == TEXT("charcoal"));
+	TestEqual(TEXT("45 kg: the rest of this batch and two more, 5 kg are of no use to it"), Lasts.Seconds, 120.0 + 480.0, 0.5);
+	TestEqual(TEXT("39.9 kg: one more"), Forecast({ { TEXT("charcoal"), 39.9 } }, Fires, 0).Seconds, 120.0 + 240.0, 0.5);
+	TestEqual(TEXT("exactly 40 kg: two more"), Forecast({ { TEXT("charcoal"), 40.0 } }, Fires, 0).Seconds, 120.0 + 480.0, 0.5);
+
+	// Heating up counts once. By hand: 4 kJ/K, 15.6 W/K, 70 kW: 72.9 s and 6.1 kg from -10 to 1,100 C; then, with the
+	// batch's own 53 kW, 7.7 s and 0.6 kg more to the 1,300 C that it holds.
+	const FAAGoods Arrival = { { TEXT("charcoal"), 150.0 } };
+	Fires = { Bloomery(-10.0) };
+	TestEqual(TEXT("time to get hot"), SecondsToHeat(BloomeryFire(), 1100.0, -10.0, -10.0), 72.9, 0.1);
+	const double Cold = Forecast(Arrival, Fires, 0).Seconds;
+	TestEqual(TEXT("a cold bloomery with 150 kg: heating up and seven batches"), Cold, 72.9 + 7.0 * 240.0, 0.5);
+	// The same evening, asked again while it heats up and just when the first batch has begun: the same end.
+	Fires = { Bloomery(640.0) };
+	const double Half = SecondsToHeat(BloomeryFire(), 1100.0, -10.0, -10.0) - SecondsToHeat(BloomeryFire(), 1100.0, 640.0, -10.0);
+	TestEqual(TEXT("half way up: the same end"), Half + Forecast({ { TEXT("charcoal"), 150.0 - Half * 0.084 } }, Fires, 0).Seconds, Cold, 1.0);
+	Fires = { Bloomery(1101.0, 0.004) };
+	TestEqual(TEXT("in the first batch, with full fire besides: the same end"), 73.9 + Forecast({ { TEXT("charcoal"), 150.0 - 6.1 - 20.0 } }, Fires, 0).Seconds, Cold, 1.0);
+	Fires[0].View.HearthCelsius = 1300.0;
+	TestTrue(TEXT("not enough for a batch while it heats up: out"), Forecast({ { TEXT("charcoal"), 21.0 } }, MakeArrayView({ Bloomery(-10.0) }), 0).Seconds < 25.0);
+
+	// Two fires with two fuels: each window speaks of its own, and only of the fires that use it.
+	Fires = { Bloomery(1300.0, 0.5), Stove(), Stove() };
+	Lasts = Forecast(Charcoal, Fires, 0);
+	TestTrue(TEXT("the stoves don't touch the charcoal"), Lasts.Fires == 1 && FMath::IsNearlyEqual(Lasts.Seconds, 600.0, 0.5));
+	const FForecast First = Forecast(Charcoal, Fires, 1);
+	const FForecast Second = Forecast(Charcoal, Fires, 2);
+	TestTrue(TEXT("both stoves say the same"), First.Fuel == TEXT("timber") && Second.Fuel == TEXT("timber") && First.Fires == 2 && Second.Fires == 2 && First.Seconds == Second.Seconds);
+	// Once the timber is gone the stoves eat the bloomery's charcoal: that counts, although they don't use any yet.
+	const FForecast Eaten = Forecast({ { TEXT("timber"), 5.0 }, { TEXT("charcoal"), 45.0 } }, Fires, 0);
+	TestEqual(TEXT("less for the bloomery"), Eaten.Seconds, 120.0 + 240.0, 0.5);
+
+	// A kiln that makes charcoal eats timber by the batch, burns none once it is hot, and hands on what it makes.
+	Fires = { Hearth(EAAPieceType::Kiln, TEXT("charcoal"), 500.0, 0.25), Bloomery(1300.0, 0.5) };
+	Lasts = Forecast(Charcoal, Fires, 0);
+	TestTrue(TEXT("its fuel is the timber it takes"), Lasts.Fuel == TEXT("timber") && Lasts.Fires == 1);
+	TestEqual(TEXT("500 kg: this batch and five more"), Lasts.Seconds, 90.0 + 5.0 * 120.0, 0.5);
+	TestEqual(TEXT("the bloomery: 45 kg and six times 25: nine batches more"), Forecast(Charcoal, Fires, 1).Seconds, 120.0 + 9.0 * 240.0, 0.5);
+
+	// Bricks: held at 1,050 C, with 0.7 of the fire in the hearth. The kiln itself has 50 C: 1,000 K x 16.7 W/K + 2.8 kW
+	// are 19.5 kW, so 27.8 from the fire.
+	Fires = { Hearth(EAAPieceType::Kiln, TEXT("bricks"), 1050.0, 0.5) };
+	Fires[0].View.BodyCelsius = 50.0;
+	const double KgPerSecond = (1000.0 * 0.0167 + 30.0e3 / 36.0 / 300.0) / 0.7 / 1000.0 / (15.0 / 36.0);
+	TestEqual(TEXT("bricks: the fire makes up what the shell and the clay take"), Forecast(Store, Fires, 0).Seconds, 100.0 / KgPerSecond, 1.0);
+	const double Later = Forecast(Store, Fires, 0).Seconds;
+	Fires[0].View.BodyCelsius = -10.0;
+	TestTrue(TEXT("a kiln that is still cold outside will be warm soon: a little less for it"), Forecast(Store, Fires, 0).Seconds < Later && Forecast(Store, Fires, 0).Seconds > Later * 0.98);
+	// After bricks a kiln is far too hot for charcoal: it cools down with its fire out, 60 s at a time.
+	Fires = { Hearth(EAAPieceType::Kiln, TEXT("charcoal"), 1050.0) };
+	TestEqual(TEXT("cools down, then one batch"), Forecast(Store, Fires, 0).Seconds, 59.88 * FMath::Loge(1060.0 / 710.0) + 120.0, 0.5);
+
+	// For ever is nothing to work out.
+	Lasts = Forecast({ { TEXT("timber"), 1.0e7 } }, MakeArrayView({ Stove() }), 0);
+	TestTrue(TEXT("a mountain of timber"), Lasts.bLonger && Lasts.Seconds >= MostSeconds);
+
+	// A window asks in every frame: what the most a base may have costs. Told, not judged: the PC may be busy.
+	{
+		TArray<FFire> Many;
+		for (int32 Number = 0; Number < 5; ++Number)
+		{
+			Many.Append({ Bloomery(1300.0, 0.1 * Number), Stove(), Hearth(EAAPieceType::Kiln, TEXT("charcoal"), 500.0, 0.17 * Number), Hearth(EAAPieceType::Kiln, TEXT("bricks"), 1050.0, 0.19 * Number) });
+		}
+		double Best = 1.0;
+		FForecast Told;
+		for (int32 Try = 0; Try < 20; ++Try)
+		{
+			const double Began = FPlatformTime::Seconds();
+			Told = Forecast({ { TEXT("timber"), 3.0e5 }, { TEXT("charcoal"), 3.0e4 } }, Many, 0);
+			Best = FMath::Min(Best, FPlatformTime::Seconds() - Began);
+		}
+		AddInfo(FString::Printf(TEXT("twenty fires for %.0f s of the sim: %.3f ms"), Told.Seconds, Best * 1000.0));
+	}
+
+	// The words.
+	auto Text = [](const TCHAR* Fuel, int32 Number, double Seconds, double Now, bool bLonger = false)
+	{
+		FForecast Made;
+		Made.Fuel = Fuel;
+		Made.Fires = Number;
+		Made.Seconds = Seconds;
+		Made.bLonger = bLonger;
+		return AAPanels::LastsText(Made, Now).ToString();
+	};
+	TestEqual(TEXT("the clock's hours, and when"), Text(TEXT("charcoal"), 1, 1680.0, 17.4), FString(TEXT("Charcoal lasts 17 h, until 10:12.")));
+	TestEqual(TEXT("two fires are both fires"), Text(TEXT("timber"), 2, 240.0, 23.0), FString(TEXT("Timber for both fires lasts 2 h 24 min, until 01:24.")));
+	TestEqual(TEXT("more than two"), Text(TEXT("coal"), 3, 20.0, 12.0), FString(TEXT("Coal for all 3 fires lasts 12 min, until 12:12.")));
+	TestEqual(TEXT("days"), Text(TEXT("timber"), 1, 6000.0, 12.0), FString(TEXT("Timber lasts 2.5 days.")));
+	TestEqual(TEXT("farther than anybody looks"), Text(TEXT("timber"), 1, MostSeconds, 12.0, true), FString(TEXT("Timber lasts more than 10.0 days.")));
+	return true;
+}
+
+namespace AAFuelTests
+{
+	/** Asks a machine's window every minute of the clock how long its fuel lasts, and remembers what it was told. */
+	struct FAsked
+	{
+		int32 PieceId = 0;
+		FName Fuel;
+		struct FAnswer { double Now; double End; int32 Fires; };
+		TArray<FAnswer> Answers;
+
+		void Ask(const UWorld& World, double Now)
+		{
+			AAPanels::FMachineScene Scene;
+			if (AAPanels::GatherMachine(World, PieceId, Scene) && Scene.Lasts.Fuel == Fuel)
+			{
+				Answers.Add({ Now, Now + AAPanels::ClockHours(Scene.Lasts.Seconds), Scene.Lasts.Fires });
+			}
+		}
+
+		/** All answers from a time on named the hour in which it really ended, to a quarter of an hour. */
+		void Check(FAutomationTestBase& Test, const TCHAR* What, double Really, double From = 0.0) const
+		{
+			double Worst = 0.0;
+			double WorstAt = 0.0;
+			double Jump = 0.0;
+			int32 Number = 0;
+			for (int32 Index = 0; Index < Answers.Num(); ++Index)
+			{
+				if (Answers[Index].Now < From || Answers[Index].Now > Really)
+				{
+					continue;
+				}
+				++Number;
+				if (FMath::Abs(Answers[Index].End - Really) > FMath::Abs(Worst))
+				{
+					Worst = Answers[Index].End - Really;
+					WorstAt = Answers[Index].Now;
+				}
+				Jump = FMath::Max(Jump, Index > 0 ? FMath::Abs(Answers[Index].End - Answers[Index - 1].End) : 0.0);
+			}
+			Test.TestTrue(FString::Printf(TEXT("%s: asked every minute (%d times)"), What, Number), Number > 30);
+			const FString Told = FString::Printf(TEXT("%s: really %s; at worst %.0f min off, told at %s; it never moved by more than %.0f min at once"), What,
+				*AAPanels::ClockText(Really).ToString(), Worst * 60.0, *AAPanels::ClockText(WorstAt).ToString(), Jump * 60.0);
+			Test.AddInfo(Told);
+			Test.TestTrue(Told, FMath::Abs(Worst) <= 0.25 && Jump <= 0.25);
+		}
+	};
+
+	/** A world with a store, whose clock runs with the sim. Hours go on past midnight. */
+	struct FEvening
+	{
+		AATests::FBridgeRig Rig;
+		int32 Store = 0;
+
+		FEvening(double Hours, const FAAGoods& Goods) : Rig(Hours)
+		{
+			Store = Rig.Place(EAAPieceType::Store, 20, 0);
+			Rig.Heat->PutGoods(Store, Goods);
+		}
+		double Now() const { return Rig.Clock->GetHours() + 24.0 * Rig.Clock->GetDay(); }
+		/** A shut hut of 8 x 4 m on its floor, with its corner at the origin. */
+		void PlaceHut()
+		{
+			for (int32 X = 0; X < 8; X += AABuild::FoundationSize)
+			{
+				Rig.Place(EAAPieceType::Foundation, X, 0);
+				Rig.Place(EAAPieceType::Wall, X, 0, 1);
+				Rig.Place(EAAPieceType::Wall, X, 4, 1);
+				Rig.Place(EAAPieceType::Roof, X, 0, 0, AABuild::WallHeight);
+				Rig.Place(EAAPieceType::Wall, 2 * X, 0, 0);
+			}
+		}
+		/** Goes on minute by minute until the machine stops working, at most so many hours. Returns when that was. */
+		double RunUntilItStops(int32 Machine, TArrayView<FAsked> Asked, double MostHours, TFunctionRef<bool(const FAAMachineView&)> bStopped)
+		{
+			const double Step = 60.0 / UAATimeOfDaySubsystem::ClockSecondsPerSimSecond();
+			const int32 Most = FMath::CeilToInt32(MostHours * 60.0);
+			for (int32 Minute = 0; Minute < Most; ++Minute)
+			{
+				for (FAsked& One : Asked)
+				{
+					One.Ask(*Rig.World.Get(), Now());
+				}
+				Rig.Heat->AdvanceSim(Step, true);
+				if (bStopped(Rig.See(Machine)))
+				{
+					return Now();
+				}
+			}
+			return -1.0;
+		}
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFuelMeetsSimTest, "AboveAmbient.Panels.TheFuelIsGoneWhenTheWindowSaidSo", AATests::Flags)
+bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	const auto WaitsForCharcoal = [](const FAAMachineView& View) { return View.Work == EAAWork::WaitingForGoods && View.Missing.Count(TEXT("charcoal")) > 0.0; };
+
+	// The first evening as the players had it: the charcoal of the arrival, a bloomery lit at 16:41, a stove, ore without end.
+	{
+		FEvening Evening(16.68, { { TEXT("timber"), 1000.0 }, { TEXT("charcoal"), 150.0 }, { TEXT("crushed_hematite"), 900.0 } });
+		if (!TestTrue(TEXT("The bridge is ready"), Evening.Rig.Heat->IsReady()))
+		{
+			return false;
+		}
+		FAsked Asked[2];
+		Asked[0] = { Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0), TEXT("charcoal") };
+		Asked[1] = { Evening.Rig.Place(EAAPieceType::Stove, 6, 0), TEXT("timber") };
+		Evening.Rig.Heat->SetMachineOn(Asked[1].PieceId, true);
+		const double Gone = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 24.0, WaitsForCharcoal);
+		TestTrue(TEXT("the bloomery comes to its end"), Gone > 30.0);
+		Asked[0].Check(*this, TEXT("a bloomery through the first night"), Gone);
+		// The times at which the players asked.
+		for (const double Time : { 17.2, 17.0 + 25.0 / 60.0, 18.0 + 5.0 / 60.0, 27.0 })
+		{
+			const FAsked::FAnswer* Answer = Asked[0].Answers.FindByPredicate([Time](const FAsked::FAnswer& Candidate) { return Candidate.Now >= Time - 1.0 / 60.0; });
+			if (TestTrue(TEXT("an answer"), Answer != nullptr))
+			{
+				TestTrue(FString::Printf(TEXT("At %s it said %s, for %d fire; the charcoal was gone at %s"), *AAPanels::ClockText(Time).ToString(), *AAPanels::ClockText(Answer->End).ToString(),
+					Answer->Fires, *AAPanels::ClockText(Gone).ToString()), FMath::Abs(Answer->End - Gone) <= 0.25 && Answer->Fires == 1);
+			}
+		}
+	}
+
+	// Two fires on the same timber: a stove, and a kiln that fires bricks. Both windows say the same, and the kiln goes on
+	// with the charcoal after that.
+	{
+		FEvening Evening(18.0, { { TEXT("timber"), 120.0 }, { TEXT("charcoal"), 40.0 }, { TEXT("clay"), 900.0 } });
+		FAsked Asked[2];
+		Asked[0] = { Evening.Rig.Place(EAAPieceType::Kiln, 0, 0), TEXT("timber") };
+		Asked[1] = { Evening.Rig.Place(EAAPieceType::Stove, 6, 0), TEXT("timber") };
+		Evening.Rig.Heat->SetRecipes(Asked[0].PieceId, { TEXT("bricks") });
+		Evening.Rig.Heat->SetMachineOn(Asked[1].PieceId, true);
+		Evening.Rig.Heat->AdvanceSim(0.1, true);
+		const double Gone = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 30.0, [&Evening](const FAAMachineView& View)
+		{
+			return Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("timber")) <= 0.0 && View.Inside.Count(TEXT("timber")) <= 0.0;
+		});
+		Asked[0].Check(*this, TEXT("bricks and a stove, by the kiln's window"), Gone);
+		Asked[1].Check(*this, TEXT("and by the stove's"), Gone);
+		TestTrue(TEXT("each counts both fires"), Asked[0].Answers.Num() > 0 && Asked[1].Answers.Num() > 0 && Asked[0].Answers[0].Fires == 2 && Asked[1].Answers[0].Fires == 2);
+		TestTrue(TEXT("and both name the same time"), Asked[0].Answers.Num() > 0 && FMath::IsNearlyEqual(Asked[0].Answers[0].End, Asked[1].Answers[0].End, 1.0e-9));
+	}
+
+	// The same in a hut, which gets warm with the two: then the kiln burns less than it did at the start. The window can't
+	// know that beforehand; two hours later it has seen most of it.
+	{
+		FEvening Evening(18.0, { { TEXT("timber"), 120.0 }, { TEXT("clay"), 900.0 } });
+		Evening.PlaceHut();
+		FAsked Asked[1];
+		Asked[0] = { Evening.Rig.Place(EAAPieceType::Kiln, 0, 0), TEXT("timber") };
+		const int32 Stove = Evening.Rig.Place(EAAPieceType::Stove, 6, 1);
+		Evening.Rig.Heat->SetRecipes(Asked[0].PieceId, { TEXT("bricks") });
+		Evening.Rig.Heat->SetMachineOn(Stove, true);
+		const double Gone = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 30.0, [&Evening](const FAAMachineView& View)
+		{
+			return Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("timber")) <= 0.0 && View.Inside.Count(TEXT("timber")) <= 0.0;
+		});
+		Asked[0].Check(*this, TEXT("bricks and a stove in a hut"), Gone, 20.0);
+	}
+
+	// A kiln that makes charcoal of timber, and burns timber to get hot: both count. The bloomery lives on what it makes.
+	// From the morning on: at 07:30 the sledge brings more timber.
+	{
+		FEvening Evening(8.0, { { TEXT("timber"), 420.0 }, { TEXT("charcoal"), 50.0 }, { TEXT("crushed_hematite"), 900.0 } });
+		FAsked Asked[2];
+		Asked[0] = { Evening.Rig.Place(EAAPieceType::Kiln, 0, 0), TEXT("timber") };
+		Asked[1] = { Evening.Rig.Place(EAAPieceType::Bloomery, 6, 0), TEXT("charcoal") };
+		Evening.Rig.Heat->SetRecipes(Asked[0].PieceId, { TEXT("charcoal") });
+		const double Timber = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 30.0, [](const FAAMachineView& View) { return View.Work == EAAWork::WaitingForGoods; });
+		Asked[0].Check(*this, TEXT("timber for a kiln that makes charcoal"), Timber);
+		const double Charcoal = Evening.RunUntilItStops(Asked[1].PieceId, Asked, 18.0, WaitsForCharcoal);
+		Asked[1].Check(*this, TEXT("charcoal for a bloomery beside it"), Charcoal);
+	}
+
+	// Two bloomeries, the second lit when the first has worked for hours: the first that finds too little ends it for both.
+	{
+		FEvening Evening(17.0, { { TEXT("charcoal"), 210.0 }, { TEXT("crushed_hematite"), 900.0 } });
+		FAsked Asked[2];
+		Asked[0] = { Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0), TEXT("charcoal") };
+		Evening.Rig.Heat->AdvanceSim(300.0, true);
+		Asked[1] = { Evening.Rig.Place(EAAPieceType::Bloomery, 6, 0), TEXT("charcoal") };
+		const double Lit = Evening.Now();
+		const int32 Both[] = { Asked[0].PieceId, Asked[1].PieceId };
+		const double Gone = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 30.0, [&](const FAAMachineView&)
+		{
+			return WaitsForCharcoal(Evening.Rig.See(Both[0])) || WaitsForCharcoal(Evening.Rig.See(Both[1]));
+		});
+		Asked[0].Check(*this, TEXT("two bloomeries, by the first"), Gone, Lit + 0.02);
+		Asked[1].Check(*this, TEXT("and by the second"), Gone, Lit + 0.02);
+	}
+	return true;
+}
+
+#endif

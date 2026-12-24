@@ -198,6 +198,16 @@ bool FAAPanelNumbersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("out"), Kilowatts(-12.6, true).ToString(), FString(TEXT("-13 kW")));
 	TestEqual(TEXT("neither"), Kilowatts(-0.01, true).ToString(), FString(TEXT("0.0 kW")));
 	TestEqual(TEXT("clock over midnight"), ClockText(25.5).ToString(), FString(TEXT("01:30")));
+	TestEqual(TEXT("a second of the sim is 36 of the clock"), ClockHours(100.0), 1.0, 1.0e-9);
+	TestEqual(TEXT("5 kg in its minute are 8.3 in an hour of the clock"), PerClockHour(5.0), 25.0 / 3.0, 1.0e-9);
+	TestEqual(TEXT("minutes"), ClockSpan(0.2).ToString(), FString(TEXT("12 min")));
+	TestEqual(TEXT("never none"), ClockSpan(0.001).ToString(), FString(TEXT("1 min")));
+	TestEqual(TEXT("hours and minutes"), ClockSpan(2.4).ToString(), FString(TEXT("2 h 24 min")));
+	TestEqual(TEXT("whole hours"), ClockSpan(3.0).ToString(), FString(TEXT("3 h")));
+	TestEqual(TEXT("59.6 minutes are an hour"), ClockSpan(59.6 / 60.0).ToString(), FString(TEXT("1 h")));
+	TestEqual(TEXT("many hours: no minutes"), ClockSpan(16.7).ToString(), FString(TEXT("17 h")));
+	TestEqual(TEXT("days"), ClockSpan(60.0).ToString(), FString(TEXT("2.5 days")));
+	TestEqual(TEXT("no number"), ClockSpan(std::numeric_limits<double>::quiet_NaN()).ToString(), FString(TEXT("1 min")));
 	return true;
 }
 
@@ -263,61 +273,6 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 			TestFalse(TEXT("a purpose"), Purpose(static_cast<EAAPieceType>(Type)).IsEmpty());
 		}
 	}
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelFuelTest, "AboveAmbient.Panels.HowLongTheFuelLasts", AATests::Flags)
-bool FAAPanelFuelTest::RunTest(const FString& Parameters)
-{
-	using namespace AAPanels;
-	auto Fire = [](double Megajoules) { FFuelUse Use; Use.Burns = FuelsOf(EAAPieceType::Stove); Use.FireMegajoules = Megajoules; return Use; };
-	const FAAGoods Store = { { TEXT("timber"), 100.0 }, { TEXT("charcoal"), 30.0 } };
-
-	// 15 MJ a minute: 1 kg of timber, then half a kilogram of charcoal.
-	TArray<FFuelUse> Fires = { Fire(15.0) };
-	TestEqual(TEXT("timber first, then charcoal"), FuelLastsMinutes(Store, Fires, 0), 160.0, 1.0e-6);
-	Fires.Add(Fire(15.0));
-	TestEqual(TEXT("two fires: half as long"), FuelLastsMinutes(Store, Fires, 0), 80.0, 1.0e-6);
-
-	// Nothing burning: no number at all, and no division by nothing.
-	Fires = { Fire(0.0) };
-	TestEqual(TEXT("no use"), FuelLastsMinutes(Store, Fires, 0), -1.0);
-	TestTrue(TEXT("and no text"), LastsText(-1.0, 12.0).IsEmpty());
-	TestEqual(TEXT("nobody asked"), FuelLastsMinutes(Store, TArrayView<const FFuelUse>(), 0), -1.0);
-	Fires = { Fire(15.0) };
-	TestEqual(TEXT("an empty store"), FuelLastsMinutes(FAAGoods(), Fires, 0), 0.0);
-
-	// A bloomery takes charcoal as goods: 20 kg in four minutes. A stove beside it burns the timber first.
-	FFuelUse Bloomery;
-	Bloomery.Burns = FuelsOf(EAAPieceType::Bloomery);
-	Bloomery.Takes = TEXT("charcoal");
-	Bloomery.TakesKg = 5.0;
-	Fires = { Bloomery, Fire(15.0) };
-	TestEqual(TEXT("its charcoal is gone while the stove still has timber"), FuelLastsMinutes(Store, Fires, 0), 6.0, 1.0e-6);
-	TestEqual(TEXT("and the stove goes on with its timber"), FuelLastsMinutes(Store, Fires, 1), 100.0, 1.0e-6);
-
-	// From a view: what it burns by the minute, and what its recipe takes.
-	FAAMachineView View;
-	View.Type = EAAPieceType::Bloomery;
-	View.Work = EAAWork::Working;
-	View.Recipe = TEXT("iron_bloom");
-	FAARecipeView Recipe;
-	Recipe.Id = TEXT("iron_bloom");
-	Recipe.In = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
-	Recipe.BatchSeconds = 240.0;
-	const FFuelUse Use = FuelUseOf(View, { Recipe });
-	TestTrue(TEXT("20 kg in 240 s"), Use.Takes == TEXT("charcoal") && FMath::IsNearlyEqual(Use.TakesKg, 5.0));
-	View.Work = EAAWork::WaitingForGoods;
-	TestTrue(TEXT("nothing while it waits"), FuelUseOf(View, { Recipe }).IsNothing());
-	View.Type = EAAPieceType::Press;
-	View.Work = EAAWork::Working;
-	View.FuelKgPerMinute = 3.0;
-	TestTrue(TEXT("a press has no fire"), FuelUseOf(View, { Recipe }).IsNothing());
-
-	TestEqual(TEXT("minutes and the clock"), LastsText(12.5, 23.0).ToString(), FString(TEXT("Fuel lasts 12 min, until 06:30.")));
-	TestEqual(TEXT("several fires"), LastsText(12.5, 23.0, 3).ToString(), FString(TEXT("Fuel for all 3 fires lasts 12 min, until 06:30.")));
-	TestEqual(TEXT("seconds"), LastsText(0.5, 12.0).ToString(), FString(TEXT("Fuel lasts less than a minute, until 12:18.")));
-	TestEqual(TEXT("days"), LastsText(100.0, 12.0).ToString(), FString(TEXT("Fuel lasts 2.5 days.")));
 	return true;
 }
 
