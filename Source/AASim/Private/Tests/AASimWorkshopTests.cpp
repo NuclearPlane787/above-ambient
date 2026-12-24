@@ -109,8 +109,9 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 	double WorstHearth = 0.0;
 	bool bWhole = true;
 	bool bNoHoard = true;
-	double Times[4] = { -1.0, -1.0, -1.0, -1.0 };  // the first crushed ore, bloom, bar and frame
-	const int32 Firsts[4] = { S.Item(TEXT("crushed_hematite")), S.Item(TEXT("iron_bloom")), S.Item(TEXT("wrought_iron_bar")), S.Item(TEXT("frame")) };
+	bool bNoGap = true;
+	double Times[5] = { -1.0, -1.0, -1.0, -1.0, -1.0 };  // the first crushed ore, bloom, bars, plate and frame
+	const int32 Firsts[5] = { S.Data.Recipes.Find(TEXT("crushed_ore")), S.Data.Recipes.Find(TEXT("iron_bloom")), S.Data.Recipes.Find(TEXT("wrought_iron")), S.Data.Recipes.Find(TEXT("iron_plate_and_rod")), S.Data.Recipes.Find(TEXT("frame")) };
 	double Warmest = 0.0;
 	double Time = 0.0;
 	const float Dt = 0.1f;
@@ -148,13 +149,12 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 				bNoHoard &= FMath::Abs(Lot.Quantity - Wanted) <= FAAProcessSystem::QuantityTolerance;
 			}
 		}
-		for (int32 First = 0; First < 4; ++First)
+		for (int32 First = 0; First < 5; ++First)
 		{
-			if (Times[First] < 0.0 && P.Count(S.Store, Firsts[First]) > 0.0)
-			{
-				Times[First] = Time;
-			}
+			Times[First] = Times[First] < 0.0 && P.GetTotalBatches(Firsts[First]) > 0 ? Time : Times[First];
 		}
+		const FAAProcessMachine& Smelter = P.GetMachine(S.Bloomery);
+		bNoGap &= Smelter.State == EAAProcessState::Running || (Smelter.Batches == 0 && Smelter.Progress == 0.0) || Smelter.Batches == 5;
 		if (Step % 10 == 0)
 		{
 			const FProcessBooks Now(World);
@@ -166,8 +166,8 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 	}
 	const auto Count = [&](const TCHAR* Name) { return P.Count(S.Store, S.Item(Name)); };
 	const auto Made = [&](const TCHAR* Recipe) { return P.GetTotalBatches(S.Data.Recipes.Find(Recipe)); };
-	AddInfo(FString::Printf(TEXT("ore to frames in %.0f s: crushed ore after %.1f s, a bloom after %.1f, bars after %.1f, a frame after %.1f; batches: crusher %lld, bloomery %lld, bars %lld, plates %lld, frames %lld"),
-		Time, Times[0], Times[1], Times[2], Times[3], Made(TEXT("crushed_ore")), Made(TEXT("iron_bloom")), Made(TEXT("wrought_iron")), Made(TEXT("iron_plate_and_rod")), Made(TEXT("frame"))));
+	AddInfo(FString::Printf(TEXT("ore to frames in %.0f s: crushed ore after %.1f s, a bloom after %.1f, bars after %.1f, a plate after %.1f, a frame after %.1f; batches: crusher %lld, bloomery %lld, bars %lld, plates %lld, frames %lld"),
+		Time, Times[0], Times[1], Times[2], Times[3], Times[4], Made(TEXT("crushed_ore")), Made(TEXT("iron_bloom")), Made(TEXT("wrought_iron")), Made(TEXT("iron_plate_and_rod")), Made(TEXT("frame"))));
 	AddInfo(FString::Printf(TEXT("the hut from -17 C to %.1f C at most; %.2f kg of charcoal burnt, %.1f kg of slag; press %.2f and assembler %.2f at the end; books: mass %.1e, heat %.1e, hearth %.1e"),
 		Warmest - 273.15, P.GetBurntKg(S.Bloomery, S.Item(TEXT("charcoal"))), Count(TEXT("slag")), P.GetMachine(S.Press).Speed, P.GetMachine(S.Assembler).Speed, WorstMass, WorstHeat, WorstHearth));
 
@@ -182,7 +182,8 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("Every joule, at every second (%.1e)"), WorstHeat), WorstHeat <= 1.0e-9);
 	TestTrue(FString::Printf(TEXT("The bloomery's own books (%.1e)"), WorstHearth), WorstHearth <= 1.0e-9);
 	// The order of things: the crusher's 20 s (longer in the cold), 72 s to get hot, 240 for a bloom, 90 for bars, twice 60 for plates, 90 for a frame.
-	TestTrue(FString::Printf(TEXT("The first frame comes when it can: after %.0f s"), Times[3]), Times[3] >= 20.0 + 71.0 + 240.0 + 90.0 + 120.0 + 90.0 && Times[3] <= 760.0);
+	TestTrue(FString::Printf(TEXT("The first frame comes when it can: after %.0f s"), Times[4]), Times[4] >= 20.0 + 71.0 + 240.0 + 90.0 + 120.0 + 90.0 && Times[4] <= 760.0);
+	TestTrue(TEXT("Between two blooms the bloomery does not stand still for a single step"), bNoGap);
 	TestTrue(TEXT("The hut got warm by the work done in it"), Warmest - 273.15 > 25.0 && Warmest - 273.15 < 60.0);
 	TestTrue(FString::Printf(TEXT("The fire took what it needs to get hot and no more (%.2f kg)"), P.GetBurntKg(S.Bloomery, S.Item(TEXT("charcoal")))),
 		P.GetBurntKg(S.Bloomery, S.Item(TEXT("charcoal"))) > 5.5 && P.GetBurntKg(S.Bloomery, S.Item(TEXT("charcoal"))) < 9.0);
