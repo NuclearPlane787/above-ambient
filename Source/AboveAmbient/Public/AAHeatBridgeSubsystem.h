@@ -163,6 +163,13 @@ public:
 	bool GetMachineLook(int32 PieceId, FAAMachineLook& Out) const;
 	/** The room, or the open air, at a place (world centimetres). bWithWayOut: also give the way to the gap if it is under an open roof. */
 	bool GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut = false) const;
+	/**
+	 * The air that a wall or roof keeps apart: of all places along it those where the two sides differ most. A
+	 * foundation keeps what stands on it apart from the outdoors: a room without a floor is none. False if nothing is
+	 * kept apart, because both sides are one room, or all is open. What is no room counts as outdoors here. Only Kind,
+	 * Room and Celsius are filled in. Cheap enough for every frame.
+	 */
+	bool GetAirsBeside(const FAAPiece& Piece, FAARoomView& OutWarm, FAARoomView& OutCold) const;
 
 	/** Every recipe a kind of machine can do, in the order of Data/recipes.json. */
 	TArray<FAARecipeView> GetRecipesFor(EAAPieceType Type) const;

@@ -1367,6 +1367,52 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 	return true;
 }
 
+bool UAAHeatBridgeSubsystem::GetAirsBeside(const FAAPiece& Piece, FAARoomView& OutWarm, FAARoomView& OutCold) const
+{
+	FAAFaceBox Faces = AABuild::GetFaces(Piece);
+	if (Piece.Type == EAAPieceType::Foundation)
+	{
+		Faces.Axis = 2;
+		Faces.Cells = FAAGridBox(Piece.Origin, Piece.Origin + FIntVector(AABuild::FoundationSize, AABuild::FoundationSize, 1));
+	}
+	if (!bReady || Faces.IsEmpty())
+	{
+		return false;
+	}
+	const FAAHeatWorld& Heat = Sim->Heat;
+	const double Outdoors = GetAmbientCelsius();
+	auto AirOf = [&Heat, Outdoors](int32 Room)
+	{
+		FAARoomView Air;
+		Air.Room = Room;
+		Air.Kind = Room >= 0 ? FAARoomView::EKind::Room : FAARoomView::EKind::Outdoors;
+		Air.Celsius = Room >= 0 ? Heat.GetRoom(Room).MeanKelvin - KelvinOffset : Outdoors;
+		return Air;
+	};
+	bool bFound = false;
+	for (int32 X = Faces.Cells.Min.X; X < Faces.Cells.Max.X; ++X)
+	{
+		for (int32 Y = Faces.Cells.Min.Y; Y < Faces.Cells.Max.Y; ++Y)
+		{
+			for (int32 Z = Faces.Cells.Min.Z; Z < Faces.Cells.Max.Z; ++Z)
+			{
+				const FIntVector High = FIntVector(X, Y, Z) + SimOffset;
+				FIntVector Low = High;
+				--Low[Faces.Axis];
+				const FAARoomView A = AirOf(Heat.GetRoomAt(Low));
+				const FAARoomView B = AirOf(Heat.GetRoomAt(High));
+				if (A.Room != B.Room && (!bFound || FMath::Abs(A.Celsius - B.Celsius) > OutWarm.Celsius - OutCold.Celsius))
+				{
+					OutWarm = A.Celsius >= B.Celsius ? A : B;
+					OutCold = A.Celsius >= B.Celsius ? B : A;
+					bFound = true;
+				}
+			}
+		}
+	}
+	return bFound;
+}
+
 // ---------------------------------------------------------------------------------------------
 // What the visor is told
 // ---------------------------------------------------------------------------------------------

@@ -491,7 +491,7 @@ namespace AAToolLine
 		}
 	}
 
-	/** What is in the hand: its name, what it costs or gives back, its keys, and in red why it can't be placed. Returns its box. */
+	/** What is in the hand: its name, what it costs or gives back, its keys, and above them in red why it can't be placed, or what a removal opens. Returns its box. */
 	FBox2D DrawHand(FAAHudPainter& Painter, const UAABuildToolComponent& Tool, const UWorld* World, double Bottom)
 	{
 		FRow Main;
@@ -557,6 +557,10 @@ namespace AAToolLine
 		if (!Tool.GetBlockedReason().IsEmpty() && !Tool.IsOnLastPlaced())
 		{
 			Reason.Add({ FText::FromString(Tool.GetBlockedReason()), FAAHudPainter::Hot(), true });
+		}
+		else if (Tool.IsRemoving() && !Tool.GetRemark().IsEmpty())
+		{
+			Reason.Add({ Tool.GetRemark(), FAAHudPainter::Accent(), true });
 		}
 
 		constexpr double MainSize = 21.0;

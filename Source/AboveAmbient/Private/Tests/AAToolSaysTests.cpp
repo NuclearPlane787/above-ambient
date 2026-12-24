@@ -5,6 +5,7 @@
 #include "AABuildMenu.h"
 #include "AAGameWindows.h"
 #include "AAHudPainter.h"
+#include "AASaveSubsystem.h"
 
 /** What the tool shows and says about a place, and when it keeps quiet. */
 namespace AAToolSaysTest
@@ -460,6 +461,166 @@ bool FAADoubleClickRemovesOneTest::RunTest(const FString& Parameters)
 	Rig.Wait(0.05);
 	Click(0.05, 0.05);
 	TestEqual(TEXT("The remover taken anew"), Stands(EAAPieceType::Press), 0);
+	return true;
+}
+
+	/** A game by its save: whatever a test does to it can be taken back. */
+	struct FTakenBack
+	{
+		UAASaveSubsystem* Saves = nullptr;
+		FString Saved;
+
+		explicit FTakenBack(const FToolRig& Rig) : Saves(Rig.World->GetSubsystem<UAASaveSubsystem>()), Saved(Saves->SaveToString()) {}
+		bool Load() const
+		{
+			FString Error;
+			return Saves->LoadFromString(Saved, Error);
+		}
+	};
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARemoveOpensTest, "AboveAmbient.Tool.RemoveSaysWhichWarmRoomItOpens", AATests::Flags)
+bool FAARemoveOpensTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// A hut of 8 x 12 m with a warm room of 8 x 4 m, a cold one of 8 x 8 m behind a partition, a wall that stands free
+	// in the cold one, a yard without a roof beside the warm one, and a wall in the open.
+	const FIntVector Hut(-12, 0, 0);
+	auto Set = [&](EAAPieceType Type, int32 X, int32 Y, int32 Z, uint8 Rotation)
+	{
+		const int32 Id = Rig.Build->PlacePiece(FAAPiece(Type, Hut + FIntVector(X, Y, Z), Rotation));
+		TestTrue(FString::Printf(TEXT("%s at %d %d %d stands"), AABuild::TypeId(Type), X, Y, Z), Id != 0);
+		return Id;
+	};
+	for (int32 X = 0; X < 8; X += 4)
+	{
+		for (int32 Y = 0; Y < 12; Y += 4)
+		{
+			Set(EAAPieceType::Foundation, X, Y, 0, 0);
+			Set(X == 0 && Y == 0 ? EAAPieceType::RoofVent : EAAPieceType::Roof, X, Y, 4, 0);
+		}
+		Set(EAAPieceType::Wall, X, 0, 0, 3);
+		Set(X == 0 ? EAAPieceType::BrickWall : EAAPieceType::Wall, X, 4, 0, 1);  // the partition
+		Set(EAAPieceType::Wall, X, 12, 0, 1);
+	}
+	for (int32 Y = 0; Y < 12; Y += 4)
+	{
+		Set(Y == 0 ? EAAPieceType::DoorWall : EAAPieceType::Wall, 0, Y, 0, 2);
+		Set(Y == 4 ? EAAPieceType::WallVent : EAAPieceType::Wall, 8, Y, 0, 0);
+	}
+	Set(EAAPieceType::Wall, 4, 7, 0, 0);    // free in the cold room
+	Set(EAAPieceType::Wall, 8, 0, 0, 3);    // the yard
+	Set(EAAPieceType::Wall, 8, 4, 0, 1);
+	Set(EAAPieceType::Wall, 12, 0, 0, 0);
+	Set(EAAPieceType::Wall, -4, 6, 0, 0);   // in the open
+	const int32 Heater = Set(EAAPieceType::Bloomery, 4, 1, 0, 0);
+	const FVector InWarm = AABuild::GridToWorld(FVector(Hut) + FVector(2.5, 2.5, 1.5));
+	const FVector InCold = AABuild::GridToWorld(FVector(Hut) + FVector(2.5, 8.5, 1.5));
+	auto RoomAt = [&Rig](const FVector& At)
+	{
+		FAARoomView Room;
+		Rig.Heat->GetRoomView(At, Room);
+		return Room;
+	};
+	auto WarmTo = [&](double Celsius)
+	{
+		Rig.Heat->SetSteadyHeat(Heater, 60000.0);
+		for (int32 Second = 0; Second < 3000 && RoomAt(InWarm).Celsius < Celsius; ++Second)
+		{
+			Rig.Heat->AdvanceSim(1.0, false);
+		}
+		Rig.Heat->SetSteadyHeat(Heater, 0.0);
+	};
+
+	// The remover at a piece, wherever that is: from two metres in front of its middle.
+	auto AimAt = [&](const FAAPiece& Piece)
+	{
+		const FAAGridBox Cells = AABuild::GetCells(Piece);
+		const FVector Middle = (FVector(Cells.Min) + FVector(Cells.Max)) * 0.5 + FVector(0.0, 0.0, AABuild::IsWall(Piece.Type) ? 1.0 : 0.0);
+		const int32 Across = AABuild::IsWall(Piece.Type) ? (Piece.Rotation & 1) : 2;
+		for (const double Side : { -1.6, 1.6, -0.7, 0.7 })
+		{
+			FVector Eye = Middle;
+			Eye[Across] += Side;
+			Rig.Tool->UpdateAim(AABuild::GridToWorld(Eye), (Middle - Eye).GetSafeNormal());
+			if (Rig.Tool->GetRemoveTargetId() == Piece.Id)
+			{
+				return true;
+			}
+		}
+		return false;
+	};
+
+	int32 ToOutside = 0;
+	int32 ToRoom = 0;
+	int32 Nothing = 0;
+	auto TryAll = [&](const TCHAR* State)
+	{
+		const FTakenBack Before(Rig);
+		const TArray<FAAPiece> Pieces = Rig.Build->GetPieces();
+		for (const FAAPiece& Piece : Pieces)
+		{
+			Rig.Tool->SelectRemove();
+			const FString What = FString::Printf(TEXT("%s, %s"), State, *ToText(Piece));
+			if (!TestTrue(What + TEXT(": the remover finds it"), AimAt(Piece)))
+			{
+				continue;
+			}
+			const FAARoomView Warm = RoomAt(InWarm);
+			const FAARoomView Cold = RoomAt(InCold);
+			const FString Said = Rig.Tool->GetRemark().ToString();
+			TestEqual(What + TEXT(": what it says stands on the screen"), ToolLine(Rig).Contains(TEXT("Opens the room")), !Said.IsEmpty());
+			if (!Rig.Tool->GetRefund().bPossible)
+			{
+				TestTrue(What + TEXT(": can't be removed, so it opens nothing"), Said.IsEmpty() && Piece.Type == EAAPieceType::Store);
+				continue;
+			}
+			// What happens when it is done.
+			TestTrue(What + TEXT(": removed"), Rig.Economy->Remove(Piece.Id));
+			const FAARoomView WarmAfter = RoomAt(InWarm);
+			const FAARoomView ColdAfter = RoomAt(InCold);
+			const bool bWarmOpen = Warm.Kind == FAARoomView::EKind::Room && WarmAfter.Kind != FAARoomView::EKind::Room && Warm.Celsius > Rig.Heat->GetAmbientCelsius() + 5.0;
+			const bool bColdOpen = Cold.Kind == FAARoomView::EKind::Room && ColdAfter.Kind != FAARoomView::EKind::Room && Cold.Celsius > Rig.Heat->GetAmbientCelsius() + 5.0;
+			const bool bJoined = Warm.Room != Cold.Room && WarmAfter.Kind == FAARoomView::EKind::Room && WarmAfter.Room == ColdAfter.Room && FMath::Abs(Warm.Celsius - Cold.Celsius) > 5.0;
+			FString Right;
+			if (bWarmOpen || bColdOpen)
+			{
+				Right = FString::Printf(TEXT("Opens the room (%d \u00B0C) to the outside"), FMath::RoundToInt32(bWarmOpen ? Warm.Celsius : Cold.Celsius));
+			}
+			else if (bJoined)
+			{
+				Right = FString::Printf(TEXT("Opens the room (%d \u00B0C) to the one beside it (%d \u00B0C)"), FMath::RoundToInt32(FMath::Max(Warm.Celsius, Cold.Celsius)), FMath::RoundToInt32(FMath::Min(Warm.Celsius, Cold.Celsius)));
+			}
+			TestEqual(What, Said, Right);
+			(Right.IsEmpty() ? Nothing : bJoined ? ToRoom : ToOutside) += 1;
+			if (!TestTrue(What + TEXT(": and taken back"), Before.Load()))
+			{
+				return;
+			}
+		}
+	};
+
+	TryAll(TEXT("As cold as outdoors"));
+	TestEqual(TEXT("As cold as outdoors: nothing to say about any piece"), ToOutside + ToRoom, 0);
+	WarmTo(45.0);
+	AddInfo(FString::Printf(TEXT("%.1f C in the warm room, %.1f C in the other, %.1f C outdoors"), RoomAt(InWarm).Celsius, RoomAt(InCold).Celsius, Rig.Heat->GetAmbientCelsius()));
+	TestTrue(TEXT("Two rooms, one of them warm"), RoomAt(InWarm).Celsius > 44.0 && RoomAt(InCold).Kind == FAARoomView::EKind::Room && RoomAt(InCold).Room != RoomAt(InWarm).Room);
+	TryAll(TEXT("Warm"));
+	AddInfo(FString::Printf(TEXT("%d pieces open a warm room to the outside, %d to the next, %d do neither"), ToOutside, ToRoom, Nothing));
+	TestTrue(TEXT("Four walls, two roofs and two foundations round the warm room, the partition's two walls, and all the rest"), ToOutside == 8 && ToRoom == 2 && Nothing > 40);
+
+	// With the button and the eyes of a player: it stands above the piece's own line, and the click still does it.
+	Rig.WalkTo(-14.0, 2.0);
+	Rig.Tap(EKeys::Q);
+	Rig.LookAt(-12.0, 3.4, 1.5);
+	Rig.Tap(EKeys::Seven);
+	const FString Line = ToolLine(Rig);
+	TestTrue(TEXT("The hut's side: ") + Line, Line.Find(TEXT("to the outside")) != INDEX_NONE && Line.Find(TEXT("to the outside")) < Line.Find(TEXT("gives nothing back")));
+	Rig.Click();
+	TestTrue(TEXT("It is open"), RoomAt(InWarm).Kind != FAARoomView::EKind::Room);
 	return true;
 }
 

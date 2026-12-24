@@ -3,7 +3,9 @@
 #include "AABuildSubsystem.h"
 #include "AAEconomySubsystem.h"
 #include "AAGameSettings.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AAMachineModels.h"
+#include "AAPanels.h"
 #include "AAPieceRenderer.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -438,6 +440,23 @@ namespace AAPlacing
 		return OnFloor == 0 ? NSLOCTEXT("AboveAmbient", "Tool_OnTheSnow", "on the snow")
 			: OnFloor < CellsOf(Cells.Min, Cells.Max) ? NSLOCTEXT("AboveAmbient", "Tool_OverTheEdge", "over the edge of the floor")
 			: FText::GetEmpty();
+	}
+
+	/** A room that is no more than this many degrees warmer than what lies beside it loses nothing worth a word. */
+	constexpr double WarmerByDegrees = 5.0;
+
+	/** What happens to a warm room when a wall, a roof or its floor is taken away. Empty if there is none beside the piece. */
+	FText OpensText(const UAAHeatBridgeSubsystem& Heat, const FAAPiece& Piece)
+	{
+		FAARoomView Warm;
+		FAARoomView Cold;
+		if (!Heat.GetAirsBeside(Piece, Warm, Cold) || Warm.Kind != FAARoomView::EKind::Room || Warm.Celsius - Cold.Celsius < WarmerByDegrees)
+		{
+			return FText::GetEmpty();
+		}
+		return Cold.Kind == FAARoomView::EKind::Room
+			? FText::Format(NSLOCTEXT("AboveAmbient", "Tool_OpensToRoom", "Opens the room ({0}) to the one beside it ({1})"), AAPanels::Degrees(Warm.Celsius), AAPanels::Degrees(Cold.Celsius))
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Tool_OpensOutside", "Opens the room ({0}) to the outside"), AAPanels::Degrees(Warm.Celsius));
 	}
 
 	/** Whether a foundation lies under all of a roof, or at the foot of all of a wall. */
@@ -981,6 +1000,11 @@ void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direc
 		{
 			Refund = Economy->PlanRefund(RemoveTargetId);
 			BlockedReason = Refund.Why.ToString();
+			const UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+			if (Refund.bPossible && Heat)
+			{
+				Remark = AAPlacing::OpensText(*Heat, *Build->FindPiece(RemoveTargetId));
+			}
 		}
 		return;
 	}
