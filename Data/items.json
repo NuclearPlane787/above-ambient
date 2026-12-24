@@ -1,6 +1,6 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER items for Era 1 (spec 003a, stage E). Which items the game has, their names and every number come later from Shane; ore names may change. An item is 'bulk' (a lot's quantity is in kg; bulk_density is kg per m3 of loose pile, which is what a belt carries) or a 'part' (quantity in pieces; mass and volume per piece). 'composition' is what a fresh lot of the item is made of, by mass, in components of components.json; a lot that comes out of a recipe has the composition the recipe gave it. Densities, masses and specific heats are real-world values or plain guesses; the loader divides specific heats by the time scale in scale.json (a lot carries its temperature as energy). Add new items at the end: lots refer to them by position.",
+  "about": "PLACEHOLDER items for Era 1 (spec 003a, stage E). Which items the game has, their names and every number come later from Shane; ore names may change. An item is 'bulk' (a lot's quantity is in kg; bulk_density is kg per m3 of loose pile, which is what a belt carries) or a 'part' (quantity in pieces; mass and volume per piece). 'composition' is what a fresh lot of the item is made of, by mass, in components of components.json; a lot that comes out of a recipe has the composition the recipe gave it. Densities, masses and specific heats are real-world values or plain guesses; the loader divides specific heats by the time scale in scale.json (a lot carries its temperature as energy). The masses of iron goods are such that a batch gives whole pieces (spec 004, A6): 1 bloom of 18 kg makes 2 bars and slag, 1 bar 1 plate and 5 rods, 2 plates and 4 rods a frame, 3 wires and a plate a coil. Add new items at the end: lots refer to them by position.",
   "units": {
     "specific_heat": "J/(kg K), before the time scale",
     "bulk_density": "kg/m3",
@@ -16,15 +16,15 @@
     { "name": "quicklime",        "kind": "bulk", "bulk_density": 1000.0, "specific_heat": 750.0, "composition": { "lime": 0.87, "calcite": 0.05, "quartz": 0.08 } },
     { "name": "hematite_ore",     "kind": "bulk", "bulk_density": 2500.0, "specific_heat": 650.0, "composition": { "hematite": 0.70, "quartz": 0.25, "calcite": 0.05 } },
     { "name": "crushed_hematite", "kind": "bulk", "bulk_density": 2400.0, "specific_heat": 650.0, "composition": { "hematite": 0.70, "quartz": 0.25, "calcite": 0.05 } },
-    { "name": "iron_bloom",       "kind": "part", "mass_per_piece": 20.0, "volume_per_piece": 0.005,   "specific_heat": 450.0, "composition": { "iron": 0.85, "quartz": 0.07, "hematite": 0.05, "calcite": 0.01, "carbon": 0.02 } },
+    { "name": "iron_bloom",       "kind": "part", "mass_per_piece": 18.0, "volume_per_piece": 0.0045,  "specific_heat": 450.0, "composition": { "iron": 0.85, "quartz": 0.07, "hematite": 0.05, "calcite": 0.01, "carbon": 0.02 } },
     { "name": "slag",             "kind": "bulk", "bulk_density": 1600.0, "specific_heat": 800.0, "composition": { "quartz": 0.55, "hematite": 0.30, "calcite": 0.10, "trace": 0.05 } },
-    { "name": "wrought_iron_bar", "kind": "part", "mass_per_piece": 10.0, "volume_per_piece": 0.0013,  "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
-    { "name": "iron_plate",       "kind": "part", "mass_per_piece": 5.0,  "volume_per_piece": 0.00065, "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
-    { "name": "iron_rod",         "kind": "part", "mass_per_piece": 1.0,  "volume_per_piece": 0.00013, "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
+    { "name": "wrought_iron_bar", "kind": "part", "mass_per_piece": 7.5,  "volume_per_piece": 0.000975, "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
+    { "name": "iron_plate",       "kind": "part", "mass_per_piece": 3.75, "volume_per_piece": 0.00049, "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
+    { "name": "iron_rod",         "kind": "part", "mass_per_piece": 0.75, "volume_per_piece": 0.0001,  "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
     { "name": "native_copper",    "kind": "bulk", "bulk_density": 4500.0, "specific_heat": 390.0, "composition": { "copper": 0.95, "quartz": 0.05 } },
     { "name": "soft_copper",      "kind": "part", "mass_per_piece": 5.0,  "volume_per_piece": 0.00056, "specific_heat": 385.0, "composition": { "copper": 0.95, "quartz": 0.05 } },
     { "name": "copper_wire",      "kind": "part", "mass_per_piece": 1.0,  "volume_per_piece": 0.00025, "specific_heat": 385.0, "composition": { "copper": 0.95, "quartz": 0.05 } },
-    { "name": "frame",            "kind": "part", "mass_per_piece": 14.0, "volume_per_piece": 0.03,    "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
-    { "name": "coil",             "kind": "part", "mass_per_piece": 8.0,  "volume_per_piece": 0.002,   "specific_heat": 430.0, "composition": { "copper": 0.36, "iron": 0.59, "quartz": 0.03, "hematite": 0.01, "carbon": 0.01 } }
+    { "name": "frame",            "kind": "part", "mass_per_piece": 10.5, "volume_per_piece": 0.03,    "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
+    { "name": "coil",             "kind": "part", "mass_per_piece": 6.75, "volume_per_piece": 0.002,   "specific_heat": 430.0, "composition": { "copper": 0.36, "iron": 0.59, "quartz": 0.03, "hematite": 0.01, "carbon": 0.01 } }
   ]
 }

@@ -8,7 +8,7 @@ namespace
 {
 	using namespace AASimTests;
 
-	FAACellBox CBox(int32 X0, int32 Y0, int32 Z0, int32 X1, int32 Y1, int32 Z1)
+	FAACellBox CoupledBox(int32 X0, int32 Y0, int32 Z0, int32 X1, int32 Y1, int32 Z1)
 	{
 		return FAACellBox(FIntVector(X0, Y0, Z0), FIntVector(X1, Y1, Z1));
 	}
@@ -68,7 +68,7 @@ bool FAACoupledEnergyTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	const int32 Oil = FluidTable.Find(TEXT("coolant_oil"));
-	const FAACellBox Block = CBox(6, 6, 6, 10, 10, 10);
+	const FAACellBox Block = CoupledBox(6, 6, 6, 10, 10, 10);
 
 	for (const bool bRadiator : { false, true })
 	{
@@ -76,7 +76,7 @@ bool FAACoupledEnergyTest::RunTest(const FString& Parameters)
 		FAAHeatParams Params = TestParams(1.0f);
 		Params.AmbientLossCoefficient = 0.0f;  // insulated room
 		World.Heat.Init(Materials, Params);
-		World.Heat.EnsureChunks(CBox(0, 0, 0, 32, 16, 16));
+		World.Heat.EnsureChunks(CoupledBox(0, 0, 0, 32, 16, 16));
 		World.Heat.SetMaterial(Block, Materials.Find(TEXT("steel")));
 		World.Heat.SetTemperature(Block, 500.0f);
 
@@ -138,13 +138,13 @@ bool FAACoupledStableTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	const int32 Water = FluidTable.Find(TEXT("water"));
-	const FAACellBox Block = CBox(4, 4, 4, 8, 8, 8);
+	const FAACellBox Block = CoupledBox(4, 4, 4, 8, 8, 8);
 
 	FAASimWorld World;
 	FAAHeatParams Params = TestParams(1.0f);
 	Params.AmbientLossCoefficient = 0.0f;
 	World.Heat.Init(Materials, Params);
-	World.Heat.EnsureChunks(CBox(0, 0, 0, 16, 16, 16));
+	World.Heat.EnsureChunks(CoupledBox(0, 0, 0, 16, 16, 16));
 	World.Heat.SetMaterial(Block, Materials.Find(TEXT("steel")));
 	World.Heat.SetTemperature(Block, 400.0f);
 	World.Fluids.Init(FluidTable);
@@ -236,7 +236,7 @@ bool FAACoupledCoolantTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	const int32 Oil = FluidTable.Find(TEXT("coolant_oil"));
-	const FAACellBox MachineBox = CBox(7, 7, 7, 9, 9, 9);
+	const FAACellBox MachineBox = CoupledBox(7, 7, 7, 9, 9, 9);
 	const float TTrip = AAScenarios::MachineTTrip;
 
 	struct FOutcome
@@ -253,7 +253,7 @@ bool FAACoupledCoolantTest::RunTest(const FString& Parameters)
 	{
 		FAASimWorld World;
 		World.Heat.Init(Materials, TestParams(1.0f));
-		World.Heat.EnsureChunks(CBox(0, 0, 0, 16, 16, 16));
+		World.Heat.EnsureChunks(CoupledBox(0, 0, 0, 16, 16, 16));
 		const int32 Machine = World.Heat.AddMachine(MachineBox, 20000.0f, TTrip, TTrip, AAScenarios::MachineTReset, Body(Materials));
 		World.Fluids.Init(FluidTable);
 		FLoop Loop;

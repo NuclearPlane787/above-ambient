@@ -1,14 +1,9 @@
 #include "AASimWorld.h"
-#include "Misc/AutomationTest.h"
+#include "AASimTestCommon.h"
 
 #include <limits>
 
 #if WITH_DEV_AUTOMATION_TESTS
-
-namespace AASimTests
-{
-	constexpr EAutomationTestFlags Flags = EAutomationTestFlags_ApplicationContextMask | EAutomationTestFlags::ProductFilter;
-}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASimWorldStartsAtZeroTest, "AASim.World.StartsAtZero", AASimTests::Flags)
 bool FAASimWorldStartsAtZeroTest::RunTest(const FString& Parameters)

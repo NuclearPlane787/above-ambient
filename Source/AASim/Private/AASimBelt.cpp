@@ -23,7 +23,7 @@ namespace
 		return Slots > MaxSlotsPerBelt ? 0 : FMath::Max(static_cast<int32>(Slots), 1);
 	}
 
-	void HashValue(uint64& Hash, const void* Data, int32 NumBytes)
+	void HashBeltValue(uint64& Hash, const void* Data, int32 NumBytes)
 	{
 		const uint8* Bytes = static_cast<const uint8*>(Data);
 		for (int32 Index = 0; Index < NumBytes; ++Index)
@@ -35,8 +35,8 @@ namespace
 
 	void HashItem(uint64& Hash, const FAABeltItem& Item)
 	{
-		HashValue(Hash, &Item.Serial, sizeof(uint64));
-		HashValue(Hash, &Item.ReadyTime, sizeof(double));
+		HashBeltValue(Hash, &Item.Serial, sizeof(uint64));
+		HashBeltValue(Hash, &Item.ReadyTime, sizeof(double));
 		AALots::AppendHash(Item.Lot, Hash);
 	}
 
@@ -137,7 +137,7 @@ bool FAABeltTierTable::LoadDefault(FString& OutError)
 
 int32 FAABeltTierTable::Add(const FAABeltTier& Tier)
 {
-	if (Tier.Name.IsEmpty() || Find(*Tier.Name) >= 0 || Tiers.Num() >= AALimits::MaxBeltTiers || !Tier.IsUsable())
+	if (!AASim::NameIsUsable(Tier.Name) || Find(*Tier.Name) >= 0 || Tiers.Num() >= AALimits::MaxBeltTiers || !Tier.IsUsable())
 	{
 		return -1;
 	}
@@ -831,23 +831,23 @@ double FAABeltSystem::GetQuantityHeld() const
 uint64 FAABeltSystem::ComputeStateHash() const
 {
 	uint64 Hash = 14695981039346656037ull;
-	HashValue(Hash, &Time, sizeof(double));
-	HashValue(Hash, &NextSerial, sizeof(uint64));
-	HashValue(Hash, &LotsPushed, sizeof(int64));
-	HashValue(Hash, &LotsPopped, sizeof(int64));
-	HashValue(Hash, &LotsRemoved, sizeof(int64));
-	HashValue(Hash, &QuantityPushed, sizeof(double));
-	HashValue(Hash, &QuantityPopped, sizeof(double));
-	HashValue(Hash, &QuantityRemoved, sizeof(double));
+	HashBeltValue(Hash, &Time, sizeof(double));
+	HashBeltValue(Hash, &NextSerial, sizeof(uint64));
+	HashBeltValue(Hash, &LotsPushed, sizeof(int64));
+	HashBeltValue(Hash, &LotsPopped, sizeof(int64));
+	HashBeltValue(Hash, &LotsRemoved, sizeof(int64));
+	HashBeltValue(Hash, &QuantityPushed, sizeof(double));
+	HashBeltValue(Hash, &QuantityPopped, sizeof(double));
+	HashBeltValue(Hash, &QuantityRemoved, sizeof(double));
 	for (const FAABeltNode& Node : Nodes)
 	{
 		const uint8 Flags = (Node.bAlive ? 1 : 0) | (Node.bBlocked ? 2 : 0) | (static_cast<uint8>(Node.Kind) << 2);
-		HashValue(Hash, &Flags, 1);
-		HashValue(Hash, &Node.NextIn, sizeof(int32));
-		HashValue(Hash, &Node.NextOut, sizeof(int32));
-		HashValue(Hash, &Node.FreeTime, sizeof(double));
+		HashBeltValue(Hash, &Flags, 1);
+		HashBeltValue(Hash, &Node.NextIn, sizeof(int32));
+		HashBeltValue(Hash, &Node.NextOut, sizeof(int32));
+		HashBeltValue(Hash, &Node.FreeTime, sizeof(double));
 		const int32 Count = Node.Buffer.Num();
-		HashValue(Hash, &Count, sizeof(int32));
+		HashBeltValue(Hash, &Count, sizeof(int32));
 		for (const FAABeltItem& Item : Node.Buffer)
 		{
 			HashItem(Hash, Item);
@@ -856,20 +856,20 @@ uint64 FAABeltSystem::ComputeStateHash() const
 	for (const FAABelt& Belt : Belts)
 	{
 		const uint8 Alive = Belt.bAlive ? 1 : 0;
-		HashValue(Hash, &Alive, 1);
-		HashValue(Hash, &Belt.Count, sizeof(int32));
-		HashValue(Hash, &Belt.LastEntryTime, sizeof(double));
-		HashValue(Hash, &Belt.FullUntil, sizeof(double));
+		HashBeltValue(Hash, &Alive, 1);
+		HashBeltValue(Hash, &Belt.Count, sizeof(int32));
+		HashBeltValue(Hash, &Belt.LastEntryTime, sizeof(double));
+		HashBeltValue(Hash, &Belt.FullUntil, sizeof(double));
 		if (Belt.CrossSection > 0.0 || Belt.bHasPath)  // so belts added the old way hash as they did before
 		{
-			HashValue(Hash, &Belt.CrossSection, sizeof(double));
-			HashValue(Hash, &Belt.MetresPerMinute, sizeof(double));
-			HashValue(Hash, &Belt.MaxLotTemperature, sizeof(double));
-			HashValue(Hash, &Belt.HeatUAPerMetre, sizeof(double));
+			HashBeltValue(Hash, &Belt.CrossSection, sizeof(double));
+			HashBeltValue(Hash, &Belt.MetresPerMinute, sizeof(double));
+			HashBeltValue(Hash, &Belt.MaxLotTemperature, sizeof(double));
+			HashBeltValue(Hash, &Belt.HeatUAPerMetre, sizeof(double));
 			const uint8 HasPath = Belt.bHasPath ? 1 : 0;
-			HashValue(Hash, &HasPath, 1);
-			HashValue(Hash, &Belt.PathFrom, sizeof(FIntVector));
-			HashValue(Hash, &Belt.PathTo, sizeof(FIntVector));
+			HashBeltValue(Hash, &HasPath, 1);
+			HashBeltValue(Hash, &Belt.PathFrom, sizeof(FIntVector));
+			HashBeltValue(Hash, &Belt.PathTo, sizeof(FIntVector));
 		}
 		for (int32 Index = 0; Index < Belt.Count; ++Index)
 		{

@@ -354,21 +354,21 @@ bool FAASaveFileTest::RunTest(const FString& Parameters)
 
 namespace
 {
-	constexpr int32 SaveHeaderBytes = 16;   // tag, version, body length
+	constexpr int32 TestedHeaderBytes = 16;   // tag, version, body length
 	constexpr int32 SaveTrailerBytes = 8;   // checksum
 
 	/** Makes a changed save look undamaged from outside: sets the body length and the checksum again. */
 	void Reseal(TArray<uint8>& Bytes)
 	{
-		const uint64 Length = static_cast<uint64>(Bytes.Num() - SaveHeaderBytes - SaveTrailerBytes);
+		const uint64 Length = static_cast<uint64>(Bytes.Num() - TestedHeaderBytes - SaveTrailerBytes);
 		FMemory::Memcpy(Bytes.GetData() + 8, &Length, sizeof(uint64));
 		uint64 Hash = 14695981039346656037ull;
 		for (uint64 Index = 0; Index < Length; ++Index)
 		{
-			Hash ^= Bytes[SaveHeaderBytes + Index];
+			Hash ^= Bytes[TestedHeaderBytes + Index];
 			Hash *= 1099511628211ull;
 		}
-		FMemory::Memcpy(Bytes.GetData() + SaveHeaderBytes + Length, &Hash, sizeof(uint64));
+		FMemory::Memcpy(Bytes.GetData() + TestedHeaderBytes + Length, &Hash, sizeof(uint64));
 	}
 
 	/** A small world with every kind of thing in it, in one heat chunk, so that most of a save is structure. */
@@ -453,7 +453,7 @@ bool FAASaveDamagedTest::RunTest(const FString& Parameters)
 	}
 	TArray<uint8> Good;
 	TestTrue(TEXT("Save succeeds"), Source.Save(Good));
-	const int32 BodyBytes = Good.Num() - SaveHeaderBytes - SaveTrailerBytes;
+	const int32 BodyBytes = Good.Num() - TestedHeaderBytes - SaveTrailerBytes;
 
 	// Resealing an unchanged save changes nothing, so the helper matches the real format.
 	{
@@ -488,7 +488,7 @@ bool FAASaveDamagedTest::RunTest(const FString& Parameters)
 		const int32 Changes = 1 + Random.RandHelper(3);
 		for (int32 Change = 0; Change < Changes; ++Change)
 		{
-			const int32 Body = Bytes.Num() - SaveHeaderBytes - SaveTrailerBytes;
+			const int32 Body = Bytes.Num() - TestedHeaderBytes - SaveTrailerBytes;
 			if (Body < 16)
 			{
 				break;
@@ -504,7 +504,7 @@ bool FAASaveDamagedTest::RunTest(const FString& Parameters)
 			{
 				Offset = TailStart + Random.RandHelper(Body - 8 - TailStart);
 			}
-			uint8* At = Bytes.GetData() + SaveHeaderBytes + Offset;
+			uint8* At = Bytes.GetData() + TestedHeaderBytes + Offset;
 			switch (Random.RandHelper(6))
 			{
 			case 0:
@@ -522,7 +522,7 @@ bool FAASaveDamagedTest::RunTest(const FString& Parameters)
 				break;
 			default:
 				// Cut the body short here (the trailer is put back by Reseal).
-				Bytes.SetNum(SaveHeaderBytes + Offset + SaveTrailerBytes);
+				Bytes.SetNum(TestedHeaderBytes + Offset + SaveTrailerBytes);
 				break;
 			}
 		}

@@ -218,7 +218,7 @@ uint64 FAASimWorld::ComputeStateHash() const
 //   4 bytes   "AASW"
 //   uint32    version (SaveVersion)
 //   uint64    length of the body in bytes
-//   body      world counters, heat world, fluid system, exchangers, belts
+//   body      world counters, heat world, fluid system, exchangers, belts, process machines and stores
 //   uint64    FNV-1a hash of the body
 // ---------------------------------------------------------------------------------------------
 
@@ -282,6 +282,8 @@ bool FAASimWorld::SerializeBody(FArchive& Ar)
 		}
 	}
 
+	// A process machine whose heat machine was removed on its own is let through: it stands still, and a
+	// game that made that mistake can still be saved and loaded.
 	return Belts.Serialize(Ar) && Processes.Serialize(Ar, Heat.NumMachines()) && !Ar.IsError();
 }
 

@@ -6,6 +6,7 @@
 #include "AASimWorld.h"
 #include "AASimJson.h"
 #include "AASimLot.h"
+#include "AASimProcessTestCommon.h"
 #include "AASimScenarios.h"
 #include "AASimTestCommon.h"
 #include "Misc/FileHelper.h"
@@ -166,31 +167,11 @@ namespace
 
 		if (World.Processes.IsInitialized())
 		{
-			Number(TEXT("process mass in"), 0, World.Processes.GetMassIn());
-			Number(TEXT("process mass out"), 0, World.Processes.GetMassOut());
-			Number(TEXT("process mass vented"), 0, World.Processes.GetMassVented());
-			Number(TEXT("process mass in buffers"), 0, World.Processes.GetMassInBuffers());
-			Number(TEXT("process energy in buffers"), 0, World.Processes.GetEnergyInBuffers());
-			Number(TEXT("process energy vented"), 0, World.Processes.GetEnergyVented());
-			for (int32 Index = 0; Index < World.Processes.NumMachines(); ++Index)
+			FString Why;
+			if (!ProcessesOk(World.Processes, Why))
 			{
-				const FAAProcessMachine& Machine = World.Processes.GetMachine(Index);
-				Number(TEXT("process machine progress"), Index, (Machine.Progress >= 0.0 && Machine.Progress <= 1.0) ? Machine.Progress : HostileNaN);
-				Number(TEXT("process machine mass in"), Index, Machine.MassIn);
-				Number(TEXT("process machine mass out"), Index, Machine.MassOut);
-				Number(TEXT("process machine mass vented"), Index, Machine.MassVented);
-				Number(TEXT("process machine heat"), Index, Machine.HeatJoules);
-				Number(TEXT("process machine lot heat"), Index, Machine.LotHeatJoules);
-				Number(TEXT("process machine energy vented"), Index, Machine.EnergyVented);
-				for (const TArray<FAALot>* Buffers : { &Machine.Inputs, &Machine.Outputs })
-				{
-					for (const FAALot& Lot : *Buffers)
-					{
-						Number(TEXT("process buffer lot quantity"), Index, Lot.Quantity);
-						Number(TEXT("process buffer lot energy"), Index, Lot.Energy);
-						Mix(TEXT("process buffer lot"), Index, Lot.Composition);
-					}
-				}
+				OutWhy = bOk ? Why : OutWhy;
+				bOk = false;
 			}
 		}
 

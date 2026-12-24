@@ -343,6 +343,18 @@ FString AASim::GetDataDir()
 	return FPaths::Combine(FPaths::ProjectDir(), TEXT("Data"));
 }
 
+bool AASim::NameIsUsable(const FString& Name)
+{
+	for (const TCHAR Letter : Name)
+	{
+		if (Letter < TEXT(' ') || Letter > TEXT('~'))
+		{
+			return false;
+		}
+	}
+	return Name.Len() >= 1 && Name.Len() <= 128;
+}
+
 bool AASim::TimeScaleIsUsable(double TimeScale)
 {
 	return AALimits::InRange(TimeScale, AALimits::MinTimeScale, AALimits::MaxTimeScale);
