@@ -636,6 +636,74 @@ bool FAAMenuKeysAloneTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuKeyHeldTest, "AboveAmbient.Menu.AKeyHeldDownCountsOnce", AATests::Flags)
+bool FAAMenuKeyHeldTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Rig.Controller->GetWindows();
+	auto Hand = [&Rig]() { return Rig.Tool->IsAway() ? FString(TEXT("nothing")) : Rig.Tool->IsRemoving() ? FString(TEXT("remover")) : FString(AABuild::TypeId(Rig.Tool->GetSelected())); };
+	// For a second, as a keyboard sends it: once, after half a second again and again, and at last that it is up.
+	auto Hold = [&Rig](const FKey& Key)
+	{
+		Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.0f));
+		Rig.World.Tick(30);
+		for (int32 Again = 0; Again < 15; ++Again)
+		{
+			Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Repeat, 1.0f));
+			Rig.World.Tick(2);
+		}
+		Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.0f));
+		Rig.World.Tick(2);
+	};
+
+	// In the menu it takes a piece, and that is all it does.
+	const FAABuildMenuLayout Layout(1920.0);
+	for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+	{
+		const FString Piece = Tile.Type == EAAPieceType::Count ? TEXT("remover") : AABuild::TypeId(Tile.Type);
+		Rig.Tap(EKeys::B);
+		Hold(Tile.Key);
+		TestTrue(Tile.Key.ToString() + TEXT(" held in the menu: ") + Hand(), Hand() == Piece && !Windows.IsOpen());
+		Rig.Tap(EKeys::Q);
+		Hold(Tile.Key);
+		TestEqual(Tile.Key.ToString() + TEXT(" held without it"), Hand(), Piece);
+		Rig.Tap(EKeys::Q);
+	}
+
+	// With a press under the crosshair, E closes the menu and does not go on to open the press.
+	const int32 Press = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Press, FIntVector(2, -1, 0)));
+	Rig.Look(-10.0, 0.0);
+	Rig.Tap(EKeys::B);
+	Hold(EKeys::E);
+	TestFalse(TEXT("E held in the menu"), Windows.IsOpen());
+	Hold(EKeys::E);
+	TestTrue(TEXT("E held before the press"), Windows.IsOpen(TEXT("Machine")));
+
+	// In its window a number is a recipe or nothing, and X its switch: neither takes a piece from behind the window.
+	auto IsOn = [&]()
+	{
+		FAAMachineView View;
+		Rig.Heat->GetMachineView(Press, View);
+		return View.bOn;
+	};
+	for (const FKey& Key : { EKeys::Two, EKeys::Nine, EKeys::X })
+	{
+		const bool bBefore = IsOn();
+		Hold(Key);
+		TestTrue(FString::Printf(TEXT("%s held in the press's window: %s in the hand"), *Key.ToString(), *Hand()), Windows.IsOpen(TEXT("Machine")) && Rig.Tool->IsAway());
+		TestEqual(Key.ToString() + TEXT(" held in the press's window: switched once, or not at all"), IsOn() != bBefore, Key == EKeys::X);
+	}
+	// Once it was let go, and the window is shut, the key is the game's again.
+	Rig.Tap(EKeys::E);
+	Hold(EKeys::X);
+	TestEqual(TEXT("X held without a window"), Hand(), FString(TEXT("Crusher")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolLineTest, "AboveAmbient.Menu.TheLineAtTheBottom", AATests::Flags)
 bool FAAToolLineTest::RunTest(const FString& Parameters)
 {

@@ -112,6 +112,8 @@ private:
 	FString Notice;
 	double NoticeUntil = 0.0;  // the world's time in seconds
 	FAAWindows Windows;
+	/** Keys that a window has taken and that are still held down. */
+	TArray<FKey, TInlineAllocator<4>> KeysOfWindows;
 
 	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
 	TObjectPtr<UAABuildToolComponent> BuildTool;

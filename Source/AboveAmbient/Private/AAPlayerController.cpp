@@ -302,17 +302,32 @@ void AAAPlayerController::OnMove(const FInputActionValue& Value)
 
 bool AAAPlayerController::InputKey(const FInputKeyEventArgs& Params)
 {
-	// A window comes first: a number typed into the build menu must not pick a tool as well. Only
-	// presses: a key let go is always passed on, so that nothing stays held down.
-	if (Windows.IsOpen() && Params.Event == IE_Pressed && Params.Key != EKeys::LeftMouseButton)
+	// A window comes first: a number typed into the build menu must not pick a tool as well. A key let go
+	// is always passed on, so that nothing stays held down.
+	if (Params.Event == IE_Repeat)
 	{
-		if (Windows.Key(Params.Key))
+		// Held for longer than half a second, the keyboard sends it again and again. For the game, which has not
+		// heard of the first time, that would be a press.
+		if (KeysOfWindows.Contains(Params.Key))
 		{
 			return true;
 		}
-		if (Params.Key == EKeys::Escape)
+	}
+	else
+	{
+		KeysOfWindows.Remove(Params.Key);
+	}
+	if (Windows.IsOpen() && Params.Event == IE_Pressed && Params.Key != EKeys::LeftMouseButton)
+	{
+		bool bTaken = Windows.Key(Params.Key);
+		if (!bTaken && Params.Key == EKeys::Escape)
 		{
 			Windows.Close();
+			bTaken = true;
+		}
+		if (bTaken)
+		{
+			KeysOfWindows.Add(Params.Key);
 			return true;
 		}
 	}
