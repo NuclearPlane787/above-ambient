@@ -41,10 +41,14 @@ namespace AASightTest
 		explicit FPicture(const UAABuildSubsystem& Build)
 		{
 #if WITH_EDITOR
+			const AAAMachineRenderer* Renderer = Build.GetMachineRenderer();  // none while Content/Machines is not built
 			for (const FAAPiece& Piece : Build.GetPieces())
 			{
 				TArray<FAAMachineMesh> Drawn;
-				Build.GetMachineRenderer()->GetDrawnMeshes(Piece.Id, Drawn);
+				if (Renderer != nullptr)
+				{
+					Renderer->GetDrawnMeshes(Piece.Id, Drawn);
+				}
 				for (const FAAMachineMesh& Mesh : Drawn)
 				{
 					const UStaticMesh* Asset = Cast<UStaticMesh>(Mesh.Mesh.ResolveObject());
