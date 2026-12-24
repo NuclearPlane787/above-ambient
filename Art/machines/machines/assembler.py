@@ -155,7 +155,8 @@ def build(k):
         for z in (.46, .78, 1.10): k.bar((.20, y, z), (.94, y, z), .045, .024, "paint", up=Z, edge=0); [k.box((.014, .045, .065), "paint", at=(x, y, z), bevel=0) for x in (.206, .934)]
     k.bar((.57, 2.26, .24), (.57, 2.70, .72), .035, .010, "paint", up=X, edge=0)
     for z, x0, n, r, mat in ((.46, .25, 4, .027, "steel"), (.46, .64, 4, .023, "steel"), (.78, .25, 4, .019, "steel"), (.78, .64, 4, .021, "steel"), (1.10, .25, 4, .014, "copper"), (1.10, .64, 4, .017, "steel")):
-        for i in range(n): x = x0 + i * (2 * r + .008); e = rnd(-.03, .03); k.rod((x, 2.10 + e, z + .010 + r * .866), (x, 2.87 + e, z + .010 + r * .866), r, mat, n=6, bevel=0)
+        for i in range(n):                                                                  # round bars, as they were laid down: no two gaps alike, not quite straight; those in the middle on the right have six sides, for nuts
+            m = 6 if r == .021 else 12; x = x0 + i * (2 * r + .008); e, own = rnd(-.03, .03), k.dice("bar", x0, z, i).uniform; h = z + .010 + r * (.866 if m == 6 else 1); k.rod((x + own(-.004, .004), 2.10 + e + own(-.03, .03), h), (x + own(-.004, .004), 2.87 + e, h), r, mat, n=m, bevel=0)
     # 7. wire spool: it rolls in over the port's rollers until its spindle climbs into two open bearings on their cheeks; there it hangs free and turns
     for s in (-1, 1):
         x = D.x + s * .360; k.casting([(-.065, 0), (.065, 0), (.065, .060), (.042, .085), (.050, .247), (.022, .262), (0, .2555), (-.014, .261), (-.020, .277), (-.022, .318), (-.050, .305), (-.042, .085), (-.065, .060)], (x - .013, D.y, .487), (x + .013, D.y, .487), "cast_iron", up=Z, edge=.004); [nut((x + s * .012, D.y + y, .518), X * s, .013) for y in (-.045, .045)]
