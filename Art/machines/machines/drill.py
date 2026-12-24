@@ -94,7 +94,13 @@ def build(k):
     us = [.012] + [.03 + .94 * i / 9 for i in range(10)] + [.988]; n = 22; k.add([way(u, v) + up(u, v) * (.001 if u in (us[0], us[-1]) or not j else max(.002, rise(u, v) + r(-.012, .002))) for u in us for j in range(n + 1) for v in [.002 if not j else .010 + (end(u) - .010) * (j - 1) / (n - 1)]], [[c, c + 1, c + n + 2, c + n + 1] for i in range(len(us) - 1) for j in range(n) for c in [i * (n + 1) + j]], "ore", soot=.72, tone=.1, loose=True, back=False)
     def place(s): u, v = r(0, 1), r(.02, .985); p = way(u, v); return (p, u, v) if v < (.76 if s > .115 else 1) and r(0, 1) < 1.1 - 5 * max(0, v - .82) and all(min((p - e).xy.length for e in q) > .60 * s + .004 for q in cheeks) else None
     def floor(V, u, v):
-        o, a, b, n = way(u, v), way(u + .01, v) - way(u - .01, v), way(u, v + .01) - way(u, v - .01), up(u, v); return [p + n * max(0, .003 - (p - way(u + (p - o).dot(a) / a.length_squared * .02, v + (p - o).dot(b) / b.length_squared * .02)).dot(n)) for p in V]
+        """Lifts each corner of a stone that would reach through the sheet, which bends and turns: in four steps to the place of the sheet right under it."""
+        out = []
+        for p in V:
+            s, t = u, v
+            for _ in range(4): d, a, b = p - way(s, t), (way(s + .01, t) - way(s - .01, t)) * 50, (way(s, t + .01) - way(s, t - .01)) * 50; aa, ab, bb, da, db = a.dot(a), a.dot(b), b.dot(b), d.dot(a), d.dot(b); q = aa * bb - ab * ab; s += (da * bb - db * ab) / q; t += (db * aa - da * ab) / q
+            n = up(s, t); out.append(p + n * max(0, .003 - (p - way(s, t)).dot(n)))
+        return out
     for (p, u, v), s in pack(((.125, .17, 7), (.07, .11, 44), (.036, .06, 140), (.018, .03, 150)), place, r): V, F, m, q = stone(p + up(u, v) * (rise(u, v) + s * .16 - .008), s, r, lambda V: floor(V, u, v)); k.add(V, F, m, **q)
     for x, y, s in ((1.63, .355, .135), (1.37, .385, .085), (1.50, .285, .10), (1.31, .245, .055), (1.72, .235, .05), (1.44, .375, .045), (1.58, .175, .075), (1.40, .185, .035), (1.68, .13, .03), (1.55, .40, .035)): V, F, m, q = stone(Vector((x, y, .55)), s, r, lambda V: [p + Z * (.491 - min(p.z for p in V)) for p in V]); k.add(V, F, m, **q)
     a, b = (way(u, .42, -.034) for u in (0, 1)); b = b + (b - a).normalized() * .055; k.bar(a, b, .012, .045, up=Z); k.beam((b.x, b.y, .388), (b.x, b.y, b.z + .03), .05, "L"); k.box((.085, .085, .018), "cast_iron", at=(b.x, b.y, .384), bevel=.004); k.bolt((b.x + .026, b.y + .026, .402), Z, .011)
