@@ -2,13 +2,11 @@
 
 #include "AABuildSubsystem.h"
 #include "AAEconomySubsystem.h"
-#include "AAEnvironment.h"
 #include "AAGameSettings.h"
 #include "AAMachineModels.h"
 #include "AAPieceRenderer.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
-#include "AATimeOfDaySubsystem.h"
 #include "Algo/Count.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
@@ -1136,20 +1134,18 @@ void UAABuildToolComponent::UpdateGhost()
 	{
 		return;
 	}
-	// The material shines by itself, and the eye takes in far more light at night: darker colours then.
-	const UAATimeOfDaySubsystem* Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
-	const float Bright = FMath::Lerp(1.0f, 0.22f, static_cast<float>(Clock ? AAAEnvironment::MoonStrengthAt(Clock->GetHours()) : 0.0));
-	auto Paint = [Bright](UMaterialInstanceDynamic* Material, const FLinearColor& Color, float Opacity)
+	// The material takes the eye's adaptation out again: these are the colours on the screen, by day and in a dark hut.
+	auto Paint = [](UMaterialInstanceDynamic* Material, const FLinearColor& Color, float Opacity)
 	{
 		if (Material)
 		{
-			Material->SetVectorParameterValue(TEXT("Color"), Color * Bright);
+			Material->SetVectorParameterValue(TEXT("Color"), Color);
 			Material->SetScalarParameterValue(TEXT("Opacity"), Opacity);
 		}
 	};
-	Paint(GreenMaterial, FLinearColor(0.010f, 0.200f, 0.045f), 0.38f);
-	Paint(RedMaterial, FLinearColor(0.280f, 0.012f, 0.010f), 0.42f);
-	Paint(FrontMaterial, FLinearColor(0.420f, 0.230f, 0.030f), 0.90f);
+	Paint(GreenMaterial, FLinearColor(0.020f, 0.420f, 0.095f), 0.38f);
+	Paint(RedMaterial, FLinearColor(0.600f, 0.026f, 0.021f), 0.42f);
+	Paint(FrontMaterial, FLinearColor(0.900f, 0.490f, 0.064f), 0.90f);
 
 	auto Show = [this](TArray<TObjectPtr<UStaticMeshComponent>>& List, int32 Index, UStaticMesh* Mesh, const FTransform& Transform, UMaterialInterface* Material)
 	{

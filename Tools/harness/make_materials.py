@@ -8,7 +8,8 @@
                  Color, Roughness, BoardWidth (m), CellLines (1: also shows the metre grid).
   M_AA_Brick     bricks with joints, by world position. Parameters Color, JointColor, Roughness.
   M_AA_Glow      unlit, one colour that shines by itself: parameter Color. For lamps.
-  M_AA_Ghost     translucent and unlit, parameters Color and Opacity: the build preview.
+  M_AA_Ghost     translucent and unlit, parameters Color and Opacity: the build preview. Color is what the
+                 screen shows, whether the eye is used to a bright day or a dark hut.
   M_AA_ThermalVisor
                  post-process material of the thermal visor: colours every pixel by the heat
                  sim's temperature at its world position, read from a volume texture that the
@@ -17,6 +18,7 @@
 Run it through make-valley-map.ps1 (headless). Existing assets of these names are rebuilt in place.
 make-valley-map.ps1 -VisorOnly sets AA_MATERIALS_ONLY=visor, which rebuilds only M_AA_ThermalVisor.
 make-valley-map.ps1 -PiecesOnly sets AA_MATERIALS_ONLY=pieces: only M_AA_Timber, M_AA_Brick and M_AA_Glow.
+make-valley-map.ps1 -GhostOnly sets AA_MATERIALS_ONLY=ghost: only M_AA_Ghost.
 """
 
 import os
@@ -184,7 +186,15 @@ def make_ghost():
     material.set_editor_property("two_sided", True)
     color = vector_parameter(material, "Color", (0.1, 1.0, 0.2), -400, 0)
     opacity = scalar_parameter(material, "Opacity", 0.35, -400, 250)
-    mel.connect_material_property(color, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    # Without this a preview that is right by day glares in a dark hut, and the eye, blinded by it, makes the
+    # hut around it black.
+    steady = mel.create_material_expression(material, unreal.MaterialExpressionEyeAdaptationInverse, -200, 0)
+    full = mel.create_material_expression(material, unreal.MaterialExpressionConstant, -400, 150)
+    full.set_editor_property("r", 1.0)
+    if not (mel.connect_material_expressions(color, "", steady, "LightValueInput")
+            and mel.connect_material_expressions(full, "", steady, "AlphaInput")):
+        raise RuntimeError("M_AA_Ghost: could not connect the eye's adaptation")
+    mel.connect_material_property(steady, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     mel.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY)
     mel.recompile_material(material)
     save(material)
@@ -385,6 +395,10 @@ def main():
     if os.environ.get("AA_MATERIALS_ONLY", "").lower() == "pieces":
         make_pieces()
         unreal.log("make_materials: OK (pieces only)")
+        return
+    if os.environ.get("AA_MATERIALS_ONLY", "").lower() == "ghost":
+        make_ghost()
+        unreal.log("make_materials: OK (ghost only)")
         return
     flat = make_flat()
     # PLACEHOLDER colours: snow-white and grays.

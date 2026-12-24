@@ -14,6 +14,8 @@
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpression.h"
 
 #include <limits>
 
@@ -929,6 +931,13 @@ bool FAAToolGhostTest::RunTest(const FString& Parameters)
 		AABuild::GetParts(*Door, Parts);
 		TestEqual(TEXT("All of it is marked"), Tool->GetVisibleGhostParts(), Parts.Num());
 	}
+
+#if WITH_EDITORONLY_DATA
+	// Its colours are those of the screen: by day, and in a dark hut to which the eye has got used.
+	const UMaterial* Ghost = LoadObject<UMaterial>(nullptr, TEXT("/Game/Materials/M_AA_Ghost.M_AA_Ghost"));
+	TestTrue(TEXT("The preview does not glare in the dark"), Ghost && Ghost->GetExpressions().ContainsByPredicate(
+		[](const TObjectPtr<UMaterialExpression>& Expression) { return Expression && Expression->GetClass()->GetName() == TEXT("MaterialExpressionEyeAdaptationInverse"); }));
+#endif
 	return true;
 }
 
