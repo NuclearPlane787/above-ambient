@@ -5,8 +5,9 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
 $AAHarnessDir  = $PSScriptRoot
-$AARepoRoot    = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$AAOutDir      = Join-Path $AAHarnessDir 'out'
+# AA_REPO_ROOT makes these scripts work on another checkout of this project than their own.
+$AARepoRoot    = if ($env:AA_REPO_ROOT) { (Resolve-Path $env:AA_REPO_ROOT).Path } else { (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
+$AAOutDir      = Join-Path $AARepoRoot 'Tools\harness\out'
 $AAProjectFile = Join-Path $AARepoRoot 'AboveAmbient.uproject'
 
 if (-not (Test-Path $AAOutDir)) { New-Item -ItemType Directory -Path $AAOutDir | Out-Null }
@@ -88,7 +89,68 @@ function Stop-AAProcessTree {
     }
 }
 
+# At most this many Unreal processes run at once on this PC, over all worktrees and scripts, so that
+# several agents testing at the same time cannot overload it. A script that finds no free slot waits.
+# A slot is a named mutex: Windows frees it by itself if the script that holds it dies.
+$AAEditorSlots = 6
+$AAHeldSlots   = @{}
+
+# Takes a free slot and returns its number, or -1 if all are taken.
+function Enter-AAEditorSlot {
+    for ($i = 0; $i -lt $AAEditorSlots; $i++) {
+        if ($AAHeldSlots.ContainsKey($i)) { continue }   # a mutex would let its own holder in twice
+        $mutex = New-Object System.Threading.Mutex($false, "Local\AAHarnessEditorSlot$i")
+        $got = $false
+        try { $got = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+        if ($got) { $AAHeldSlots[$i] = $mutex; return $i }
+        $mutex.Dispose()
+    }
+    return -1
+}
+
+function Exit-AAEditorSlot {
+    param([int]$Slot)
+    if (-not $AAHeldSlots.ContainsKey($Slot)) { return }
+    $AAHeldSlots[$Slot].ReleaseMutex()
+    $AAHeldSlots[$Slot].Dispose()
+    $AAHeldSlots.Remove($Slot)
+}
+
+# Waits up to 20 minutes for a slot. The wait does not count towards a run's own time cap.
+function Wait-AAEditorSlot {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $told = $false
+    while ($true) {
+        $slot = Enter-AAEditorSlot
+        if ($slot -ge 0) { return $slot }
+        if (-not $told) { Write-Host "Waiting: $AAEditorSlots Unreal runs of the harness are going on already."; $told = $true }
+        if ($watch.Elapsed.TotalSeconds -gt 1200) { Stop-AAHarness 'no free slot for an Unreal run after 20 minutes' }
+        Start-Sleep -Milliseconds 500
+    }
+}
+
+# Removes the log of the previous run. A helper process of that run (the crash-report monitor) can
+# hold it open for a few seconds after the run has ended, so this is retried for up to 30 s.
+function Remove-AAOldLog {
+    param([string]$LogFile)
+    for ($attempt = 0; (Test-Path $LogFile) -and $attempt -lt 60; $attempt++) {
+        try { Remove-Item -Force $LogFile -ErrorAction Stop } catch { Start-Sleep -Milliseconds 500 }
+    }
+    if (Test-Path $LogFile) { Stop-AAHarness "cannot replace $LogFile; another process still has it open" }
+}
+
+# Starts a program hidden, with stdout and stderr in $LogFile, and returns its process at once.
+function Start-AAProcess {
+    param([string]$FilePath, [string]$Arguments, [string]$LogFile)
+    Remove-AAOldLog $LogFile
+    $inner = '"' + $FilePath + '" ' + $Arguments + ' > "' + $LogFile + '" 2>&1'
+    $proc = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c "' + $inner + '"') -WindowStyle Hidden -PassThru
+    $null = $proc.Handle   # keeps the handle so ExitCode is readable after exit
+    return $proc
+}
+
 # Runs a program hidden, with stdout and stderr in $LogFile, and kills it (by PID) after $TimeoutSec.
+# An Unreal run takes one of the slots above.
 # $Arguments is one string; quote paths inside it yourself.
 # Returns an object with ExitCode, TimedOut and Seconds.
 function Invoke-AAProcess {
@@ -100,18 +162,11 @@ function Invoke-AAProcess {
         [switch]$Echo
     )
 
-    # A helper process of the previous run (the crash-report monitor) can hold the old log open
-    # for a few seconds after that run has ended, so removing it is retried for up to 30 s.
-    for ($attempt = 0; (Test-Path $LogFile) -and $attempt -lt 60; $attempt++) {
-        try { Remove-Item -Force $LogFile -ErrorAction Stop } catch { Start-Sleep -Milliseconds 500 }
-    }
-    if (Test-Path $LogFile) { Stop-AAHarness "cannot replace $LogFile; another process still has it open" }
-    $inner ='"' + $FilePath + '" ' + $Arguments + ' > "' + $LogFile + '" 2>&1'
-    $cmdArgs = '/d /s /c "' + $inner + '"'
+    $slot = -1
+    if ([System.IO.Path]::GetFileName($FilePath) -like 'UnrealEditor*') { $slot = Wait-AAEditorSlot }
 
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
-    $proc = Start-Process -FilePath $env:ComSpec -ArgumentList $cmdArgs -WindowStyle Hidden -PassThru
-    $null = $proc.Handle   # keeps the handle so ExitCode is readable after exit
+    $proc = Start-AAProcess -FilePath $FilePath -Arguments $Arguments -LogFile $LogFile
 
     $position = 0L
     $timedOut = $false
@@ -143,6 +198,7 @@ function Invoke-AAProcess {
         }
     }
     $watch.Stop()
+    if ($slot -ge 0) { Exit-AAEditorSlot $slot }
 
     $exitCode = -1
     if (-not $timedOut) { $exitCode = $proc.ExitCode }
