@@ -742,7 +742,7 @@ namespace AAInputProbeParts
 				});
 			};
 			const FString Coils = AAGoods::ItemName(TEXT("coil"), /*bMany*/ true).ToString();
-			TryWindow(TEXT("E, then E again, at a press"), TEXT("Machine"), -9.0, PressBed, { AABuild::DisplayName(EAAPieceType::Press).ToString() });
+			TryWindow(TEXT("E, then E again, at a press"), TEXT("Machine"), -9.0, PressMiddle, { AABuild::DisplayName(EAAPieceType::Press).ToString() });
 			TryWindow(TEXT("E, then E again, at a store"), TEXT("Machine"), -5.0, FVector(-5.0, 23.0, 1.2), { AABuild::DisplayName(EAAPieceType::Store).ToString(), Coils, TEXT("777") });
 			TryWindow(TEXT("E, then E again, at the board"), TEXT("Board"), -1.5, FVector(-1.5, 22.5, 1.4), {});
 		}
@@ -756,7 +756,7 @@ namespace AAInputProbeParts
 				Heat()->GetMachineView(PressId, View);
 				return View;
 			};
-			Go(-9.0, 19.5, PressBed);
+			Go(-9.0, 19.5, PressMiddle);
 			Tap(EKeys::E);
 			Do([this, Look]()
 			{
@@ -915,7 +915,7 @@ namespace AAInputProbeParts
 			Tap(EKeys::One);
 			Tap(EKeys::LeftMouseButton);
 			Tap(EKeys::Q);
-			Go(-9.0, 19.5, PressBed);
+			Go(-9.0, 19.5, PressMiddle);
 			Tap(EKeys::E);
 			Tap(EKeys::Three);
 			Tap(EKeys::X);
@@ -1050,8 +1050,8 @@ namespace AAInputProbeParts
 
 		/** Metres; the middle of a cell on the snow. */
 		const FVector StoveSpot = FVector(-22.5, 1.5, 0.0);
-		/** The press that AddUsing places: below its ram, where the bed is. */
-		const FVector PressBed = FVector(-9.0, 23.0, 0.6);
+		/** The press that AddUsing places: its middle, the gap between bed and ram. E must find it there too. */
+		const FVector PressMiddle = FVector(-9.0, 23.0, 1.2);
 	};
 
 	TUniquePtr<FInputProbe> GInputProbe;
