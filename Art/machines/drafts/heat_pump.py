@@ -31,9 +31,8 @@ def build(k):
     def pipe_port(*what, **q):
         """The kit's port with 18 sides, as the drums, and without the bolts behind its flange: 1,500 triangles less for all four. Dark enamel under the arrow: nobody reads cream on pale blue."""
         lathe = k.lathe; k.bolt, k.lathe = (lambda *a, **b: None), (lambda line, mat, **b: lathe(line, mat, **{**b, "n": min(b["n"], N)}))
-        try: k.pipe_port(*what, stand=False, **q)
+        try: k.pipe_port(*what, stand=False, plate="slate", **q)
         finally: del k.bolt, k.lathe
-        with k.on(what[0], what[1] + .5): k.add([(x, y, .6335) for x, y in ((-.058, .072), (.058, .072), (.058, .198), (-.058, .198))], [[0, 1, 2, 3]], "slate", back=False)
 
     def disc(at, axis, R, t=.04, mat="paint", n=12, **q): k.lathe([(0, -t / 2), (R, -t / 2), (R, t / 2), (0, t / 2)], mat, at=at, rot=onto(axis), n=n, cap=False, **q)
 

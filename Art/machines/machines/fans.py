@@ -218,7 +218,7 @@ def blower(k):
         for a, b in ((-.016, -.0015), (.0015, .016)): k.loft([k.oblong((0, 0, q), w, h, .006) for w, h, q in ((.572, .532, a), (.572, .532, b), (.476, .435, b), (.476, .435, a))], "paint", closed=True, smooth=False)
         k.loft([square(.490, .450, .005, 32), square(.490, .450, .040, 32), circle(.129, .246, 32), circle(.129, .270, 32), circle(.117, .270, 32), circle(.117, .246, 32), square(.466, .426, .040, 32), square(.466, .426, .005, 32)], "paint", closed=True); k.flange((0, 0, .262), Z, .125)
         [k.bolt((x, y, .0155), Z, .013) for x in (-.264, 0, .264) for y in (-.244, .244)]; [k.bolt((x, 0, .0155), Z, .013) for x in (-.264, .264)]
-    k.pipe_port("-x", 1, "air", "out", deep=.236)
+    k.pipe_port("-x", 1, "air", "out", deep=.236, plate="slate")
     # 7. frame of channel iron on cast pads; angle irons hold the casing, two trestles the bearings
     x0, x1, y0, y1, h = .46, 1.95, .195, 1.90, .16; bar = lambda a, b: k.beam((*a, h - .07), (*b, h - .07), .14, "U", "paint", wide=.06)
     bar((x0, y0 + .03), (x1, y0 + .03)); bar((x1, y1 - .03), (x0, y1 - .03)); bar((x0 + .03, y1 - .058), (x0 + .03, y0 + .058)); bar((x1 - .03, y0 + .058), (x1 - .03, y1 - .058)); [bar((x0 + .058, y), (x1 - .058, y)) for y in (.78, .93, 1.42)]; bar((.90, 1.45), (.90, y1 - .058))
