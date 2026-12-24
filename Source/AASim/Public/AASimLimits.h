@@ -182,7 +182,7 @@ namespace AALimits
 	/** W/K per metre of belt: heat exchange between a lot and the cell it is passing. */
 	constexpr double MaxBeltHeatUAPerMetre = 1.0e9;
 	constexpr int32 MaxBeltTiers = 256;
-	/** Lots per minute: speed / slot length. Also the unit of the old AddBelt call, which gives it directly. */
+	/** Lots per minute: speed / slot length. */
 	constexpr double MinBeltSpeed = 1.0e-3;
 	constexpr double MaxBeltSpeed = 1.0e6;
 	/** Metres. Length of belt one lot takes up. */

@@ -86,10 +86,10 @@ struct FAABelt
 	double Length = 1.0;           // m
 	int32 NumSlots = 1;            // lots it can hold
 
-	// Belts by volume (spec 003a). CrossSection 0: a belt added the old way, with no limit on a lot's size.
+	// From its tier (spec 003a).
 	double CrossSection = 0.0;             // m3 of load per metre
 	double MetresPerMinute = 0.0;          // m/min
-	double MaxLotVolume = 0.0;             // m3 a slot holds: CrossSection x slot length. 0 = no limit.
+	double MaxLotVolume = 0.0;             // m3 a slot holds: CrossSection x slot length
 	double MaxLotTemperature = 1.0e6;      // kelvin: a hotter lot is not taken on
 	double HeatUAPerMetre = 0.0;           // W/K per metre
 	bool bHasPath = false;                 // where it runs in the heat world
@@ -148,8 +148,6 @@ public:
 	int32 AddJunction();
 	int32 AddSplitter();
 	int32 AddMerger();
-	/** OLD CALL (by lots per minute, no limit on a lot's size or temperature): a belt from one node to another. Inputs take no incoming belts, outputs no outgoing ones. New code names a tier. */
-	int32 AddBelt(int32 FromNode, int32 ToNode, double ItemsPerMinute, double Length);
 	/** Removes a belt. The lots on it are returned through OutLots (in order), if given. */
 	void RemoveBelt(int32 Belt, TArray<FAALot>* OutLots = nullptr);
 
@@ -164,7 +162,8 @@ public:
 	const FAAItemTable& GetItemTable() const { return ItemTable; }
 
 	/**
-	 * A belt of a tier. It moves Speed / slot length lots a minute, and a slot holds at most
+	 * A belt of a tier from one node to another. Inputs take no incoming belts, outputs no outgoing
+	 * ones. It moves Speed / slot length lots a minute, and a slot holds at most
 	 * CrossSection x slot length m3: so its capacity is CrossSection x Speed m3 a minute, whatever
 	 * the slot length. A lot that is too big for a slot, or hotter than the tier allows, is not
 	 * taken onto the belt: it waits where it is (and so does everything behind it) until it fits.
@@ -179,11 +178,11 @@ public:
 	/** The cell the Index-th lot of a belt (0 = nearest the end) is passing now. False if the belt has no path. */
 	bool GetLotCell(int32 Belt, int32 Index, FIntVector& OutCell) const;
 
-	/** m3 per minute a belt carries when full. 0 for a belt added the old way (by lots per minute). */
+	/** m3 per minute a belt carries when full. */
 	double GetBeltCapacity(int32 Belt) const;
 	/** The same in kg per minute of one item: capacity x bulk density, or capacity / volume per piece x mass per piece. */
 	double GetBeltCapacityKgPerMinute(int32 Belt, int32 Item) const;
-	/** m3 one slot of a belt holds: the biggest lot it takes. 0 for a belt added the old way (no limit). */
+	/** m3 one slot of a belt holds: the biggest lot it takes. */
 	double GetBeltSlotVolume(int32 Belt) const;
 	/** Whether a belt would take this lot: it fits a slot and is not too hot. */
 	bool BeltTakes(int32 Belt, const FAALot& Lot) const;

@@ -444,36 +444,6 @@ bool AALots::CanMerge(const FAALot& A, const FAALot& B)
 		(A.Item == B.Item || A.Quantity == 0.0 || B.Quantity == 0.0);
 }
 
-FAALot AALots::Merge(const FAALot& A, const FAALot& B)
-{
-	const bool bValidA = IsValid(A);
-	const bool bValidB = IsValid(B);
-	if (!bValidA || !bValidB)
-	{
-		// A lot that is not valid is refused: the other one is the result, unchanged.
-		return bValidA ? A : (bValidB ? B : FAALot());
-	}
-	// A lot with quantity 0 is nothing: merging it changes nothing.
-	if (B.Quantity == 0.0)
-	{
-		return A;
-	}
-	if (A.Quantity == 0.0)
-	{
-		return B;
-	}
-	if (A.Quantity + B.Quantity > AALimits::MaxLotQuantity || A.Item != B.Item)
-	{
-		return A;  // too much for one lot, or another item: B is refused
-	}
-	FAALot Result;
-	Result.Quantity = A.Quantity + B.Quantity;
-	Result.Item = A.Item;
-	Result.Energy = A.Energy + B.Energy;
-	Result.Composition = FAAComposition::Mix(A.Composition, A.Quantity, B.Composition, B.Quantity);
-	return Result;
-}
-
 FAALot AALots::Split(FAALot& Lot, double Quantity)
 {
 	FAALot Taken;

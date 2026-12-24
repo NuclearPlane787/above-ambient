@@ -88,10 +88,10 @@ namespace
 		const int32 Splitter = World.Belts.AddSplitter();
 		Scene.BeltOutputA = World.Belts.AddOutput(3);
 		Scene.BeltOutputB = World.Belts.AddOutput(3);
-		World.Belts.AddBelt(Scene.BeltInput, Mid, 110.0, 7.0);
-		World.Belts.AddBelt(Mid, Splitter, 95.0, 5.0);
-		World.Belts.AddBelt(Splitter, Scene.BeltOutputA, 60.0, 6.0);
-		World.Belts.AddBelt(Splitter, Scene.BeltOutputB, 60.0, 9.0);
+		World.Belts.AddBelt(Scene.BeltInput, Mid, LotsPerMinute(110.0), 7.0);
+		World.Belts.AddBelt(Mid, Splitter, LotsPerMinute(95.0), 5.0);
+		World.Belts.AddBelt(Splitter, Scene.BeltOutputA, LotsPerMinute(60.0), 6.0);
+		World.Belts.AddBelt(Splitter, Scene.BeltOutputB, LotsPerMinute(60.0), 9.0);
 		return true;
 	}
 
@@ -410,9 +410,9 @@ namespace
 		const int32 Splitter = World.Belts.AddSplitter();
 		const int32 OutA = World.Belts.AddOutput(2);
 		const int32 OutB = World.Belts.AddOutput(2);
-		World.Belts.AddBelt(In, Splitter, 120.0, 4.0);
-		World.Belts.AddBelt(Splitter, OutA, 60.0, 3.0);
-		World.Belts.AddBelt(Splitter, OutB, 60.0, 5.0);
+		World.Belts.AddBelt(In, Splitter, LotsPerMinute(120.0), 4.0);
+		World.Belts.AddBelt(Splitter, OutA, LotsPerMinute(60.0), 3.0);
+		World.Belts.AddBelt(Splitter, OutB, LotsPerMinute(60.0), 5.0);
 		for (int32 Tick = 0; Tick < 80; ++Tick)
 		{
 			FAALot Lot;

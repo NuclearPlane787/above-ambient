@@ -374,7 +374,7 @@ namespace AASimInvariant
 		{
 			const double BeltSpeed = Rng.FRandRange(60.0f, 240.0f);
 			const double BeltLength = static_cast<double>(Rng.RandRange(1, 4));
-			if (World.Belts.AddBelt(BeltEnds[Index][0], BeltEnds[Index][1], BeltSpeed, BeltLength) < 0)
+			if (World.Belts.AddBelt(BeltEnds[Index][0], BeltEnds[Index][1], LotsPerMinute(BeltSpeed), BeltLength) < 0)
 			{
 				return Fail(TEXT("setup"), FString::Printf(TEXT("belt %d could not be added"), Index));
 			}

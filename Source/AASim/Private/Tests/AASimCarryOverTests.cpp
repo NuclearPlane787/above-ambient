@@ -245,7 +245,7 @@ bool FAACarryComponentLimitTest::RunTest(const FString& Parameters)
 	Belts.Init(1.0);
 	const int32 In = Belts.AddInput(4);
 	const int32 Out = Belts.AddOutput(4);
-	Belts.AddBelt(In, Out, 60.0, 3.0);
+	Belts.AddBelt(In, Out, LotsPerMinute(60.0), 3.0);
 	TestTrue(TEXT("Before the table is known, the lot is taken"), Belts.PushInput(In, Lot));
 	TestFalse(TEXT("A table smaller than a lot already held is refused"), Belts.SetComponentCount(11));
 	TestEqual(TEXT("...and the count stays"), Belts.GetComponentCount(), AALimits::MaxComponents);
@@ -273,7 +273,7 @@ bool FAACarryComponentLimitTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Fluids know its size"), World.Fluids.GetComponentCount(), Components.Num());
 	const int32 WorldIn = World.Belts.AddInput(2);
 	const int32 WorldOut = World.Belts.AddOutput(2);
-	World.Belts.AddBelt(WorldIn, WorldOut, 60.0, 2.0);
+	World.Belts.AddBelt(WorldIn, WorldOut, LotsPerMinute(60.0), 2.0);
 	FAALot Known;
 	Known.Quantity = 1.0;
 	Known.Composition = FAAComposition::MakePure(Components.Num() - 1);
@@ -354,7 +354,7 @@ bool FAACarryTryMergeTest::RunTest(const FString& Parameters)
 	Broken.Composition.Parts[0].Fraction = 0.9;  // no longer sums to 1
 	ExpectRefused(Ore, Broken, TEXT("a composition that does not add up"));
 
-	// The case that made this call necessary: with the old Merge the refused lot simply vanished.
+	// The case that made this call necessary: a refusal the caller does not hear of, and the lot has vanished.
 	{
 		FAALot Target = Largest;
 		const double Before = Target.Quantity + Other.Quantity;
@@ -369,9 +369,6 @@ bool FAACarryTryMergeTest::RunTest(const FString& Parameters)
 		}
 	}
 
-	// The old call still does what it did, where it merges.
-	const FAALot Old = AALots::Merge(Ore, Other);
-	TestTrue(TEXT("The old Merge gives the same lot as TryMerge"), Old.Quantity == Out.Quantity && Old.Composition.Equals(Out.Composition));
 	return true;
 }
 

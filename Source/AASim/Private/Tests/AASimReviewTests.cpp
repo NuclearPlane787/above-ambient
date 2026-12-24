@@ -232,7 +232,7 @@ bool FAAReviewShortBeltTest::RunTest(const FString& Parameters)
 		for (int32 Index = 0; Index < Case.Belts; ++Index)
 		{
 			const int32 Next = Index == Case.Belts - 1 ? System.AddOutput(16) : System.AddJunction();
-			System.AddBelt(Previous, Next, Case.Rate, Case.Length);
+			System.AddBelt(Previous, Next, LotsPerMinute(Case.Rate), Case.Length);
 			Previous = Next;
 		}
 		const int32 Output = Previous;
@@ -316,7 +316,7 @@ bool FAAReviewLongStepTest::RunTest(const FString& Parameters)
 	World.Belts.Init(1.0);
 	const int32 In = World.Belts.AddInput(1);
 	const int32 Out = World.Belts.AddOutput(1);
-	World.Belts.AddBelt(In, Out, 60.0, 5.0);
+	World.Belts.AddBelt(In, Out, LotsPerMinute(60.0), 5.0);
 	FAALot Lot;
 	Lot.Quantity = 1.0;
 	Lot.Composition = FAAComposition::MakePure(1);  // something with no composition would be refused

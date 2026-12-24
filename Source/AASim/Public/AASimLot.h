@@ -162,19 +162,8 @@ namespace AALots
 	AASIM_API bool CanMerge(const FAALot& A, const FAALot& B);
 
 	/**
-	 * OLD CALL, kept so that code written against spec 002 still builds: use TryMerge.
-	 * Two lots poured together: quantities add, the composition is the weighted average.
-	 * A lot with quantity 0 is nothing: merging it changes nothing, the result is the other lot.
-	 * A lot that is not valid is refused, and so is B if the total would be above
-	 * AALimits::MaxLotQuantity: the result is then the other lot alone (A, in the second case),
-	 * or nothing if neither is valid. Nothing valid is ever lost by a refusal; CanMerge tells
-	 * beforehand.
-	 */
-	AASIM_API FAALot Merge(const FAALot& A, const FAALot& B);
-
-	/**
-	 * Two lots poured together, saying whether it happened (spec 003a). Use this, not Merge: Merge
-	 * cannot tell a caller that it refused, so a caller can drop the refused lot without noticing.
+	 * Two lots poured together, saying whether it happened (spec 003a): a caller must look, or it
+	 * drops a refused lot without noticing.
 	 *
 	 * Merged (true): Out holds both; quantities add, the composition is the weighted average. A lot
 	 * with quantity 0 is nothing, so merging one with a valid lot succeeds and gives the other lot.
