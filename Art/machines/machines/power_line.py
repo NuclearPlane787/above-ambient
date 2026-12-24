@@ -8,6 +8,7 @@ How the real one works: porcelain keeps the current in the wire. Its two skirts 
            The wires go on into the porcelain mouth of a bent pipe and through the wall; its flange sits on a bar across the two rails."""
 FAMILY = "power"
 import math
+import bmesh
 from mathutils import Matrix, Vector
 from kit import motion
 from kit.shared import X, Y, Z, onto, tau
@@ -87,10 +88,12 @@ def crib(k):
     for p, z, size in at: boulder(k, (.5 + p.x + r(-.010, .010), .5 + p.y + r(-.010, .010), RIM + z), size)
 
 def boulder(k, at, size):
-    """A stone from the field: six large faces, its corners worn off, no two alike; in three grays, all dark with wet and dirt. The kit's lump is a ball of twenty even faces."""
-    r = k.dice("boulder", at, size).uniform; V = [(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if abs(x) + abs(y) + abs(z) == 2]; n = {v: i for i, v in enumerate(V)}; m = Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.45, .45), 3, "X") @ Matrix.Rotation(r(-.35, .35), 3, "Y"); half = Vector((r(.95, 1.20), r(.80, 1.0), r(.66, .88))) * size / 2
-    turn = lambda a, s, b, t: n[tuple(s if i == a else t if i == b else 0 for i in range(3))]; F = [[turn(a, s, (a + 1) % 3, 1), turn(a, s, (a + 2) % 3, 1), turn(a, s, (a + 1) % 3, -1), turn(a, s, (a + 2) % 3, -1)][::s] for a in range(3) for s in (-1, 1)] + [[n[x, y, 0], n[0, y, z], n[x, 0, z]][::x * y * z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-    k.add([Vector(at) + m @ Vector([c * h * r(.80, 1.12) for c, h in zip(v, half)]) for v in V], F, ("stone", "concrete", "mortar")[int(r(0, 3))], soot=lambda p: r(.90, 1), tone=r(0, .20), loose=True, back=False)
+    """A stone from the field, worn round, with one flat side, no two alike; in three grays, all dark with wet and dirt. 24 points on a rounded block and the skin round them, 44 triangles, less what nobody sees; the kit's lump is a ball of twenty even faces."""
+    r, n = k.dice("boulder", at, size).uniform, 24; m = Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.45, .45), 3, "X") @ Matrix.Rotation(r(-.35, .35), 3, "Y"); half = Vector((r(.95, 1.20), r(.80, 1.0), r(.66, .88))) * size / 2; cut = Vector((r(-1, 1), r(-1, 1), r(.2, 1))).normalized(); b = bmesh.new()
+    for i in range(n):
+        z = 1 - (2 * i + 1) / n; d = Vector((math.cos(i * 2.39996) * math.sqrt(1 - z * z), math.sin(i * 2.39996) * math.sqrt(1 - z * z), z)); d *= r(.92, 1.06) / sum(abs(c) ** 2.7 for c in d) ** (1 / 2.7); d -= cut * max(0, d.dot(cut) - .74); b.verts.new([c * h for c, h in zip(d, half)])
+    bmesh.ops.convex_hull(b, input=b.verts[:]); b.verts.index_update(); V, F = [v.co.copy() for v in b.verts], [[v.index for v in f.verts] for f in b.faces]; b.free()
+    k.add([Vector(at) + m @ v for v in V], [f if (V[f[1]] - V[f[0]]).cross(V[f[2]] - V[f[0]]).dot(V[f[0]] + V[f[1]] + V[f[2]]) > 0 else f[::-1] for f in F], ("stone", "concrete", "mortar")[int(r(0, 3))], soot=lambda p: r(.90, 1), tone=r(0, .20), smooth=True, loose=True, back=False)
 
 def struts(k):
     """Four struts from the corners of the crib against the wind and the pull of the wires. Each foot stands in an iron shoe that is bolted to the crib, each head lies along the trunk with a bolt through it, and a collar, drawn together by one bolt in front, keeps the heads from sliding up."""
@@ -135,8 +138,8 @@ def lamp(k, p):
 def pole(k):
     crib(k); trunk(k); struts(k); fed, lit = switch_box(k)
     # the pipe from the line, its mouth bent down, and the thinner one to the lamp, which is its bracket as well
-    q, top = .050, on(5.80, 255, .017); neck = [top + Vector((0, -q * (1 - math.cos(t)), q * math.sin(t))) for t in [i * math.pi / 6 for i in range(7)]]; tube(k, bent([fed, fed + Z * .085, on(1.86, 255, .017), on(2.5, 255, .017)]) + [on(z, 255, .017) for z in (3.2, 3.9, 4.6, 5.3)] + neck, .018, "steel", 10); mouth(k, neck[-1], -Z, .018)
-    e, foot = out(312), on(3.25, 312, .011); arm = curve([foot, foot + e * .010 + Z * .11, foot + e * .080 + Z * .29, foot + e * .185 + Z * .38, foot + e * .262 + Z * .35, foot + e * .288 + Z * .24]); tube(k, bent([lit, lit + Z * .085, on(1.86, 286, .011), on(2.5, 288, .011)]) + [on(3.0, 300, .011)] + arm, .012, "steel", 10); lamp(k, arm[-1])
+    q, top = .050, on(5.80, 255, .017); neck = [top + Vector((0, -q * (1 - math.cos(t)), q * math.sin(t))) for t in [i * math.pi / 6 for i in range(7)]]; tube(k, bent([fed, fed + Z * .085, on(1.86, 255, .017), on(2.5, 255, .017)]) + [on(z, 255, .017) for z in (3.2, 3.9, 4.6, 5.3)] + neck, .018, "steel", 8); mouth(k, neck[-1], -Z, .018)
+    e, foot = out(312), on(3.25, 312, .011); arm = curve([foot, foot + e * .010 + Z * .11, foot + e * .080 + Z * .29, foot + e * .185 + Z * .38, foot + e * .262 + Z * .35, foot + e * .288 + Z * .24]); tube(k, bent([lit, lit + Z * .085, on(1.86, 286, .011), on(2.5, 288, .011)]) + [on(3.0, 300, .011)] + arm, .012, "steel", 8); lamp(k, arm[-1])
     for z in (2.05, 3.2, 4.35, 5.5): clip(k, z, 255, .018)
     clip(k, 2.35, 287.5, .012); clip(k, 3.27, 312, .012)
     # rungs, one left, one right, from above anybody's reach up to where the wires can be reached; the two lowest are round, the others too far away to tell
@@ -146,7 +149,7 @@ def pole(k):
     low = C(5.95); f = low.y - R(5.95)
     for s, d in ((-1, .003), (1, .0135)): k.bar((.5 + s * .300, y + .049, z - .008), (low.x + s * .012, f - d, 5.94), .036, .010, "paint", up=Y, edge=0); k.bolt((.5 + s * .285, y - .045, z - .022), -Y, .0124); k.bolt((.5 + s * .285, y + .052, z - .022), Y, .0124)
     k.bolt((low.x, f - .017, 5.952), -Y, .014)
-    for s, name in ((-1, "a"), (1, "b")): insulator(k, (.5 + s * SPREAD, y, ARM), name, far=True); k.bolt((.5 + s * SPREAD, y, ARM - .110), -Z, .0124)
+    for s, name in ((-1, "a"), (1, "b")): insulator(k, (.5 + s * SPREAD, y, ARM), name, 10, far=True); k.bolt((.5 + s * SPREAD, y, ARM - .110), -Z, .0124)
     # the zinc cap, and over it the iron that carries the middle insulator
     k.lathe([(0, 6.744), (.104, 6.700), (.107, 6.692), (.107, 6.645), (.090, 6.645)], "zinc", at=(.5, .5, 0), n=N, cap=False)
     k.extrude([(-.113, 6.42), (-.100, 6.42), (-.100, HEAD - .012), (.100, HEAD - .012), (.100, 6.42), (.113, 6.42), (.113, HEAD), (-.113, HEAD)], (.5, .5225, 0), (.5, .4775, 0), "paint", up=Z, edge=0); [k.bolt((.5 + s * .113, .5, z), X * s, .0124) for s in (-1, 1) for z in (6.46, 6.58)]
