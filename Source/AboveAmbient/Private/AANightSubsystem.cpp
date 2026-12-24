@@ -17,9 +17,9 @@ namespace
 	constexpr int32 NightSectionOrder = 500;
 	constexpr int32 MessagesKept = 60;
 
-	/** The store of the field station, or 0. As long as the build subsystem has no word for it: the first one placed. */
+	/** The store of the field station, or 0 if there is none, or as long as the build subsystem has no word for it. */
 	template <typename TBuild>
-	int32 StationStoreOf(const TBuild& Build)
+	int32 FindSurveysStore(const TBuild& Build)
 	{
 		if constexpr (requires { Build.GetStationStore(); })
 		{
@@ -27,15 +27,7 @@ namespace
 		}
 		else
 		{
-			int32 First = 0;
-			for (const FAAPiece& Piece : Build.GetPieces())
-			{
-				if (Piece.Type == EAAPieceType::Store && (First == 0 || Piece.Id < First))
-				{
-					First = Piece.Id;
-				}
-			}
-			return First;
+			return 0;
 		}
 	}
 }
@@ -136,8 +128,8 @@ void UAANightSubsystem::RefreshPieces()
 	SeenRevision = Build->GetRevision();
 	Machines.Reset();
 	Stores.Reset();
-	const int32 StationStore = StationStoreOf(*Build);
-	if (StationStore != 0)
+	// The station's store first, else the first one placed: there the survey takes from first, and puts its thanks.
+	if (const int32 StationStore = FindSurveysStore(*Build))
 	{
 		Stores.Add(StationStore);
 	}
@@ -234,8 +226,8 @@ FAANightSample UAANightSubsystem::TakeSample()
 
 void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 {
-	const bool bPassedBefore = GetNights().ContainsByPredicate([](const FAANightResult& Night) { return Night.bPassed; });
-	const bool bFirst = GetNights().Num() == 0;
+	const bool bPassedBefore = State.Nights.CountPassed() > 0;
+	const bool bFirst = State.Nights.CountJudged() == 0;
 	const FAANightBook::EEvent Event = State.Nights.Step(Sample);
 	if (Event == FAANightBook::EEvent::Began && bFirst)
 	{

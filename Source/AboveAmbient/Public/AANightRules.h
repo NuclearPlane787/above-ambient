@@ -33,6 +33,9 @@ namespace AANight
 	/** The day of a time since the start: 1 for the first. */
 	inline int32 DayOf(double HoursSinceStart) { return 1 + FMath::FloorToInt32(HoursSinceStart / 24.0 + 1.0e-7); }
 
+	/** Hours from 17:30 to a clock time in the same night: 0 to 14. */
+	ABOVEAMBIENT_API double HoursIntoNight(double ClockTime);
+
 	/** Numbers as the player reads them: "22:10", "83 %", "-21 °C". A share is rounded down, so that what fell short never reads as if it hadn't. */
 	ABOVEAMBIENT_API FText ClockText(double Hours);
 	ABOVEAMBIENT_API FText PercentText(double Share);
@@ -163,8 +166,11 @@ public:
 
 	/** The night under way, or null in the daytime. */
 	const FAANightResult* GetTonight() const { return bOn ? &Tonight : nullptr; }
-	/** Nights that are over, oldest first. */
+	/** Nights that are over, oldest first: the last forty. */
 	const TArray<FAANightResult>& GetNights() const { return Nights; }
+	/** All nights that were judged, and how many of them passed, however long ago. */
+	int32 CountJudged() const { return Judged; }
+	int32 CountPassed() const { return Passed; }
 
 	void Save(FJsonObject& Out) const;
 	/** False, with the reason, if what was saved is damaged; Out is then not to be used. */
@@ -178,6 +184,8 @@ private:
 
 	double LastHours = -1.0;     // the clock at the step before, since the start; -1 before the first
 	TArray<FAANightResult> Nights;
+	int32 Judged = 0;
+	int32 Passed = 0;
 
 	bool bOn = false;
 	FAANightResult Tonight;

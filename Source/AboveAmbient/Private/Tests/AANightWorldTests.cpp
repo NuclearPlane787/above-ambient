@@ -13,7 +13,7 @@
 #include "Serialization/JsonSerializer.h"
 
 /** The night's test and the orders in a world: what the sim's steps bring, what is taken and given, saving. */
-namespace
+namespace AANightWorldTests
 {
 	/** A world with its subsystems at hand; the sim stands still unless a test moves it. */
 	struct FNightWorld
@@ -48,6 +48,21 @@ namespace
 		FString Standing() const { return Night->GetOrder() ? Night->GetOrder()->Id.ToString() : TEXT("none"); }
 	};
 
+	/** Lets the economy tell that the sledge has come. False where it has no such delegate yet. */
+	template <typename TEconomy>
+	bool TellSledge(TEconomy& Economy, const FAAGoods& Goods)
+	{
+		if constexpr (requires { Economy.OnSledge.Broadcast(Goods); })
+		{
+			Economy.OnSledge.Broadcast(Goods);
+			return true;
+		}
+		else
+		{
+			return false;
+		}
+	}
+
 	/** The part of a saved game that is the night's, as text. */
 	FString NightPartOf(const UAASaveSubsystem& Saves)
 	{
@@ -60,209 +75,219 @@ namespace
 		}
 		return Text;
 	}
-}
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldOrdersTest, "AboveAmbient.Night.World.OrdersTakeAndGive", AATests::Flags)
-bool FAANightWorldOrdersTest::RunTest(const FString& /*Parameters*/)
-{
-	FNightWorld Game;
-	const int32 Station = Game.Place(EAAPieceType::Store, 0, 0);
-	const int32 Shed = Game.Place(EAAPieceType::Store, 20, 0);
-	if (!TestTrue(TEXT("Two stores"), Station != 0 && Shed != 0))
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldOrdersTest, "AboveAmbient.Night.World.OrdersTakeAndGive", AATests::Flags)
+	bool FAANightWorldOrdersTest::RunTest(const FString& /*Parameters*/)
 	{
-		return false;
-	}
-	const int32 Bloomeries = Game.Economy->GetCrates(EAAPieceType::Bloomery);
-	const int32 Presses = Game.Economy->GetCrates(EAAPieceType::Press);
-	Game.StepOrders();
-	TestEqual(TEXT("The first order stands"), Game.Standing(), TEXT("iron"));
-	Game.Blooms = 1.0;
-	Game.StepOrders();
-	TestEqual(TEXT("The second"), Game.Standing(), TEXT("ten_frames"));
-
-	// Twelve frames, four of them in the station's store.
-	Game.Frames = 12.0;
-	Game.Heat->PutGoods(Station, { { TEXT("frame"), 4.0 }, { TEXT("timber"), 100.0 } });
-	Game.Heat->PutGoods(Shed, { { TEXT("frame"), 5.0 } });
-	Game.StepOrders();
-	TestEqual(TEXT("Nine lie in the stores"), Game.Night->GetOrder()->Have.Count(TEXT("frame")), 9.0);
-	TestEqual(TEXT("Nothing is taken before all are there"), Game.Heat->CountGoods(Station, TEXT("frame")), 4.0);
-	Game.Heat->PutGoods(Shed, { { TEXT("frame"), 3.0 } });
-	Game.StepOrders();
-	TestEqual(TEXT("The third"), Game.Standing(), TEXT("twenty_frames"));
-	TestEqual(TEXT("The station's four went first"), Game.Heat->CountGoods(Station, TEXT("frame")), 0.0);
-	TestEqual(TEXT("Then six of the other eight"), Game.Heat->CountGoods(Shed, TEXT("frame")), 2.0);
-	TestEqual(TEXT("600 kg timber came"), Game.Heat->CountGoods(Station, TEXT("timber")), 700.0);
-	TestEqual(TEXT("A bloomery in its crate"), Game.Economy->GetCrates(EAAPieceType::Bloomery), Bloomeries + 1);
-	TestEqual(TEXT("A press in its crate"), Game.Economy->GetCrates(EAAPieceType::Press), Presses + 1);
-
-	// Loaded right after the thanks, and stepped on: they don't come again.
-	FString Error;
-	TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Game.Saves->SaveToString(), Error));
-	Game.StepOrders(20);
-	TestEqual(TEXT("The third still stands"), Game.Standing(), TEXT("twenty_frames"));
-	TestEqual(TEXT("No more timber"), Game.Heat->CountGoods(Station, TEXT("timber")), 700.0);
-	TestEqual(TEXT("No more bloomeries"), Game.Economy->GetCrates(EAAPieceType::Bloomery), Bloomeries + 1);
-	TestEqual(TEXT("Three things were said"), Game.Night->GetMessages().Num(), 3);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldNamesTest, "AboveAmbient.Night.World.MachinesKeepTheirNames", AATests::Flags)
-bool FAANightWorldNamesTest::RunTest(const FString& /*Parameters*/)
-{
-	FNightWorld Game;
-	const int32 First = Game.Place(EAAPieceType::Press, 0, 0);
-	const int32 Second = Game.Place(EAAPieceType::Press, 8, 0);
-	const int32 Stove = Game.Place(EAAPieceType::Stove, 16, 0);
-	TestEqual(TEXT("The first"), Game.Night->GetMachineName(First).ToString(), TEXT("Press"));
-	TestEqual(TEXT("The second"), Game.Night->GetMachineName(Second).ToString(), TEXT("Press 2"));
-	TestEqual(TEXT("Another kind counts for itself"), Game.Night->GetMachineName(Stove).ToString(), TEXT("Stove"));
-	Game.Build->RemovePiece(First);
-	TestEqual(TEXT("Its number stays when the first goes"), Game.Night->GetMachineName(Second).ToString(), TEXT("Press 2"));
-	const int32 Third = Game.Place(EAAPieceType::Press, 0, 0);
-	const int32 Fourth = Game.Place(EAAPieceType::Press, 24, 0);
-	TestEqual(TEXT("The next takes the free number"), Game.Night->GetMachineName(Third).ToString(), TEXT("Press"));
-	TestEqual(TEXT("And the one after it a new one"), Game.Night->GetMachineName(Fourth).ToString(), TEXT("Press 3"));
-	FString Error;
-	TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Game.Saves->SaveToString(), Error));
-	TestEqual(TEXT("The same after a load"), Game.Night->GetMachineName(Second).ToString(), TEXT("Press 2"));
-	TestTrue(TEXT("No name for what isn't there"), Game.Night->GetMachineName(First).IsEmpty() && Game.Night->GetMachineName(999).IsEmpty());
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldStepsTest, "AboveAmbient.Night.World.TheSimsStepsAreTheMeasure", AATests::Flags)
-bool FAANightWorldStepsTest::RunTest(const FString& /*Parameters*/)
-{
-	FNightWorld Game;
-	if (!TestTrue(TEXT("The heat bridge is ready"), Game.Heat->IsReady()))
-	{
-		return false;
-	}
-	const int32 Press = Game.Place(EAAPieceType::Press, 0, 0);
-	Game.Clock->SetHours(17.45);
-	Game.Heat->AdvanceSim(1.0, /*bAdvanceClock*/ true);
-	TestTrue(TEXT("Nothing before 17:30"), Game.Night->GetTonight() == nullptr);
-	TestEqual(TEXT("The first order came with the first step"), Game.Standing(), TEXT("iron"));
-	// Twenty minutes of the clock, 33.4 seconds of the sim.
-	Game.Heat->AdvanceSim(40.0, true);
-	const FAANightResult* Tonight = Game.Night->GetTonight();
-	if (!TestNotNull(TEXT("The night is under way"), Tonight))
-	{
-		return false;
-	}
-	TestNearlyEqual(TEXT("As long as the clock says"), Tonight->SoFarHours, Game.Clock->GetHours() - 17.5, 1.0e-6);
-	TestTrue(TEXT("The press has a strip"), Tonight->Strips.Num() == 1 && Tonight->Strips[0].PieceId == Press);
-	TestEqual(TEXT("No iron so far"), Tonight->IronShare, 0.0);
-	TestFalse(TEXT("It was said that the test has begun"), Game.Night->GetMessages().Last().IsEmpty());
-
-	// Steps without the clock add nothing.
-	const double SoFar = Tonight->SoFarHours;
-	Game.Heat->AdvanceSim(5.0, false);
-	TestEqual(TEXT("The clock stood"), Game.Night->GetTonight()->SoFarHours, SoFar);
-
-	// What looking at the workshop costs in every step, with twenty machines and two stores: for the log only.
-	for (int32 Index = 0; Index < 19; ++Index)
-	{
-		Game.Place(EAAPieceType::Press, 8 + 4 * (Index % 10), 8 + 4 * (Index / 10));
-	}
-	Game.Place(EAAPieceType::Store, 0, 20);
-	Game.Place(EAAPieceType::Store, 8, 20);
-	constexpr int32 Looks = 2000;
-	const double Began = FPlatformTime::Seconds();
-	for (int32 Look = 0; Look < Looks; ++Look)
-	{
-		Game.Heat->OnSimStepped.Broadcast(0.1);
-	}
-	AddInfo(FString::Printf(TEXT("%.1f microseconds a step with %d machines"), (FPlatformTime::Seconds() - Began) * 1.0e6 / Looks, Game.Build->CountPieces(EAAPieceType::Press)));
-
-	// The press goes in the middle of the night.
-	Game.Build->RemovePiece(Press);
-	Game.Heat->AdvanceSim(1.0, true);
-	TestTrue(TEXT("Its strip has an end"), Game.Night->GetTonight()->Strips[0].GoneHours > 17.5);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSavedTest, "AboveAmbient.Night.World.SavedAtElevenLoadedIntoAnother", AATests::Flags)
-bool FAANightWorldSavedTest::RunTest(const FString& /*Parameters*/)
-{
-	auto Feed = [](UAANightSubsystem& Night, int32 FromStep, int32 ToStep)
-	{
-		for (int32 Step = FromStep + 1; Step <= ToStep; ++Step)
+		FNightWorld Game;
+		const int32 Station = Game.Place(EAAPieceType::Store, 0, 0);
+		const int32 Shed = Game.Place(EAAPieceType::Store, 20, 0);
+		if (!TestTrue(TEXT("Two stores"), Station != 0 && Shed != 0))
 		{
-			FAANightSample Sample;
-			Sample.Hours = Step / 1000.0;
-			Sample.bIron = Step < 21500 || Step > 23500;
-			Sample.NoIron = EAANoIron::NoGoods;
-			Sample.Missing = TEXT("charcoal");
-			Sample.Frames = Step / 2000;
-			FAANightMachineSample& Press = Sample.Machines.AddDefaulted_GetRef();
-			Press.PieceId = 5;
-			Press.Name = FText::FromString(TEXT("Press"));
-			Press.bHasWork = Step % 700 > 100;
-			Press.Speed = Step > 22000 ? 0.7 - (Step - 22000) / 20000.0 : 1.0;
-			Press.bCold = true;
-			Press.FeltCelsius = -5.0 - Step / 3000.0;
-			Night.StepNight(Sample);
+			return false;
 		}
-	};
-	FNightWorld Whole;
-	Whole.StepOrders();
-	Feed(*Whole.Night, 17000, 23000);
-	const FString Saved = Whole.Saves->SaveToString();
-	FNightWorld Other;
-	Feed(*Other.Night, 10000, 25000);  // it had a night of its own, which goes
-	FString Error;
-	if (!TestTrue(TEXT("Loads into another world"), Other.Saves->LoadFromString(Saved, Error)))
-	{
-		AddError(Error);
-		return false;
+		const int32 Bloomeries = Game.Economy->GetCrates(EAAPieceType::Bloomery);
+		const int32 Presses = Game.Economy->GetCrates(EAAPieceType::Press);
+		Game.StepOrders();
+		TestEqual(TEXT("The first order stands"), Game.Standing(), TEXT("iron"));
+		Game.Blooms = 1.0;
+		Game.StepOrders();
+		TestEqual(TEXT("The second"), Game.Standing(), TEXT("ten_frames"));
+
+		// Twelve frames, four of them in the station's store.
+		Game.Frames = 12.0;
+		Game.Heat->PutGoods(Station, { { TEXT("frame"), 4.0 }, { TEXT("timber"), 100.0 } });
+		Game.Heat->PutGoods(Shed, { { TEXT("frame"), 5.0 } });
+		Game.StepOrders();
+		TestEqual(TEXT("Nine lie in the stores"), Game.Night->GetOrder()->Have.Count(TEXT("frame")), 9.0);
+		TestEqual(TEXT("Nothing is taken before all are there"), Game.Heat->CountGoods(Station, TEXT("frame")), 4.0);
+		Game.Heat->PutGoods(Shed, { { TEXT("frame"), 3.0 } });
+		Game.StepOrders();
+		TestEqual(TEXT("The third"), Game.Standing(), TEXT("twenty_frames"));
+		TestEqual(TEXT("The station's four went first"), Game.Heat->CountGoods(Station, TEXT("frame")), 0.0);
+		TestEqual(TEXT("Then six of the other eight"), Game.Heat->CountGoods(Shed, TEXT("frame")), 2.0);
+		TestEqual(TEXT("600 kg timber came"), Game.Heat->CountGoods(Station, TEXT("timber")), 700.0);
+		TestEqual(TEXT("A bloomery in its crate"), Game.Economy->GetCrates(EAAPieceType::Bloomery), Bloomeries + 1);
+		TestEqual(TEXT("A press in its crate"), Game.Economy->GetCrates(EAAPieceType::Press), Presses + 1);
+
+		// Loaded right after the thanks, and stepped on: they don't come again.
+		FString Error;
+		TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Game.Saves->SaveToString(), Error));
+		Game.StepOrders(20);
+		TestEqual(TEXT("The third still stands"), Game.Standing(), TEXT("twenty_frames"));
+		TestEqual(TEXT("No more timber"), Game.Heat->CountGoods(Station, TEXT("timber")), 700.0);
+		TestEqual(TEXT("No more bloomeries"), Game.Economy->GetCrates(EAAPieceType::Bloomery), Bloomeries + 1);
+		TestEqual(TEXT("Three things were said"), Game.Night->GetMessages().Num(), 3);
+		return true;
 	}
-	TestEqual(TEXT("The same right after"), NightPartOf(*Other.Saves), NightPartOf(*Whole.Saves));
-	Feed(*Whole.Night, 23000, 32000);
-	Feed(*Other.Night, 23000, 32000);
-	TestEqual(TEXT("The same in the morning, to the last digit"), NightPartOf(*Other.Saves), NightPartOf(*Whole.Saves));
-	TestEqual(TEXT("What was said is the same"), Other.Night->GetMessages().Last().ToString(), Whole.Night->GetMessages().Last().ToString());
-	TestEqual(TEXT("The verdict, with the first thing first"), Whole.Night->GetMessages().Last().ToString(),
-		TEXT("Night 1 not passed. No iron from 21:29 to 23:30: the bloomery had no charcoal."));
 
-	// A save whose night is damaged changes nothing.
-	const FString Before = NightPartOf(*Other.Saves);
-	TestFalse(TEXT("Damaged"), Other.Saves->LoadFromString(Saved.Replace(TEXT("\"iron_hours\""), TEXT("\"iron_hour\"")), Error));
-	TestTrue(TEXT("With the part's name in the reason"), Error.StartsWith(TEXT("night")));
-	TestEqual(TEXT("Nothing changed"), NightPartOf(*Other.Saves), Before);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSaidTest, "AboveAmbient.Night.World.WhatTheSurveySays", AATests::Flags)
-bool FAANightWorldSaidTest::RunTest(const FString& /*Parameters*/)
-{
-	FNightWorld Game;
-	auto Night = [&Game](int32 Day, bool bIron)
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldNamesTest, "AboveAmbient.Night.World.MachinesKeepTheirNames", AATests::Flags)
+	bool FAANightWorldNamesTest::RunTest(const FString& /*Parameters*/)
 	{
-		for (int32 Step = 0; Step <= 300; ++Step)
+		FNightWorld Game;
+		const int32 First = Game.Place(EAAPieceType::Press, 0, 0);
+		const int32 Second = Game.Place(EAAPieceType::Press, 8, 0);
+		const int32 Stove = Game.Place(EAAPieceType::Stove, 16, 0);
+		TestEqual(TEXT("The first"), Game.Night->GetMachineName(First).ToString(), TEXT("Press"));
+		TestEqual(TEXT("The second"), Game.Night->GetMachineName(Second).ToString(), TEXT("Press 2"));
+		TestEqual(TEXT("Another kind counts for itself"), Game.Night->GetMachineName(Stove).ToString(), TEXT("Stove"));
+		Game.Build->RemovePiece(First);
+		TestEqual(TEXT("Its number stays when the first goes"), Game.Night->GetMachineName(Second).ToString(), TEXT("Press 2"));
+		const int32 Third = Game.Place(EAAPieceType::Press, 0, 0);
+		const int32 Fourth = Game.Place(EAAPieceType::Press, 24, 0);
+		TestEqual(TEXT("The next takes the free number"), Game.Night->GetMachineName(Third).ToString(), TEXT("Press"));
+		TestEqual(TEXT("And the one after it a new one"), Game.Night->GetMachineName(Fourth).ToString(), TEXT("Press 3"));
+		FString Error;
+		TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Game.Saves->SaveToString(), Error));
+		TestEqual(TEXT("The same after a load"), Game.Night->GetMachineName(Second).ToString(), TEXT("Press 2"));
+		TestTrue(TEXT("No name for what isn't there"), Game.Night->GetMachineName(First).IsEmpty() && Game.Night->GetMachineName(999).IsEmpty());
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldStepsTest, "AboveAmbient.Night.World.TheSimsStepsAreTheMeasure", AATests::Flags)
+	bool FAANightWorldStepsTest::RunTest(const FString& /*Parameters*/)
+	{
+		FNightWorld Game;
+		if (!TestTrue(TEXT("The heat bridge is ready"), Game.Heat->IsReady()))
 		{
-			FAANightSample Sample;
-			Sample.Hours = (Day - 1) * 24.0 + 17.45 + Step * 0.05;
-			Sample.bIron = bIron;
-			Sample.Frames = Day * 100.0 + Step / 10;
-			Game.Night->StepNight(Sample);
+			return false;
 		}
-		return Game.Night->GetMessages().Num() > 0 ? Game.Night->GetMessages().Last().ToString() : FString();
-	};
-	TestEqual(TEXT("A failed night"), Night(1, false), TEXT("Night 1 not passed. No iron all night: no bloomery was set up."));
-	TestEqual(TEXT("On the first evening it also said that the test begins"), Game.Night->GetMessages().Num(), 2);
-	TestEqual(TEXT("The first that passed"), Night(2, true), TEXT("Night 2 passed. Iron all night, and no machine below 80 %. That was the test of Era 1. The nights go on."));
-	TestEqual(TEXT("The next"), Night(3, true), TEXT("Night 3 passed. Iron all night, and no machine below 80 %."));
-	TestEqual(TEXT("One message a night from then on"), Game.Night->GetMessages().Num(), 4);
-	for (int32 Index = 0; Index < 100; ++Index)
-	{
-		Game.Night->Say(FText::AsNumber(Index));
+		const int32 Press = Game.Place(EAAPieceType::Press, 0, 0);
+		Game.Clock->SetHours(17.45);
+		Game.Heat->AdvanceSim(1.0, /*bAdvanceClock*/ true);
+		TestTrue(TEXT("Nothing before 17:30"), Game.Night->GetTonight() == nullptr);
+		TestEqual(TEXT("The first order came with the first step"), Game.Standing(), TEXT("iron"));
+		// Twenty minutes of the clock, 33.4 seconds of the sim.
+		Game.Heat->AdvanceSim(40.0, true);
+		const FAANightResult* Tonight = Game.Night->GetTonight();
+		if (!TestNotNull(TEXT("The night is under way"), Tonight))
+		{
+			return false;
+		}
+		TestNearlyEqual(TEXT("As long as the clock says"), Tonight->SoFarHours, Game.Clock->GetHours() - 17.5, 1.0e-6);
+		TestTrue(TEXT("The press has a strip"), Tonight->Strips.Num() == 1 && Tonight->Strips[0].PieceId == Press);
+		TestEqual(TEXT("No iron so far"), Tonight->IronShare, 0.0);
+		TestFalse(TEXT("It was said that the test has begun"), Game.Night->GetMessages().Last().IsEmpty());
+
+		// Steps without the clock add nothing.
+		const double SoFar = Tonight->SoFarHours;
+		Game.Heat->AdvanceSim(5.0, false);
+		TestEqual(TEXT("The clock stood"), Game.Night->GetTonight()->SoFarHours, SoFar);
+
+		// What looking at the workshop costs in every step, with twenty machines and two stores: for the log only.
+		for (int32 Index = 0; Index < 19; ++Index)
+		{
+			Game.Place(EAAPieceType::Press, 8 + 4 * (Index % 10), 8 + 4 * (Index / 10));
+		}
+		Game.Place(EAAPieceType::Store, 0, 20);
+		Game.Place(EAAPieceType::Store, 8, 20);
+		constexpr int32 Looks = 2000;
+		const double Began = FPlatformTime::Seconds();
+		for (int32 Look = 0; Look < Looks; ++Look)
+		{
+			Game.Heat->OnSimStepped.Broadcast(0.1);
+		}
+		AddInfo(FString::Printf(TEXT("%.1f microseconds a step with %d machines"), (FPlatformTime::Seconds() - Began) * 1.0e6 / Looks, Game.Build->CountPieces(EAAPieceType::Press)));
+
+		// The press goes in the middle of the night.
+		Game.Build->RemovePiece(Press);
+		Game.Heat->AdvanceSim(1.0, true);
+		TestTrue(TEXT("Its strip has an end"), Game.Night->GetTonight()->Strips[0].GoneHours > 17.5);
+		return true;
 	}
-	TestEqual(TEXT("60 messages are kept"), Game.Night->GetMessages().Num(), 60);
-	TestEqual(TEXT("The latest last"), Game.Night->GetMessages().Last().ToString(), TEXT("99"));
-	Game.Night->Say(FText::GetEmpty());
-	TestEqual(TEXT("Nothing said, nothing kept"), Game.Night->GetMessages().Last().ToString(), TEXT("99"));
-	return true;
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSavedTest, "AboveAmbient.Night.World.SavedAtElevenLoadedIntoAnother", AATests::Flags)
+	bool FAANightWorldSavedTest::RunTest(const FString& /*Parameters*/)
+	{
+		auto Feed = [](UAANightSubsystem& Night, int32 FromStep, int32 ToStep)
+		{
+			for (int32 Step = FromStep + 1; Step <= ToStep; ++Step)
+			{
+				FAANightSample Sample;
+				Sample.Hours = Step / 1000.0;
+				Sample.bIron = Step < 21500 || Step > 23500;
+				Sample.NoIron = EAANoIron::NoGoods;
+				Sample.Missing = TEXT("charcoal");
+				Sample.Frames = Step / 2000;
+				FAANightMachineSample& Press = Sample.Machines.AddDefaulted_GetRef();
+				Press.PieceId = 5;
+				Press.Name = FText::FromString(TEXT("Press"));
+				Press.bHasWork = Step % 700 > 100;
+				Press.Speed = Step > 22000 ? 0.7 - (Step - 22000) / 20000.0 : 1.0;
+				Press.bCold = true;
+				Press.FeltCelsius = -5.0 - Step / 3000.0;
+				Night.StepNight(Sample);
+			}
+		};
+		FNightWorld Whole;
+		Whole.StepOrders();
+		Feed(*Whole.Night, 17000, 23000);
+		const FString Saved = Whole.Saves->SaveToString();
+		FNightWorld Other;
+		Feed(*Other.Night, 10000, 25000);  // it had a night of its own, which goes
+		FString Error;
+		if (!TestTrue(TEXT("Loads into another world"), Other.Saves->LoadFromString(Saved, Error)))
+		{
+			AddError(Error);
+			return false;
+		}
+		TestEqual(TEXT("The same right after"), NightPartOf(*Other.Saves), NightPartOf(*Whole.Saves));
+		Feed(*Whole.Night, 23000, 32000);
+		Feed(*Other.Night, 23000, 32000);
+		TestEqual(TEXT("The same in the morning, to the last digit"), NightPartOf(*Other.Saves), NightPartOf(*Whole.Saves));
+		TestEqual(TEXT("What was said is the same"), Other.Night->GetMessages().Last().ToString(), Whole.Night->GetMessages().Last().ToString());
+		TestEqual(TEXT("The verdict, with the first thing first"), Whole.Night->GetMessages().Last().ToString(),
+			TEXT("Night 1 not passed. No iron from 21:29 to 23:30: the bloomery had no charcoal."));
+
+		// A save whose night is damaged changes nothing.
+		const FString Before = NightPartOf(*Other.Saves);
+		TestFalse(TEXT("Damaged"), Other.Saves->LoadFromString(Saved.Replace(TEXT("\"iron_hours\""), TEXT("\"iron_hour\"")), Error));
+		TestTrue(TEXT("With the part's name in the reason"), Error.StartsWith(TEXT("night")));
+		TestEqual(TEXT("Nothing changed"), NightPartOf(*Other.Saves), Before);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSaidTest, "AboveAmbient.Night.World.WhatTheSurveySays", AATests::Flags)
+	bool FAANightWorldSaidTest::RunTest(const FString& /*Parameters*/)
+	{
+		FNightWorld Game;
+		auto Night = [&Game](int32 Day, bool bIron)
+		{
+			for (int32 Step = 0; Step <= 300; ++Step)
+			{
+				FAANightSample Sample;
+				Sample.Hours = (Day - 1) * 24.0 + 17.45 + Step * 0.05;
+				Sample.bIron = bIron;
+				Sample.Frames = Day * 100.0 + Step / 10;
+				Game.Night->StepNight(Sample);
+			}
+			return Game.Night->GetMessages().Num() > 0 ? Game.Night->GetMessages().Last().ToString() : FString();
+		};
+		TestEqual(TEXT("A failed night"), Night(1, false), TEXT("Night 1 not passed. No iron all night: no bloomery was set up."));
+		TestEqual(TEXT("On the first evening it also said that the test begins"), Game.Night->GetMessages().Num(), 2);
+		TestEqual(TEXT("The first that passed"), Night(2, true), TEXT("Night 2 passed. Iron all night, and no machine below 80 %. That was the test of Era 1. The nights go on."));
+		TestEqual(TEXT("The next"), Night(3, true), TEXT("Night 3 passed. Iron all night, and no machine below 80 %."));
+		TestEqual(TEXT("One message a night from then on"), Game.Night->GetMessages().Num(), 4);
+		for (int32 Day = 4; Day <= 46; ++Day)
+		{
+			Night(Day, false);
+		}
+		TestEqual(TEXT("The first that passed is told once, also when it has left the list"), Night(47, true), TEXT("Night 47 passed. Iron all night, and no machine below 80 %."));
+		for (int32 Index = 0; Index < 100; ++Index)
+		{
+			Game.Night->Say(FText::AsNumber(Index));
+		}
+		TestEqual(TEXT("60 messages are kept"), Game.Night->GetMessages().Num(), 60);
+		TestEqual(TEXT("The latest last"), Game.Night->GetMessages().Last().ToString(), TEXT("99"));
+		if (TellSledge(*Game.Economy, { { TEXT("charcoal"), 150.0 }, { TEXT("iron_rod"), 24.0 } }))
+		{
+			TestEqual(TEXT("The sledge"), Game.Night->GetMessages().Last().ToString(), TEXT("The morning sledge has come. In the station's store: 150 kg charcoal, 24 rods."));
+			Game.Night->Say(FText::AsNumber(99));
+		}
+		Game.Night->Say(FText::GetEmpty());
+		TestEqual(TEXT("Nothing said, nothing kept"), Game.Night->GetMessages().Last().ToString(), TEXT("99"));
+		return true;
+	}
 }
 
 #endif

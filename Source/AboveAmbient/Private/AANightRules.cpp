@@ -26,12 +26,6 @@ namespace
 		return Time < 0.0 ? Time + 24.0 : Time;
 	}
 
-	/** Hours from 17:30 to a clock time in the same night. For putting events of a night in order. */
-	double HoursIntoNight(double ClockTime)
-	{
-		return ClockTimeOf(ClockTime - AANight::FromHour + 24.0);
-	}
-
 	/** The latest 17:30 that is not after this time. Both since the start. */
 	double LatestEvening(double HoursSinceStart)
 	{
@@ -382,6 +376,11 @@ namespace
 // Words
 // ---------------------------------------------------------------------------------------------
 
+double AANight::HoursIntoNight(double ClockTime)
+{
+	return ClockTimeOf(ClockTime - FromHour + 24.0);
+}
+
 FText AANight::ClockText(double Hours)
 {
 	// Down to the minute, as the clock on the screen does, so that the board names the minute one saw there.
@@ -722,6 +721,8 @@ void FAANightBook::End()
 	}
 	Tonight.bOver = true;
 	AANight::Judge(Tonight);
+	++Judged;
+	Passed += Tonight.bPassed ? 1 : 0;
 	Nights.Add(MoveTemp(Tonight));
 	Tonight = FAANightResult();
 	if (Nights.Num() > StripsKept)
@@ -739,6 +740,8 @@ void FAANightBook::End()
 void FAANightBook::Save(FJsonObject& Out) const
 {
 	Out.SetNumberField(TEXT("last_hours"), LastHours);
+	Out.SetNumberField(TEXT("judged"), Judged);
+	Out.SetNumberField(TEXT("passed"), Passed);
 	TArray<TSharedPtr<FJsonValue>> Values;
 	for (const FAANightResult& Night : Nights)
 	{
@@ -768,9 +771,18 @@ bool FAANightBook::Load(const FJsonObject& Saved, FAANightBook& Out, FString& Ou
 		OutError = TEXT("the list of nights is damaged");
 		return false;
 	}
+	int32 PassedInList = 0;
 	for (FAANightResult& Night : Out.Nights)
 	{
 		Night.bOver = true;
+		PassedInList += Night.bPassed ? 1 : 0;
+	}
+	// The list ends with the latest nights: what is counted can't be less than what it shows.
+	if (!ReadNightWhole(Saved, TEXT("judged"), Out.Nights.Num(), 1.0e8, Out.Judged)
+		|| !ReadNightWhole(Saved, TEXT("passed"), PassedInList, Out.Judged, Out.Passed))
+	{
+		OutError = TEXT("the count of nights is damaged");
+		return false;
 	}
 	if (Saved.HasField(TEXT("tonight")))
 	{

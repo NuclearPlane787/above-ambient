@@ -40,6 +40,7 @@ public:
 	const FAANightResult* GetTonight() const { return State.Nights.GetTonight(); }
 	/** Nights that are over, oldest first. */
 	const TArray<FAANightResult>& GetNights() const { return State.Nights.GetNights(); }
+	const FAANightBook& GetNightBook() const { return State.Nights; }
 	/** The order that stands, or null if there is none. */
 	const FAAOrder* GetOrder() const { return State.Orders.GetOrder(); }
 	const FAAOrderBook& GetOrders() const { return State.Orders; }
@@ -96,7 +97,7 @@ private:
 		FText Name;
 	};
 	TArray<FMachine> Machines;  // in the order they were placed
-	TArray<int32> Stores;       // piece ids, the station's first
+	TArray<int32> Stores;       // piece ids, the station's first, then in the order they were placed
 	uint32 SeenRevision = 0;
 	bool bPiecesKnown = false;
 

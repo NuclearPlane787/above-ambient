@@ -68,6 +68,8 @@ public:
 	static double DueAfter(double Hours, double AtLeast);
 	/** "26 h left", "40 min left". */
 	static FText TimeLeftText(double Hours);
+	/** What is said after the last order. */
+	static FText NoMoreText();
 
 private:
 	void Give(int32 InIndex, double Hours, FCount Made);

@@ -1,8 +1,127 @@
 #include "AAGameWindows.h"
-#include "AAHudPainter.h"
-#include "AAPlayerController.h"
 
-// STUB (lead, spec 004): draws nothing. The feature's agent replaces this file.
-void AAGameWindows::DrawStatusPanel(AAAPlayerController& /*Player*/, FAAHudPainter& /*Painter*/)
+#include "AAHeatBridgeSubsystem.h"
+#include "AAHudPainter.h"
+#include "AAHudWindow.h"
+#include "AANightPanel.h"
+#include "AANightSubsystem.h"
+#include "AAPlayerController.h"
+#include "AATimeOfDaySubsystem.h"
+#include "Engine/World.h"
+
+/** The top left corner of the screen: the time and the air outside, the order, tonight's test, and what the survey says. */
+namespace
 {
+	constexpr double StatusLeft = 20.0;
+	constexpr double StatusTop = 20.0;
+	constexpr double StatusWide = 400.0;
+	constexpr double StatusPad = 14.0;
+	constexpr double StatusSmall = 16.0;
+	constexpr double StatusBody = 18.0;
+	/** Messages stay for some seconds, longer the more there is to read, and go within the last one. */
+	constexpr int32 StatusMessages = 3;
+	constexpr double StatusSecondsLeast = 8.0;
+	constexpr double StatusLettersPerSecond = 13.0;
+
+	/** Behind text over bright snow: darker than the painter's shade, or the small print drowns. */
+	FLinearColor StatusShade(double Fade = 1.0)
+	{
+		return FLinearColor(0.0f, 0.0f, 0.0f, static_cast<float>(0.62 * Fade));
+	}
+
+	FLinearColor StatusFaded(const FLinearColor& Color, double Fade)
+	{
+		return FLinearColor(Color.R, Color.G, Color.B, static_cast<float>(Color.A * Fade));
+	}
+
+	/** How much of a message is still to be seen: 1, falling to 0 in its last second. */
+	double StatusFadeOf(const FAAMessage& Message, double NowSeconds)
+	{
+		if (Message.SaidAt < 0.0)
+		{
+			return 0.0;  // said before this game was loaded
+		}
+		const double Lasts = StatusSecondsLeast + Message.Text.ToString().Len() / StatusLettersPerSecond;
+		return FMath::Clamp(Lasts - (NowSeconds - Message.SaidAt), 0.0, 1.0);
+	}
+}
+
+void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& Painter)
+{
+	const UWorld* World = Player.GetWorld();
+	const UAATimeOfDaySubsystem* Clock = World ? World->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
+	const UAANightSubsystem* Night = World ? World->GetSubsystem<UAANightSubsystem>() : nullptr;
+	if (Clock == nullptr || Night == nullptr || Player.GetWindows().IsOpen(TEXT("Board")))
+	{
+		return;  // the notice board says all this itself, and lies over it
+	}
+	const FAAOrder* Order = Night->GetOrder();
+	const FAANightResult* Tonight = Night->GetTonight();
+	const double Left = StatusLeft + StatusPad;
+	const double Right = StatusLeft + StatusWide - StatusPad;
+
+	const double ClockTall = 50.0;
+	const double OrderTall = Order ? 46.0 : 0.0;
+	const double TestTall = Tonight ? 62.0 : 0.0;
+	double Y = StatusTop;
+	Painter.Box(StatusLeft, StatusTop, StatusWide, StatusPad + ClockTall + OrderTall + TestTall, StatusShade());
+	Y += StatusPad;
+
+	// The time, big; the day and the air outside beside it.
+	const double ClockWide = Painter.Text(Left, Y - 6.0, AANight::ClockText(Clock->GetHours()), 34.0, FAAHudPainter::Ink(), EAAAlign::Left, true);
+	Painter.Text(Left + ClockWide + 16.0, Y + 8.0, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Day", "Day {0}"), FText::AsNumber(Clock->GetDay() + 1)), StatusBody, FAAHudPainter::Ink());
+	Painter.Text(Right, Y + 8.0, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Outdoors", "{0} outdoors"), AANight::CelsiusText(Clock->GetAmbientCelsius())),
+		StatusBody, FAAHudPainter::Ink(), EAAAlign::Right);
+	Y += ClockTall;
+
+	if (Order)
+	{
+		Painter.Text(Left, Y, Order->Title, StatusBody, FAAHudPainter::Accent());
+		FText Count = AANightPanel::CountOf(*Order);
+		if (Order->DueHours >= 0.0)
+		{
+			Count = FText::Format(NSLOCTEXT("AboveAmbient", "Status_CountAndTime", "{0}, {1}"), Count, FAAOrderBook::TimeLeftText(Order->DueHours));
+		}
+		Painter.Text(Right, Y, Count, StatusBody, FAAHudPainter::Ink(), EAAAlign::Right);
+		// How far it is, as a thin line under it.
+		Painter.Box(Left, Y + 29.0, Right - Left, 3.0, FLinearColor(1.0f, 1.0f, 1.0f, 0.16f));
+		Painter.Box(Left, Y + 29.0, (Right - Left) * AANightPanel::ShareOf(*Order), 3.0, FAAHudPainter::Accent());
+		Y += OrderTall;
+	}
+
+	if (Tonight)
+	{
+		// Tonight's test: iron, frames, the slowest machine with its name.
+		const TArray<AANightPanel::FScore> Scores = AANightPanel::ScoresOf(*Tonight);
+		const FAANightStrip* Slowest = Tonight->FindSlowest();
+		const double Columns[] = { Left, Left + 92.0, Left + 190.0 };
+		const FText Names[] = { Scores[0].Name, Scores[1].Name, Slowest && Slowest->LowestSpeed < 1.0
+			? FText::Format(NSLOCTEXT("AboveAmbient", "Status_Slowest", "Slowest: {0}"), Slowest->Name) : Scores[2].Name };
+		const FText Values[] = { Scores[0].Value, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Frames", "{0} of {1}"), Scores[1].Value, FText::AsNumber(AANight::LeastFrames)), Scores[2].Value };
+		for (int32 Index = 0; Index < 3; ++Index)
+		{
+			Painter.Text(Columns[Index], Y, Names[Index], StatusSmall, FAAHudPainter::Dim());
+			Painter.Text(Columns[Index], Y + 21.0, Values[Index], 20.0, Scores[Index].Color, EAAAlign::Left, true);
+		}
+		Y += TestTall;
+	}
+
+	// What the survey said in the last seconds, the latest at the bottom.
+	const TArray<FAAMessage>& News = Night->GetNews();
+	const double Now = World->GetTimeSeconds();
+	Y += 8.0;
+	for (int32 Index = FMath::Max(0, News.Num() - StatusMessages); Index < News.Num(); ++Index)
+	{
+		const double Fade = StatusFadeOf(News[Index], Now);
+		if (Fade <= 0.0)
+		{
+			continue;
+		}
+		const TArray<FText> Lines = AANightPanel::BreakLines(Painter, News[Index].Text, StatusBody, StatusWide - 2.0 * StatusPad);
+		const double Tall = Lines.Num() * FAAHudPainter::LineHeight(StatusBody) + 16.0;
+		Painter.Box(StatusLeft, Y, StatusWide, Tall, StatusShade(Fade));
+		Painter.Box(StatusLeft, Y, 3.0, Tall, StatusFaded(FAAHudPainter::Accent(), Fade));
+		AANightPanel::DrawLines(Painter, Left, Y + 7.0, Lines, StatusBody, StatusFaded(FAAHudPainter::Ink(), Fade));
+		Y += Tall + 6.0;
+	}
 }

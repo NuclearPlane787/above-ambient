@@ -27,7 +27,7 @@ namespace
 
 			FOrderPlan& Iron = Result.AddDefaulted_GetRef();
 			Iron.Id = TEXT("iron");
-			Iron.Title = NSLOCTEXT("AboveAmbient", "Order_IronTitle", "Make iron");
+			Iron.Title = NSLOCTEXT("AboveAmbient", "Order_IronTitle", "The first iron");
 			Iron.Text = NSLOCTEXT("AboveAmbient", "Order_Iron", "Make iron. Everything for the first evening is in the crates and in the store.");
 			Iron.Answer = NSLOCTEXT("AboveAmbient", "Order_IronMet", "That is iron.");
 			Iron.Want = { { TEXT("iron_bloom"), 1.0 } };
@@ -53,12 +53,6 @@ namespace
 			return Result;
 		}();
 		return Plans;
-	}
-
-	/** After the last order. */
-	FText NoMoreOrders()
-	{
-		return NSLOCTEXT("AboveAmbient", "Orders_Done", "That is as far as the orders go for now. The nights go on, and the board keeps count of them.");
 	}
 
 	/** Whole pieces, or kg as they are. */
@@ -94,6 +88,11 @@ FText FAAOrderBook::TimeLeftText(double Hours)
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Order_HoursLeft", "{0} h left"), FText::AsNumber(FMath::FloorToInt32(Hours + 1.0e-6)));
 	}
 	return FText::Format(NSLOCTEXT("AboveAmbient", "Order_MinutesLeft", "{0} min left"), FText::AsNumber(FMath::Max(0, FMath::CeilToInt32(Hours * 60.0 - 1.0e-4))));
+}
+
+FText FAAOrderBook::NoMoreText()
+{
+	return NSLOCTEXT("AboveAmbient", "Orders_Done", "That is as far as the orders go for now. The nights go on, and the board keeps count of them.");
 }
 
 void FAAOrderBook::Give(int32 InIndex, double Hours, FCount Made)
@@ -173,7 +172,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	}
 	LastAnswer = Answer;
 	Give(Index + 1, Hours, Made);
-	OutNews.Text = FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Answer, bStands ? Order.Text : NoMoreOrders());
+	OutNews.Text = FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Answer, bStands ? Order.Text : NoMoreText());
 	return true;
 }
 
