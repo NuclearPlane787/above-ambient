@@ -7,6 +7,7 @@
 #   evenings.ps1 -CrateOnly         in 3 and 4 the second bloomery comes without ore and charcoal for its night
 #   evenings.ps1 -PressBetween      in 3 and 4 the press stands between the bloomeries, not opposite
 #   evenings.ps1 -Quiet             only what the spec says of each evening, and what came
+#   evenings.ps1 -Pictures <folder> no tables, but five pictures of evenings 2 to 4 for a report: offscreen, 1280 x 720, at most 480 KB each
 # Prints for each what was built when, a table by the hour (felt temperature and speed of each machine that has
 # work, goods in the store), the board's text in the morning, and how long it took. Writes evening-N.json into
 # Tools/harness/out/evenings/, with everything in it. The player himself is Source/AboveAmbient/Private/AAEvenings.cpp.
@@ -17,10 +18,41 @@ param(
     [switch]$CrateOnly,
     [switch]$PressBetween,
     [switch]$Quiet,
+    [string]$Pictures = '',
     [ValidateRange(30, 3600)][int]$TimeoutSec = 600
 )
 
 . "$PSScriptRoot\_common.ps1"
+
+if ($Pictures) {
+    # Played up to the hour, then the sim stands still. View: x,y,z,pitch,yaw of the player, in metres and degrees.
+    $shots = @(
+        @{ Evening = 2; Name = 'evening-2-dusk';          Args = '-AAEveningUntil=17.35 -AAView=-14,2,0,2,32' }                       # from the station, before sunset
+        @{ Evening = 2; Name = 'evening-2-night';         Args = '-AAEveningUntil=23.5 -AAView=-3.6,8.4,0,-3,0' }                     # inside, from the door
+        @{ Evening = 3; Name = 'evening-3-press';         Args = '-AAEveningUntil=1.67 -AAVisor=1 -AAView=0.4,9.3,0,-5,-95' }         # the press at its slowest
+        @{ Evening = 3; Name = 'evening-3-press-between'; Args = '-AAEveningPress=1 -AAEveningUntil=22.1 -AAVisor=1 -AAView=0.5,7.2,0,0,100' }   # the press has just stopped
+        @{ Evening = 4; Name = 'evening-4-door';          Args = '-AAEveningUntil=5.1 -AAVisor=1 -AAView=2.8,8.2,0,-6,172' }          # ten seconds after the door was opened
+    ) | Where-Object { $Evening -contains $_.Evening }
+    if (-not (Test-Path $Pictures)) { New-Item -ItemType Directory -Path $Pictures | Out-Null }
+    $Pictures = (Resolve-Path $Pictures).Path
+    Add-Type -AssemblyName System.Drawing
+    $jpeg = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+    $quality = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $quality.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]85)
+    foreach ($shot in $shots) {
+        $png = Join-Path $AAOutDir "evening-picture.png"
+        $file = Join-Path $Pictures "$($shot.Name).jpg"
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $AAHarnessDir 'capture.ps1') -Map Valley -Width 1280 -Height 720 -WarmupFrames 240 `
+            -TimeoutSec $TimeoutSec -Out $png -GameArgs "-AAEvening=$($shot.Evening) -AAGameSpeed=0 $($shot.Args)"
+        if ($LASTEXITCODE -ne 0) { Stop-AAHarness "the picture $($shot.Name) failed with $LASTEXITCODE" }
+        $image = New-Object System.Drawing.Bitmap($png)
+        try { $image.Save($file, $jpeg, $quality) } finally { $image.Dispose() }
+        if ((Get-Item $file).Length -gt 480000) { Stop-AAHarness "$file is larger than 480 KB" }
+        Write-Host "== $file"
+    }
+    Write-Host "PICTURES OK: $(@($shots).Count) in $Pictures"
+    exit 0
+}
 
 $outDir = Join-Path $AAOutDir 'evenings'
 if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir | Out-Null }
