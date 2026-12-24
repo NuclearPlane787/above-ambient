@@ -64,6 +64,9 @@ AAAEnvironment::AAAEnvironment()
 	Exposure->Settings.AutoExposureSpeedUp = 20.0f;
 	Exposure->Settings.bOverride_AutoExposureSpeedDown = true;
 	Exposure->Settings.AutoExposureSpeedDown = 20.0f;
+	Exposure->Settings.bOverride_LumenSkylightLeaking = true;  // see RoomLightAt
+	Exposure->Settings.bOverride_LumenFullSkylightLeakingDistance = true;
+	Exposure->Settings.LumenFullSkylightLeakingDistance = 300.0f;
 }
 
 double AAAEnvironment::SunStrengthAt(double Hours)
@@ -86,6 +89,11 @@ double AAAEnvironment::SkyStrengthAt(double Hours)
 	return FMath::Lerp(1.0, NightSky, FMath::SmoothStep(2.0, 8.0, -UAATimeOfDaySubsystem::SunElevationAt(Hours)));
 }
 
+double AAAEnvironment::RoomLightAt(double Hours)
+{
+	return FMath::Lerp(RoomLightByNight, RoomLightByDay, SunStrengthAt(Hours));
+}
+
 void AAAEnvironment::ApplyHour(double Hours)
 {
 	AppliedHours = Hours;
@@ -101,6 +109,7 @@ void AAAEnvironment::ApplyHour(double Hours)
 	Moon->SetIntensity(MoonLux * MoonStrength);
 	Moon->SetCastShadows(MoonStrength > 0.001f);
 	SkyLight->SetIntensity(static_cast<float>(SkyStrengthAt(Hours)));
+	Exposure->Settings.LumenSkylightLeaking = static_cast<float>(RoomLightAt(Hours));
 }
 
 void AAAEnvironment::OnConstruction(const FTransform& Transform)

@@ -11,6 +11,7 @@
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/PostProcessComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMeshActor.h"
@@ -153,8 +154,11 @@ bool FAAValleyDayAndNightLightsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The moon is far dimmer than the sun"), Moon < NoonSun * 0.1f);
 	TestTrue(TEXT("The moon light points down"), Environment->GetMoon()->GetForwardVector().Z < -0.4);
 	TestEqual(TEXT("At midnight the sky lights what the moon does not"), Environment->GetSkyLight()->Intensity, static_cast<float>(AAAEnvironment::NightSky));
+	const float NightRoom = Environment->GetExposure()->Settings.LumenSkylightLeaking * Environment->GetSkyLight()->Intensity;
+	TestTrue(TEXT("A shut room without a lamp is not black at night"), Environment->GetExposure()->Settings.bOverride_LumenSkylightLeaking && NightRoom > 0.0f);
 	LightsAt(16.5, Sun, Moon);
 	TestEqual(TEXT("By day it is as bright as it looks"), Environment->GetSkyLight()->Intensity, 1.0f);
+	TestTrue(TEXT("nor by day, when a far smaller share does"), Environment->GetExposure()->Settings.LumenSkylightLeaking > 0.0f && Environment->GetExposure()->Settings.LumenSkylightLeaking < 0.2f * NightRoom);
 	LightsAt(0.0, Sun, Moon);
 
 	// Between day and night it is never darker than at night. In the shadow of the mountains only the sky's

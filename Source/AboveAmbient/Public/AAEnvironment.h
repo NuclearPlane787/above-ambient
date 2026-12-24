@@ -40,8 +40,17 @@ public:
 	static double MoonStrengthAt(double Hours);
 	/** How much more light the sky gives than its colour would: 1 by day, NightSky at night. */
 	static double SkyStrengthAt(double Hours);
+	/**
+	 * The share of the sky's light that comes through walls: about as much light at any hour. There are no
+	 * windows, so a shut room without a lantern or a fire was black, and one could not find its door again. Now
+	 * one just sees what stands there. Beside any lamp it doesn't show.
+	 */
+	static double RoomLightAt(double Hours);
 	USkyLightComponent* GetSkyLight() const { return SkyLight; }
+	const UPostProcessComponent* GetExposure() const { return Exposure; }
 	static constexpr double NightSky = 4.0;  // PLACEHOLDER: with 1, a hut's side in the moon's shadow is black, and its door can't be found
+	static constexpr double RoomLightByDay = 0.03;   // PLACEHOLDER
+	static constexpr double RoomLightByNight = 0.3;  // PLACEHOLDER
 
 private:
 	/**
