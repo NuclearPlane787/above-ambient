@@ -166,7 +166,7 @@ def build(k):
     for z in (1.76, 2.19): k.beam((.630, 1.410, z), C - o * (R(z) + .02) + Z * z, .045, "L", "paint")
     # 10. for people: a nameplate, a gauge on the ring main
     n = way(247) + Z * .098
-    with k.face(C + way(247) * R(1.58) + Z * 1.58, n): k.box((.27, .16, .050), "cast_iron", at=(0, 0, -.028), bevel=.008); k.nameplate((0, 0, .021), (0, 0, 1))
+    with k.face(C + way(247) * R(1.58) + Z * 1.58, n): k.box((.252, .137, .038), "cast_iron", at=(0, 0, -.016), bevel=.006); k.nameplate((0, 0, .021), (0, 0, 1))
     g = C + way(216) * rr; k.rod(g + Z * (zr + .03), g + Z * (zr + .13), .011, "brass", n=8); k.gauge(g + Z * (zr + .18), way(232) + Z * .1, .065, name="blast_pressure")
     k.hand("hearth", front(A) + Z * .75); k.hand("blast valve", v); k.hand("switch", (.18, 1.62, 1.26))
     k.collide((0, 0, 0), (2, 2, 1.9)); k.collide((.56, .33, 1.9), (1.78, 1.54, 2.87)); k.collide((.2, 1.38, 1.9), (.95, 1.86, zl + .23))

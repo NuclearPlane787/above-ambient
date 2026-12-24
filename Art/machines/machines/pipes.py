@@ -196,6 +196,7 @@ def mark(k, at, wide=.150, h=.066):
         k.box((wide, h, .008), "brass", bevel=0); flat = lambda pts, z, mat: k.add([(x, y, z) for x, y in pts], [list(range(len(pts)))], mat, tone=.5, back=False); u, v = wide * .46, h * .41; flat([(-u, -v), (u, -v), (u, v), (-u, v)], .0105, "dark")
         k.add([(math.cos(i * tau / 12) * q * h, math.sin(i * tau / 12) * q * h, .013) for q in (.345, .275) for i in range(12)], [[i, (i + 1) % 12, 12 + (i + 1) % 12, 12 + i] for i in range(12)], "brass", tone=.5, back=False); flat([(x * h, y * h) for x, y in ((-.225, -.12), (.225, -.12), (.11, .07), (.05, .0), (-.06, .16))], .013, "brass")
         for e in (-1, 1): flat([(e * .82 * h - .24 * h, -.030 * h), (e * .82 * h + .24 * h, -.030 * h), (e * .82 * h + .24 * h, .030 * h), (e * .82 * h - .24 * h, .030 * h)], .013, "brass")
+        for x in (-1, 1): [flat([(x * u * .86 + .0052 * math.cos(i * tau / 5), y * v * .72 + .0052 * math.sin(i * tau / 5)) for i in range(5)], .013, "brass") for y in (-1, 1)]      # four screws
 
 def end(k, kind):
     L, LIP = .855, 20 if kind == "traced" else 24; way = Way((.5, 1, H), (.5, 1 - L, H)); pipe(k, way, b=L - .01, bare=kind != "warm"); closed(k, way, mouth=False, sides=LIP); p = way(L)[0]; chair(k, way, .5, WARM + .002 if kind == "warm" else R)

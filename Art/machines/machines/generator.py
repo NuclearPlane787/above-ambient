@@ -5,7 +5,7 @@ Engine: gas from the pipe and air from the slotted brass cup on its elbow are fi
 The water in the open box round the cylinder boils off and cools it. The exhaust goes through the pot, which deadens the noise, and up the stack.
 On its left a shaft turns half as fast as the crank. The cam at its end lifts the rod to the rocker, which lets the gas in, and presses a lever in the box below, which lets the exhaust out. The shaft also spins
 the governor: when its two brass balls fly out, the thin rod behind it keeps the gas valve shut for a stroke.
-Dynamo (front left): copper commutator, brushes and winding at its open end, fins to cool it; two screws push it along its rails until the belt is tight. A steel pipe takes the wires from the box on its front to the slate board
+Dynamo (front left): a smooth cast ring; bolts from outside hold four poles in it, and in its open end one sees the copper coils on them, commutator and brushes. Two screws push it along its rails until the belt is tight. A steel pipe takes the wires from the box on its front to the slate board
 with switch and voltmeter; the current leaves by the insulator on top of the post. To start: rake the fire, open the gas valve, turn the handle on the end of the crankshaft (a ratchet lets go of it when the engine fires), close the switch."""
 CELLS, FAMILY = (2, 3, 2), "power"
 import math
@@ -146,27 +146,30 @@ def build(k):
     for x, z, w, h in ((0, .268, .35, .045), (0, .505, .35, .045), (-.155, .30, .040, .22), (.155, .30, .040, .22)): k.box((w, .140, h), "cast_iron", at=(.5 + x, 2.595, z), bevel=0 if h > w else .008, heat=.2)
     k.box((.29, .020, .215), "dark", at=(.5, 2.617, .30), bevel=0, frost=.2); k.bar((.5, 2.655, .505), (.5, 2.632, .415), .262, .008, "steel", up=Y)
     k.rubble(lambda u, v, h: (.5 + (u - .5) * (.256 + .372 * v), 2.632 + .136 * v, slope(2.632 + .136 * v) + h), lambda u, v: (.025 + .03 * math.sin(math.pi * u)) * min(1, 3.2 - 3 * v), (5, 3), (.045, .08), 8, "dark", rough=.012, soot=0)
-    # 13. dynamo: finned yoke on a cradle that slides on rails; open end with commutator and brushes, closed end towards the belt
+    # 13. dynamo: smooth cast yoke with four poles bolted to it, on a cradle that slides on rails; open end with field coils, commutator and brushes, closed end towards the belt
     k.extrude([(-.229, .246), (.235, .246), (.235, .280), (.175, .305)] + [(.234 * math.cos(math.radians(a)), D.z + .234 * math.sin(math.radians(a))) for a in (-50, -70, -90, -110, -130)] + [(-.175, .305), (-.229, .280)], (.26, D.y, 0), (.56, D.y, 0), "paint", up=Z, edge=.004)
     for x in (.31, .51):
         k.box((.060, .562, .050), "cast_iron", at=(x, .459, .198), bevel=0); nuts(k, [(x, D.y + s * .205, .285) for s in (-1, 1)], Z, .015); k.box((.050, .024, .070), "cast_iron", at=(x, .722, .240), bevel=0); k.rod((x, .635, .270), (x, .765, .270), .010, "steel", n=8, bevel=0); nuts(k, [(x, .640, .270), (x, .758, .270)], Y, .016)
-    fins = [p for i in range(6) for x in (-.15 + .06 * i,) for p in ((.250, x - .010), (.285, x - .007), (.285, x + .007), (.250, x + .010))]
     with k.face(D, X):
-        k.lathe([(.212, -.20), (.250, -.20)] + fins + [(.250, .20), (.212, .20)], "paint", n=27, closed=True, heat=.18)
+        k.lathe([(.212, -.20), (.272, -.20), (.279, -.193), (.279, -.152), (.262, -.140), (.262, -.05), (.262, .05), (.262, .140), (.279, .152), (.279, .193), (.272, .20), (.212, .20)], "paint", n=36, closed=True, heat=.18)
+        for a in (45, 135, 225, 315): o = way(a); k.box((.082, .216, .034), "paint", at=o * .243, rot=Matrix((Z.cross(o), Z, o)).transposed(), bevel=.008, heat=.18); [k.bolt(o * .276 + Z * z, o, .018) for z in (-.062, .062)]      # flats where the bolts of the poles sit
         k.lathe([(.246, .194), (.268, .194), (.268, .212), (.246, .212)], "steel", n=32, closed=True); k.lathe([(0, .200), (.250, .200), (.248, .224), (.206, .226), (.196, .238), (.050, .246), (.050, .288), (0, .288)], "paint", n=26, cap=False, heat=.18)
         nuts(k, [way(60 * i + 30) * .228 + Z * .224 for i in range(6)], Z, .011); [k.box((.016, .014, .140), "paint", at=way(60 * i) * .056 + Z * .243, rot=Matrix((Z.cross(way(60 * i)), Z * -1, way(60 * i))).transposed(), bevel=0, heat=.18) for i in range(6)]
-    p = D + Z * .283; k.lathe([(0, 0), (.026, 0), (.026, .010), (.014, .016), (0, .016)], "steel", at=p, n=10, cap=False); k.lathe([(.017, -.007), (.031, -.007), (.031, .007), (.017, .007)], "steel", at=p + Z * .040, rot=onto(X), n=12, closed=True)      # an eye to lift it by
+    p = D + Z * .260; k.lathe([(0, 0), (.026, 0), (.026, .010), (.014, .016), (0, .016)], "steel", at=p, n=10, cap=False); k.lathe([(.017, -.007), (.031, -.007), (.031, .007), (.017, .007)], "steel", at=p + Z * .040, rot=onto(X), n=12, closed=True)      # an eye to lift it by
     with k.face(D - X * .20, -X):                                                                 # the open end: z runs out of the machine
         k.lathe([(.205, -.004), (.268, -.004), (.268, .012), (.262, .018), (.205, .018)], "steel", n=32, closed=True); k.lathe([(0, -.094), (.2125, -.094)], "dark", n=24, cap=False)
         for a in (90, 210, 330): o = way(a); p, q = o * .240 + Z * .014, o * .040 + Z * .115; u = Z.cross(o).cross(q - p).normalized(); k.bar(p, q, .052, .020, "paint", up=u); k.bolt(p + (q - p) * .11 + u * .009, u, .014)
         k.lathe([(0, .085), (.042, .085), (.048, .091), (.048, .150), (.040, .158), (0, .158)], "paint", n=16, cap=False); k.lathe([(.030, .156), (.030, .164), (.022, .170), (0, .170)], "brass", n=14, cap=False); k.oiler((0, .045, .137), Y)
-        k.lathe([(.150, .030), (.166, .030), (.166, .045), (.150, .045)], "brass", n=22, closed=True)
+        k.lathe([(.122, .046), (.138, .046), (.138, .061), (.122, .061)], "brass", n=22, closed=True)
+        for a in (45, 135, 225, 315):                                                             # a pole with its shoe, three layers of thick copper wound round it
+            o = way(a); t = Z.cross(o); rot = Matrix((t, Z, o)).transposed(); k.box((.090, .064, .078), "cast_iron", at=o * .138 - Z * .064, rot=rot, bevel=0, heat=.18); k.box((.112, .058, .014), "cast_iron", at=o * .136 - Z * .064, rot=rot, bevel=0, heat=.18)
+            for q in (.160, .178, .196): k.pipe([t * -.064 + o * q - Z * .094, t * -.064 + o * q - Z * .012, t * .064 + o * q - Z * .012, t * .064 + o * q - Z * .094], .0094, "copper", n=6, bend=.024, heat=.25)
         for a in (45, 135, 225, 315): o = way(a); rot = Matrix((Z.cross(o), Z * -1, o)).transposed(); k.box((.030, .046, .060), "brass", at=o * .100 + Z * .030, rot=rot, bevel=0); k.box((.022, .036, .014), "dark", at=o * .090 + Z * .030, rot=rot, bevel=0)
     with k.moves("dynamo", D, X, motion.turn(round(N * .302 / .092, 1))):
         k.rod((.07, D.y, D.z), (.825, D.y, D.z), .022, "steel", n=12, bevel=0); k.lathe([(0, -.050), (.088, -.050), (.092, 0), (.088, .050), (.074, .050), (.070, .028), (.034, .028), (.030, .058), (0, .058)], "trim", at=(.76, D.y, D.z), rot=onto(X), n=18, cap=False)
         with k.face(D - X * .20, -X):
-            k.lathe([(0, .060), (.088, .060), (.093, .055), (.093, -.008), (0, -.008)], "copper", n=20, cap=False, heat=.25); k.lathe([(0, -.046), (.190, -.046), (.190, -.088), (0, -.088)], "cast_iron", n=20, cap=False, heat=.25)
-            for i in range(20): o, w = way(18 * i), way(18 * i + 16); k.extrude([(-.010, -.006), (.010, -.006), (0, .007)], o * .090 - Z * .002, w * .184 - Z * .040, "copper", up=Z, edge=0, heat=.25)
+            k.lathe([(0, .060), (.088, .060), (.093, .055), (.093, -.008), (0, -.008)], "copper", n=20, cap=False, heat=.25); k.lathe([(0, -.046), (.131, -.046), (.131, -.088), (0, -.088)], "cast_iron", n=20, cap=False, heat=.25)
+            for i in range(20): o, w = way(18 * i), way(18 * i + 16); k.extrude([(-.010, -.006), (.010, -.006), (0, .007)], o * .090 - Z * .002, w * .126 - Z * .040, "copper", up=Z, edge=0, heat=.25)
     # its terminals behind a lid in front; the pipe with the wires along the foundation and up the post to the board
     k.box((.15, .118, .125), "paint", at=(D.x, .1465, .430), bevel=.008); k.box((.125, .012, .098), "cast_iron", at=(D.x, .085, .4435), bevel=.003); nuts(k, [(D.x + s * .047, .079, .4925) for s in (-1, 1)], -Y, .010)
     k.pipe([(D.x, .163, .445), (D.x, .163, .2125), (1.83, .163, .2125), (1.83, .183, .32), (1.83, .183, 1.235)], .012, "steel", n=8, bend=.06); [k.box((.022, .050, .030), "cast_iron", at=(x, .163, .197), bevel=0) for x in (.95, 1.50)]; [k.box((.046, .056, .022), "cast_iron", at=(1.83, .194, z), bevel=0) for z in (.62, 1.0)]

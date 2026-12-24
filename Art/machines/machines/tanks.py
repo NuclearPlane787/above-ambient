@@ -3,7 +3,7 @@ How the real one works (about 1910): rings of bent steel plate, every second one
   Water comes in at the back, goes up outside and falls in through the roof; it leaves in front at the foot, through a gate valve. What is too much runs down the thin pipe into a gully in the floor; the cock beside it empties the rest.
   Board: a float inside hangs on a chain that comes out of the roof, over two wheels and down to a pointer on two guide rods. The float rises, the pointer sinks: at the lowest mark the tank is full. A small full tank is painted there, an empty one beside the highest mark, and between them a wedge, widest below.
   Manhole with a bolted cover on a swinging arm, to go in and scrape; hatch in the roof, to look at the float; vent, so that air can go in and out.
-tank_small stands on sleepers and has a plain ladder. tank_large stands on a ring of dressed stone; a caged ladder leads to a platform with a railing, from where one oils the wheels and opens the hatch.
+tank_small stands on sleepers and has a plain ladder. tank_large stands on a ring of dressed stone; a ladder whose rails turn over into the railing leads to a platform, from where one oils the wheels and opens the hatch.
 Moving: `pointer` and the pieces of its chain, chain_1 and so on, all of the kind `level` and all with the same number, how full the tank is; the pieces slide over one another as the pointer goes up. out_valve is the valve's wheel."""
 FAMILY = "hold"
 import math
@@ -187,16 +187,12 @@ def ladder(k, high, off, wide, stays):
     """Two rails and rungs from the floor up, in a space whose y looks away from the tank; off: how far the shell is behind it."""
     for e in (-1, 1): k.bar((e * wide / 2, 0, .008), (e * wide / 2, 0, high), .055, .014, "paint", up=Y); k.box((.10, .08, .014), "cast_iron", at=(e * wide / 2, 0, 0), bevel=0); [k.box((.030, off + .03, .044), "paint", at=(e * wide / 2, -(off + .03) / 2, z), bevel=0) for z in stays]
 
-def cage(k, C, R, a, deck, off, wide=.40, r=.34):
-    """A ladder with hoops round whoever climbs it, from the floor to a man's height above the platform."""
-    d = way(a); high = deck + 1.05
+def climb(k, C, R, a, deck, off, r1, gate, wide=.40):
+    """The ladder up to the platform: from the deck on its rails go up as hand loops and over into the ends of the railing, which stands .030 inside the platform's edge r1. gate: from the ladder's middle to the railing's end, in degrees."""
+    d = way(a); r = r1 - .030; g = math.radians(gate); end = (r * math.sin(g), r * math.cos(g) - R - off)
     with k.place(C + d * (R + off), rot=Matrix((d.cross(Z), d, Z)).transposed()):
-        ladder(k, high, off, wide, (.50, 1.45, 2.40, deck - .32)); [k.rod((-wide / 2, 0, .28 + i * .28), (wide / 2, 0, .28 + i * .28), .013, "steel", n=6, bevel=0) for i in range(int((deck - .10) / .28))]
-        n = 5; q = math.radians(24); yc = .14
-        for i in range(n):
-            z = 2.20 + (high - 2.25) * i / (n - 1); k.lathe([(r, z - .025), (r + .010, z - .025), (r + .010, z + .025), (r, z + .025)], "paint", at=(0, yc, 0), n=14, a0=-q, a1=math.pi + q, closed=True)
-            for e in (-1, 1): k.bar((e * (wide / 2 - .010), .004, z), (e * (r + .005) * math.cos(q), yc - (r + .005) * math.sin(q), z), .048, .010, "paint", up=Y, edge=0)
-        for b in (0, 45, 90, 135, 180): o = way(b); p = Vector((0, yc, 0)) + o * (r - .003); k.bar(p + Z * 2.17, p + Z * (high - .02), .034, .008, "paint", up=o, edge=0)
+        ladder(k, deck + .010, off, wide, (.50, 1.45, 2.40, deck - .32)); [k.rod((-wide / 2, 0, .28 + i * .28), (wide / 2, 0, .28 + i * .28), .013, "steel", n=6, bevel=0) for i in range(int((deck - .10) / .28))]
+        for e in (-1, 1): k.pipe([(e * wide / 2, 0, deck - .10), (e * wide / 2, 0, deck + 1.05), (e * end[0], end[1], deck + 1.05)], .018, "paint", n=8, bend=.05)
 
 def platform(k, C, R, a0, a1, r0, r1, z, gate):
     """A floor of plates on the roof's edge: it lies on the cone inside and on brackets outside; its railing leaves a gap where the ladder comes up. gate: from where to where, in degrees."""
@@ -230,8 +226,8 @@ def large(k):
     # 4. manhole, board, ladder and platform, hatch, drain, plate
     manhole(k, C, R, 294.5, .665, .24, 1); k.hand("manhole", (2.75, .25, .67))
     gauge(k, 2, .225, 3.64, .62, 2.28, 5, .58, .42, 3.08, .95, lambda y: top(abs(y - C.y)), (.52, .80), .36, .085)
-    cage(k, C, R, 225, deck, .20); platform(k, C, R, 187, 262, 1.02, 1.80, deck, (217.5, 232.5)); hatch(k, C + way(235.5) * .68 + Z * top(.68), 55.5, .22)
+    climb(k, C, R, 225, deck, .20, 1.80, 7.5); platform(k, C, R, 187, 262, 1.02, 1.80, deck, (217.5, 232.5)); hatch(k, C + way(235.5) * .68 + Z * top(.68), 55.5, .22)
     drain(k, C, R, 3.06, 52, 46, .285, (49, 2.03, .46, .34), .45, .34, .055); plate(k, C, R, 246, 1.42)
-    k.collide((0, 0, 0), (4, 4, 1.9)); k.collide((.3, .2, 1.9), (3.7, 3.75, 3.5)); k.collide((.05, .05, 1.9), (1.1, 1.1, 4.5)); k.collide((.2, .2, 3.4), (2.1, 2.2, 4.5))
+    k.collide((0, 0, 0), (4, 4, 1.9)); k.collide((.3, .2, 1.9), (3.7, 3.75, 3.5)); k.collide((.45, .45, 1.9), (1.1, 1.1, 4.55)); k.collide((.2, .2, 3.4), (2.1, 2.2, 4.5))
 
 PIECES = {"tank_small": dict(cells=(2, 2, 3), build=small, triangles=17000), "tank_large": dict(cells=(4, 4, 4), build=large, triangles=28000)}

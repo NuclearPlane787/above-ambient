@@ -1,7 +1,7 @@
 """Assembler, 3 x 3 x 2 m, its jib crane 2.7 m high. Machines are put together here from plates, rods and coils; the coils are wound from copper wire. On the table: a dynamo in the making. No fire in it.
 
 How the real one works (a fitter's station in a machine shop of about 1920): stock rolls in at the back as far as a stop plate; plates stand on edge in one rack, rods lie on the arms of another.
-The jib crane carries an electric chain hoist; two cords with wooden handles work its switch. A motor with a worm in a case, on a bracket at the pillar, swings the jib by a pinion and the toothed ring under its sleeve. So an end plate comes
+The jib crane carries an electric chain hoist: motor, gears in a case, and between two cheeks the wheel the chain runs over; two cords with wooden handles work its switch. A motor with a worm in a case, on a bracket at the pillar, swings the jib by a pinion and the toothed ring under its sleeve. So an end plate comes
 over the turntable, held by a clamp whose cam grips the harder the more it carries. There the dynamo stands on two parallels, held by strap clamps and by an angle plate with jack screws: base plate, two end plates with four tie rods, a pole with
 two of the wound coils on it, the armature in its bearings with commutator, brushes and pulley; the upper pole is still to come. A motor turns the table by worm and wheel, slowly, so that every side comes round to the fitter on the duckboard.
 The finished machine goes out over the rollers in front. Wire comes in on a spool, too heavy to lift: it rolls over the rollers until its spindle climbs into two open bearings on their cheeks. A belt turns the winder's spindle; the former on it
@@ -10,6 +10,7 @@ Vice, tools and lamp serve for all the rest. Current comes in on top of the pill
 CELLS, FAMILY = (3, 3, 2), "form"
 import math
 from mathutils import Matrix, Vector
+from mathutils.geometry import convex_hull_2d
 from kit import motion
 
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)); tau = math.tau
@@ -70,22 +71,27 @@ def build(k):
         k.lathe([(0, 1.72), (.100, 1.72), (.100, 2.602), (0, 2.602)], "paint", n=20, cap=False); k.gear((0, 0, 1.70), Z, r1, .040, n1, hub=.126, turned=math.radians(way_out)); k.lathe([(0, 2.594), (.126, 2.594), (.126, 2.636), (.075, 2.672), (0, 2.676)], "cast_iron", n=18, cap=False)
         k.beam((.095, 0, 2.52), (1.60, 0, 2.52), .15, "I", "paint", wide=.11, edge=0); k.box((.026, .17, .24), "paint", at=(.110, 0, 2.40), bevel=0); k.box((.020, .13, .20), "paint", at=(1.600, 0, 2.42), bevel=0); [nut((.121, s * .070, z), X, .015) for s in (-1, 1) for z in (2.425, 2.615)]
         strut((.105, 0, 1.81), (.88, 0, 2.440), .045, .036, .011, "paint"); k.box((.034, .13, .17), "cast_iron", at=(.112, 0, 1.727), bevel=.008); k.box((.23, .10, .014), "cast_iron", at=(.88, 0, 2.433), bevel=0)
-        # trolley and electric hoist: motor, frame with the wheel for the chain, gears under a bolted cover; the switch at the motor's end has a cross-piece with two cords. A pipe along the beam, then a slack cable bring its wires
+        # trolley and electric hoist: between two cheeks the wheel for the chain, on their left an arm with motor and switch, on their right gears in a case with a bolted cover; a cross-piece with two cords turns the switch. A pipe along the beam, then a slack cable bring its wires
         for s in (-1, 1):
             k.box((.22, .012, .15), "cast_iron", at=(R, s * .074, 2.375), bevel=0)
             for e in (-1, 1): k.rod((R + e * .065, s * .012, 2.493), (R + e * .065, s * .070, 2.493), .034, "steel", n=8, bevel=0); nut((R + e * .065, s * .079, 2.493), Y * s, .014)
         h = 2.262; k.rod((R, -.085, 2.405), (R, .085, 2.405), .014, "steel", n=8, bevel=0); k.box((.080, .050, .098), "cast_iron", at=(R, 0, h + .075), bevel=.008)
         with k.face((R, 0, h), X):                                                           # x to the back, y up, z along the beam
-            k.casting([(-.050, -.085), (.050, -.085), (.078, -.055), (.078, .055), (.050, .085), (-.050, .085), (-.078, .055), (-.078, -.055)], (0, 0, -.045), (0, 0, .045), "cast_iron", up=Y, edge=.008)
-            s = tau / 14; k.extrude([(q * math.cos(i * s + u), q * math.sin(i * s + u)) for i in range(14) for q, u in ((.077, -s * .36), (.086, -s * .16), (.086, s * .16), (.077, s * .36))], (0, 0, -.195), (0, 0, -.040), "paint", up=Y, edge=0, heat=.15)
-            k.lathe([(0, -.240), (.050, -.236), (.074, -.222), (.084, -.204), (.084, -.188), (0, -.188)], "paint", n=16, cap=False, heat=.15); k.lathe([(0, -.320), (.032, -.320), (.036, -.230), (0, -.230)], "cast_iron", n=12, cap=False)
-            k.lathe([(0, .040), (.108, .040), (.108, .054), (.092, .058), (.092, .094), (.068, .118), (0, .124)], "paint", n=16, cap=False); [nut(way((i + .5) * tau / 6) * .099 + Z * .053, Z, .009) for i in range(6)]
-        x = R - .345; turned([(0, -.044), (.046, -.044), (.046, .038), (.040, .044), (.016, .044), (.016, .050), (0, .050)], (x, 0, h), -Y, "cast_iron", 14); k.bar((x - .080, -.053, h), (x + .080, -.053, h), .028, .010, "steel", up=Y, edge=0)
+            for a, b, w, low in ((-.045, -.026, .062, .114), (.026, .045, .050, .085)): k.extrude([(-w, -low), (w, -low), (.078, -.055), (.078, .055), (.050, .085), (-.050, .085), (-.078, .055), (-.078, -.055)], (0, 0, a), (0, 0, b), "cast_iron", up=Y, edge=.004)
+            k.box((.100, .026, .080), "cast_iron", at=(0, .071, -.040), bevel=0); [k.rod((x, y, -.040), (x, y, .040), .009, "steel", n=8, bevel=0) for x, y in ((-.056, .040), (-.050, -.062))]
+            W = Vector((.033, -.024, 0)); k.lathe([(0, -.022), (.043, -.022), (.043, -.013), (.030, -.004), (.030, .004), (.043, .013), (.043, .022), (0, .022)], "steel", at=W, n=16, cap=False)          # the chain runs over it: its foot hangs right under the trolley
+            def case(grow): q = [(c + (r + grow) * math.cos(i * tau / 16), d + (r + grow) * math.sin(i * tau / 16)) for c, d, r in ((W.x, W.y, .056), (-.020, .008, .040)) for i in range(16)]; return [q[i] for i in convex_hull_2d([Vector(p) for p in q])]
+            for grow, a, b, mat in ((0, .043, .090, "paint"), (.012, .084, .097, "paint"), (.012, .097, .107, "cast_iron")): k.extrude(case(grow), (0, 0, a), (0, 0, b), mat, up=Y, edge=.002, heat=.15)
+            k.lathe([(0, .106), (.030, .106), (.027, .120), (0, .122)], "cast_iron", at=W, n=12, cap=False); k.lathe([(0, .106), (.017, .106), (.015, .115), (0, .116)], "cast_iron", at=(-.020, .008, 0), n=10, cap=False)
+            [nut(W + way(math.radians(a)) * .058 + Z * .107, Z, .008) for a in (-130, -80, -30, 20, 70)]; [nut(Vector((-.020, .008, 0)) + way(math.radians(a)) * .042 + Z * .107, Z, .008) for a in (120, 200)]
+        k.extrude([(R - .385, -.034), (R - .250, -.034), (R - .212, -.064), (R - .040, -.064), (R - .040, .064), (R - .212, .064), (R - .250, .034), (R - .385, .034)], (0, 0, h - .092), (0, 0, h - .078), "cast_iron", up=Y, edge=.002); k.extrude([(R - .042, h - .112), (R - .042, h - .088), (R - .360, h - .088), (R - .360, h - .098)][::-1], (0, .007, 0), (0, -.007, 0), "cast_iron", up=Z, edge=0)
+        k.motor((R - .150, 0, h), X, .070, .190, .020, .078)
+        x = R - .345; turned([(0, -.044), (.046, -.044), (.046, .038), (.040, .044), (.016, .044), (.016, .050), (0, .050)], (x, 0, h), -Y, "cast_iron", 14); k.bar((x - .080, -.053, h), (x + .080, -.053, h), .028, .010, "steel", up=Y, edge=0); k.box((.044, .056, .044), "cast_iron", at=(x, 0, h - .080), bevel=0); k.pipe([(R - .174, 0, h + .076), (x, 0, h + .076), (x, 0, h + .038)], .008, "steel", n=6, bend=.025)
         for s, z in ((-1, 1.50), (1, 1.43)): k.rod((x + s * .067, -.055, z + .08), (x + s * .067, -.055, h + .004), .005, "rope", n=6, bevel=0); k.lathe([(0, 0), (.015, .004), (.018, .028), (.013, .070), (.008, .086), (0, .088)], "timber", at=(x + s * .067, -.055, z), n=8, cap=False)
-        k.rod((.11, -.020, 2.472), (R - .23, -.020, 2.472), .011, "steel", n=6, bevel=0); k.box((.060, .044, .054), "cast_iron", at=(R - .225, -.032, 2.458), bevel=0); k.box((.060, .052, .030), "cast_iron", at=(R - .130, 0, h + .074), bevel=0)
-        k.pipe([(R - .225, -.045, 2.465), (R - .225, -.052, 2.430), (R - .213, -.068, 2.392), (R - .185, -.072, 2.374), (R - .155, -.058, 2.372), (R - .135, -.020, 2.352)], .008, "dark", n=6, bend=0)
+        k.rod((.11, -.020, 2.472), (R - .23, -.020, 2.472), .011, "steel", n=6, bevel=0); k.box((.060, .044, .054), "cast_iron", at=(R - .225, -.032, 2.458), bevel=0)
+        k.pipe([(R - .225, -.045, 2.465), (R - .225, -.052, 2.430), (R - .214, -.064, 2.398), (R - .190, -.060, 2.382), (R - .165, -.035, 2.377), (R - .150, -.008, 2.350)], .008, "dark", n=6, bend=0)
         # its chain, hook and ring; the clamp: a jaw behind the plate, a cam with its lever before it; the plate it brings
-        chain((R, 0, 2.200), 4); k.box((.050, .044, .020), "cast_iron", at=(R, 0, h - .102), bevel=0); k.rod((R, 0, 1.932), (R, 0, 1.988), .031, "cast_iron", n=12, bevel=.006)
+        chain((R, 0, 2.2556), 5); k.box((.070, .044, .020), "cast_iron", at=(R, 0, h - .102), bevel=0); k.rod((R, 0, 1.932), (R, 0, 1.988), .031, "cast_iron", n=12, bevel=.006)
         k.pipe([(R, 0, 1.945), (R, 0, 1.915)] + [(R + .036 * math.cos(math.radians(a)), 0, 1.86 + .036 * math.sin(math.radians(a))) for a in range(96, 408, 26)], .013, "steel", n=6, bend=0)
         turned([(.040 + .009 * math.cos(i * tau / 6), .009 * math.sin(i * tau / 6)) for i in range(6)], (R, 0, 1.804), X, "steel", 10, closed=True); k.box((.046, .018, .054), "cast_iron", at=(R, 0, 1.738), bevel=0)
         along = lambda outline, x0, x1, mat, edge=0: k.extrude(outline, (R + x0, 0, 0), (R + x1, 0, 0), mat, up=Z, edge=edge)
