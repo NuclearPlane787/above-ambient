@@ -231,6 +231,9 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 	Says(Waits, TEXT("Waits for 4 kg crushed ore, 12 kg charcoal."));
 	Waits.Missing = FAAGoods();
 	Says(Waits, TEXT("Waits for goods."));
+	Waits.Recipes = { TEXT("plate_from_bar"), TEXT("bar_from_bloom") };
+	Waits.Missing = { { TEXT("wrought_iron_bar"), 2.0 } };
+	Says(Waits, TEXT("Waits for 2 iron bars, or other goods."));
 
 	FAAMachineView Heats = View(EAAPieceType::Bloomery, EAAWork::HeatingUp);
 	Heats.HearthCelsius = 640.0;

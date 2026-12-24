@@ -139,9 +139,13 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Work_Part", "Works at {0} of its speed."), Percent(View.Speed));
 
 	case EAAWork::WaitingForGoods:
-		return View.Missing.IsEmpty()
-			? NSLOCTEXT("AboveAmbient", "Work_NoGoods", "Waits for goods.")
-			: FText::Format(NSLOCTEXT("AboveAmbient", "Work_Goods", "Waits for {0}."), View.Missing.ToText());
+		if (View.Missing.IsEmpty())
+		{
+			return NSLOCTEXT("AboveAmbient", "Work_NoGoods", "Waits for goods.");
+		}
+		// Of several recipes the first one's goods are named; those of another would do as well.
+		return FText::Format(View.Recipes.Num() > 1 ? NSLOCTEXT("AboveAmbient", "Work_GoodsOrOther", "Waits for {0}, or other goods.")
+			: NSLOCTEXT("AboveAmbient", "Work_Goods", "Waits for {0}."), View.Missing.ToText());
 
 	case EAAWork::NoFuel:
 		return AAPanelWords::NoFuelLine(View.Type);
