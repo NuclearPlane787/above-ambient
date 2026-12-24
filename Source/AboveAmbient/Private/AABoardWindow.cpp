@@ -222,8 +222,10 @@ namespace
 			if (!Shown.bOver)
 			{
 				const int32 Minutes = FMath::Max(0, FMath::CeilToInt32((AANight::LengthHours - Shown.SoFarHours) * 60.0 - 1.0e-4));
-				Lines = { FText::Format(NSLOCTEXT("AboveAmbient", "Board_ToGo", "It is {0}: {1} h {2} min to go."), AANight::ClockText(AANight::FromHour + Shown.SoFarHours),
-					FText::AsNumber(Minutes / 60), FText::AsNumber(Minutes % 60)) };
+				const FText Now = AANight::ClockText(AANight::FromHour + Shown.SoFarHours);
+				Lines = { Minutes >= 60
+					? FText::Format(NSLOCTEXT("AboveAmbient", "Board_ToGo", "It is {0}: {1} h {2} min to go."), Now, FText::AsNumber(Minutes / 60), FText::AsNumber(Minutes % 60))
+					: FText::Format(NSLOCTEXT("AboveAmbient", "Board_MinutesToGo", "It is {0}: {1} min to go."), Now, FText::AsNumber(Minutes)) };
 			}
 			for (const FText& Line : Lines)
 			{
@@ -377,7 +379,11 @@ namespace
 			double From = 0.0;
 			auto Made = [&](double To)
 			{
-				Painter.Box(XOf(From), Y + Inset, XOf(To) - XOf(From), RowTall - 2.0 * Inset, BoardAlpha(FAAHudPainter::Accent(), 0.95f));
+				// Not what is left over when small steps are added up: the painter makes at least a pixel of it.
+				if (To - From > 1.0e-6)
+				{
+					Painter.Box(XOf(From), Y + Inset, XOf(To) - XOf(From), RowTall - 2.0 * Inset, BoardAlpha(FAAHudPainter::Accent(), 0.95f));
+				}
 			};
 			for (const FAANightGap& Gap : Shown.Gaps)
 			{
