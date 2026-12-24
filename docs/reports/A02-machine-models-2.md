@@ -1,13 +1,14 @@
 # A02 — Machine models for Eras 2 and 3, drafts for Eras 4 to 8: report
 
-Run on 2026-12-24, 06:26 to 10:40 KST, unattended. Branch `spec/A01-machine-models`, in
+Run on 2026-12-24, 06:26 to 10:55 KST, unattended. Branch `spec/A01-machine-models`, in
 `C:\Dev\AboveAmbient-wt\c`. Blender 5.2.3 LTS, Unreal 5.9, one RTX 4090.
 
 ![All machines of Eras 1 to 3](A02/all-day.jpg)
 
 **All 18 machines of Eras 2 and 3 are done, in look C, and stand in Unreal at the right size. A fresh
 agent named each one from its pictures. The working line from drill to blast furnace stands, and every
-port meets the next. Twelve drafts for Eras 4 to 8 show size, outline and ports.**
+port meets the next. Twelve drafts for Eras 4 to 8 show size, outline and ports. The eighteen small items
+of Era 1, left over from A01, are made too.**
 
 ![Drafts for Eras 4 to 8](A02/drafts.jpg)
 
@@ -15,12 +16,12 @@ port meets the next. Twelve drafts for Eras 4 to 8 show size, outline and ports.
 
 | Check | Result |
 |---|---|
-| `check.py` | All pass: 74 models of Eras 1 to 3 (24 of them pipes in three kinds) and 16 pieces of the drafts |
+| `check.py` | All pass: 74 models of Eras 1 to 3 (24 of them pipes in three kinds), 16 pieces of the drafts and 18 small items |
 | Named by a fresh agent | 18 of 18 machines, at every look, at last 94 to 98 % sure; 12 of 12 drafts |
 | "Broken" faults left | At the last look none of weight 3, ten of weight 2, 54 of weight 1, on 18 machines. All but two small ones are repaired (see "Known and left"). **No fresh agent has checked these last repairs one by one**, I did |
 | Outlines, Eras 1 to 3 together | 28 of 28 matched, by two fresh agents one after the other, 86 to 99 % sure, with three names too many in the list |
 | Working line in Unreal | Drill, belt, crusher, separator, belt, blast furnace: 5 joints, 0.00 cm off, all at 0.5 m |
-| Size in Unreal | All 74 models inside their cells, at most 0.005 cm off Blender's size, with the same triangle counts; parts in mid-movement at most 0.005 cm off. `test_bars` passes: heat, frost and tone within 0.002 |
+| Size in Unreal | All 74 models and 18 small items: inside their cells, at most 0.005 cm off Blender's size, with the same triangle counts; parts in mid-movement at most 0.005 cm off. `test_bars` passes: heat, frost and tone within 0.002 |
 | 200 machines, 1920x1080, RTX 4090 | GPU 3.26 ms from above, 3.85 ms at eye height; whole frame 3.60 and 3.95 ms |
 | Clean checkout, one command | In a fresh clone it built and checked all models and drafts, compiled the code and filled Unreal in 315 s |
 | Harness | Build OK, 146 of 146 tests pass. No game code was changed |
@@ -170,7 +171,8 @@ move, each in its own cycle.
 
 ![The working line](A02/unreal-line.jpg)
 
-**The working line** runs from left to right: drill, belt, crusher, separator, belt, blast furnace.
+**The working line** runs from left to right: drill, belt, crusher, separator, belt, blast furnace. Heaps of
+ore, one for each metre, lie on its belts.
 Crusher and separator stand back to back, roller table to roller table.
 
 **200 machines of 32 kinds and 676 m of belt and pipe** on 99 x 84 m, everything running, measured with
@@ -181,8 +183,19 @@ Crusher and separator stand back to back, roller table to roller table.
 | From above | 3.26 ms | 3.60 ms | 4.7 ms | 5.9 ms | 1.27 ms | 3.60 ms |
 | At eye height | 3.85 ms | 3.95 ms | 6 to 12 ms | 20 to 35 ms | 1.30 ms | 3.95 ms |
 
-**At eye height one frame in a hundred takes 8 to 35 ms.** Most take 3.7. The valley map without machines never goes
-over 4.5 ms, measured the same way, so it comes from this field. I have not found out why yet.
+**Slow frames, and how to get rid of them.** At eye height most frames take 3.7 ms, but one in a hundred takes
+8 to 35 ms. They come in groups of 5 to 10, about every one to two seconds. No machine is too heavy: a trace shows
+that the processor stands still then, waiting 3 to 4 ms at a time for the graphics card to finish an earlier frame,
+several times within one frame. The card's own time stays the same. **With a limit on the frame rate they are gone:**
+
+| At eye height | 99 of 100 frames | Worst frame |
+|---|---|---|
+| no limit (so the harness measures) | 6 to 12 ms | 20 to 35 ms |
+| limit of 200 frames a second | 5.1 ms | 5.2 ms |
+| limit of 120 frames a second | 8.3 ms | 8.4 ms |
+
+So the game should have a limit or vertical sync switched on. What makes the processor need the card at those
+moments I did not find. The valley map without machines has no such frames (worst 4.5 ms).
 
 **RTX 3060, an estimate:** with the factor of 3 to 4 from A01's report this gives 10 to 15 ms of GPU time,
 inside 16.7 ms, but without valley, hut and field in the picture. Nobody measured it on such a card.
@@ -221,6 +234,21 @@ They show size, outline and ports; details and movements are only as far as the 
 | 8 | aircraft | 28 x 24 x 8 | **28 x 24 x 9** | 9,840 | 8 t of freight for 1,500 km from ice: 28 t, 90 m2 of wing. If one engine stops the fin must hold the nose: 15 m2, so 9 m |
 
 ![The drafts from behind](A02/drafts-back.jpg)
+
+## Small items for Era 1's recipes (A01, "if time is left")
+
+![The eighteen items](A02/items.jpg)
+
+Every item in `Data/items.json` has a model now: the seventeen A01 names, and slag. They have 42 to 470
+triangles. A heap is what one metre of a full belt carries, 20 l; of parts it is one piece, as large as the
+simulation counts it. Each lies along the belt with the middle of its foot at the origin, so a belt can carry
+and turn it. Heat 1 is as hot as this thing ever gets: a bloom glows white, a brick dark red.
+
+**A fresh agent named 18 of 18 at the first guess**, 45 to 95 % sure. An earlier one had 16 of 18; it took
+charcoal for coal and slag for coke, so I made those two anew. Least sure now: bloom and slag 45 %, clay and frame 55 %.
+
+In Unreal, ore lies on both belts of the working line, as the picture above shows. A model of its own for each
+thing on a belt is dear for small parts: one metre of a full belt holds about 150 rods (see question 12).
 
 ## Floor area of every building, by era
 
@@ -342,6 +370,8 @@ One of each: Era 1 45 m2, Era 2 139 m2, Era 3 118 m2, Era 4 255 m2, Era 5 32 m2,
     and belts pass under the wings? It also needs a strip in front of its nose, by my guess 600 m. And its
     layout, engines on top of a high wing and a ramp behind, is that of a real type, the Antonov An-72. If
     that is too close, engines under the wing would change the outline most.
+12. **Rods, wire and other small parts on a belt:** one model for each piece, or a bundle? A full belt holds
+    about 150 rods a metre. I made single pieces. Bundles would cost less and look better on a belt.
 
 ## Known and left
 

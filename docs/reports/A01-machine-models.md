@@ -7,6 +7,9 @@ Run on 2026-12-24, 02:11 to 06:30 KST, unattended. Branch `spec/A01-machine-mode
 
 **All ten machines are done, in look C, and stand in Unreal at the right size. A fresh agent named each one from its pictures, and another matched 10 of 10 black outlines.**
 
+This is how things stood at 06:30. During A02 all of them but the stove and the hand controls got repairs, and the small
+items ("if time is left") were made after it. See [the report on A02](A02-machine-models-2.md).
+
 ## Results
 
 | Check | Result |
@@ -135,8 +138,8 @@ picture. Nobody measured it on such a card.
 
 - **Contents of the bin and the crate** are parts of kind `level`: the game gives them how full it is.
   The crate has four of them that take the same number.
-- **Bloom, slag, ore and bars that lie in a machine are part of it.** Things that travel are not made
-  yet (they come after A02).
+- **Bloom, slag, ore and bars that lie in a machine are part of it.** Things that travel are
+  models of their own, called `item_` and their name in `Data/items.json` (made after A02).
 
 ## Guesses I made
 
