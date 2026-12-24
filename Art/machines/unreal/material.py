@@ -24,7 +24,7 @@ float3 paint = Palette.rgb; float kind = Surface.b;                             
 float rib = 0; if (kind > 0.75) { float s = frac((Along.x - Along.y * (Phase + Run * Seconds)) / 0.25); rib = smoothstep(0.0, 0.015, s) * (1 - smoothstep(0.085, 0.10, s)); paint *= 1 + 1.8 * rib; }       // ribs across, 0.25 m apart
 float3 c = paint * (0.89 - 0.17 * Tone + ToneK * 0.34 * Tone + n * 0.24);                       // neighbouring bricks and planks differ
 c = lerp(c, paint * 0.22 + 0.004, saturate((1 - Clean) * (0.55 + n) * Dirt));                    // soot and grime, in corners first
-float rough = Surface.r, metal = Surface.g; OutRoughness = rough; OutMetallic = metal; OutNormal = WorldN; float OutHeight = 0;
+float rough = Surface.r, metal = Surface.g; OutRoughness = rough; OutMetallic = metal; OutNormal = WorldN; float OutHeight = 0; float3 Moonlit = 0;
 // How far the place and the normal change from one pixel to the next. Nanite knows it for each triangle. A mesh drawn without Nanite asks the neighbouring pixels, which is not allowed inside a branch.
 // For Nanite the neighbours would be wrong: they may lie on another triangle, and every sharp edge would get a white line.
 #if IS_NANITE_PASS
@@ -42,7 +42,7 @@ float u = (0.860117757 + 1.54118254e-4 * T + 1.28641212e-7 * T * T) / (1.0 + 8.4
 float v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1.0 - 2.89741816e-5 * T + 1.61456053e-7 * T * T);
 float3 xyY = float3(3 * u, 2 * v, 0) / (2 * u - 8 * v + 4); float3 XYZ = float3(xyY.x, xyY.y, 1 - xyY.x - xyY.y) / xyY.y;
 float3 glow = max(0, float3(dot(XYZ, float3(3.2404542, -1.5371385, -0.4985314)), dot(XYZ, float3(-0.9692660, 1.8760108, 0.0415560)), dot(XYZ, float3(0.0556434, -0.2040259, 1.0572252))));
-glow *= pow(max(x - 0.30, 0), 2.6) * (8 + 44 * n); OutGlow = @C@ * (1 - exp(-glow / @C@)) * Glow;      // each colour has a ceiling, red reaches it first: so what is hotter turns from red to orange to yellow, never pink
+glow *= pow(max(x - 0.30, 0), 2.6) * (8 + 44 * n); OutGlow = @C@ * (1 - exp(-glow / @C@)) * Glow + Moonlit;      // each colour has a ceiling, red reaches it first: so what is hotter turns from red to orange to yellow, never pink
 float hot = smoothstep(0.36, 0.62, x); c = lerp(c, float3(0.012, 0.009, 0.008), 0.85 * hot); OutMetallic *= 1 - hot; OutRoughness = lerp(OutRoughness, max(OutRoughness, 0.8), hot);      // what glows is scale and gives back little daylight
 if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += Palette.rgb / max(max(Palette.r, Palette.g), max(Palette.b, 0.01)) * float3(0.78, 0.90, 1.0) * 2;       // a lamp lights in the colour of its glass
 return c;
