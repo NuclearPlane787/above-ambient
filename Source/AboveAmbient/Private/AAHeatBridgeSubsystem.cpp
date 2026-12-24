@@ -1030,7 +1030,8 @@ bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) 
 	{
 		for (const FAARecipeInput& Input : Processes.GetRecipes()[Machine.Recipes[0]].Inputs)
 		{
-			const double Lacks = Input.Amount - Processes.Count(Machine.Store, Input.Item);
+			// A part of a piece in the store is no help: one bar is missing then, not 0.98.
+			const double Lacks = Input.Amount - AAGoods::WholeQuantity(ItemNames[Input.Item], Processes.Count(Machine.Store, Input.Item));
 			if (Lacks > FAAProcessSystem::QuantityTolerance)
 			{
 				Out.Missing.Add(ItemNames[Input.Item], Lacks);

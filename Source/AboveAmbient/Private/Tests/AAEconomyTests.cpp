@@ -59,6 +59,19 @@ namespace AAEconomyTest
 			return Heat->GetStoreGoods(StoreId, Goods) ? Goods.ToText().ToString() : FString(TEXT("no store"));
 		}
 
+		/** The same to the last digit, also parts of a piece. */
+		FString ExactGoodsOf(int32 StoreId) const
+		{
+			FAAGoods Goods;
+			Heat->GetStoreGoods(StoreId, Goods);
+			FString Text;
+			for (const FAAGoodsLine& Line : Goods.Lines)
+			{
+				Text += FString::Printf(TEXT("%s %.17g "), *Line.Item.ToString(), Line.Quantity);
+			}
+			return Text;
+		}
+
 		/** Everything prices could change, as text: what each piece is, what each store holds, the crates. */
 		FString Everything() const
 		{
@@ -66,7 +79,7 @@ namespace AAEconomyTest
 			for (const FAAPiece& Piece : Pieces->GetPieces())
 			{
 				Text += FString::Printf(TEXT("%d %s (%d %d %d) %d"), Piece.Id, AABuild::TypeId(Piece.Type), Piece.Origin.X, Piece.Origin.Y, Piece.Origin.Z, Piece.Rotation);
-				Text += Piece.Type == EAAPieceType::Store ? FString::Printf(TEXT(" [%s]\n"), *GoodsOf(Piece.Id)) : FString(TEXT("\n"));
+				Text += Piece.Type == EAAPieceType::Store ? FString::Printf(TEXT(" [%s]\n"), *ExactGoodsOf(Piece.Id)) : FString(TEXT("\n"));
 			}
 			for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
 			{

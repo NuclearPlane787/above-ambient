@@ -505,11 +505,7 @@ namespace
 				const FText None = Source.GetOrders().IsDone() ? FAAOrderBook::NoMoreText() : NSLOCTEXT("AboveAmbient", "Board_NoOrder", "None stands.");
 				Top += AANightPanel::DrawLines(Painter, X, Top, AANightPanel::BreakLines(Painter, None, BoardBody, Wide), BoardBody, FAAHudPainter::Ink()) + 12.0;
 			}
-			if (!Source.GetOrders().GetLastAnswer().IsEmpty())
-			{
-				const FText Last = FText::Format(NSLOCTEXT("AboveAmbient", "Board_LastAnswer", "The order before: {0}"), Source.GetOrders().GetLastAnswer());
-				AANightPanel::DrawLines(Painter, X, Top, AANightPanel::BreakLines(Painter, Last, BoardSmall, Wide), BoardSmall, FAAHudPainter::Dim());
-			}
+			AANightPanel::DrawLines(Painter, X, Top, AANightPanel::BreakLines(Painter, Source.GetOrders().LastOrderText(), BoardSmall, Wide), BoardSmall, FAAHudPainter::Dim());
 		}
 
 		/** What the survey said, the latest first, as much as there is room for. */

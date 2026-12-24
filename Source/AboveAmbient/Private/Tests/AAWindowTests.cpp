@@ -23,6 +23,16 @@ bool FAAGoodsListTest::RunTest(const FString& Parameters)
 	Goods.Add(TEXT("brick"), std::numeric_limits<double>::quiet_NaN());
 	TestEqual(TEXT("a quantity that is no number is left out"), Goods.Count(TEXT("brick")), 54.0);
 	TestEqual(TEXT("small amounts keep a digit"), AAGoods::AmountText(TEXT("quicklime"), 0.4).ToString(), FString(TEXT("0.4 kg quicklime")));
+
+	// Pieces are whole things. Machines keep the part of one that is over, and a store may get it from them.
+	const FAAGoods Rest = { { TEXT("iron_bloom"), 0.01 }, { TEXT("wrought_iron_bar"), 1.03 }, { TEXT("iron_rod"), 4.999999 }, { TEXT("clay"), 0.4 } };
+	TestEqual(TEXT("a part of a piece is not told of"), Rest.ToText().ToString(), FString(TEXT("1 iron bar, 5 rods, 0.4 kg clay")));
+	TestTrue(TEXT("only a part of one: no text at all"), FAAGoods({ { TEXT("iron_bloom"), 0.99 } }).ToText().IsEmpty());
+	TestTrue(TEXT("what can be handed out"), Rest.Whole().Lines.Num() == 3 && Rest.Whole().Count(TEXT("iron_rod")) == 5.0 && Rest.Whole().Count(TEXT("clay")) == 0.4);
+	TestEqual(TEXT("asked and there"), AAGoods::AmountOfText(TEXT("iron_rod"), 1.0, 1.98).ToString(), FString(TEXT("1 of 1 rod")));
+	const FAAGoods Price = { { TEXT("wrought_iron_bar"), 3.0 }, { TEXT("iron_bloom"), 1.0 }, { TEXT("iron_rod"), 5.0 }, { TEXT("clay"), 1.0 } };
+	TestEqual(TEXT("what is missing are whole pieces, too"), Rest.Lacks(Price).ToText().ToString(), FString(TEXT("2 iron bars, 1 bloom, 0.6 kg clay")));
+	TestEqual(TEXT("to the number"), Rest.Lacks(Price).Count(TEXT("wrought_iron_bar")), 2.0);
 	return true;
 }
 

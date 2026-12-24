@@ -267,7 +267,7 @@ private:
 		{
 			FAAGoods Goods;
 			Heat->GetStoreGoods(StoreId, Goods);
-			Goods = BuildingGoods(Goods);
+			Goods = BuildingGoods(Goods).Whole();
 			const int32 Metres = FMath::RoundToInt32(FVector::Dist2D(UAAEconomySubsystem::FootprintMiddle(*Store), Here));
 			Text = FText::Format(NSLOCTEXT("AboveAmbient", "Menu_Store", "Nearest store, {0} m away: {1}"), Metres,
 				Goods.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Menu_StoreEmpty", "nothing to build with") : Goods.ToText());
@@ -515,9 +515,9 @@ namespace AAToolLine
 						: Refund.Paid.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Tool_NothingBack", "gives nothing back")
 						: FText::Format(NSLOCTEXT("AboveAmbient", "Tool_GivesBack", "gives back {0}"), Refund.Paid.ToText()),
 						Refund.bToCrate || !Refund.Paid.IsEmpty() ? FAAHudPainter::Good() : FAAHudPainter::Dim(), false, false, 18.0 });
-					if (!Refund.Inside.IsEmpty())
+					if (const FText Inside = Refund.Inside.ToText(); !Inside.IsEmpty())
 					{
-						Main.Add({ FText::Format(NSLOCTEXT("AboveAmbient", "Tool_Inside", "and from inside {0}"), Refund.Inside.ToText()), FAAHudPainter::Good() });
+						Main.Add({ FText::Format(NSLOCTEXT("AboveAmbient", "Tool_Inside", "and from inside {0}"), Inside), FAAHudPainter::Good() });
 					}
 					AddKey(Keys, NSLOCTEXT("AboveAmbient", "Key_Click", "Click"), NSLOCTEXT("AboveAmbient", "Tool_Removes", "removes it"));
 				}

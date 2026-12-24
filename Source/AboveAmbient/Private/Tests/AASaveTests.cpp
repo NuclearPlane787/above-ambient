@@ -268,7 +268,8 @@ bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The same goods"), Copy.Heat->GetStoreGoods(Copy.Build->GetStationStore(), Goods) && Goods.Count(TEXT("clay")) == 40.123456 && Goods.Count(TEXT("brick")) == 27.0);
 	FAAMachineView View;
 	TestTrue(TEXT("The same recipes"), Copy.Heat->GetMachineView(Copy.Find(EAAPieceType::Bloomery), View) && View.Recipes == TArray<FName>({ TEXT("iron_bloom") }) && View.bOn);
-	TestTrue(TEXT("The same batch, as far on, and as hot"), View.Recipe == InTheGame.Recipe && View.Progress == InTheGame.Progress && View.HearthCelsius == InTheGame.HearthCelsius && View.Inside.ToText().EqualTo(InTheGame.Inside.ToText()));
+	TestTrue(TEXT("The same batch, as far on, and as hot"), View.Recipe == InTheGame.Recipe && View.Progress == InTheGame.Progress && View.HearthCelsius == InTheGame.HearthCelsius && View.Inside.Lines.Num() == InTheGame.Inside.Lines.Num()
+		&& !View.Inside.Lines.ContainsByPredicate([&InTheGame](const FAAGoodsLine& Line) { return InTheGame.Inside.Count(Line.Item) != Line.Quantity; }));
 	TestTrue(TEXT("The stove is off"), Copy.Heat->GetMachineView(Copy.Find(EAAPieceType::Stove), View) && !View.bOn);
 
 	// Both go on through the same frames, and through the same changes.

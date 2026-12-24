@@ -951,6 +951,7 @@ namespace AANightRuleTests
 		TestEqual(TEXT("The second order"), Trade.Standing(), TEXT("ten_frames"));
 		TestEqual(TEXT("Its words"), Trade.Said.Last(), TEXT("That is iron. The survey asks for ten frames, for its relay masts."));
 		TestEqual(TEXT("The answer to the last one"), Trade.Orders.GetLastAnswer().ToString(), TEXT("That is iron."));
+		TestEqual(TEXT("and what the board says of it"), Trade.Orders.LastOrderText().ToString(), TEXT("The order before: the first iron, done."));
 
 		Trade.Step();
 		TestEqual(TEXT("Frames made before the order don't count"), Trade.Have(), 0.0);
@@ -1032,6 +1033,7 @@ namespace AANightRuleTests
 			Trade.Step();
 			TestTrue(TEXT("Missed"), Trade.Orders.IsDone());
 			TestEqual(TEXT("The survey's words"), Trade.Orders.GetLastAnswer().ToString(), TEXT("The survey party has left. 12 of 20 frames were ready."));
+			TestEqual(TEXT("and on the board"), Trade.Orders.LastOrderText().ToString(), TEXT("The order before: twenty more frames. The survey party has left. 12 of 20 frames were ready."));
 			TestEqual(TEXT("The frames stay"), Trade.FramesInStores, 12.0);
 			TestEqual(TEXT("No thanks but those of the second order"), Trade.Got.Count(TEXT("iron_rod")), 0.0);
 		}
@@ -1043,6 +1045,8 @@ namespace AANightRuleTests
 			Trade.MakeFrames(20.0);
 			Trade.Step();
 			TestEqual(TEXT("Met at the last moment"), Trade.Got.Count(TEXT("iron_rod")), 40.0);
+			TestEqual(TEXT("The last order, on the board"), Trade.Orders.LastOrderText().ToString(),
+				TEXT("The order before: twenty more frames, done. Sent with thanks: 600 kg timber and 40 rods in the station's store."));
 		}
 		return true;
 	}
@@ -1067,6 +1071,7 @@ namespace AANightRuleTests
 				TestEqual(TEXT("As long to go"), After->DueHours, Before->DueHours);
 			}
 			TestEqual(TEXT("The same answer to the last"), Loaded.GetLastAnswer().ToString(), Trade.Orders.GetLastAnswer().ToString());
+			TestEqual(TEXT("The same on the board"), Loaded.LastOrderText().ToString(), Trade.Orders.LastOrderText().ToString());
 			Trade.Orders = Loaded;
 		};
 		// The same trade, reloaded before and after every single step.

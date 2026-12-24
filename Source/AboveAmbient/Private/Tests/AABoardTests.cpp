@@ -180,6 +180,25 @@ namespace AABoardTests
 		TestFalse(TEXT("A click beside it closes it"), Windows.IsOpen());
 		DrawStatus();
 		TestTrue(TEXT("The status panel is back, with tonight's test"), Says(Drawn, TEXT("Slowest: Press")) && Says(Drawn, TEXT("1 of 3")));
+		for (const int32 Frames : { 3, 4, 12 })
+		{
+			// More frames than were asked for: "4 of 3" reads like a mistake.
+			FBoardWorld Other(*this);
+			for (const double Hours : { 17.49, 17.501, 17.6 })
+			{
+				FAANightSample Sample;
+				Sample.Hours = Hours;
+				Sample.Frames = Hours > 17.55 ? Frames : 0.0;
+				Other.Night->StepNight(Sample);
+			}
+			for (const FIntPoint& Size : Screens)
+			{
+				const TArray<FDrawn> Panel = DrawBlind(Size, [&Other](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Other.Player, Painter); });
+				TestEqual(FString::Printf(TEXT("%d frames: so many of 3"), Frames), Says(Panel, TEXT("of 3")), Frames == 3);
+				TestEqual(FString::Printf(TEXT("%d frames: how many were asked for"), Frames), Says(Panel, TEXT("asked: 3")), Frames > 3);
+				TestEqual(FString::Printf(TEXT("%d frames on %d x %d: all of it can be read"), Frames, Size.X, Size.Y), FaultsOf(Panel, Size), FString());
+			}
+		}
 		return true;
 	}
 

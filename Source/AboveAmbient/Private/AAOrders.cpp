@@ -12,7 +12,8 @@ namespace
 		FText Title;
 		FText Text;
 		FText Said;              // when it is given, if that is not the text: the board shows the text for as long as the order stands
-		FText Answer;            // when it is met, with what comes along
+		FText Answer;            // when it is met
+		FText Thanks;            // and with it, if something comes along
 		FAAGoods Want;
 		bool bStays = false;     // what is asked for stays here: being made is enough
 		double AtLeastHours = 0.0;  // the time there is for it, on the clock; 0: no end
@@ -39,7 +40,8 @@ namespace
 			Ten.Id = TEXT("ten_frames");
 			Ten.Title = NSLOCTEXT("AboveAmbient", "Order_TenTitle", "Ten frames");
 			Ten.Text = NSLOCTEXT("AboveAmbient", "Order_Ten", "The survey asks for ten frames, for its relay masts.");
-			Ten.Answer = NSLOCTEXT("AboveAmbient", "Order_TenMet", "Ten frames received. Sent with thanks: a bloomery and a press, ready to place (B), and 600 kg timber in the station's store.");
+			Ten.Answer = NSLOCTEXT("AboveAmbient", "Order_TenMet", "Ten frames received.");
+			Ten.Thanks = NSLOCTEXT("AboveAmbient", "Order_TenThanks", "Sent with thanks: a bloomery and a press, ready to place (B), and 600 kg timber in the station's store.");
 			Ten.Want = { { TEXT("frame"), 10.0 } };
 			Ten.Goods = { { TEXT("timber"), 600.0 } };
 			Ten.Crates = { { EAAPieceType::Bloomery, 1 }, { EAAPieceType::Press, 1 } };
@@ -48,7 +50,8 @@ namespace
 			Twenty.Id = TEXT("twenty_frames");
 			Twenty.Title = NSLOCTEXT("AboveAmbient", "Order_TwentyTitle", "Twenty more frames");
 			Twenty.Text = NSLOCTEXT("AboveAmbient", "Order_Twenty", "The survey asks for twenty more frames before its party leaves.");
-			Twenty.Answer = NSLOCTEXT("AboveAmbient", "Order_TwentyMet", "Twenty more frames received. Sent with thanks: 600 kg timber and 40 rods in the station's store.");
+			Twenty.Answer = NSLOCTEXT("AboveAmbient", "Order_TwentyMet", "Twenty more frames received.");
+			Twenty.Thanks = NSLOCTEXT("AboveAmbient", "Order_TwentyThanks", "Sent with thanks: 600 kg timber and 40 rods in the station's store.");
 			Twenty.Want = { { TEXT("frame"), 20.0 } };
 			Twenty.AtLeastHours = 30.0;
 			Twenty.Goods = { { TEXT("timber"), 600.0 }, { TEXT("iron_rod"), 40.0 } };
@@ -57,10 +60,10 @@ namespace
 		return Plans;
 	}
 
-	/** Whole pieces, or kg as they are. */
-	double WholeQuantity(FName Item, double Quantity)
+	/** All that is said when an order is met. */
+	FText AnswerOf(const FOrderPlan& Plan)
 	{
-		return AAGoods::IsPieces(Item) ? FMath::FloorToDouble(Quantity + AAGoods::Tolerance) : Quantity;
+		return Plan.Thanks.IsEmpty() ? Plan.Answer : FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Plan.Answer, Plan.Thanks);
 	}
 }
 
@@ -95,6 +98,22 @@ FText FAAOrderBook::TimeLeftText(double Hours)
 FText FAAOrderBook::NoMoreText()
 {
 	return NSLOCTEXT("AboveAmbient", "Orders_Done", "That is as far as the orders go for now. The nights go on, and the board keeps count of them.");
+}
+
+FText FAAOrderBook::LastOrderText() const
+{
+	if (LastAnswer.IsEmpty() || !OrderPlans().IsValidIndex(Index - 1))
+	{
+		return FText::GetEmpty();
+	}
+	const FOrderPlan& Before = OrderPlans()[Index - 1];
+	if (LastAnswer.ToString() != AnswerOf(Before).ToString())
+	{
+		// Its time was up; or it is an older save, with the words of then.
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Order_BeforeMissed", "The order before: {0}. {1}"), Before.Title.ToLower(), LastAnswer);
+	}
+	const FText Done = FText::Format(NSLOCTEXT("AboveAmbient", "Order_BeforeDone", "The order before: {0}, done."), Before.Title.ToLower());
+	return Before.Thanks.IsEmpty() ? Done : FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Done, Before.Thanks);
 }
 
 void FAAOrderBook::Give(int32 InIndex, double Hours, FCount Made)
@@ -154,7 +173,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 		{
 			Have = FMath::Min(Have, InStores(Line.Item));
 		}
-		Have = FMath::Clamp(WholeQuantity(Line.Item, Have), 0.0, Line.Quantity);
+		Have = FMath::Clamp(AAGoods::WholeQuantity(Line.Item, Have), 0.0, Line.Quantity);
 		Order.Have.Add(Line.Item, Have);
 		bAll &= Have >= Line.Quantity - AAGoods::Tolerance;
 	}
@@ -162,7 +181,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	FText Answer;
 	if (bAll && (Plan.bStays || Take(Plan.Want)))
 	{
-		Answer = Plan.Answer;
+		Answer = AnswerOf(Plan);
 		OutNews.Ended = FText::Format(NSLOCTEXT("AboveAmbient", "Order_Done", "Order done: {0}."), Plan.Title.ToLower());
 		OutNews.Goods = Plan.Goods;
 		OutNews.Crates = Plan.Crates;

@@ -151,7 +151,7 @@ namespace
 
 const TArray<FString>& AANightScenes::Names()
 {
-	static const TArray<FString> All = { TEXT("first"), TEXT("underway"), TEXT("passed"), TEXT("cold"), TEXT("hot"), TEXT("tonight"), TEXT("many") };
+	static const TArray<FString> All = { TEXT("first"), TEXT("underway"), TEXT("late"), TEXT("passed"), TEXT("cold"), TEXT("hot"), TEXT("tonight"), TEXT("many") };
 	return All;
 }
 
@@ -168,6 +168,11 @@ bool AANightScenes::Make(const FString& Name, FScene& Out)
 	{
 		Shop.FramesPerNight = 2.4;
 		Shop.PlayUntil(25.2, &PlayOutdoors);
+	}
+	else if (Name == TEXT("late"))
+	{
+		Shop.FramesPerNight = 6.0;
+		Shop.PlayUntil(30.2, &PlayWarmHut);
 	}
 	else if (Name == TEXT("passed"))
 	{

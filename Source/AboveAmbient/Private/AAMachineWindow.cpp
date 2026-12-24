@@ -34,8 +34,7 @@ namespace AAMachineWindowParts
 		Format.UseGrouping = true;
 		if (AAGoods::IsPieces(Item))
 		{
-			Format.MaximumFractionalDigits = 2;
-			return FText::AsNumber(Quantity, &Format);
+			return FText::AsNumber(FMath::RoundToInt64(AAGoods::WholeQuantity(Item, Quantity)), &Format);
 		}
 		if (FMath::Abs(Quantity) >= 99999.5)
 		{
@@ -639,9 +638,9 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	if (!bStove)
 	{
 		Foot = FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Batches", "{0} {0}|plural(one=batch,other=batches) done"), FText::AsNumber(View.BatchesDone));
-		if (!View.Inside.IsEmpty())
+		if (const FText Inside = View.Inside.ToText(); !Inside.IsEmpty())
 		{
-			Foot = FText::Format(NSLOCTEXT("AboveAmbient", "Machine_BatchesInside", "{0}.  In it: {1}."), Foot, View.Inside.ToText());
+			Foot = FText::Format(NSLOCTEXT("AboveAmbient", "Machine_BatchesInside", "{0}.  In it: {1}."), Foot, Inside);
 		}
 	}
 	DrawFoot(Painter, X, Y + 4.0, W, Foot);
@@ -661,7 +660,8 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 		{ NSLOCTEXT("AboveAmbient", "Kind_Parts", "Parts"), { TEXT("brick"), TEXT("iron_plate"), TEXT("iron_rod"), TEXT("copper_wire"), TEXT("frame"), TEXT("coil") } } };
 	TArray<FAAGoodsLine> Lines[UE_ARRAY_COUNT(Kinds)];
 	int32 Most = 1;
-	for (const FAAGoodsLine& Line : Scene.Goods.Lines)
+	const FAAGoods Goods = Scene.Goods.Whole();
+	for (const FAAGoodsLine& Line : Goods.Lines)
 	{
 		// Something this list does not know yet goes to the parts.
 		int32 Kind = UE_ARRAY_COUNT(Kinds) - 1;

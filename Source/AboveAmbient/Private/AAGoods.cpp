@@ -53,9 +53,8 @@ namespace
 	{
 		FNumberFormattingOptions Format;
 		Format.UseGrouping = true;
-		// Pieces are whole; what a price asks for a square metre may not be.
-		Format.MaximumFractionalDigits = AAGoods::IsPieces(Item) ? 2 : (FMath::Abs(Quantity) < 10.0 ? 1 : 0);
-		return FText::AsNumber(Quantity, &Format);
+		Format.MaximumFractionalDigits = !AAGoods::IsPieces(Item) && FMath::Abs(Quantity) < 10.0 ? 1 : 0;
+		return FText::AsNumber(AAGoods::WholeQuantity(Item, Quantity), &Format);
 	}
 }
 
@@ -110,7 +109,17 @@ FAAGoods FAAGoods::Lacks(const FAAGoods& Wanted) const
 	FAAGoods Result;
 	for (const FAAGoodsLine& Line : Wanted.Lines)
 	{
-		Result.Add(Line.Item, FMath::Max(0.0, Line.Quantity - Count(Line.Item)));
+		Result.Add(Line.Item, FMath::Max(0.0, Line.Quantity - AAGoods::WholeQuantity(Line.Item, Count(Line.Item))));
+	}
+	return Result;
+}
+
+FAAGoods FAAGoods::Whole() const
+{
+	FAAGoods Result;
+	for (const FAAGoodsLine& Line : Lines)
+	{
+		Result.Add(Line.Item, AAGoods::WholeQuantity(Line.Item, Line.Quantity));
 	}
 	return Result;
 }
@@ -118,7 +127,7 @@ FAAGoods FAAGoods::Lacks(const FAAGoods& Wanted) const
 FText FAAGoods::ToText() const
 {
 	TArray<FText> Parts;
-	for (const FAAGoodsLine& Line : Lines)
+	for (const FAAGoodsLine& Line : Whole().Lines)
 	{
 		Parts.Add(AAGoods::AmountText(Line.Item, Line.Quantity));
 	}
@@ -145,6 +154,11 @@ bool AAGoods::IsPieces(FName Item)
 	return Entry && Entry->bPieces;
 }
 
+double AAGoods::WholeQuantity(FName Item, double Quantity)
+{
+	return IsPieces(Item) ? FMath::FloorToDouble(Quantity + Tolerance) : Quantity;
+}
+
 FText AAGoods::ItemName(FName Item, bool bMany)
 {
 	const FItemWords* Entry = FindWords(Item);
@@ -158,14 +172,14 @@ FText AAGoods::ItemName(FName Item, bool bMany)
 FText AAGoods::AmountText(FName Item, double Quantity)
 {
 	return IsPieces(Item)
-		? FText::Format(NSLOCTEXT("AboveAmbient", "AmountPieces", "{0} {1}"), GoodsNumber(Item, Quantity), ItemName(Item, !IsOne(Quantity)))
+		? FText::Format(NSLOCTEXT("AboveAmbient", "AmountPieces", "{0} {1}"), GoodsNumber(Item, Quantity), ItemName(Item, !IsOne(WholeQuantity(Item, Quantity))))
 		: FText::Format(NSLOCTEXT("AboveAmbient", "AmountKg", "{0} kg {1}"), GoodsNumber(Item, Quantity), ItemName(Item));
 }
 
 FText AAGoods::AmountOfText(FName Item, double Quantity, double There)
 {
 	return IsPieces(Item)
-		? FText::Format(NSLOCTEXT("AboveAmbient", "AmountOfPieces", "{0} of {1} {2}"), GoodsNumber(Item, Quantity), GoodsNumber(Item, There), ItemName(Item, !IsOne(There)))
+		? FText::Format(NSLOCTEXT("AboveAmbient", "AmountOfPieces", "{0} of {1} {2}"), GoodsNumber(Item, Quantity), GoodsNumber(Item, There), ItemName(Item, !IsOne(WholeQuantity(Item, There))))
 		: FText::Format(NSLOCTEXT("AboveAmbient", "AmountOfKg", "{0} of {1} kg {2}"), GoodsNumber(Item, Quantity), GoodsNumber(Item, There), ItemName(Item));
 }
 

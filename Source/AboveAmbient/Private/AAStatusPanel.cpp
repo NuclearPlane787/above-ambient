@@ -100,11 +100,18 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 		const double Columns[] = { Left, Left + 92.0, Left + 190.0 };
 		const FText Names[] = { Scores[0].Name, Scores[1].Name, Slowest && Slowest->LowestSpeed < 1.0
 			? FText::Format(NSLOCTEXT("AboveAmbient", "Status_Slowest", "Slowest: {0}"), Slowest->Name) : Scores[2].Name };
-		const FText Values[] = { Scores[0].Value, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Frames", "{0} of {1}"), Scores[1].Value, FText::AsNumber(AANight::LeastFrames)), Scores[2].Value };
+		// More than was asked for is no "4 of 3".
+		const bool bMore = Tonight->Frames > AANight::LeastFrames;
+		const FText Values[] = { Scores[0].Value, bMore ? Scores[1].Value
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Status_Frames", "{0} of {1}"), Scores[1].Value, FText::AsNumber(AANight::LeastFrames)), Scores[2].Value };
 		for (int32 Index = 0; Index < 3; ++Index)
 		{
 			Painter.Text(Columns[Index], Y, Names[Index], StatusSmall, FAAHudPainter::Dim());
-			Painter.Text(Columns[Index], Y + 21.0, Values[Index], 20.0, Scores[Index].Color, EAAAlign::Left, true);
+			const double Wide = Painter.Text(Columns[Index], Y + 21.0, Values[Index], 20.0, Scores[Index].Color, EAAAlign::Left, true);
+			if (Index == 1 && bMore)
+			{
+				Painter.Text(Columns[Index] + Wide + 6.0, Y + 25.0, Scores[1].Asked, 15.0, FAAHudPainter::Dim());
+			}
 		}
 		Y += TestTall;
 	}

@@ -13,6 +13,7 @@ class UWorld;
  *
  *   first     before the first night, the first order stands
  *   underway  the first night at 01:12
+ *   late      the first night at 06:12 in a closed hut: nothing went wrong, and more frames than were asked for
  *   passed    a night in a closed hut that passed
  *   cold      everything outdoors: slow, then stopped by the cold, and no charcoal for a while
  *   hot       a small hut with two bloomeries: stopped by the heat

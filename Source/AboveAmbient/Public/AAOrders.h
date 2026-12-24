@@ -62,6 +62,8 @@ public:
 	bool IsDone() const { return bBegun && !bStands; }
 	/** What the survey said to the last order that was met or missed; empty before. */
 	const FText& GetLastAnswer() const { return LastAnswer; }
+	/** What became of that order, for the board: "The order before: the first iron, done." Empty before. */
+	FText LastOrderText() const;
 
 	void Save(FJsonObject& Out) const;
 	/** False, with the reason, if what was saved is damaged; Out is then not to be used. */

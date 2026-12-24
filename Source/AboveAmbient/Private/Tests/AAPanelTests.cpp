@@ -564,6 +564,26 @@ bool FAAPanelStoreTest::RunTest(const FString& Parameters)
 	FAAHudPainter Heavy(1920.0, 1080.0);
 	DrawStore(Heavy, Full);
 	TestTrue(TEXT("very much of everything: in tonnes, and no number cut off"), Shows(Heavy, TEXT("1,235 t")) && Shows(Heavy, TEXT("12,345")) && !Shows(Heavy, TEXT("...")));
+	// Pieces are whole things; the part of one that a machine left there is no line in the list.
+	FStoreScene Parts;
+	Parts.Goods = { { TEXT("iron_bloom"), 0.4 }, { TEXT("wrought_iron_bar"), 3.02 }, { TEXT("frame"), 0.9999999 } };
+	FAAHudPainter PartsPainter(1920.0, 1080.0);
+	DrawStore(PartsPainter, Parts);
+	FVector2D Where;
+	TestTrue(TEXT("three bars and a frame, no bloom"), FindText(PartsPainter, TEXT("3"), Where) && FindText(PartsPainter, TEXT("1"), Where) && Shows(PartsPainter, TEXT("iron bars")) && !Shows(PartsPainter, TEXT("bloom")));
+	FMachineScene Press;
+	if (TestTrue(TEXT("a press"), AAShowView::MakeMachine(*Stage.World.Get(), TEXT("Press"), Press)))
+	{
+		TArray<FButton> Buttons;
+		Press.View.Inside = { { TEXT("wrought_iron_bar"), 1.03 }, { TEXT("iron_bloom"), 0.01 } };
+		FAAHudPainter Holds(1920.0, 1080.0);
+		DrawMachine(Holds, Press, FVector2D(-1.0, -1.0), Buttons);
+		TestTrue(TEXT("in it: one bar"), Shows(Holds, TEXT("38 batches done.  In it: 1 iron bar.")));
+		Press.View.Inside = { { TEXT("wrought_iron_bar"), 0.03 } };
+		FAAHudPainter Empty(1920.0, 1080.0);
+		DrawMachine(Empty, Press, FVector2D(-1.0, -1.0), Buttons);
+		TestTrue(TEXT("nothing in it that one could name"), Shows(Empty, TEXT("38 batches done")) && !Shows(Empty, TEXT("In it")));
+	}
 	FStoreScene Scene;
 	TestFalse(TEXT("a machine is no store"), GatherStore(*Stage.World.Get(), Stage.Place(EAAPieceType::Stove, FIntVector(8, 8, 0)), Scene));
 	Stage.Build->RemovePiece(Store);

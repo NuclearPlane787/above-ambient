@@ -454,10 +454,14 @@ FAARefund UAAEconomySubsystem::PlanRefund(int32 PieceId) const
 	// from a crate too: nothing is ever lost.
 	if (Plan.StoreId == 0 && !(Plan.Paid.IsEmpty() && Plan.Inside.IsEmpty()))
 	{
+		FText Goods = Plan.Inside.IsEmpty() ? Plan.Paid.ToText() : Plan.Inside.ToText();
+		if (Goods.IsEmpty())
+		{
+			Goods = NSLOCTEXT("AboveAmbient", "Refund_Rest", "what is left in it");  // less than one piece
+		}
 		Plan.Why = FText::Format(Piece->Type == EAAPieceType::Store
 			? NSLOCTEXT("AboveAmbient", "Refund_NoOtherStore", "No other store within 40 m for {0}")
-			: NSLOCTEXT("AboveAmbient", "Refund_NoStore", "No store within 40 m for {0}"),
-			Plan.Inside.IsEmpty() ? Plan.Paid.ToText() : Plan.Inside.ToText());
+			: NSLOCTEXT("AboveAmbient", "Refund_NoStore", "No store within 40 m for {0}"), Goods);
 		return Plan;
 	}
 	Plan.bPossible = true;

@@ -302,7 +302,7 @@ bool UAANightSubsystem::TakeFromStores(const FAAGoods& Goods)
 		for (const int32 Store : Stores)
 		{
 			const double There = Heat->CountGoods(Store, Line.Item);
-			const double Part = FMath::Min(Rest, AAGoods::IsPieces(Line.Item) ? FMath::FloorToDouble(There + AAGoods::Tolerance) : There);
+			const double Part = FMath::Min(Rest, AAGoods::WholeQuantity(Line.Item, There));
 			if (Part > AAGoods::Tolerance && Heat->TakeGoods(Store, { { Line.Item, Part } }))
 			{
 				Taken.Emplace(Store, FAAGoods{ { Line.Item, Part } });

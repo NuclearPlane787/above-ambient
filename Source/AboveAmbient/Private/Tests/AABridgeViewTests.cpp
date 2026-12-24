@@ -287,6 +287,49 @@ bool FAAViewRoomTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAViewPartsTest, "AboveAmbient.Views.PartsOfPiecesAreNotToldOf", AATests::Flags)
+bool FAAViewPartsTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AABridgeViews;
+	FGame Game(14.0);
+	UAAEconomySubsystem* Economy = Game.World->GetSubsystem<UAAEconomySubsystem>();
+	if (!TestTrue(TEXT("The bridge and the prices are ready"), Game.Heat->IsReady() && Economy))
+	{
+		return false;
+	}
+	PlaceSmallHut(Game, 0, 0);
+	const int32 Press = Game.Place(EAAPieceType::Press, 1, 1);
+	const int32 Store = Game.Place(EAAPieceType::Store, 0, 6);
+	Game.Heat->SetRecipes(Press, { TEXT("wrought_iron") });
+	Game.Heat->PutGoods(Store, { { TEXT("iron_bloom"), 1.0 } });
+	for (int32 Turn = 0; Turn < 400 && Game.See(Press).BatchesDone == 0; ++Turn)
+	{
+		Game.Heat->AdvanceSim(1.0, false);
+	}
+	Game.Heat->AdvanceSim(1.0, false);
+	const FAAGoods Inside = Game.See(Press).Inside;
+	const double Rest = Inside.Count(TEXT("wrought_iron_bar"));
+	TestTrue(FString::Printf(TEXT("One bloom made: the press has given out whole bars and keeps a part of one, %.3f"), Rest), Game.See(Press).BatchesDone == 1 && Rest > 0.0 && Rest < 1.0);
+	TestTrue(TEXT("Nobody is told of that"), Inside.ToText().IsEmpty());
+
+	// Taken down with no other store about: a part of a bar needs a place as well, and it has no number.
+	Game.Build->RemovePiece(Store);
+	const FAARefund Refund = Economy->PlanRefund(Press);
+	TestFalse(TEXT("It can't be taken down"), Refund.bPossible);
+	TestEqual(TEXT("and says so in words"), Refund.Why.ToString(), TEXT("No store within 40 m for what is left in it"));
+
+	// With a store the part goes there. It is no bar to work with: a whole one is missing.
+	const int32 Second = Game.Place(EAAPieceType::Store, 0, 6);
+	TestTrue(TEXT("Now it can"), Economy->PlanRefund(Press).bPossible && Economy->Remove(Press));
+	TestEqual(TEXT("The part is in the store"), Game.Heat->CountGoods(Second, TEXT("wrought_iron_bar")), Rest, 1.0e-9);
+	const int32 Other = Game.Place(EAAPieceType::Press, 1, 1);
+	Game.Heat->SetRecipes(Other, { TEXT("iron_plate_and_rod") });
+	Game.Heat->AdvanceSim(0.5, false);
+	Is(*this, TEXT("The next press waits"), Game.See(Other), EAAWork::WaitingForGoods);
+	TestEqual(TEXT("for one bar"), Game.See(Other).Missing.Count(TEXT("wrought_iron_bar")), 1.0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAViewWayOutTest, "AboveAmbient.Views.TheWayOutUnderAnOpenRoof", AATests::Flags)
 bool FAAViewWayOutTest::RunTest(const FString& /*Parameters*/)
 {
