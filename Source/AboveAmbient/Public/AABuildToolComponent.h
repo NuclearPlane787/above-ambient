@@ -2,21 +2,28 @@
 
 #include "CoreMinimal.h"
 #include "AABuildTypes.h"
+#include "AAEconomySubsystem.h"
 #include "Components/ActorComponent.h"
 #include "AABuildToolComponent.generated.h"
 
 class UAABuildSubsystem;
 class UMaterialInstanceDynamic;
+class UStaticMesh;
 class UStaticMeshComponent;
+struct FHitResult;
 
 /**
  * The player's build tool. It lives on the player controller and holds no pieces: placed pieces are
- * data in UAABuildSubsystem.
+ * data in UAABuildSubsystem, and UAAEconomySubsystem takes and gives back what they cost.
  *
- * Slots (the number keys): 1 foundation, 2 wall, 3 wall with a door, 4 roof, 5 stove, 6 bloomery,
- * 7 remove. 0 means the tool is put away. While a slot is selected the tool follows the crosshair,
- * snaps the piece to the 1 m grid, and shows a ghost: green if it fits, red if it is blocked.
- * No cost and no inventory yet.
+ * In the hand is a piece, the remover, or nothing. The build menu (B) chooses any piece; seven have a
+ * number key as well, their slot: 1 foundation, 2 wall, 3 wall with a door, 4 roof, 5 stove, 6 bloomery,
+ * 7 remove. While a piece is in the hand the tool follows the crosshair, snaps the piece to its place on
+ * the 1 m grid, and shows a ghost: green if it fits and can be paid, red if not.
+ *
+ * Foundations, walls and roofs can be laid in rows: the first piece is placed when the button goes down,
+ * and while it is held the others are shown as ghosts in a straight line to the crosshair. They are built
+ * when the button is let go, each paid for.
  */
 UCLASS()
 class ABOVEAMBIENT_API UAABuildToolComponent : public UActorComponent
@@ -28,29 +35,58 @@ public:
 
 	static constexpr int32 NumSlots = 7;
 	static constexpr int32 RemoveSlot = 7;
+	/** What GetSlot() says while a piece without a number key is in the hand. */
+	static constexpr int32 MenuSlot = 8;
 
-	/** Name of a slot for the menu ("Foundation", ..., "Remove"). */
+	/** Name of a slot ("Foundation", ..., "Remove"). */
 	static const TCHAR* SlotName(int32 Slot);
 	/** The piece a slot places. False for 0, the remove slot and anything out of range. */
 	static bool SlotPieceType(int32 Slot, EAAPieceType& OutType);
 
-	/** Selects a slot (1 to 7). Selecting the current slot again, or 0, puts the tool away. */
+	/** A number key: selects a slot (1 to 7). Selecting the current slot again, or 0, puts the tool away. */
 	void SelectSlot(int32 Slot);
-	int32 GetSlot() const { return Slot; }
+	/** 0 if the hand is empty. */
+	int32 GetSlot() const;
 
-	/** Turns walls a quarter turn. Rotation 0 faces +X, 1 +Y, 2 -X, 3 -Y. */
+	/** Takes a piece into the hand, also if it is there already. For a type that can't be built the hand is empty afterwards. */
+	void SelectPiece(EAAPieceType Type);
+	/** Takes the remover into the hand. */
+	void SelectRemove();
+	void PutAway();
+	bool IsAway() const { return !bRemoving && Selected == EAAPieceType::Count; }
+	bool IsRemoving() const { return bRemoving; }
+	/** The piece in the hand; EAAPieceType::Count if there is none. */
+	EAAPieceType GetSelected() const { return Selected; }
+
+	/** Turns the piece a quarter turn. See FAAPiece for what that means for a wall and for a machine. */
 	void Rotate();
 	uint8 GetRotation() const { return Rotation; }
+	/** Whether R would change anything where the tool points now. A wall at a foundation's edge faces outwards by itself. */
+	bool CanTurn() const { return bCanTurn; }
 
 	/**
-	 * Works out what the tool points at, from a ray in world centimetres: the snapped piece and
-	 * whether it fits, or for the remove slot the piece to remove. TickComponent calls it every
-	 * frame with the player's view.
+	 * Works out what the tool points at, from a ray in world centimetres: the snapped piece and whether it
+	 * fits and can be paid, or the piece to remove and what comes back. TickComponent calls it every frame
+	 * with the player's view.
 	 */
 	void UpdateAim(const FVector& Start, const FVector& Direction);
 
-	/** Places the candidate piece, or removes the targeted one. True if something changed. */
+	/** Places the candidate piece, or removes the targeted one. True if something changed. Placing starts a row. */
 	bool PrimaryAction();
+
+	/**
+	 * Works out the rest of the row that PrimaryAction began, up to where the ray points: every place in the
+	 * line that is free, as far as the goods go. TickComponent calls it while the button stays down. If the
+	 * ray points nowhere useful, the row stays as it was.
+	 */
+	void ContinueRow(const FVector& Start, const FVector& Direction);
+	/** Builds the row as it was shown last. Returns the number of pieces. */
+	int32 FinishRow();
+	/** Forgets the row; its first piece stays. */
+	void EndRow();
+	bool IsLayingRow() const { return bRow; }
+	/** The pieces that letting go of the button would build. */
+	const TArray<FAAPiece>& GetRow() const { return Row; }
 
 	/** Opens or closes the door the ray points at (any slot, also with the tool put away). True if a door was toggled. */
 	bool Interact(const FVector& Start, const FVector& Direction);
@@ -58,21 +94,34 @@ public:
 	bool HasCandidate() const { return bHasCandidate; }
 	bool IsCandidateValid() const { return bHasCandidate && bCandidateValid; }
 	const FAAPiece& GetCandidate() const { return Candidate; }
-	/** Why the candidate is blocked, in a few words; empty if it fits. */
+	/** Why there is no place, why the candidate is blocked, or what is missing to pay for it. Empty if it can be placed. */
 	const FString& GetBlockedReason() const { return BlockedReason; }
-	/** Id of the piece the remove slot points at, or 0. */
+	/** True while the crosshair rests on the piece that was placed last: that its place is taken is no news. */
+	bool IsOnLastPlaced() const { return bHasCandidate && LastPlaced.Id != 0; }
+	/** How the piece in the hand is paid for: where it would stand, or if there is no place, where the player is. */
+	const FAAPayment& GetPayment() const { return Payment; }
+
+	/** Id of the piece the remover points at, or 0. */
 	int32 GetRemoveTargetId() const { return RemoveTargetId; }
+	/** What removing that piece would give back. */
+	const FAARefund& GetRefund() const { return Refund; }
 
 	/** Ghost parts shown right now. */
 	int32 GetVisibleGhostParts() const;
 	/** True if the ghost is shown in the "fits" colour. */
 	bool IsGhostGreen() const { return bGhostGreen; }
+	/** Where the ghost's mark for the front of a machine points to, in world centimetres. False if it shows none. */
+	bool GetFrontMark(FVector& OutAt) const;
 
 	/**
-	 * Snapping: where a piece of this type goes when the crosshair hits a surface at HitPointCm with
-	 * the given normal. Everything lands on the 1 m grid. A wall aimed at a foundation takes the
-	 * nearest edge of that foundation and faces outwards; elsewhere it lies on the nearest grid line
-	 * across the direction given by Rotation. Returns false if no placement makes sense.
+	 * Snapping: where a piece of this type goes when the crosshair hits a surface at HitPointCm with the
+	 * given normal. Everything lands on the 1 m grid. Returns false if no placement makes sense.
+	 *  - A foundation is centred on the crosshair; near another one it goes on in its rows.
+	 *  - A wall aimed at a foundation takes its nearest edge and faces outwards; elsewhere it lies on the
+	 *    nearest grid line across the direction given by Rotation.
+	 *  - A roof goes over the foundation that is aimed at, at the top of the walls around it.
+	 *  - A machine or store stands with its middle under the crosshair, or right against the wall or
+	 *    machine that is aimed at.
 	 */
 	static bool ComputePlacement(EAAPieceType Type, uint8 Rotation, const FVector& HitPointCm, const FVector& HitNormal,
 		const UAABuildSubsystem* Build, FAAPiece& OutPiece);
@@ -83,19 +132,51 @@ public:
 private:
 	/** The player's view ray; false if there is no pawn. */
 	bool GetViewRay(FVector& OutStart, FVector& OutDirection) const;
+	/** What the ray hits within reach. */
+	bool TraceAim(const FVector& Start, const FVector& Direction, FHitResult& OutHit) const;
+	/** ComputePlacement for a ray, which also finds places where there is nothing to hit yet: walls and roofs in the air. */
+	bool FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FHitResult* Hit, FAAPiece& OutPiece) const;
+	/** Whether the candidate can be placed and paid, and if not, why. Promised as for UAAEconomySubsystem::PlanPayment. */
+	void JudgeCandidate(const TMap<int32, FAAGoods>* Promised = nullptr);
+	/** Builds the candidate. */
+	bool PlaceCandidate();
+	/** Where the ray points, counted in pieces from the first of the row. */
+	bool FindRowOffset(const FVector& Start, const FVector& Direction, FIntVector& OutPieces) const;
+
 	/** True if the piece's shape overlaps the player's capsule. */
 	bool OverlapsPlayer(const FAAPiece& Piece) const;
+	bool IsButtonDown() const;
+	void ClearAim();
 	void UpdateGhost();
 	void HideGhost();
+	/** The Index-th of a list of ghost components, made when it is first needed. */
+	UStaticMeshComponent* GetGhostComponent(TArray<TObjectPtr<UStaticMeshComponent>>& List, int32 Index);
 
-	int32 Slot = 0;
+	/** What is in the hand. */
+	EAAPieceType Selected = EAAPieceType::Count;
+	bool bRemoving = false;
 	uint8 Rotation = 0;
+	bool bCanTurn = false;
 
 	bool bHasCandidate = false;
 	bool bCandidateValid = false;
 	FAAPiece Candidate;
 	FString BlockedReason;
+	FAAPayment Payment;
+	/** The piece placed last, until the crosshair leaves its place. Its id is 0 if there is none. */
+	FAAPiece LastPlaced;
 	int32 RemoveTargetId = 0;
+	FAARefund Refund;
+
+	/** The row being laid: its first piece, which stands already, and the others. */
+	bool bRow = false;
+	FAAPiece RowFirst;
+	TArray<FAAPiece> Row;
+	/** The first piece stands at a foundation: so must the others. */
+	bool bRowOnFoundation = false;
+	/** How long the button has been down. */
+	double RowSeconds = 0.0;
+
 	bool bGhostGreen = false;
 
 	UPROPERTY(Transient)
@@ -104,6 +185,16 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UStaticMeshComponent>> GhostParts;
 
+	/** The arrow on the floor before a machine's front. */
 	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInstanceDynamic> GhostMaterial;
+	TArray<TObjectPtr<UStaticMeshComponent>> FrontParts;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> GreenMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> RedMaterial;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> FrontMaterial;
 };

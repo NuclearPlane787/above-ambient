@@ -295,7 +295,7 @@ FAAGoods UAAEconomySubsystem::GoodsInside(int32 PieceId) const
 // Building and removing
 // ---------------------------------------------------------------------------------------------
 
-FAAPayment UAAEconomySubsystem::PlanPayment(EAAPieceType Type, const FVector& GridMetres) const
+FAAPayment UAAEconomySubsystem::PlanPayment(EAAPieceType Type, const FVector& GridMetres, const TMap<int32, FAAGoods>* Promised) const
 {
 	FAAPayment Plan;
 	Plan.Price = PriceOf(Type);
@@ -315,6 +315,10 @@ FAAPayment UAAEconomySubsystem::PlanPayment(EAAPieceType Type, const FVector& Gr
 	{
 		FAAGoods Goods;
 		Heat->GetStoreGoods(StoreId, Goods);
+		if (const FAAGoods* Gone = Promised ? Promised->Find(StoreId) : nullptr)
+		{
+			Goods.Add(*Gone, -1.0);
+		}
 		const FAAGoods Missing = Goods.Lacks(Plan.Price);
 		if (Missing.IsEmpty())
 		{

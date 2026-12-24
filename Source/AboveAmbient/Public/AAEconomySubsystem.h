@@ -84,8 +84,12 @@ public:
 	/** The store of the field station, to which the sledge comes and which can't be removed; 0 if there is none. */
 	int32 GetStationStore() const;
 
-	/** How a piece would be paid for if the middle of its footprint were here (grid metres). Changes nothing. */
-	FAAPayment PlanPayment(EAAPieceType Type, const FVector& GridMetres) const;
+	/**
+	 * How a piece would be paid for if the middle of its footprint were here (grid metres). Changes nothing.
+	 * Promised: goods that are meant for something else already, by store; what the pieces of a row take
+	 * that come before this one.
+	 */
+	FAAPayment PlanPayment(EAAPieceType Type, const FVector& GridMetres, const TMap<int32, FAAGoods>* Promised = nullptr) const;
 	/** What removing a piece would give back. Changes nothing. */
 	FAARefund PlanRefund(int32 PieceId) const;
 

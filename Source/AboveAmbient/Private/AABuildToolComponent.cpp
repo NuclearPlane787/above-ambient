@@ -1,9 +1,12 @@
 #include "AABuildToolComponent.h"
 
 #include "AABuildSubsystem.h"
+#include "AAEconomySubsystem.h"
 #include "AAGameSettings.h"
 #include "AAPieceRenderer.h"
 #include "AAPlayerCharacter.h"
+#include "AAPlayerController.h"
+#include "Algo/Count.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -13,18 +16,460 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 
-namespace
+// Snapping. Everything here is in grid metres and looks only at the placed pieces, so that it can be tested
+// without a player.
+namespace AAPlacing
 {
-	/** How close to a foundation's footprint (metres) the crosshair must be for a wall to take one of its edges. */
+	/** How close to a foundation's footprint the crosshair must be for a wall or a roof to take it. */
 	constexpr double EdgeSnapReach = 0.5;
+	/** The surface of a machine's model may lie this far above its cells: a flue, the head of a lift. */
+	constexpr double ModelOverhead = 1.2;
+	/** A hit counts as "on top" if its normal is steeper than this. */
+	constexpr double TopNormal = 0.7;
 
-	/** Distance in the ground plane from a point to a foundation's footprint; 0 inside it. */
-	double DistanceToFootprint(const FAAPiece& Foundation, const FVector& P)
+	using FPieces = TArray<FAAPiece>;
+
+	bool SamePlace(const FAAPiece& A, const FAAPiece& B)
 	{
-		const double DX = FMath::Max3(Foundation.Origin.X - P.X, 0.0, P.X - (Foundation.Origin.X + AABuild::FoundationSize));
-		const double DY = FMath::Max3(Foundation.Origin.Y - P.Y, 0.0, P.Y - (Foundation.Origin.Y + AABuild::FoundationSize));
+		return A.Type == B.Type && A.Origin == B.Origin && A.Rotation == B.Rotation;
+	}
+
+	/** Has a front, and is turned by R: a machine or a store. */
+	bool HasFront(EAAPieceType Type)
+	{
+		return AABuild::IsMachine(Type) || Type == EAAPieceType::Store;
+	}
+
+	/** Pieces that are laid in rows by holding the button. Nobody wants a row of doors. */
+	bool GoesInRows(EAAPieceType Type)
+	{
+		return Type == EAAPieceType::Foundation || ((AABuild::IsWall(Type) || AABuild::IsRoof(Type)) && !AABuild::HasOpening(Type));
+	}
+
+	/** Distance in the ground plane from a point to the footprint of a foundation or roof; 0 inside it. */
+	double DistanceToSlab(const FAAPiece& Slab, const FVector& P)
+	{
+		const double DX = FMath::Max3(Slab.Origin.X - P.X, 0.0, P.X - (Slab.Origin.X + AABuild::FoundationSize));
+		const double DY = FMath::Max3(Slab.Origin.Y - P.Y, 0.0, P.Y - (Slab.Origin.Y + AABuild::FoundationSize));
 		return FMath::Sqrt(DX * DX + DY * DY);
 	}
+
+	/** The foundation, or with bRoofs also the roof, of a level that is nearest to a point and no farther than Reach. */
+	const FAAPiece* FindSlab(const FPieces& Pieces, const FVector& P, int32 Level, double Reach, bool bRoofs = false)
+	{
+		const FAAPiece* Best = nullptr;
+		double BestDistance = Reach;
+		for (const FAAPiece& Piece : Pieces)
+		{
+			if (Piece.Origin.Z != Level || !(Piece.Type == EAAPieceType::Foundation || (bRoofs && AABuild::IsRoof(Piece.Type))))
+			{
+				continue;
+			}
+			const double Distance = DistanceToSlab(Piece, P);
+			if (Distance < BestDistance || (Distance <= BestDistance && Best == nullptr))
+			{
+				BestDistance = Distance;
+				Best = &Piece;
+			}
+		}
+		return Best;
+	}
+
+	/** The level of the foundation beneath a point; 0, the ground, if there is none. */
+	int32 FloorBeneath(const FPieces& Pieces, const FVector& P)
+	{
+		int32 Level = 0;
+		for (const FAAPiece& Piece : Pieces)
+		{
+			if (Piece.Type == EAAPieceType::Foundation && Piece.Origin.Z <= P.Z && DistanceToSlab(Piece, P) <= 0.0)
+			{
+				Level = FMath::Max(Level, Piece.Origin.Z);
+			}
+		}
+		return Level;
+	}
+
+	/** The wall on one edge of a foundation or roof, facing outwards. The edges are numbered as Rotation: 0 = +X, 1 = +Y, 2 = -X, 3 = -Y. */
+	FAAPiece WallOnEdge(EAAPieceType Type, const FIntVector& Slab, uint8 Edge)
+	{
+		const int32 F = AABuild::FoundationSize;
+		return FAAPiece(Type, Slab + FIntVector(Edge == 0 ? F : 0, Edge == 1 ? F : 0, 0), Edge);
+	}
+
+	/** Whether a wall stands, at least in part, where another one would. Which way they face does not matter. */
+	bool CoversWall(const FAAPiece& Wall, const FAAPiece& Place)
+	{
+		if (!AABuild::IsWall(Wall.Type) || (Wall.Rotation & 1) != (Place.Rotation & 1) || Wall.Origin.Z != Place.Origin.Z)
+		{
+			return false;
+		}
+		const int32 Across = Wall.Rotation & 1;
+		return Wall.Origin[Across] == Place.Origin[Across] && FMath::Abs(Wall.Origin[1 - Across] - Place.Origin[1 - Across]) < AABuild::WallWidth;
+	}
+
+	/**
+	 * The height of a roof over a foundation: where the walls around it end, each with what is stacked on it.
+	 * If they end at different heights, the one that most have, of two the lower. Without a wall it is the
+	 * height of a roof beside it, else that of one wall.
+	 */
+	int32 RoofHeight(const FPieces& Pieces, const FAAPiece& Foundation)
+	{
+		TArray<int32, TInlineAllocator<4>> Tops;
+		for (uint8 Edge = 0; Edge < 4; ++Edge)
+		{
+			FAAPiece Place = WallOnEdge(EAAPieceType::Wall, Foundation.Origin, Edge);
+			while (Pieces.ContainsByPredicate([&Place](const FAAPiece& Piece) { return CoversWall(Piece, Place); }))
+			{
+				Place.Origin.Z += AABuild::WallHeight;
+			}
+			if (Place.Origin.Z > Foundation.Origin.Z)
+			{
+				Tops.Add(Place.Origin.Z);
+			}
+		}
+		Tops.Sort();
+		int32 Best = 0;
+		int32 BestCount = 0;
+		for (const int32 Top : Tops)
+		{
+			const int32 Count = Algo::Count(Tops, Top);
+			if (Count > BestCount)
+			{
+				Best = Top;
+				BestCount = Count;
+			}
+		}
+		if (BestCount > 0)
+		{
+			return Best;
+		}
+		for (const FAAPiece& Piece : Pieces)
+		{
+			const int32 DX = FMath::Abs(Piece.Origin.X - Foundation.Origin.X);
+			const int32 DY = FMath::Abs(Piece.Origin.Y - Foundation.Origin.Y);
+			if (AABuild::IsRoof(Piece.Type) && Piece.Origin.Z > Foundation.Origin.Z && DX + DY <= AABuild::FoundationSize)
+			{
+				return Piece.Origin.Z;
+			}
+		}
+		return Foundation.Origin.Z + AABuild::WallHeight;
+	}
+
+	/** The placed piece whose surface is at a point, or null. */
+	const FAAPiece* PieceAt(const FPieces& Pieces, const FVector& Surface)
+	{
+		constexpr double Near = 8.0;  // no piece reaches farther than this from its origin
+		TArray<FAAPiecePart> Parts;
+		const FAAPiece* InCells = nullptr;
+		for (const FAAPiece& Piece : Pieces)
+		{
+			if (FMath::Abs(Piece.Origin.X - Surface.X) > Near || FMath::Abs(Piece.Origin.Y - Surface.Y) > Near)
+			{
+				continue;
+			}
+			AABuild::GetParts(Piece, Parts);
+			for (const FAAPiecePart& Part : Parts)
+			{
+				if (FBox(Part.Min, Part.Max).ExpandBy(0.03).IsInsideOrOn(Surface))
+				{
+					return &Piece;
+				}
+			}
+			// A machine is drawn by its model, whose surface may be anywhere in its cells.
+			if (HasFront(Piece.Type) && InCells == nullptr)
+			{
+				const FAAGridBox Cells = AABuild::GetCells(Piece);
+				if (FBox(FVector(Cells.Min), FVector(Cells.Max) + FVector(0.0, 0.0, ModelOverhead)).ExpandBy(0.03).IsInsideOrOn(Surface))
+				{
+					InCells = &Piece;
+				}
+			}
+		}
+		return InCells;
+	}
+
+	/** The level (grid z) on which something stands that is aimed at this surface. P is a centimetre in front of it. */
+	int32 LevelAt(const FPieces& Pieces, const FAAPiece* Under, const FVector& P, const FVector& Normal)
+	{
+		const bool bOnTop = Normal.Z > TopNormal;
+		if (Under == nullptr)
+		{
+			return FMath::Max(0, bOnTop ? FMath::RoundToInt32(P.Z) : FMath::FloorToInt32(P.Z));
+		}
+		if (AABuild::IsRoof(Under->Type) && !bOnTop)
+		{
+			return FloorBeneath(Pieces, P);  // looked at from the room below
+		}
+		if (AABuild::IsWall(Under->Type) && bOnTop)
+		{
+			return Under->Origin.Z + AABuild::WallHeight;
+		}
+		return Under->Origin.Z;
+	}
+
+	/** Where what was hit ends on the grid, on the side that was hit. */
+	int32 SideOf(const FAAPiece* Under, int32 Axis, bool bHighSide, double Surface)
+	{
+		if (Under && HasFront(Under->Type))
+		{
+			const FAAGridBox Cells = AABuild::GetCells(*Under);
+			return bHighSide ? Cells.Max[Axis] : Cells.Min[Axis];
+		}
+		if (Under && AABuild::IsWall(Under->Type) && AABuild::WallAlong(Under->Rotation)[Axis] == 0)
+		{
+			return Under->Origin[Axis];  // a wall is thick, but what stands against it stands at its plane
+		}
+		return bHighSide ? FMath::FloorToInt32(Surface + 0.01) : FMath::CeilToInt32(Surface - 0.01);
+	}
+
+	bool PlaceFoundation(const FPieces& Pieces, const FVector& P, int32 Level, FAAPiece& Out)
+	{
+		const int32 F = AABuild::FoundationSize;
+		Out.Origin = FIntVector(FMath::RoundToInt32(P.X - F * 0.5), FMath::RoundToInt32(P.Y - F * 0.5), Level);
+		double Nearest = F;
+		for (const FAAPiece& Next : Pieces)
+		{
+			// In the 4 m squares of the nearest foundation, if the crosshair is in one of those around it.
+			const FVector FromCorner = P - FVector(Next.Origin);
+			const double Outside = FMath::Max3(FMath::Max(-FromCorner.X, FromCorner.X - F), FMath::Max(-FromCorner.Y, FromCorner.Y - F), 0.0);
+			if (Next.Type == EAAPieceType::Foundation && Next.Origin.Z == Level && Outside < Nearest)
+			{
+				Nearest = Outside;
+				Out.Origin.X = Next.Origin.X + F * FMath::FloorToInt32(FromCorner.X / F);
+				Out.Origin.Y = Next.Origin.Y + F * FMath::FloorToInt32(FromCorner.Y / F);
+			}
+		}
+		return true;
+	}
+
+	bool PlaceRoof(const FPieces& Pieces, const FAAPiece* Under, const FVector& P, bool bOnTop, FAAPiece& Out)
+	{
+		const FAAPiece* Foundation = nullptr;
+		double Best = EdgeSnapReach;
+		for (const FAAPiece& Piece : Pieces)
+		{
+			if (Piece.Type == EAAPieceType::Foundation && Piece.Origin.Z <= P.Z)
+			{
+				// The highest of those beneath the crosshair, else the nearest beside it.
+				const double Distance = DistanceToSlab(Piece, P);
+				if (Distance < Best || (Distance <= Best && (Foundation == nullptr || Piece.Origin.Z > Foundation->Origin.Z)))
+				{
+					Best = Distance;
+					Foundation = &Piece;
+				}
+			}
+		}
+		const bool bAtWall = Under && AABuild::IsWall(Under->Type);
+		if (Foundation)
+		{
+			Out.Origin = FIntVector(Foundation->Origin.X, Foundation->Origin.Y,
+				bAtWall && bOnTop ? Under->Origin.Z + AABuild::WallHeight : RoofHeight(Pieces, *Foundation));
+			return true;
+		}
+		if (bAtWall)
+		{
+			// A wall in the open: behind it, on its top.
+			const FIntVector Normal = AABuild::WallNormal(Under->Rotation);
+			Out.Origin = Under->Origin + FIntVector(0, 0, AABuild::WallHeight);
+			Out.Origin.X -= Normal.X > 0 ? AABuild::FoundationSize : 0;
+			Out.Origin.Y -= Normal.Y > 0 ? AABuild::FoundationSize : 0;
+			return true;
+		}
+		return false;
+	}
+
+	bool PlaceWall(const FPieces& Pieces, const FAAPiece* Under, const FVector& P, int32 Level, bool bOnTop, FAAPiece& Out)
+	{
+		// On top of a wall: exactly on it. Aimed at the side of one that stands in the open: its place is taken.
+		if (Under && AABuild::IsWall(Under->Type) && (bOnTop || FindSlab(Pieces, P, Level, EdgeSnapReach, /*bRoofs*/ true) == nullptr))
+		{
+			Out.Origin = FIntVector(Under->Origin.X, Under->Origin.Y, Level);
+			Out.Rotation = Under->Rotation;
+			return true;
+		}
+		// At a foundation, or on a roof: the nearest edge, facing outwards.
+		if (const FAAPiece* Slab = FindSlab(Pieces, P, Level, EdgeSnapReach, /*bRoofs*/ true))
+		{
+			const int32 F = AABuild::FoundationSize;
+			const double ToEdge[4] = {
+				FMath::Abs(P.X - (Slab->Origin.X + F)), FMath::Abs(P.Y - (Slab->Origin.Y + F)),
+				FMath::Abs(P.X - Slab->Origin.X), FMath::Abs(P.Y - Slab->Origin.Y) };
+			uint8 Nearest = 0;
+			for (uint8 Edge = 1; Edge < 4; ++Edge)
+			{
+				Nearest = ToEdge[Edge] < ToEdge[Nearest] ? Edge : Nearest;
+			}
+			Out = WallOnEdge(Out.Type, Slab->Origin, Nearest);
+			return true;
+		}
+		// Anywhere else: on the nearest grid line (a cell face), centred on the crosshair.
+		const double Half = AABuild::WallWidth * 0.5;
+		const bool bAlongY = (Out.Rotation & 1) == 0;
+		Out.Origin = FIntVector(FMath::RoundToInt32(P.X - (bAlongY ? 0.0 : Half)), FMath::RoundToInt32(P.Y - (bAlongY ? Half : 0.0)), Level);
+		return true;
+	}
+
+	bool PlaceMachine(const FAAPiece* Under, const FVector& P, const FVector& Normal, int32 Level, FAAPiece& Out)
+	{
+		FIntVector Size = AABuild::MachineCells(Out.Type);
+		if ((Out.Rotation & 1) != 0)
+		{
+			Swap(Size.X, Size.Y);
+		}
+		Out.Origin = FIntVector(FMath::RoundToInt32(P.X - Size.X * 0.5), FMath::RoundToInt32(P.Y - Size.Y * 0.5), Level);
+		if (FMath::Abs(Normal.Z) < 1.0 - TopNormal)
+		{
+			// Aimed at something upright: right in front of it, not half inside it.
+			const int32 Axis = FMath::Abs(Normal.X) >= FMath::Abs(Normal.Y) ? 0 : 1;
+			const bool bHighSide = Normal[Axis] > 0.0;
+			const int32 Side = SideOf(Under, Axis, bHighSide, P[Axis] - Normal[Axis] * 0.01);
+			Out.Origin[Axis] = bHighSide ? Side : Side - Size[Axis];
+		}
+		return true;
+	}
+
+	/** Whether a foundation lies under all of a roof, or at the foot of all of a wall. */
+	bool HasFoundation(const FPieces& Pieces, const FAAPiece& Piece)
+	{
+		return Pieces.ContainsByPredicate([&Piece](const FAAPiece& Slab)
+		{
+			if (Slab.Type != EAAPieceType::Foundation)
+			{
+				return false;
+			}
+			if (AABuild::IsRoof(Piece.Type))
+			{
+				return Slab.Origin.X == Piece.Origin.X && Slab.Origin.Y == Piece.Origin.Y && Slab.Origin.Z < Piece.Origin.Z;
+			}
+			for (uint8 Edge = 0; Edge < 4; ++Edge)
+			{
+				const FAAPiece Wall = WallOnEdge(Piece.Type, Slab.Origin, Edge);
+				if (Wall.Origin == Piece.Origin && (Wall.Rotation & 1) == (Piece.Rotation & 1))
+				{
+					return true;
+				}
+			}
+			return false;
+		});
+	}
+
+	/**
+	 * The first outer edge of a floor that a ray crosses, no farther than Until, where a wall on it would be
+	 * hit. So a wall can be put up by looking where it will stand, from inside and from outside, without
+	 * having to find the floor's edge on the ground.
+	 */
+	bool FindEdgeOnTheWay(const FPieces& Pieces, EAAPieceType Type, const FVector& From, const FVector& Direction, double Until, FAAPiece& Out)
+	{
+		bool bFound = false;
+		double Best = Until;
+		for (const FAAPiece& Slab : Pieces)
+		{
+			if (Slab.Type != EAAPieceType::Foundation)
+			{
+				continue;
+			}
+			for (uint8 Edge = 0; Edge < 4; ++Edge)
+			{
+				const FAAPiece Wall = WallOnEdge(Type, Slab.Origin, Edge);
+				const int32 Across = Edge & 1;
+				if (FMath::Abs(Direction[Across]) < 1.0e-9)
+				{
+					continue;
+				}
+				const double Distance = (Wall.Origin[Across] - From[Across]) / Direction[Across];
+				if (Distance <= 0.0 || Distance >= Best)
+				{
+					continue;
+				}
+				const FVector At = From + Direction * Distance;
+				const double Along = At[1 - Across] - Wall.Origin[1 - Across];
+				const double Up = At.Z - Wall.Origin.Z;
+				if (Along < 0.0 || Along >= AABuild::WallWidth || Up < 0.0 || Up > AABuild::WallHeight)
+				{
+					continue;
+				}
+				// Not between two foundations: there the floor goes on.
+				const FVector Beyond = UAAEconomySubsystem::FootprintMiddle(Wall) + FVector(AABuild::WallNormal(Edge)) * 0.5;
+				const FAAPiece* Neighbour = FindSlab(Pieces, Beyond, Slab.Origin.Z, 0.0);
+				if (Neighbour == nullptr)
+				{
+					Best = Distance;
+					Out = Wall;
+					bFound = true;
+				}
+			}
+		}
+		return bFound;
+	}
+
+	/** The first foundation over which a ray crosses the height of its roof, no farther than Until: looking up to where the roof will be. */
+	bool FindRoofOnTheWay(const FPieces& Pieces, EAAPieceType Type, const FVector& From, const FVector& Direction, double Until, FAAPiece& Out)
+	{
+		bool bFound = false;
+		double Best = Until;
+		if (FMath::Abs(Direction.Z) < 1.0e-9)
+		{
+			return false;
+		}
+		for (const FAAPiece& Slab : Pieces)
+		{
+			// Most foundations are nowhere near the ray; only for the others the walls around them are looked up.
+			if (Slab.Type != EAAPieceType::Foundation || DistanceToSlab(Slab, From) > Until)
+			{
+				continue;
+			}
+			const int32 Height = RoofHeight(Pieces, Slab);
+			const double Distance = (Height - From.Z) / Direction.Z;
+			if (Distance > 0.0 && Distance < Best && DistanceToSlab(Slab, From + Direction * Distance) <= 0.0)
+			{
+				Best = Distance;
+				Out = FAAPiece(Type, FIntVector(Slab.Origin.X, Slab.Origin.Y, Height));
+				bFound = true;
+			}
+		}
+		return bFound;
+	}
+
+	/** A point of an unturned machine, measured from its lowest corner, after it was turned. */
+	FVector Turned(const FVector& P, const FIntVector& Cells, uint8 Rotation)
+	{
+		switch (Rotation & 3)
+		{
+		case 0: return P;
+		case 1: return FVector(Cells.Y - P.Y, P.X, P.Z);
+		case 2: return FVector(Cells.X - P.X, Cells.Y - P.Y, P.Z);
+		default: return FVector(P.Y, Cells.X - P.X, P.Z);
+		}
+	}
+
+	/** An arrow on the floor, out of the front of a machine: strips, each shorter than the one before. */
+	void GetFrontArrow(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
+	{
+		constexpr int32 Strips = 5;
+		constexpr double Depth = 0.16;
+		const FIntVector Cells = AABuild::MachineCells(Piece.Type);
+		const double HalfWidth = FMath::Min(Cells.X * 0.45, 0.7);
+		OutParts.Reset();
+		for (int32 Index = 0; Index < Strips; ++Index)
+		{
+			const double Half = HalfWidth * (1.0 - static_cast<double>(Index) / Strips);
+			const double Y = Cells.Y + 0.1 + Index * Depth;
+			const FVector A = Turned(FVector(Cells.X * 0.5 - Half, Y, 0.07), Cells, Piece.Rotation) + FVector(Piece.Origin);
+			const FVector B = Turned(FVector(Cells.X * 0.5 + Half, Y + Depth, 0.11), Cells, Piece.Rotation) + FVector(Piece.Origin);
+			FAAPiecePart Part;
+			Part.Min = A.ComponentMin(B);
+			Part.Max = A.ComponentMax(B);
+			OutParts.Add(Part);
+		}
+	}
+}
+
+namespace
+{
+	/** The button must be down this long before a piece becomes a row: a click is one piece. */
+	constexpr double RowDelaySeconds = 0.25;
+	/** Longest row. Reach is 12 m, so there are never that many. */
+	constexpr int32 MaxRowPieces = 16;
 }
 
 UAABuildToolComponent::UAABuildToolComponent()
@@ -32,6 +477,10 @@ UAABuildToolComponent::UAABuildToolComponent()
 	// Ticks only to follow the crosshair and move the ghost: drawing, not simulation.
 	PrimaryComponentTick.bCanEverTick = true;
 }
+
+// ---------------------------------------------------------------------------------------------
+// What is in the hand
+// ---------------------------------------------------------------------------------------------
 
 const TCHAR* UAABuildToolComponent::SlotName(int32 InSlot)
 {
@@ -57,201 +506,123 @@ bool UAABuildToolComponent::SlotPieceType(int32 InSlot, EAAPieceType& OutType)
 	}
 }
 
+int32 UAABuildToolComponent::GetSlot() const
+{
+	if (IsAway())
+	{
+		return 0;
+	}
+	for (int32 Slot = 1; Slot <= NumSlots; ++Slot)
+	{
+		EAAPieceType Type;
+		if (bRemoving ? Slot == RemoveSlot : (SlotPieceType(Slot, Type) && Type == Selected))
+		{
+			return Slot;
+		}
+	}
+	return MenuSlot;
+}
+
 void UAABuildToolComponent::SelectSlot(int32 InSlot)
 {
-	Slot = (InSlot < 1 || InSlot > NumSlots || InSlot == Slot) ? 0 : InSlot;
-	bHasCandidate = false;
-	bCandidateValid = false;
-	RemoveTargetId = 0;
-	BlockedReason.Reset();
-	if (Slot == 0)
+	EAAPieceType Type;
+	if (InSlot == GetSlot())
 	{
-		HideGhost();
+		PutAway();
 	}
+	else if (SlotPieceType(InSlot, Type))
+	{
+		SelectPiece(Type);
+	}
+	else if (InSlot == RemoveSlot)
+	{
+		SelectRemove();
+	}
+	else
+	{
+		PutAway();
+	}
+}
+
+void UAABuildToolComponent::SelectPiece(EAAPieceType Type)
+{
+	PutAway();
+	if (UAAEconomySubsystem::CanBeBuilt(Type))
+	{
+		Selected = Type;
+	}
+}
+
+void UAABuildToolComponent::SelectRemove()
+{
+	PutAway();
+	bRemoving = true;
+}
+
+void UAABuildToolComponent::PutAway()
+{
+	Selected = EAAPieceType::Count;
+	bRemoving = false;
+	LastPlaced = FAAPiece();
+	EndRow();
+	ClearAim();
+	HideGhost();
 }
 
 void UAABuildToolComponent::Rotate()
 {
 	Rotation = (Rotation + 1) & 3;
+	EndRow();
 }
+
+void UAABuildToolComponent::ClearAim()
+{
+	bHasCandidate = false;
+	bCandidateValid = false;
+	bCanTurn = false;
+	BlockedReason.Reset();
+	Payment = FAAPayment();
+	RemoveTargetId = 0;
+	Refund = FAARefund();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Aiming
+// ---------------------------------------------------------------------------------------------
 
 bool UAABuildToolComponent::ComputePlacement(EAAPieceType Type, uint8 InRotation, const FVector& HitPointCm, const FVector& HitNormal,
 	const UAABuildSubsystem* Build, FAAPiece& OutPiece)
 {
+	using namespace AAPlacing;
 	const FVector Normal = HitNormal.GetSafeNormal();
-	if (Normal.IsNearlyZero() || Type >= EAAPieceType::Count)
+	if (Normal.IsNearlyZero() || Type >= EAAPieceType::Count || HitPointCm.ContainsNaN())
 	{
 		return false;
 	}
-	const FVector Surface = AABuild::WorldToGrid(HitPointCm);
 	// One centimetre out of the surface, so a point on a face falls into the cell in front of it.
 	const FVector P = AABuild::WorldToGrid(HitPointCm + Normal);
-	const bool bOnTop = Normal.Z > 0.7;
+	const bool bOnTop = Normal.Z > TopNormal;
+	static const FPieces NoPieces;
+	const FPieces& Pieces = Build ? Build->GetPieces() : NoPieces;
+	const FAAPiece* Under = PieceAt(Pieces, AABuild::WorldToGrid(HitPointCm));
+	const int32 Level = LevelAt(Pieces, Under, P, Normal);
 
-	// The placed piece under the crosshair, if any.
-	const FAAPiece* Under = nullptr;
-	if (Build)
+	// Foundations and roofs have no direction.
+	const bool bFlat = Type == EAAPieceType::Foundation || AABuild::IsRoof(Type);
+	OutPiece = FAAPiece(Type, FIntVector(0, 0, Level), bFlat ? 0 : InRotation);
+	if (Type == EAAPieceType::Foundation)
 	{
-		TArray<FAAPiecePart> Parts;
-		for (const FAAPiece& Piece : Build->GetPieces())
-		{
-			AABuild::GetParts(Piece, Parts);
-			for (const FAAPiecePart& Part : Parts)
-			{
-				if (FBox(Part.Min, Part.Max).ExpandBy(0.03).IsInsideOrOn(Surface))
-				{
-					Under = &Piece;
-					break;
-				}
-			}
-			if (Under)
-			{
-				break;
-			}
-		}
+		return PlaceFoundation(Pieces, P, Level, OutPiece);
 	}
-
-	// The level the new piece stands on. On top of a piece: the top of that piece's cells. Against the
-	// side of a piece: the level that piece stands on. On bare terrain: the nearest metre.
-	int32 Level;
-	if (bOnTop)
+	if (AABuild::IsRoof(Type))
 	{
-		Level = Under ? AABuild::GetCells(*Under).Max.Z : FMath::RoundToInt32(P.Z);
+		return PlaceRoof(Pieces, Under, P, bOnTop, OutPiece);
 	}
-	else if (Under)
+	if (AABuild::IsWall(Type))
 	{
-		Level = Under->Type == EAAPieceType::Foundation ? Under->Origin.Z : AABuild::GetCells(*Under).Min.Z;
+		return PlaceWall(Pieces, Under, P, Level, bOnTop, OutPiece);
 	}
-	else
-	{
-		Level = FMath::FloorToInt32(P.Z);
-	}
-	Level = FMath::Max(Level, 0);
-
-	OutPiece = FAAPiece(Type, FIntVector(0, 0, Level), InRotation);
-	const int32 F = AABuild::FoundationSize;
-
-	switch (Type)
-	{
-	case EAAPieceType::Foundation:
-		// Centred on the crosshair, corner on the 1 m grid.
-		OutPiece.Origin.X = FMath::RoundToInt32(P.X - F * 0.5);
-		OutPiece.Origin.Y = FMath::RoundToInt32(P.Y - F * 0.5);
-		return true;
-
-	case EAAPieceType::Roof:
-	{
-		OutPiece.Origin.X = FMath::RoundToInt32(P.X - F * 0.5);
-		OutPiece.Origin.Y = FMath::RoundToInt32(P.Y - F * 0.5);
-		// Over a foundation: cover exactly that foundation.
-		if (Build)
-		{
-			const FAAPiece* Below = nullptr;
-			for (const FAAPiece& Piece : Build->GetPieces())
-			{
-				if (Piece.Type == EAAPieceType::Foundation && Piece.Origin.Z <= Level && DistanceToFootprint(Piece, P) <= 0.0
-					&& (Below == nullptr || Piece.Origin.Z > Below->Origin.Z))
-				{
-					Below = &Piece;
-				}
-			}
-			if (Below)
-			{
-				OutPiece.Origin.X = Below->Origin.X;
-				OutPiece.Origin.Y = Below->Origin.Y;
-			}
-		}
-		return true;
-	}
-
-	case EAAPieceType::Stove:
-		OutPiece.Origin.X = FMath::FloorToInt32(P.X);
-		OutPiece.Origin.Y = FMath::FloorToInt32(P.Y);
-		return true;
-
-	case EAAPieceType::Bloomery:
-		OutPiece.Origin.X = FMath::RoundToInt32(P.X - 1.0);
-		OutPiece.Origin.Y = FMath::RoundToInt32(P.Y - 1.0);
-		return true;
-
-	case EAAPieceType::Wall:
-	case EAAPieceType::DoorWall:
-	{
-		// On top of a wall: stack exactly on it.
-		if (bOnTop && Under && AABuild::IsWall(Under->Type))
-		{
-			OutPiece.Origin = FIntVector(Under->Origin.X, Under->Origin.Y, Level);
-			OutPiece.Rotation = Under->Rotation;
-			return true;
-		}
-
-		// At a foundation of this level: its nearest edge, facing outwards.
-		const FAAPiece* Foundation = nullptr;
-		double BestDistance = EdgeSnapReach;
-		if (Build)
-		{
-			for (const FAAPiece& Piece : Build->GetPieces())
-			{
-				if (Piece.Type != EAAPieceType::Foundation || Piece.Origin.Z != Level)
-				{
-					continue;
-				}
-				const double Distance = DistanceToFootprint(Piece, P);
-				if (Distance < BestDistance || (Distance <= BestDistance && Foundation == nullptr))
-				{
-					BestDistance = Distance;
-					Foundation = &Piece;
-				}
-			}
-		}
-		if (Foundation)
-		{
-			const FIntVector& O = Foundation->Origin;
-			const double West = FMath::Abs(P.X - O.X);
-			const double East = FMath::Abs(P.X - (O.X + F));
-			const double South = FMath::Abs(P.Y - O.Y);
-			const double North = FMath::Abs(P.Y - (O.Y + F));
-			const double Nearest = FMath::Min(FMath::Min(West, East), FMath::Min(South, North));
-			if (Nearest == East)
-			{
-				OutPiece.Origin = FIntVector(O.X + F, O.Y, Level);
-				OutPiece.Rotation = 0;
-			}
-			else if (Nearest == North)
-			{
-				OutPiece.Origin = FIntVector(O.X, O.Y + F, Level);
-				OutPiece.Rotation = 1;
-			}
-			else if (Nearest == West)
-			{
-				OutPiece.Origin = FIntVector(O.X, O.Y, Level);
-				OutPiece.Rotation = 2;
-			}
-			else
-			{
-				OutPiece.Origin = FIntVector(O.X, O.Y, Level);
-				OutPiece.Rotation = 3;
-			}
-			return true;
-		}
-
-		// Anywhere else: on the nearest grid line (a cell face), centred on the crosshair.
-		if ((InRotation & 1) == 0)
-		{
-			OutPiece.Origin.X = FMath::RoundToInt32(P.X);
-			OutPiece.Origin.Y = FMath::RoundToInt32(P.Y - AABuild::WallWidth * 0.5);
-		}
-		else
-		{
-			OutPiece.Origin.X = FMath::RoundToInt32(P.X - AABuild::WallWidth * 0.5);
-			OutPiece.Origin.Y = FMath::RoundToInt32(P.Y);
-		}
-		return true;
-	}
-
-	default:
-		return false;
-	}
+	return PlaceMachine(Under, P, Normal, Level, OutPiece);
 }
 
 bool UAABuildToolComponent::GetViewRay(FVector& OutStart, FVector& OutDirection) const
@@ -264,6 +635,34 @@ bool UAABuildToolComponent::GetViewRay(FVector& OutStart, FVector& OutDirection)
 		return true;
 	}
 	return false;
+}
+
+bool UAABuildToolComponent::TraceAim(const FVector& Start, const FVector& Direction, FHitResult& OutHit) const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AABuildAim), false, Controller ? Controller->GetPawn<AActor>() : nullptr);
+	return GetWorld()->LineTraceSingleByChannel(OutHit, Start, Start + Direction.GetSafeNormal() * UAAGameSettings::Get().ReachDistance, ECC_Visibility, Params);
+}
+
+bool UAABuildToolComponent::FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FHitResult* Hit, FAAPiece& OutPiece) const
+{
+	const UAABuildSubsystem* Build = GetWorld()->GetSubsystem<UAABuildSubsystem>();
+	const TArray<FAAPiece>& Pieces = Build->GetPieces();
+	const FAAPiece* Under = Hit ? AAPlacing::PieceAt(Pieces, AABuild::WorldToGrid(Hit->ImpactPoint)) : nullptr;
+	const bool bAtFloor = Under && Under->Type == EAAPieceType::Foundation;
+	if (!bAtFloor)
+	{
+		// Not at a floor but over or past it: a wall or a roof goes where the view passes its place.
+		const FVector From = AABuild::WorldToGrid(Start);
+		const FVector Along = Direction.GetSafeNormal();
+		const double Until = (Hit ? Hit->Distance : UAAGameSettings::Get().ReachDistance) / AABuild::CellCm;
+		if ((AABuild::IsWall(Type) && AAPlacing::FindEdgeOnTheWay(Pieces, Type, From, Along, Until, OutPiece))
+			|| (AABuild::IsRoof(Type) && AAPlacing::FindRoofOnTheWay(Pieces, Type, From, Along, Until, OutPiece)))
+		{
+			return true;
+		}
+	}
+	return Hit && ComputePlacement(Type, InRotation, Hit->ImpactPoint, Hit->ImpactNormal, Build, OutPiece);
 }
 
 bool UAABuildToolComponent::OverlapsPlayer(const FAAPiece& Piece) const
@@ -292,73 +691,212 @@ bool UAABuildToolComponent::OverlapsPlayer(const FAAPiece& Piece) const
 	return false;
 }
 
+void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised)
+{
+	const UAABuildSubsystem* Build = GetWorld()->GetSubsystem<UAABuildSubsystem>();
+	const UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
+	Payment = Economy ? Economy->PlanPayment(Candidate.Type, UAAEconomySubsystem::FootprintMiddle(Candidate), Promised) : FAAPayment();
+	BlockedReason.Reset();
+	if (Build->CanPlace(Candidate, &BlockedReason))
+	{
+		BlockedReason = OverlapsPlayer(Candidate) ? NSLOCTEXT("AboveAmbient", "Tool_StandingThere", "You are standing there").ToString() : Payment.Why.ToString();
+	}
+	bCandidateValid = BlockedReason.IsEmpty() && Payment.bPossible;
+	// The place of the piece just placed is taken, of course. That is news again once the crosshair has left it.
+	if (bCandidateValid || !AAPlacing::SamePlace(Candidate, LastPlaced))
+	{
+		LastPlaced = FAAPiece();
+	}
+}
+
 void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direction)
 {
-	bHasCandidate = false;
-	bCandidateValid = false;
-	RemoveTargetId = 0;
-	BlockedReason.Reset();
-
+	ClearAim();
 	UWorld* World = GetWorld();
 	const UAABuildSubsystem* Build = World ? World->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	if (Slot == 0 || Build == nullptr)
+	const UAAEconomySubsystem* Economy = World ? World->GetSubsystem<UAAEconomySubsystem>() : nullptr;
+	if (IsAway() || Build == nullptr || Economy == nullptr)
 	{
 		return;
 	}
-	const double Reach = UAAGameSettings::Get().ReachDistance;
+	if (bRemoving)
+	{
+		RemoveTargetId = Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance);
+		if (RemoveTargetId != 0)
+		{
+			Refund = Economy->PlanRefund(RemoveTargetId);
+			BlockedReason = Refund.Why.ToString();
+		}
+		return;
+	}
 
-	if (Slot == RemoveSlot)
-	{
-		RemoveTargetId = Build->PickPiece(Start, Direction, Reach);
-		return;
-	}
-
-	EAAPieceType Type;
-	if (!SlotPieceType(Slot, Type))
-	{
-		return;
-	}
-	const AController* Controller = Cast<AController>(GetOwner());
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(AABuildAim), false, Controller ? Controller->GetPawn<AActor>() : nullptr);
 	FHitResult Hit;
-	if (!World->LineTraceSingleByChannel(Hit, Start, Start + Direction.GetSafeNormal() * Reach, ECC_Visibility, Params))
+	const FHitResult* Found = TraceAim(Start, Direction, Hit) ? &Hit : nullptr;
+	bHasCandidate = FindPlacement(Selected, Rotation, Start, Direction, Found, Candidate);
+	if (!bHasCandidate)
 	{
+		LastPlaced = FAAPiece();
+		Payment = Economy->PlanPayment(Selected, AABuild::WorldToGrid(Start));
+		BlockedReason = Found && AABuild::IsRoof(Selected)
+			? NSLOCTEXT("AboveAmbient", "Tool_NoRoofThere", "No foundation or wall there").ToString()
+			: NSLOCTEXT("AboveAmbient", "Tool_OutOfReach", "Nothing within reach").ToString();
 		return;
 	}
-	if (!ComputePlacement(Type, Rotation, Hit.ImpactPoint, Hit.ImpactNormal, Build, Candidate))
+	JudgeCandidate();
+	FAAPiece Other;
+	bCanTurn = AAPlacing::HasFront(Selected)
+		|| (FindPlacement(Selected, Rotation + 1, Start, Direction, Found, Other) && !AAPlacing::SamePlace(Candidate, Other));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Placing and removing
+// ---------------------------------------------------------------------------------------------
+
+bool UAABuildToolComponent::PlaceCandidate()
+{
+	UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
+	FText Why;
+	const int32 Id = Economy ? Economy->Build(Candidate, &Why) : 0;
+	// Either way the candidate no longer fits as it is: its place is taken, or something was in the way.
+	bCandidateValid = false;
+	if (Id == 0)
 	{
-		return;
+		BlockedReason = Why.ToString();
+		return false;
 	}
-	bHasCandidate = true;
-	bCandidateValid = Build->CanPlace(Candidate, &BlockedReason);
-	if (bCandidateValid && OverlapsPlayer(Candidate))
-	{
-		bCandidateValid = false;
-		BlockedReason = TEXT("you are standing there");
-	}
+	LastPlaced = Candidate;
+	LastPlaced.Id = Id;
+	return true;
 }
 
 bool UAABuildToolComponent::PrimaryAction()
 {
-	UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	if (Build == nullptr || Slot == 0)
+	EndRow();
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	if (Build == nullptr || IsAway())
 	{
 		return false;
 	}
-	if (Slot == RemoveSlot)
+	if (bRemoving)
 	{
-		const bool bRemoved = RemoveTargetId != 0 && Build->RemovePiece(RemoveTargetId);
+		UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
+		const bool bRemoved = RemoveTargetId != 0 && Economy && Economy->Remove(RemoveTargetId);
 		RemoveTargetId = 0;
 		return bRemoved;
 	}
-	if (!IsCandidateValid())
+	if (!IsCandidateValid() || !PlaceCandidate())
 	{
 		return false;
 	}
-	const bool bPlaced = Build->PlacePiece(Candidate, &BlockedReason) != 0;
-	// The spot is now taken: the same candidate no longer fits.
-	bCandidateValid = false;
-	return bPlaced;
+	if (AAPlacing::GoesInRows(Selected))
+	{
+		bRow = true;
+		RowFirst = Candidate;
+		bRowOnFoundation = Selected != EAAPieceType::Foundation && AAPlacing::HasFoundation(Build->GetPieces(), Candidate);
+	}
+	return true;
+}
+
+void UAABuildToolComponent::EndRow()
+{
+	bRow = false;
+	Row.Reset();
+	RowSeconds = 0.0;
+}
+
+bool UAABuildToolComponent::FindRowOffset(const FVector& Start, const FVector& Direction, FIntVector& OutPieces) const
+{
+	const FVector From = AABuild::WorldToGrid(Start);
+	const FVector Along = Direction.GetSafeNormal();
+	const int32 Size = AABuild::FoundationSize;
+	if (AABuild::IsRoof(RowFirst.Type))
+	{
+		// Where a roof would go now, if that is at the same height and in the same squares.
+		FHitResult Hit;
+		FAAPiece Aimed;
+		if (!FindPlacement(RowFirst.Type, 0, Start, Direction, TraceAim(Start, Direction, Hit) ? &Hit : nullptr, Aimed))
+		{
+			return false;
+		}
+		const FIntVector Offset = Aimed.Origin - RowFirst.Origin;
+		OutPieces = FIntVector(Offset.X / Size, Offset.Y / Size, 0);
+		return Offset.Z == 0 && Offset.X % Size == 0 && Offset.Y % Size == 0;
+	}
+	// Where the view crosses the plane of the row: the ground, or the walls' own plane. What stands in front
+	// of it, such as the wall just placed, does not matter. Farther than the arm reaches, the row ends there.
+	const int32 Across = AABuild::IsWall(RowFirst.Type) ? (RowFirst.Rotation & 1) : 2;
+	const double Distance = FMath::Abs(Along[Across]) < 1.0e-6 ? -1.0 : (RowFirst.Origin[Across] - From[Across]) / Along[Across];
+	if (Distance <= 0.0)
+	{
+		return false;
+	}
+	const FVector At = From + Along * FMath::Min(Distance, UAAGameSettings::Get().ReachDistance / AABuild::CellCm);
+	OutPieces = FIntVector::ZeroValue;
+	for (int32 Axis = 0; Axis < 2; ++Axis)
+	{
+		OutPieces[Axis] = Axis == Across ? 0 : FMath::FloorToInt32((At[Axis] - RowFirst.Origin[Axis]) / Size);
+	}
+	return true;
+}
+
+void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Direction)
+{
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	FIntVector Offset;
+	if (!bRow || Build == nullptr || !FindRowOffset(Start, Direction, Offset))
+	{
+		return;
+	}
+	// In the direction in which the crosshair is farther away.
+	const int32 Axis = FMath::Abs(Offset.X) >= FMath::Abs(Offset.Y) ? 0 : 1;
+	FIntVector Step = FIntVector::ZeroValue;
+	Step[Axis] = Offset[Axis] >= 0 ? AABuild::FoundationSize : -AABuild::FoundationSize;
+
+	Row.Reset();
+	ClearAim();
+	TMap<int32, FAAGoods> Promised;
+	for (int32 Index = 1; Index <= FMath::Min(FMath::Abs(Offset[Axis]), MaxRowPieces); ++Index)
+	{
+		FAAPiece Next = RowFirst;
+		Next.Origin += Step * Index;
+		if (bRowOnFoundation && !AAPlacing::HasFoundation(Build->GetPieces(), Next))
+		{
+			break;  // the floor ends here
+		}
+		Candidate = Next;
+		bHasCandidate = true;
+		JudgeCandidate(&Promised);
+		if (!Payment.bPossible)
+		{
+			return;  // the goods end here: this one is shown in red, and says what is missing
+		}
+		if (bCandidateValid)
+		{
+			Promised.FindOrAdd(Payment.StoreId).Add(Payment.Price);
+			Row.Add(Next);
+		}
+	}
+	// The candidate is the last piece of the row; without any it is the first, which stands already.
+	Candidate = Row.Num() > 0 ? Row.Last() : RowFirst;
+	bHasCandidate = true;
+	JudgeCandidate();
+}
+
+int32 UAABuildToolComponent::FinishRow()
+{
+	const TArray<FAAPiece> Pieces = MoveTemp(Row);
+	EndRow();
+	int32 Placed = 0;
+	for (const FAAPiece& Piece : Pieces)
+	{
+		Candidate = Piece;
+		if (!PlaceCandidate())
+		{
+			break;
+		}
+		++Placed;
+	}
+	return Placed;
 }
 
 bool UAABuildToolComponent::Interact(const FVector& Start, const FVector& Direction)
@@ -377,18 +915,45 @@ bool UAABuildToolComponent::Interact(const FVector& Start, const FVector& Direct
 	return Build->SetDoorOpen(Id, !Piece->bDoorOpen);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Every frame
+// ---------------------------------------------------------------------------------------------
+
+bool UAABuildToolComponent::IsButtonDown() const
+{
+	const APlayerController* Player = Cast<APlayerController>(GetOwner());
+	return Player && Player->IsInputKeyDown(EKeys::LeftMouseButton);
+}
+
 void UAABuildToolComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-	if (Slot == 0)
+	if (IsAway())
 	{
 		return;
+	}
+	AAAPlayerController* Player = Cast<AAAPlayerController>(GetOwner());
+	if (bRow && Player && Player->GetWindows().IsOpen())
+	{
+		EndRow();
+	}
+	else if (bRow && !IsButtonDown())
+	{
+		FinishRow();
 	}
 	FVector Start;
 	FVector Direction;
 	if (GetViewRay(Start, Direction))
 	{
-		UpdateAim(Start, Direction);
+		RowSeconds += bRow ? DeltaTime : 0.0;
+		if (bRow && RowSeconds >= RowDelaySeconds)
+		{
+			ContinueRow(Start, Direction);
+		}
+		else
+		{
+			UpdateAim(Start, Direction);
+		}
 	}
 	UpdateGhost();
 }
@@ -401,8 +966,13 @@ void UAABuildToolComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		GhostActor = nullptr;
 	}
 	GhostParts.Reset();
+	FrontParts.Reset();
 	Super::EndPlay(EndPlayReason);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The ghost
+// ---------------------------------------------------------------------------------------------
 
 int32 UAABuildToolComponent::GetVisibleGhostParts() const
 {
@@ -414,45 +984,74 @@ int32 UAABuildToolComponent::GetVisibleGhostParts() const
 	return Count;
 }
 
+bool UAABuildToolComponent::GetFrontMark(FVector& OutAt) const
+{
+	if (!FrontParts.IsValidIndex(0) || !FrontParts[0] || !FrontParts[0]->IsVisible())
+	{
+		return false;
+	}
+	// The middle of the arrow.
+	OutAt = FrontParts[FrontParts.Num() / 2]->GetComponentLocation();
+	return true;
+}
+
 void UAABuildToolComponent::HideGhost()
 {
-	for (const TObjectPtr<UStaticMeshComponent>& Part : GhostParts)
+	for (const TArray<TObjectPtr<UStaticMeshComponent>>* List : { &GhostParts, &FrontParts })
 	{
-		if (Part)
+		for (const TObjectPtr<UStaticMeshComponent>& Part : *List)
 		{
-			Part->SetVisibility(false);
+			if (Part)
+			{
+				Part->SetVisibility(false);
+			}
 		}
 	}
 }
 
+UStaticMeshComponent* UAABuildToolComponent::GetGhostComponent(TArray<TObjectPtr<UStaticMeshComponent>>& List, int32 Index)
+{
+	while (!List.IsValidIndex(Index))
+	{
+		UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(GhostActor);
+		Component->SetMobility(EComponentMobility::Movable);
+		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Component->SetCastShadow(false);
+		Component->SetupAttachment(GhostActor->GetRootComponent());
+		Component->RegisterComponent();
+		List.Add(Component);
+	}
+	return List[Index];
+}
+
 void UAABuildToolComponent::UpdateGhost()
 {
-	// What to show: the candidate piece, or the piece the remove slot points at (always red).
-	FAAPiece Shown;
-	bool bShow = false;
-	bool bGreen = false;
-	if (Slot == RemoveSlot)
+	// What to show: the candidate piece, the row that is being laid, or in red the piece that would be removed.
+	// Nothing over the piece just placed, and nothing over one that can't be removed.
+	TArray<FAAPiece, TInlineAllocator<4>> Green;
+	TArray<FAAPiece, TInlineAllocator<4>> Red;
+	if (bRemoving)
 	{
 		const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-		const FAAPiece* Target = Build && RemoveTargetId != 0 ? Build->FindPiece(RemoveTargetId) : nullptr;
-		if (Target)
+		if (const FAAPiece* Target = Build && Refund.bPossible ? Build->FindPiece(RemoveTargetId) : nullptr)
 		{
-			Shown = *Target;
-			bShow = true;
+			Red.Add(*Target);
 		}
 	}
-	else if (bHasCandidate)
+	else
 	{
-		Shown = Candidate;
-		bShow = true;
-		bGreen = bCandidateValid;
+		Green.Append(Row);
+		if (bHasCandidate && !IsOnLastPlaced() && !(bCandidateValid && Row.Num() > 0))
+		{
+			(bCandidateValid ? Green : Red).Add(Candidate);
+		}
 	}
-	if (!bShow)
+	bGhostGreen = Green.Num() > 0 && Red.Num() == 0;
+	if (Green.Num() + Red.Num() == 0)
 	{
 		HideGhost();
 		return;
 	}
-	bGhostGreen = bGreen;
 
 	UWorld* World = GetWorld();
 	if (GhostActor == nullptr && World)
@@ -469,48 +1068,67 @@ void UAABuildToolComponent::UpdateGhost()
 		}
 		if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AA_Ghost.M_AA_Ghost"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
-			GhostMaterial = UMaterialInstanceDynamic::Create(Base, this);
+			auto Make = [this, Base](const FLinearColor& Color, float Opacity)
+			{
+				UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Base, this);
+				Material->SetVectorParameterValue(TEXT("Color"), Color);
+				Material->SetScalarParameterValue(TEXT("Opacity"), Opacity);
+				return Material;
+			};
+			GreenMaterial = Make(FLinearColor(0.04f, 0.55f, 0.12f), 0.45f);
+			RedMaterial = Make(FLinearColor(0.75f, 0.06f, 0.04f), 0.45f);
+			FrontMaterial = Make(FLinearColor(0.95f, 0.85f, 0.45f), 0.85f);
 		}
 	}
 	if (GhostActor == nullptr)
 	{
 		return;
 	}
-	if (GhostMaterial)
-	{
-		// Green fits, red is blocked (or will be removed).
-		GhostMaterial->SetVectorParameterValue(TEXT("Color"), bGreen ? FLinearColor(0.04f, 0.55f, 0.12f) : FLinearColor(0.75f, 0.06f, 0.04f));
-		GhostMaterial->SetScalarParameterValue(TEXT("Opacity"), 0.45f);
-	}
 
-	TArray<FAAPiecePart> Parts;
-	AABuild::GetParts(Shown, Parts);
-	for (int32 Index = 0; Index < Parts.Num(); ++Index)
+	int32 Used = 0;
+	int32 UsedFront = 0;
+	auto Show = [this](TArray<TObjectPtr<UStaticMeshComponent>>& List, int32& InOutUsed, const TArray<FAAPiecePart>& Parts, UMaterialInterface* Material, double Larger)
 	{
-		if (!GhostParts.IsValidIndex(Index))
+		for (const FAAPiecePart& Part : Parts)
 		{
-			UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(GhostActor);
-			Component->SetMobility(EComponentMobility::Movable);
-			Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Component->SetCastShadow(false);
-			Component->SetupAttachment(GhostActor->GetRootComponent());
-			Component->RegisterComponent();
-			GhostParts.Add(Component);
+			UStaticMeshComponent* Component = GetGhostComponent(List, InOutUsed++);
+			Component->SetStaticMesh(AAAPieceRenderer::LoadPartMesh(Part.Mesh));
+			if (Material)
+			{
+				Component->SetMaterial(0, Material);
+			}
+			FTransform Transform = AAAPieceRenderer::PartTransform(Part);
+			Transform.SetScale3D(Transform.GetScale3D() + FVector(Larger));
+			Component->SetWorldTransform(Transform);
+			Component->SetVisibility(true);
 		}
-		UStaticMeshComponent* Component = GhostParts[Index];
-		Component->SetStaticMesh(AAAPieceRenderer::LoadPartMesh(Parts[Index].Mesh));
-		if (GhostMaterial)
-		{
-			Component->SetMaterial(0, GhostMaterial);
-		}
+	};
+	auto ShowPiece = [&](const FAAPiece& Piece, UMaterialInterface* Material)
+	{
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(Piece, Parts);
 		// A touch larger than the real part, so the ghost does not flicker against a piece it covers.
-		FTransform Transform = AAAPieceRenderer::PartTransform(Parts[Index]);
-		Transform.SetScale3D(Transform.GetScale3D() + FVector(0.02));
-		Component->SetWorldTransform(Transform);
-		Component->SetVisibility(true);
-	}
-	for (int32 Index = Parts.Num(); Index < GhostParts.Num(); ++Index)
+		Show(GhostParts, Used, Parts, Material, 0.02);
+		if (!bRemoving && AAPlacing::HasFront(Piece.Type))
+		{
+			AAPlacing::GetFrontArrow(Piece, Parts);
+			Show(FrontParts, UsedFront, Parts, FrontMaterial, 0.0);
+		}
+	};
+	for (const FAAPiece& Piece : Green)
 	{
-		GhostParts[Index]->SetVisibility(false);
+		ShowPiece(Piece, GreenMaterial);
+	}
+	for (const FAAPiece& Piece : Red)
+	{
+		ShowPiece(Piece, RedMaterial);
+	}
+	for (; Used < GhostParts.Num(); ++Used)
+	{
+		GhostParts[Used]->SetVisibility(false);
+	}
+	for (; UsedFront < FrontParts.Num(); ++UsedFront)
+	{
+		FrontParts[UsedFront]->SetVisibility(false);
 	}
 }
