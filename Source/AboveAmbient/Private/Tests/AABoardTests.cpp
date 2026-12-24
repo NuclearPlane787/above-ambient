@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AAEconomySubsystem.h"
+#include "AAGameSettings.h"
 #include "AAGameWindows.h"
 #include "AAHUD.h"
 #include "AAHudPainter.h"
@@ -11,6 +12,7 @@
 #include "AANightScenes.h"
 #include "AANightSubsystem.h"
 #include "AAPlayerController.h"
+#include "AATimeOfDaySubsystem.h"
 
 /**
  * The notice board and the status panel, drawn with the made-up nights of -AAShowNight by a painter
@@ -234,6 +236,49 @@ namespace AABoardTests
 			TestEqual(TEXT("In the morning"), FaultsOf(Drawn, Screen), FString());
 			TestTrue(TEXT("It says why"), Says(Drawn, TEXT("0 % of the night")) && Says(Drawn, TEXT("No iron all night: no bloomery was set up.")));
 		}
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardForecastTest, "AboveAmbient.Night.Board.HowColdTheNightWillBeFromTheArrivalOn", AATests::Flags)
+	bool FAABoardForecastTest::RunTest(const FString& /*Parameters*/)
+	{
+		FBoardWorld Game(*this);
+		if (Game.Player == nullptr)
+		{
+			return false;
+		}
+		const TSharedRef<FAAHudWindow> Board = AAGameWindows::MakeBoardWindow(*Game.Player);
+		auto Check = [&](const TCHAR* When, const TCHAR* Name)
+		{
+			for (const FIntPoint& Screen : Screens)
+			{
+				const FString Where = FString::Printf(TEXT("%s, %d x %d"), When, Screen.X, Screen.Y);
+				const TArray<FDrawn> Drawn = DrawBlind(Screen, [&Board](FAAHudPainter& Painter) { Board->Draw(Painter, FVector2D::ZeroVector); });
+				TestEqual(Where, FaultsOf(Drawn, Screen), FString());
+				TestTrue(Where + TEXT(": its name"), Drawn.ContainsByPredicate([Name](const FDrawn& One) { return One.Text == Name; }));
+				for (const int32 Hour : { 18, 20, 22, 0, 2, 4, 6 })
+				{
+					// The degrees stand right below their hour.
+					const FDrawn* Time = Drawn.FindByPredicate([Hour](const FDrawn& One) { return One.Text == FString::Printf(TEXT("%02d:00"), Hour); });
+					const FString Degrees = AANight::CelsiusText(UAATimeOfDaySubsystem::AmbientCelsiusAt(Hour)).ToString();
+					TestTrue(FString::Printf(TEXT("%s: %s at %02d:00"), *Where, *Degrees, Hour), Time && Drawn.ContainsByPredicate([&](const FDrawn& One)
+					{
+						return One.Text == Degrees && FMath::Abs(One.Area.GetCenter().X - Time->Area.GetCenter().X) < 1.0 && One.Area.Min.Y > Time->Area.Min.Y && One.Area.Min.Y < Time->Area.Max.Y + 10.0;
+					}));
+				}
+			}
+		};
+		TestTrue(TEXT("The arrival: no night yet"), Game.Night->GetTonight() == nullptr && Game.Night->GetNights().Num() == 0);
+		Check(TEXT("On arrival"), TEXT("Outdoors tonight"));
+		TestEqual(TEXT("The coldest hour of the night is on it"), AANight::CelsiusText(UAATimeOfDaySubsystem::AmbientCelsiusAt(6.0)).ToString(), AANight::CelsiusText(UAAGameSettings::Get().AmbientLowCelsius).ToString());
+		for (const double Hours : { 17.499, 17.501, 17.56, 17.62 })
+		{
+			FAANightSample Sample;
+			Sample.Hours = Hours;
+			Game.Night->StepNight(Sample);
+		}
+		TestTrue(TEXT("The night has begun"), Game.Night->GetTonight() != nullptr);
+		Check(TEXT("Under way"), TEXT("Outdoors"));
 		return true;
 	}
 
