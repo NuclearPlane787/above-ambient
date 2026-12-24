@@ -1,11 +1,17 @@
 #include "AATimeOfDaySubsystem.h"
 
 #include "AAGameSettings.h"
+#include "AASaveSubsystem.h"
+#include "Dom/JsonObject.h"
+#include "Engine/World.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 
 namespace
 {
+	const FName ClockSectionName(TEXT("clock"));
+	constexpr int32 ClockSectionOrder = 30;
+
 	double WrapHours(double InHours)
 	{
 		double Wrapped = FMath::Fmod(InHours, 24.0);
@@ -43,6 +49,43 @@ void UAATimeOfDaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		SetGameSpeed(Value);
 	}
+
+	if (UAASaveSubsystem* Saves = Collection.InitializeDependency<UAASaveSubsystem>())
+	{
+		// The game speed is not saved: it is what the player holds a key for.
+		FAASaveSection Section;
+		Section.Name = ClockSectionName;
+		Section.Order = ClockSectionOrder;
+		Section.Save = [this]()
+		{
+			const TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+			Out->SetNumberField(TEXT("day"), Day);
+			Out->SetNumberField(TEXT("hours"), Hours);
+			return Out;
+		};
+		auto Read = [](const FJsonObject& Saved, int32& OutDay, double& OutHours)
+		{
+			return AASaved::ReadWhole(Saved, TEXT("day"), 0, 1000000, OutDay) && AASaved::ReadNumber(Saved, TEXT("hours"), 0.0, 24.0, OutHours) && OutHours < 24.0;
+		};
+		Section.Check = [Read](const FJsonObject& Saved, FString& OutError)
+		{
+			int32 SavedDay = 0;
+			double SavedHours = 0.0;
+			OutError = TEXT("there is no usable day and hour");
+			return Read(Saved, SavedDay, SavedHours);
+		};
+		Section.Load = [this, Read](const FJsonObject& Saved) { Read(Saved, Day, Hours); };
+		Saves->AddSection(Section);
+	}
+}
+
+void UAATimeOfDaySubsystem::Deinitialize()
+{
+	if (UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr)
+	{
+		Saves->RemoveSection(ClockSectionName);
+	}
+	Super::Deinitialize();
 }
 
 TStatId UAATimeOfDaySubsystem::GetStatId() const

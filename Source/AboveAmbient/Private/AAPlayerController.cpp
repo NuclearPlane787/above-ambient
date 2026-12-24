@@ -8,15 +8,25 @@
 #include "AAHUD.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
+#include "AASaveSubsystem.h"
 #include "AAThermalVisorComponent.h"
 #include "AboveAmbient.h"
+#include "Dom/JsonObject.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/FileManager.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "InputModifiers.h"
+
+namespace
+{
+	const FName PlayerSectionName(TEXT("player"));
+	constexpr int32 PlayerSectionOrder = 900;  // last: the player stands on what the others have put there
+}
 
 AAAPlayerController::AAAPlayerController()
 {
@@ -169,12 +179,90 @@ void AAAPlayerController::ApplyMappingContext()
 void AAAPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
+	AddSaveSection();
 	ApplyMappingContext();
 	if (IsLocalController() && GetLocalPlayer() != nullptr)
 	{
 		SetInputMode(FInputModeGameOnly());
 		bShowMouseCursor = false;
 	}
+}
+
+void AAAPlayerController::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr)
+	{
+		Saves->RemoveSection(PlayerSectionName);
+	}
+	Super::EndPlay(Reason);
+}
+
+void AAAPlayerController::AddSaveSection()
+{
+	UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr;
+	if (Saves == nullptr)
+	{
+		return;
+	}
+	struct FPlace
+	{
+		bool bHasBody = false;  // false for a controller without a pawn
+		FVector At = FVector::ZeroVector;
+		FRotator View = FRotator::ZeroRotator;
+	};
+	auto Read = [](const FJsonObject& Saved, FPlace& Out)
+	{
+		constexpr double Far = 1.0e6;  // 10 km in centimetres
+		return Saved.TryGetBoolField(TEXT("has_body"), Out.bHasBody)
+			&& (!Out.bHasBody || (AASaved::ReadNumber(Saved, TEXT("x"), -Far, Far, Out.At.X) && AASaved::ReadNumber(Saved, TEXT("y"), -Far, Far, Out.At.Y)
+				&& AASaved::ReadNumber(Saved, TEXT("z"), -Far, Far, Out.At.Z) && AASaved::ReadNumber(Saved, TEXT("pitch"), -90.0, 90.0, Out.View.Pitch)
+				&& AASaved::ReadNumber(Saved, TEXT("yaw"), -360.0, 360.0, Out.View.Yaw)));
+	};
+	FAASaveSection Section;
+	Section.Name = PlayerSectionName;
+	Section.Order = PlayerSectionOrder;
+	Section.Save = [this]()
+	{
+		const TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+		const APawn* Body = GetPawn();
+		Out->SetBoolField(TEXT("has_body"), Body != nullptr);
+		if (Body)
+		{
+			const FVector At = Body->GetActorLocation();
+			const FRotator View = GetControlRotation().GetNormalized();
+			Out->SetNumberField(TEXT("x"), At.X);
+			Out->SetNumberField(TEXT("y"), At.Y);
+			Out->SetNumberField(TEXT("z"), At.Z);
+			Out->SetNumberField(TEXT("pitch"), View.Pitch);
+			Out->SetNumberField(TEXT("yaw"), View.Yaw);
+		}
+		return Out;
+	};
+	Section.Check = [Read](const FJsonObject& Saved, FString& OutError)
+	{
+		FPlace NotUsed;
+		OutError = TEXT("there is no usable place and view");
+		return Read(Saved, NotUsed);
+	};
+	Section.Load = [this, Read](const FJsonObject& Saved)
+	{
+		// A window or a tool may speak of a piece that is gone.
+		Windows.Close();
+		BuildTool->SelectSlot(0);
+		FPlace Place;
+		APawn* Body = GetPawn();
+		if (!Read(Saved, Place) || !Place.bHasBody || Body == nullptr)
+		{
+			return;
+		}
+		Body->SetActorLocation(Place.At, /*bSweep*/ false, nullptr, ETeleportType::TeleportPhysics);
+		SetControlRotation(Place.View);
+		if (UPawnMovementComponent* Movement = Body->GetMovementComponent())
+		{
+			Movement->StopMovementImmediately();
+		}
+	};
+	Saves->AddSection(Section);
 }
 
 void AAAPlayerController::ReceivedPlayer()
@@ -391,40 +479,33 @@ void AAAPlayerController::OnQuickLoad(const FInputActionValue& /*Value*/)
 
 bool AAAPlayerController::QuickSave()
 {
-	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	if (Build == nullptr)
+	UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr;
+	FString Error(TEXT("there is no game here"));
+	if (Saves == nullptr || !Saves->SaveToFile(UAASaveSubsystem::GetQuickSavePath(), Error))
 	{
-		SetNotice(TEXT("Not saved: nothing to build with here"));
+		SetNotice(FText::Format(NSLOCTEXT("AboveAmbient", "NotSaved", "Not saved: {0}"), FText::FromString(Error)).ToString());
 		return false;
 	}
-	FString Error;
-	if (!Build->SavePiecesToFile(UAABuildSubsystem::GetQuickSavePath(), Error))
-	{
-		SetNotice(FString::Printf(TEXT("Not saved: %s"), *Error));
-		return false;
-	}
-	SetNotice(FString::Printf(TEXT("Saved %d pieces"), Build->GetPieces().Num()));
+	SetNotice(NSLOCTEXT("AboveAmbient", "GameSaved", "Game saved").ToString());
 	return true;
 }
 
 bool AAAPlayerController::QuickLoad()
 {
-	UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	if (Build == nullptr)
+	UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr;
+	const FString Path = UAASaveSubsystem::GetQuickSavePath();
+	if (Saves && !IFileManager::Get().FileExists(*Path))
 	{
-		SetNotice(TEXT("Not loaded: nothing to build with here"));
+		SetNotice(NSLOCTEXT("AboveAmbient", "NoSavedGame", "There is no saved game yet").ToString());
 		return false;
 	}
-	FString Error;
-	int32 Skipped = 0;
-	if (!Build->LoadPiecesFromFile(UAABuildSubsystem::GetQuickSavePath(), Error, &Skipped))
+	FString Error(TEXT("there is no game here"));
+	if (Saves == nullptr || !Saves->LoadFromFile(Path, Error))
 	{
-		SetNotice(FString::Printf(TEXT("Not loaded: %s"), *Error));
+		SetNotice(FText::Format(NSLOCTEXT("AboveAmbient", "NotLoaded", "Not loaded: {0}"), FText::FromString(Error)).ToString());
 		return false;
 	}
-	SetNotice(Skipped > 0
-		? FString::Printf(TEXT("Loaded %d pieces; %d did not fit and were left out"), Build->GetPieces().Num(), Skipped)
-		: FString::Printf(TEXT("Loaded %d pieces"), Build->GetPieces().Num()));
+	SetNotice(NSLOCTEXT("AboveAmbient", "GameLoaded", "Game loaded").ToString());
 	return true;
 }
 

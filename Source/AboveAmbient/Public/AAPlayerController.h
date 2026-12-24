@@ -10,6 +10,7 @@ class UAAFastTimeComponent;
 class UAAThermalVisorComponent;
 class UInputAction;
 class UInputMappingContext;
+class FJsonObject;
 struct FAAPiece;
 struct FInputActionValue;
 struct FKey;
@@ -29,8 +30,8 @@ struct FKey;
  *   F (hold)     time runs faster
  *   Escape       close a window
  *   V            thermal visor on and off
- *   F6           save the placed pieces       F7   load them again
- *   H            the list of all keys         F3   frame and sim times, for developers
+ *   F6           save the game               F7   load it again
+ *   H            the list of all keys        F3   frame and sim times, for developers
  *
  * While a window is open the mouse moves its cursor, and keys go to the window first.
  */
@@ -62,21 +63,24 @@ public:
 
 	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 
-	/** F6: writes the placed pieces to the quick-save file. Returns false and says why in the notice if it fails. */
+	/** F6: writes the whole game to the quick-save file. Returns false and says why in the notice if it fails. */
 	bool QuickSave();
-	/** F7: replaces the placed pieces with the quick-save file's. Returns false, changing nothing, if it cannot be read. */
+	/** F7: puts the saved game in place of the present one. Returns false, changing nothing, if there is none or it is damaged. */
 	bool QuickLoad();
 
-	/** A short message for the HUD ("Saved 17 pieces"), or empty once it is older than a few seconds. */
+	/** A short message for the HUD ("Game saved"), or empty once it is older than a few seconds. */
 	FString GetNotice() const;
 	void SetNotice(const FString& Text);
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 	virtual void ReceivedPlayer() override;
 	virtual void SetupInputComponent() override;
 
 private:
+	/** The section "player" of a saved game: where the player stands and looks. */
+	void AddSaveSection();
 	void BuildInputAssets();
 	void ApplyMappingContext();
 	UInputAction* MakeAction(const TCHAR* Name, bool bAxis2D);

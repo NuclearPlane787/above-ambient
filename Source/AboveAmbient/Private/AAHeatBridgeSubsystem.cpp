@@ -5,10 +5,16 @@
 #include "AASimWorld.h"
 
 #include "AAGameSettings.h"
+#include "AASaveSubsystem.h"
 #include "AATimeOfDaySubsystem.h"
 #include "AboveAmbient.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/Base64.h"
+#include "Misc/Compression.h"
+#include "Misc/Crc.h"
 
 namespace
 {
@@ -22,6 +28,10 @@ namespace
 
 	constexpr double KelvinOffset = 273.15;
 
+	const FName SimSectionName(TEXT("sim"));
+	constexpr int32 SimSectionOrder = 20;  // after the pieces it speaks of
+	/** A save that claims to unpack to more than this is taken as damage. The box takes about 7 MB. */
+	constexpr int32 MaxSavedSimBytes = 256 * 1024 * 1024;
 
 	FAACellBox ToSim(const FAAGridBox& Grid)
 	{
@@ -63,6 +73,18 @@ namespace
 		return AABuild::HasOpening(Piece.Type) ? StandInCells(Piece, AABuild::GetOpeningFaces(Piece)) : FAAGridBox();
 	}
 }
+
+struct UAAHeatBridgeSubsystem::FSavedSim
+{
+	TUniquePtr<FAASimWorld> World;
+	TMap<int32, int32> Machines;  // piece, sim machine
+	double SecondsOwed = 0.0;     // the part of a step that time has gone on by since the last one
+	int32 StepsSinceOutdoorPass = 0;
+	// STAND-INS, as in the bridge.
+	TMap<int32, FAAGoods> Stores;
+	TMap<int32, TArray<FName>> Recipes;
+	TSet<int32> Off;
+};
 
 UAAHeatBridgeSubsystem::UAAHeatBridgeSubsystem() = default;
 UAAHeatBridgeSubsystem::~UAAHeatBridgeSubsystem() = default;
@@ -158,10 +180,54 @@ void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 			HandlePieceChanged(Piece, EAAPieceChange::Added);
 		}
 	}
+
+	if (UAASaveSubsystem* Saves = Collection.InitializeDependency<UAASaveSubsystem>())
+	{
+		// The section speaks of pieces: it reads those of the same save, not the ones in the world.
+		auto Read = [this](const FJsonObject& Saved, FSavedSim& Out, FString& OutError)
+		{
+			const UAASaveSubsystem* InHand = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr;
+			const FJsonObject* SavedPieces = InHand ? InHand->FindSectionInHand(TEXT("pieces")) : nullptr;
+			UAABuildSubsystem::FSavedPieces Pieces;
+			if (SavedPieces == nullptr || !UAABuildSubsystem::ReadSaved(*SavedPieces, Pieces, OutError))
+			{
+				OutError = TEXT("the pieces it speaks of are missing");
+				return false;
+			}
+			return ReadSaved(Saved, Pieces.Pieces, Out, OutError);
+		};
+		FAASaveSection Section;
+		Section.Name = SimSectionName;
+		Section.Order = SimSectionOrder;
+		Section.Save = [this]() { return Save(); };
+		Section.Check = [Read](const FJsonObject& Saved, FString& OutError)
+		{
+			FSavedSim NotUsed;
+			return Read(Saved, NotUsed, OutError);
+		};
+		Section.Load = [this, Read](const FJsonObject& Saved)
+		{
+			FSavedSim Loaded;
+			FString Error;
+			if (Read(Saved, Loaded, Error))
+			{
+				Load(Loaded);
+			}
+			else
+			{
+				UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: a checked save did not load (%s)"), *Error);
+			}
+		};
+		Saves->AddSection(Section);
+	}
 }
 
 void UAAHeatBridgeSubsystem::Deinitialize()
 {
+	if (UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr)
+	{
+		Saves->RemoveSection(SimSectionName);
+	}
 	if (UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr)
 	{
 		Build->OnPieceChanged.Remove(PieceChangedHandle);
@@ -526,11 +592,23 @@ void UAAHeatBridgeSubsystem::ApplyOutdoorAir()
 	}
 }
 
+void UAAHeatBridgeSubsystem::AddOpening(const FAAPiece& Piece)
+{
+	FOpening Opening;
+	Opening.PieceId = Piece.Id;
+	Opening.Cells = StandInOpeningCells(Piece);
+	Opening.Normal = AABuild::IsRoof(Piece.Type) ? FIntVector(0, 0, 1) : AABuild::WallNormal(Piece.Rotation);
+	Openings.Add(Opening);
+	// Always in the same order, whatever was opened first: a loaded game must go on as the saved one would have.
+	Openings.Sort([](const FOpening& A, const FOpening& B) { return A.PieceId < B.PieceId; });
+}
+
 void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change)
 {
-	if (!bReady)
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	if (!bReady || (Build && Build->IsLoading()))
 	{
-		return;
+		return;  // the sim of a saved game knows the pieces that come with it
 	}
 	const FAAGridBox Cells = Clip(StandInCells(Piece), GetSimBox());
 	const UAAGameSettings& Settings = UAAGameSettings::Get();
@@ -538,16 +616,6 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 	auto DropOpening = [this](int32 PieceId)
 	{
 		Openings.RemoveAll([PieceId](const FOpening& Opening) { return Opening.PieceId == PieceId; });
-	};
-	auto AddOpening = [this](const FAAPiece& Door)
-	{
-		FOpening Opening;
-		Opening.PieceId = Door.Id;
-		Opening.Cells = StandInOpeningCells(Door);
-		Opening.Normal = AABuild::IsRoof(Door.Type) ? FIntVector(0, 0, 1) : AABuild::WallNormal(Door.Rotation);
-		Openings.Add(Opening);
-		// Always in the same order, whatever was opened first: a loaded game must go on as the saved one would have.
-		Openings.Sort([](const FOpening& A, const FOpening& B) { return A.PieceId < B.PieceId; });
 	};
 
 	switch (Change)
@@ -610,6 +678,9 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 			Sim->Heat.SetMachineEnabled(*Machine, false);
 			MachineOfPiece.Remove(Piece.Id);
 		}
+		StandInStores.Remove(Piece.Id);
+		StandInRecipes.Remove(Piece.Id);
+		StandInOff.Remove(Piece.Id);
 		DropOpening(Piece.Id);
 		RefreshCells(Cells);
 		break;
@@ -828,6 +899,12 @@ bool UAAHeatBridgeSubsystem::SetRecipes(int32 PieceId, const TArray<FName>& Reci
 
 bool UAAHeatBridgeSubsystem::SetMachineOn(int32 PieceId, bool bOn)
 {
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
+	if (Piece == nullptr || !AABuild::IsMachine(Piece->Type))
+	{
+		return false;
+	}
 	if (bOn)
 	{
 		StandInOff.Remove(PieceId);
@@ -922,6 +999,316 @@ bool UAAHeatBridgeSubsystem::MoveAllGoods(int32 FromStorePieceId, int32 ToStoreP
 
 double UAAHeatBridgeSubsystem::GetMadeSoFar(FName /*Item*/) const { return 0.0; }
 bool UAAHeatBridgeSubsystem::IsIronBeingMade() const { return false; }
+
+// ---------------------------------------------------------------------------------------------
+// Save and load
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+	/** Runs over the fields of an object whose names are piece ids. False if there is no such object, a name is no id, or Read says so. */
+	bool ForEachPieceField(const FJsonObject& From, const TCHAR* Field, TFunctionRef<bool(int32 /*PieceId*/, const FJsonValue&)> Read)
+	{
+		const TSharedPtr<FJsonObject>* Object = nullptr;
+		if (!From.TryGetObjectField(Field, Object) || Object == nullptr || !Object->IsValid())
+		{
+			return false;
+		}
+		for (const auto& Entry : (*Object)->Values)
+		{
+			int32 Id = 0;
+			const FString Name(Entry.Key);
+			if (!LexTryParseString(Id, *Name) || FString::FromInt(Id) != Name || !Entry.Value.IsValid() || !Read(Id, *Entry.Value))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Over the packed bytes and the size they unpack to: damage is found before anything is unpacked. */
+	double PackedCheck(const uint8* Packed, int64 PackedBytes, int32 Bytes)
+	{
+		return FCrc::MemCrc32(Packed, static_cast<int32>(PackedBytes), static_cast<uint32>(Bytes));
+	}
+
+	/** The sim as text: its own bytes, compressed. Empty if that does not work, which the check of a save refuses. */
+	FString PackSim(FAASimWorld& World, int32& OutBytes, double& OutCheck)
+	{
+		TArray<uint8> Raw;
+		OutBytes = 0;
+		OutCheck = 0.0;
+		if (!World.Save(Raw))
+		{
+			return FString();
+		}
+		TArray<uint8> Packed;
+		int64 PackedBytes = 0;
+		if (!FCompression::CompressMemoryBound(NAME_Zlib, PackedBytes, static_cast<int64>(Raw.Num())))
+		{
+			return FString();
+		}
+		Packed.SetNumUninitialized(static_cast<int32>(PackedBytes));
+		if (!FCompression::CompressMemory(NAME_Zlib, Packed.GetData(), PackedBytes, Raw.GetData(), static_cast<int64>(Raw.Num()), COMPRESS_BiasSpeed))
+		{
+			return FString();
+		}
+		OutBytes = Raw.Num();
+		OutCheck = PackedCheck(Packed.GetData(), PackedBytes, OutBytes);
+		return FBase64::Encode(Packed.GetData(), static_cast<uint32>(PackedBytes));
+	}
+
+	bool UnpackSim(const FString& Text, int32 Bytes, double Check, FAASimWorld& Out, FString& OutError)
+	{
+		TArray<uint8> Packed;
+		TArray<uint8> Raw;
+		OutError = TEXT("its data is damaged");
+		if (Text.IsEmpty() || !FBase64::Decode(Text, Packed) || PackedCheck(Packed.GetData(), Packed.Num(), Bytes) != Check)
+		{
+			return false;
+		}
+		Raw.SetNumUninitialized(Bytes);
+		return FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), static_cast<int64>(Bytes), Packed.GetData(), static_cast<int64>(Packed.Num()))
+			&& Out.Load(Raw, OutError);
+	}
+}
+
+TSharedRef<FJsonObject> UAAHeatBridgeSubsystem::Save() const
+{
+	const TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+	if (!bReady)
+	{
+		return Out;
+	}
+	int32 Bytes = 0;
+	double Check = 0.0;
+	Out->SetNumberField(TEXT("steps"), static_cast<double>(Sim->GetTickCount()));
+	Out->SetStringField(TEXT("world"), PackSim(*Sim, Bytes, Check));
+	Out->SetNumberField(TEXT("world_bytes"), Bytes);
+	Out->SetNumberField(TEXT("world_check"), Check);
+	Out->SetNumberField(TEXT("seconds_owed"), Accumulator);
+	Out->SetNumberField(TEXT("steps_since_outdoor_air"), StepsSinceOutdoorPass);
+
+	// Which sim machine is which piece. -1: the sim refused it when it was placed.
+	const TSharedRef<FJsonObject> Machines = MakeShared<FJsonObject>();
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	for (const FAAPiece& Piece : Build ? Build->GetPieces() : TArray<FAAPiece>())
+	{
+		if (AABuild::IsMachine(Piece.Type))
+		{
+			const int32* Machine = MachineOfPiece.Find(Piece.Id);
+			Machines->SetNumberField(FString::FromInt(Piece.Id), Machine ? *Machine : -1);
+		}
+	}
+	Out->SetObjectField(TEXT("machines"), Machines);
+
+	// STAND-INS: they go when the sim has stores and recipes of its own.
+	const TSharedRef<FJsonObject> Stores = MakeShared<FJsonObject>();
+	for (const auto& Store : StandInStores)
+	{
+		const TSharedRef<FJsonObject> Goods = MakeShared<FJsonObject>();
+		for (const FAAGoodsLine& Line : Store.Value.Lines)
+		{
+			Goods->SetNumberField(Line.Item.ToString(), Line.Quantity);
+		}
+		Stores->SetObjectField(FString::FromInt(Store.Key), Goods);
+	}
+	Out->SetObjectField(TEXT("stores"), Stores);
+	const TSharedRef<FJsonObject> Recipes = MakeShared<FJsonObject>();
+	for (const auto& List : StandInRecipes)
+	{
+		TArray<TSharedPtr<FJsonValue>> Names;
+		for (const FName Name : List.Value)
+		{
+			Names.Add(MakeShared<FJsonValueString>(Name.ToString()));
+		}
+		Recipes->SetArrayField(FString::FromInt(List.Key), Names);
+	}
+	Out->SetObjectField(TEXT("recipes"), Recipes);
+	const TSharedRef<FJsonObject> Off = MakeShared<FJsonObject>();
+	for (const int32 Id : StandInOff)
+	{
+		Off->SetBoolField(FString::FromInt(Id), true);
+	}
+	Out->SetObjectField(TEXT("switched_off"), Off);
+	return Out;
+}
+
+bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError) const
+{
+	// The sim itself. Its bytes carry a checksum.
+	int32 Bytes = 0;
+	double Check = 0.0;
+	FString Text;
+	if (!Saved.TryGetStringField(TEXT("world"), Text) || !AASaved::ReadWhole(Saved, TEXT("world_bytes"), 1, MaxSavedSimBytes, Bytes)
+		|| !AASaved::ReadNumber(Saved, TEXT("world_check"), 0.0, static_cast<double>(MAX_uint32), Check))
+	{
+		OutError = TEXT("its data is missing");
+		return false;
+	}
+	Out.World = MakeUnique<FAASimWorld>();
+	if (!UnpackSim(Text, Bytes, Check, *Out.World, OutError))
+	{
+		return false;
+	}
+	double Steps = 0.0;
+	if (!AASaved::ReadNumber(Saved, TEXT("steps"), 0.0, 1.0e15, Steps) || Steps != static_cast<double>(Out.World->GetTickCount()))
+	{
+		OutError = TEXT("its count of steps is not that of its data");
+		return false;
+	}
+	if (!AASaved::ReadNumber(Saved, TEXT("seconds_owed"), 0.0, 1.0, Out.SecondsOwed)
+		|| !AASaved::ReadWhole(Saved, TEXT("steps_since_outdoor_air"), 0, 1000000, Out.StepsSinceOutdoorPass))
+	{
+		OutError = TEXT("it does not say how far the next step is");
+		return false;
+	}
+
+	// The same box, and the same materials in the same order: the bridge knows them by their place.
+	const FAAMaterialTable& Mine = Sim->Heat.GetMaterials();
+	const FAAMaterialTable& Theirs = Out.World->Heat.GetMaterials();
+	bool bSame = Mine.Num() == Theirs.Num() && Out.World->Heat.GetStats().NumChunks == Sim->Heat.GetStats().NumChunks
+		&& Out.World->Heat.GetParams().CellSize == Sim->Heat.GetParams().CellSize;
+	for (int32 Index = 0; bSame && Index < Mine.Num(); ++Index)
+	{
+		bSame = Mine[Index].Name == Theirs[Index].Name;
+	}
+	if (!bSame)
+	{
+		OutError = TEXT("it was made with other materials or another area");
+		return false;
+	}
+
+	// Every machine among the pieces, and nothing else, has its machine in the sim, in the same place.
+	TMap<int32, const FAAPiece*> ById;
+	int32 MachinesToFind = 0;
+	for (const FAAPiece& Piece : Pieces)
+	{
+		ById.Add(Piece.Id, &Piece);
+		MachinesToFind += AABuild::IsMachine(Piece.Type) ? 1 : 0;
+	}
+	auto IsMachine = [&ById](int32 Id)
+	{
+		const FAAPiece* const* Piece = ById.Find(Id);
+		return Piece && AABuild::IsMachine((*Piece)->Type);
+	};
+	TSet<int32> Taken;
+	int32 MachinesFound = 0;
+	const bool bMachines = ForEachPieceField(Saved, TEXT("machines"), [&](int32 Id, const FJsonValue& Value)
+	{
+		double Number = 0.0;
+		if (!IsMachine(Id) || !Value.TryGetNumber(Number) || !(Number >= -1.0 && Number < Out.World->Heat.NumMachines()) || FMath::FloorToDouble(Number) != Number)
+		{
+			return false;
+		}
+		++MachinesFound;
+		const int32 Machine = static_cast<int32>(Number);
+		if (Machine < 0)
+		{
+			return true;
+		}
+		const FAACellBox Place = ToSim(Clip(StandInCells(*ById[Id]), GetSimBox()));
+		const FAACellBox& There = Out.World->Heat.GetMachine(Machine).Box;
+		bool bTwice = false;
+		Taken.Add(Machine, &bTwice);
+		Out.Machines.Add(Id, Machine);
+		return !bTwice && There.Min == Place.Min && There.Max == Place.Max;
+	});
+	if (!bMachines || MachinesFound != MachinesToFind)
+	{
+		OutError = TEXT("its machines are not those that stand there");
+		return false;
+	}
+
+	// STAND-INS.
+	const bool bStores = ForEachPieceField(Saved, TEXT("stores"), [&](int32 Id, const FJsonValue& Value)
+	{
+		const FAAPiece* const* Piece = ById.Find(Id);
+		const TSharedPtr<FJsonObject>* Lines = nullptr;
+		if (Piece == nullptr || (*Piece)->Type != EAAPieceType::Store || !Value.TryGetObject(Lines) || Lines == nullptr || !Lines->IsValid())
+		{
+			return false;
+		}
+		FAAGoods& Goods = Out.Stores.Add(Id);
+		for (const auto& Line : (*Lines)->Values)
+		{
+			const FName Item(*FString(Line.Key));
+			double Quantity = 0.0;
+			if (!AAGoods::AllItems().Contains(Item) || !Line.Value.IsValid() || !Line.Value->TryGetNumber(Quantity) || !FMath::IsFinite(Quantity) || !(Quantity > 0.0))
+			{
+				return false;
+			}
+			Goods.Add(Item, Quantity);
+		}
+		return true;
+	});
+	if (!bStores)
+	{
+		OutError = TEXT("what lies in its stores makes no sense");
+		return false;
+	}
+	const bool bRecipes = ForEachPieceField(Saved, TEXT("recipes"), [&](int32 Id, const FJsonValue& Value)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Names = nullptr;
+		if (!IsMachine(Id) || !Value.TryGetArray(Names) || Names == nullptr)
+		{
+			return false;
+		}
+		const TArray<FAARecipeView> Possible = GetRecipesFor(ById[Id]->Type);
+		TArray<FName>& List = Out.Recipes.Add(Id);
+		for (const TSharedPtr<FJsonValue>& Entry : *Names)
+		{
+			FString Name;
+			if (!Entry.IsValid() || !Entry->TryGetString(Name) || !Possible.ContainsByPredicate([&Name](const FAARecipeView& View) { return View.Id == FName(*Name); }))
+			{
+				return false;
+			}
+			List.Add(FName(*Name));
+		}
+		return true;
+	});
+	const bool bOff = ForEachPieceField(Saved, TEXT("switched_off"), [&](int32 Id, const FJsonValue& Value)
+	{
+		bool bIsOff = false;
+		Out.Off.Add(Id);
+		return IsMachine(Id) && Value.TryGetBool(bIsOff) && bIsOff;
+	});
+	if (!bRecipes || !bOff)
+	{
+		OutError = TEXT("what its machines are to do makes no sense");
+		return false;
+	}
+	OutError.Reset();
+	return true;
+}
+
+void UAAHeatBridgeSubsystem::Load(FSavedSim& Saved)
+{
+	Sim = MoveTemp(Saved.World);
+	MachineOfPiece = MoveTemp(Saved.Machines);
+	Accumulator = Saved.SecondsOwed;
+	StepsSinceOutdoorPass = Saved.StepsSinceOutdoorPass;
+	StandInStores = MoveTemp(Saved.Stores);
+	StandInRecipes = MoveTemp(Saved.Recipes);
+	StandInOff = MoveTemp(Saved.Off);
+
+	// What follows from the pieces is worked out again.
+	Openings.Reset();
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	for (const FAAPiece& Piece : Build ? Build->GetPieces() : TArray<FAAPiece>())
+	{
+		if (AABuild::HasOpening(Piece.Type) && Piece.bDoorOpen)
+		{
+			AddOpening(Piece);
+		}
+	}
+	UpdateSkyFloor(GetSimBox());
+	bOutdoorBoxesDirty = true;
+	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
+	{
+		Clock->SetSecondsSinceStep(Accumulator);
+	}
+}
 
 FAAHeatBridgeStats UAAHeatBridgeSubsystem::GetStats() const
 {

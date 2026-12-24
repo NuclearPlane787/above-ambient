@@ -7,6 +7,16 @@
 class FJsonObject;
 
 /**
+ * Reading numbers from a saved section: false if the field is missing, no number, not finite, or out of range.
+ */
+namespace AASaved
+{
+	ABOVEAMBIENT_API bool ReadNumber(const FJsonObject& From, const TCHAR* Field, double Min, double Max, double& Out);
+	/** Whole numbers only: 0.5 is refused, not rounded. */
+	ABOVEAMBIENT_API bool ReadWhole(const FJsonObject& From, const TCHAR* Field, int32 Min, int32 Max, int32& Out);
+}
+
+/**
  * One part of a saved game, such as "clock" or "orders". Each feature registers its own, so that saving
  * does not know what it saves. Sections load in the order of Order, then in the order they were added.
  */
@@ -48,12 +58,26 @@ public:
 	FString SaveToString() const;
 	/** False, changing nothing, if the text is no save of this version, a section is missing or a check fails. */
 	bool LoadFromString(const FString& Text, FString& OutError);
-	bool SaveToFile(const FString& Path, FString& OutError) const;
+	/**
+	 * False if the file can't be written, or if what would be written could not be loaded again: then an
+	 * older file stays as it is.
+	 */
+	bool SaveToFile(const FString& Path, FString& OutError);
 	bool LoadFromFile(const FString& Path, FString& OutError);
+
+	/**
+	 * While a saved game is looked over or loaded: its section of this name, else null. For a section that
+	 * speaks of another's things, as the sim does of pieces. A section of lower Order has passed its check.
+	 */
+	const FJsonObject* FindSectionInHand(FName Name) const;
 
 	/** Where F6 saves and F7 loads: <project>/Saved/SaveGames/quick.json, or the path given with -AAQuickSave=. */
 	static FString GetQuickSavePath();
 
 private:
+	/** Reads the text and checks every section. Leaves the root in InHand if all is well. */
+	bool ReadAndCheck(const FString& Text, FString& OutError);
+
 	TArray<FAASaveSection> Sections;
+	TSharedPtr<FJsonObject> InHand;
 };

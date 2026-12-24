@@ -14,6 +14,34 @@ namespace
 	const TCHAR* SaveFormatName = TEXT("AboveAmbient game");
 }
 
+bool AASaved::ReadNumber(const FJsonObject& From, const TCHAR* Field, double Min, double Max, double& Out)
+{
+	const TSharedPtr<FJsonValue> Value = From.TryGetField(Field);
+	// Only a real number: the engine would also take the text "3".
+	if (!Value.IsValid() || Value->Type != EJson::Number)
+	{
+		return false;
+	}
+	const double Number = Value->AsNumber();
+	if (!FMath::IsFinite(Number) || Number < Min || Number > Max)
+	{
+		return false;
+	}
+	Out = Number;
+	return true;
+}
+
+bool AASaved::ReadWhole(const FJsonObject& From, const TCHAR* Field, int32 Min, int32 Max, int32& Out)
+{
+	double Number = 0.0;
+	if (!ReadNumber(From, Field, Min, Max, Number) || FMath::FloorToDouble(Number) != Number)
+	{
+		return false;
+	}
+	Out = static_cast<int32>(Number);
+	return true;
+}
+
 bool UAASaveSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
@@ -57,8 +85,15 @@ FString UAASaveSubsystem::SaveToString() const
 	return Text;
 }
 
-bool UAASaveSubsystem::LoadFromString(const FString& Text, FString& OutError)
+const FJsonObject* UAASaveSubsystem::FindSectionInHand(FName Name) const
 {
+	const TSharedPtr<FJsonObject>* Object = nullptr;
+	return InHand.IsValid() && InHand->TryGetObjectField(Name.ToString(), Object) && Object ? Object->Get() : nullptr;
+}
+
+bool UAASaveSubsystem::ReadAndCheck(const FString& Text, FString& OutError)
+{
+	InHand.Reset();
 	TSharedPtr<FJsonObject> Root;
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
 	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
@@ -78,38 +113,63 @@ bool UAASaveSubsystem::LoadFromString(const FString& Text, FString& OutError)
 		OutError = FString::Printf(TEXT("the save is version %g; this build reads version %d"), Version, SaveVersion);
 		return false;
 	}
-	TArray<TSharedPtr<FJsonObject>> Saved;
+	InHand = Root;
 	for (const FAASaveSection& Section : Sections)
 	{
-		const TSharedPtr<FJsonObject>* Object = nullptr;
-		if (!Root->TryGetObjectField(Section.Name.ToString(), Object) || Object == nullptr || !Object->IsValid())
+		const FJsonObject* Saved = FindSectionInHand(Section.Name);
+		FString Why;
+		if (Saved == nullptr)
 		{
 			OutError = FString::Printf(TEXT("the save has no part named %s"), *Section.Name.ToString());
-			return false;
 		}
-		FString Why;
-		if (!Section.Check(**Object, Why))
+		else if (!Section.Check(*Saved, Why))
 		{
 			OutError = FString::Printf(TEXT("%s: %s"), *Section.Name.ToString(), *Why);
-			return false;
 		}
-		Saved.Add(*Object);
-	}
-	// By value: loading a section may add or remove one.
-	const TArray<FAASaveSection> ToLoad = Sections;
-	for (int32 Index = 0; Index < ToLoad.Num(); ++Index)
-	{
-		ToLoad[Index].Load(*Saved[Index]);
+		else
+		{
+			continue;
+		}
+		InHand.Reset();
+		return false;
 	}
 	OutError.Reset();
 	return true;
 }
 
-bool UAASaveSubsystem::SaveToFile(const FString& Path, FString& OutError) const
+bool UAASaveSubsystem::LoadFromString(const FString& Text, FString& OutError)
 {
+	if (!ReadAndCheck(Text, OutError))
+	{
+		return false;
+	}
+	// By value: loading a section may add or remove one.
+	const TArray<FAASaveSection> ToLoad = Sections;
+	for (const FAASaveSection& Section : ToLoad)
+	{
+		if (const FJsonObject* Saved = FindSectionInHand(Section.Name))
+		{
+			Section.Load(*Saved);
+		}
+	}
+	InHand.Reset();
+	return true;
+}
+
+bool UAASaveSubsystem::SaveToFile(const FString& Path, FString& OutError)
+{
+	const FString Text = SaveToString();
+	FString Why;
+	const bool bSound = ReadAndCheck(Text, Why);
+	InHand.Reset();
+	if (!bSound)
+	{
+		OutError = FString::Printf(TEXT("it could not be loaded again (%s)"), *Why);
+		return false;
+	}
 	// To a second file first, then in one move: a crash or a full disk never costs the older save.
 	const FString Temporary = Path + TEXT(".tmp");
-	if (!FFileHelper::SaveStringToFile(SaveToString(), *Temporary, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
+	if (!FFileHelper::SaveStringToFile(Text, *Temporary, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
 		|| !IFileManager::Get().Move(*Path, *Temporary, /*bReplace*/ true))
 	{
 		OutError = FString::Printf(TEXT("could not write %s"), *Path);

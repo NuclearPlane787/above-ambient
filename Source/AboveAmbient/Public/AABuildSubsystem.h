@@ -6,6 +6,7 @@
 #include "AABuildSubsystem.generated.h"
 
 class AAAPieceRenderer;
+class FJsonObject;
 
 enum class EAAPieceChange : uint8
 {
@@ -29,6 +30,7 @@ class ABOVEAMBIENT_API UAABuildSubsystem : public UWorldSubsystem
 
 public:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
 	/**
@@ -92,31 +94,24 @@ public:
 	/** A small closed hut on one foundation: 1 foundation, 4 walls (door on -X), 1 roof. Returns pieces placed. */
 	int32 PlaceSmallHut(const FIntVector& Origin, int32* OutDoorId = nullptr);
 
-	// ---- Save and load ----
+	// ---- Save and load: the section "pieces" of a saved game ----
 
-	/** Version written into save files. Load refuses anything else. */
-	static constexpr int32 SaveVersion = 1;
+	/** What the section holds. Piece ids are kept, because other sections speak of them, and new ids go on after them. */
+	struct FSavedPieces
+	{
+		TArray<FAAPiece> Pieces;
+		int32 NextId = 1;
+		int32 StationStoreId = 0;
+		int32 StationBoardId = 0;
+	};
+	/** Reads the section. False, with the reason, if anything in it is malformed or two pieces are in each other's way. */
+	static bool ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError);
 
 	/**
-	 * The placed pieces as JSON text: type, grid position, rotation and door state of each, in the
-	 * order they were placed. Temperatures are not saved: after a load the sim starts the pieces at
-	 * ambient.
+	 * True while a saved game's pieces take the place of the present ones. OnPieceChanged tells of each as
+	 * always; who has a section of his own in the saved game (the sim) may wait for that instead.
 	 */
-	FString SavePiecesToString() const;
-
-	/**
-	 * Replaces every placed piece with the ones in the text. The text is checked as a whole first: if
-	 * it is not a save of this version, or any entry is malformed, nothing changes, false is returned
-	 * and OutError says why. A well-formed piece that does not fit (outside the build area, in the
-	 * way of an earlier one) is left out and counted in OutSkipped.
-	 */
-	bool LoadPiecesFromString(const FString& Text, FString& OutError, int32* OutSkipped = nullptr);
-
-	bool SavePiecesToFile(const FString& Path, FString& OutError) const;
-	bool LoadPiecesFromFile(const FString& Path, FString& OutError, int32* OutSkipped = nullptr);
-
-	/** Where F6 saves and F7 loads: <project>/Saved/SaveGames/pieces.json, or the path given with -AAQuickSave= (harness runs). */
-	static FString GetQuickSavePath();
+	bool IsLoading() const { return bLoading; }
 
 	/** Called after every change, with the piece as it is now (or was, when removed). */
 	FAAOnPieceChanged OnPieceChanged;
@@ -138,6 +133,9 @@ public:
 private:
 	void RefreshVisuals();
 	bool IsPieceOfType(int32 Id, EAAPieceType Type) const;
+	static FText GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others);
+	TSharedRef<FJsonObject> Save() const;
+	void Load(const FSavedPieces& Saved);
 
 	TArray<FAAPiece> Pieces;
 	int32 NextId = 1;
@@ -147,6 +145,7 @@ private:
 	bool bVisualsEnabled = true;
 	int32 VisualsBatchDepth = 0;
 	bool bVisualsDirty = false;
+	bool bLoading = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AAAPieceRenderer> Renderer;

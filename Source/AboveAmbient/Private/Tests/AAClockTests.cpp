@@ -3,7 +3,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AAEnvironment.h"
-#include "AAGameSettings.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Components/DirectionalLightComponent.h"
@@ -18,14 +17,6 @@ namespace
 	{
 		return Clock->GetDay() * 24.0 + Clock->GetHours();
 	}
-
-	/** Sets the sim's time budget per frame for one test. */
-	struct FBudget
-	{
-		explicit FBudget(float Ms) : Was(UAAGameSettings::Get().SimBudgetMsPerFrame) { GetMutableDefault<UAAGameSettings>()->SimBudgetMsPerFrame = Ms; }
-		~FBudget() { GetMutableDefault<UAAGameSettings>()->SimBudgetMsPerFrame = Was; }
-		float Was;
-	};
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAClockFollowsSimTest, "AboveAmbient.TimeOfDay.ClockCountsTheSimsSteps", AATests::Flags)
@@ -122,7 +113,7 @@ bool FAAClockSlowsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	// A PC that manages one step a frame, asked for eight times the speed at 10 frames a second: 8 steps a frame.
-	const FBudget Budget(0.0f);
+	const AATests::FSimBudget Budget(0.0f);
 	const double HoursPerStep = Heat->GetStepSeconds() * 36.0 / 3600.0;
 	const double Start = ClockTotal(Clock);
 	Clock->SetGameSpeed(8.0);

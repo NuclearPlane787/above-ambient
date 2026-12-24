@@ -3,69 +3,130 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AABuildSubsystem.h"
+#include "AABuildToolComponent.h"
+#include "AAGameWindows.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAPieceYard.h"
 #include "AAPlayerController.h"
+#include "AASaveSubsystem.h"
+#include "AATimeOfDaySubsystem.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "GameFramework/Pawn.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 
-namespace
+// Saving, version 2 (spec 004, B7): F6 and F7 bring back the whole game, or change nothing.
+
+namespace AASaveTest
 {
-	/** Type, place, rotation and door of every piece, in order: what a save must bring back. */
+	/** Number, type, place, turn and door of every piece, in order: what a save must bring back. */
 	FString DescribePieces(const UAABuildSubsystem* Build)
 	{
 		FString Text;
 		for (const FAAPiece& Piece : Build->GetPieces())
 		{
-			Text += FString::Printf(TEXT("%s@%d,%d,%d r%d %s; "), AABuild::TypeId(Piece.Type), Piece.Origin.X, Piece.Origin.Y, Piece.Origin.Z,
+			Text += FString::Printf(TEXT("%d %s@%d,%d,%d r%d %s; "), Piece.Id, AABuild::TypeId(Piece.Type), Piece.Origin.X, Piece.Origin.Y, Piece.Origin.Z,
 				static_cast<int32>(Piece.Rotation), Piece.bDoorOpen ? TEXT("open") : TEXT("shut"));
 		}
 		return Text;
 	}
 
-	FAAPiece SaveTestPiece(EAAPieceType Type, const FIntVector& Origin, uint8 Rotation)
+	FAAPiece Piece(EAAPieceType Type, const FIntVector& Origin, uint8 Rotation = 0)
 	{
-		FAAPiece Piece;
-		Piece.Type = Type;
-		Piece.Origin = Origin;
-		Piece.Rotation = Rotation;
-		return Piece;
+		FAAPiece Out;
+		Out.Type = Type;
+		Out.Origin = Origin;
+		Out.Rotation = Rotation;
+		return Out;
+	}
+
+	/** A world with everything that is saved in it. */
+	struct FGame
+	{
+		explicit FGame(bool bVisuals = false)
+			: World(false)
+			, Build(World->GetSubsystem<UAABuildSubsystem>())
+			, Heat(World->GetSubsystem<UAAHeatBridgeSubsystem>())
+			, Clock(World->GetSubsystem<UAATimeOfDaySubsystem>())
+			, Saves(World->GetSubsystem<UAASaveSubsystem>())
+		{
+			if (Build)
+			{
+				Build->SetVisualsEnabled(bVisuals);
+			}
+		}
+		bool IsReady() const { return Build && Heat && Heat->IsReady() && Clock && Saves; }
+
+		/** The first door wall (or the first piece of another type). */
+		int32 Find(EAAPieceType Type) const
+		{
+			const FAAPiece* Found = Build->GetPieces().FindByPredicate([Type](const FAAPiece& Each) { return Each.Type == Type; });
+			return Found ? Found->Id : 0;
+		}
+
+		AATests::FTestWorld World;
+		UAABuildSubsystem* Build;
+		UAAHeatBridgeSubsystem* Heat;
+		UAATimeOfDaySubsystem* Clock;
+		UAASaveSubsystem* Saves;
+	};
+
+	/** The hut with its stove and its door open, a bloomery, walls in all four turns and the field station. */
+	void BuildBase(FAutomationTestBase& Test, FGame& Game)
+	{
+		Test.TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Game.Build, FIntVector(-4, -4, 0)), 17);
+		Test.TestTrue(TEXT("The hut's door opens"), Game.Build->SetDoorOpen(Game.Find(EAAPieceType::DoorWall), true));
+		Test.TestTrue(TEXT("Bloomery placed"), Game.Build->PlacePiece(Piece(EAAPieceType::Bloomery, FIntVector(12, 0, 0))) != 0);
+		for (uint8 Rotation = 0; Rotation < 4; ++Rotation)
+		{
+			Test.TestTrue(TEXT("Wall placed"), Game.Build->PlacePiece(Piece(EAAPieceType::Wall, FIntVector(20 + 8 * Rotation, 20, 0), Rotation)) != 0);
+		}
+		Test.TestTrue(TEXT("A foundation at the edge of the build area"), Game.Build->PlacePiece(Piece(EAAPieceType::Foundation, FIntVector(-64, 60, 0))) != 0);
+		Test.TestEqual(TEXT("Station pieces"), Game.Build->PlaceFieldStation(FIntVector(-24, -4, 0)), 8);
+	}
+
+	/** Reads a save, lets Change at one of its parts, and writes it again. */
+	FString Damage(const FString& Text, const TCHAR* Part, TFunctionRef<void(FJsonObject&)> Change)
+	{
+		TSharedPtr<FJsonObject> Root;
+		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), Root);
+		Change(Part ? *Root->GetObjectField(Part) : *Root);
+		FString Out;
+		FJsonSerializer::Serialize(Root.ToSharedRef(), TJsonWriterFactory<>::Create(&Out));
+		return Out;
 	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveRoundTripTest, "AboveAmbient.Save.PiecesRoundTrip", AATests::Flags)
 bool FAASaveRoundTripTest::RunTest(const FString& Parameters)
 {
-	AATests::FTestWorld World(false);
-	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
-	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
-	if (!TestNotNull(TEXT("Build subsystem"), Build) || !TestNotNull(TEXT("Heat bridge"), Heat) || !TestTrue(TEXT("Heat bridge ready"), Heat->IsReady()))
+	using namespace AASaveTest;
+	FGame Game;
+	if (!TestTrue(TEXT("Subsystems"), Game.IsReady()))
 	{
 		return false;
 	}
-	Build->SetVisualsEnabled(false);
-
-	// A base: the hut with its door open, a bloomery beside it, and walls in all four rotations.
-	TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Build, FIntVector(-4, -4, 0)), 17);
-	int32 DoorId = 0;
-	for (const FAAPiece& Piece : Build->GetPieces())
-	{
-		DoorId = Piece.Type == EAAPieceType::DoorWall ? Piece.Id : DoorId;
-	}
-	TestTrue(TEXT("The hut's door opens"), Build->SetDoorOpen(DoorId, true));
-	TestTrue(TEXT("Bloomery placed"), Build->PlacePiece(SaveTestPiece(EAAPieceType::Bloomery, FIntVector(12, 0, 0), 0)) != 0);
-	for (uint8 Rotation = 0; Rotation < 4; ++Rotation)
-	{
-		TestTrue(TEXT("Wall placed"), Build->PlacePiece(SaveTestPiece(EAAPieceType::Wall, FIntVector(20 + 8 * Rotation, 20, 0), Rotation)) != 0);
-	}
-	TestTrue(TEXT("A foundation at the edge of the build area"), Build->PlacePiece(SaveTestPiece(EAAPieceType::Foundation, FIntVector(-64, 60, 0), 0)) != 0);
+	UAABuildSubsystem* Build = Game.Build;
+	UAAHeatBridgeSubsystem* Heat = Game.Heat;
+	BuildBase(*this, Game);
+	// A gap in the numbers: a piece built and removed again. The next number is not one more than the last in the list.
+	TestTrue(TEXT("Built and removed"), Build->RemovePiece(Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(40, -20, 0)))));
 	const int32 PieceCount = Build->GetPieces().Num();
-	TestEqual(TEXT("Pieces in the base"), PieceCount, 23);
+	TestEqual(TEXT("Pieces in the base"), PieceCount, 31);
 	const FString Before = DescribePieces(Build);
-	const FAAPiece DoorBefore = *Build->FindPiece(DoorId);
+	const int32 Store = Build->GetStationStore();
+	const int32 Board = Build->GetStationBoard();
+	TestTrue(TEXT("The station has its store and board"), Store != 0 && Board != 0);
+	const FAAPiece DoorBefore = *Build->FindPiece(Game.Find(EAAPieceType::DoorWall));
 	const FAAGridBox Doorway = AABuild::GetOpeningFaces(DoorBefore).Cells;
 	const FIntVector StoveCell(1, -2, 0);
 	const FString StoveMaterial = Heat->GetCellMaterialName(StoveCell);
@@ -73,127 +134,313 @@ bool FAASaveRoundTripTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Before: the open doorway is air"), Heat->IsAirCell(Doorway.Min));
 
 	// Save.
-	const FString Saved = Build->SavePiecesToString();
-	AddInfo(FString::Printf(TEXT("A save of %d pieces is %d characters"), PieceCount, Saved.Len()));
-	TestTrue(TEXT("The save says what it is"), Saved.Contains(TEXT("\"format\": \"AboveAmbient pieces\"")));
-	TestTrue(TEXT("The save carries its version"), Saved.Contains(FString::Printf(TEXT("\"version\": %d"), UAABuildSubsystem::SaveVersion)));
-	TestEqual(TEXT("Saving twice gives the same text"), Build->SavePiecesToString(), Saved);
+	const FString Saved = Game.Saves->SaveToString();
+	AddInfo(FString::Printf(TEXT("A save of %d pieces is %d kB"), PieceCount, Saved.Len() / 1024));
+	TestTrue(TEXT("The save says what it is"), Saved.Contains(TEXT("\"format\": \"AboveAmbient game\"")));
+	TestTrue(TEXT("The save carries its version"), Saved.Contains(FString::Printf(TEXT("\"version\": %d"), UAASaveSubsystem::SaveVersion)));
+	TestTrue(TEXT("Saving twice gives the same text"), Game.Saves->SaveToString() == Saved);
+	TestNull(TEXT("Nothing is in hand outside a load"), Game.Saves->FindSectionInHand(TEXT("pieces")));
 
 	// Change the base, then load: the saved base is back, piece for piece.
 	Build->RemoveAllPieces();
 	TestEqual(TEXT("Emptied"), Build->GetPieces().Num(), 0);
 	TestTrue(TEXT("Emptied: the stove's cell is air"), Heat->IsAirCell(StoveCell));
-	TestTrue(TEXT("Something else built meanwhile"), Build->PlacePiece(SaveTestPiece(EAAPieceType::Stove, FIntVector(0, 0, 0), 0)) != 0);
+	TestTrue(TEXT("Something else built meanwhile"), Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(0, 0, 0))) != 0);
 	FString Error;
-	int32 Skipped = -1;
-	TestTrue(TEXT("The save loads"), Build->LoadPiecesFromString(Saved, Error, &Skipped));
+	TestTrue(TEXT("The save loads"), Game.Saves->LoadFromString(Saved, Error));
 	TestEqual(TEXT("No error text"), Error, FString());
-	TestEqual(TEXT("Nothing left out"), Skipped, 0);
-	TestEqual(TEXT("Piece count after loading"), Build->GetPieces().Num(), PieceCount);
-	TestEqual(TEXT("Every piece is back: type, place, rotation, door"), DescribePieces(Build), Before);
+	TestFalse(TEXT("The loading is over"), Build->IsLoading());
+	TestEqual(TEXT("Every piece is back: number, type, place, turn, door"), DescribePieces(Build), Before);
+	TestEqual(TEXT("The station's store is known again"), Build->GetStationStore(), Store);
+	TestEqual(TEXT("The station's board is known again"), Build->GetStationBoard(), Board);
 
 	// The sim sees the loaded base as it saw the built one.
 	TestEqual(TEXT("After: the stove's cell material"), Heat->GetCellMaterialName(StoveCell), StoveMaterial);
+	TestTrue(TEXT("After: what was built meanwhile is gone"), Heat->IsAirCell(FIntVector(0, 0, 0)));
 	TestTrue(TEXT("After: the open doorway is air"), Heat->IsAirCell(Doorway.Min));
-	TestFalse(TEXT("After: the wall beside the doorway is solid"), Heat->IsAirCell(AABuild::GetCells(DoorBefore).Min));
+	TestFalse(TEXT("After: the wall beside the doorway is solid"), Heat->IsAirCell(AABuild::GetFaces(DoorBefore).Cells.Min));
 	TestFalse(TEXT("After: the bloomery's cells are solid"), Heat->IsAirCell(FIntVector(12, 0, 0)));
+	TestTrue(TEXT("Loads a second time, and saves the same text"), Game.Saves->LoadFromString(Saved, Error) && Game.Saves->SaveToString() == Saved);
 	Heat->AdvanceSim(30.0, false, 300, 30.0);
 	TestTrue(TEXT("After: the loaded stove heats"), Heat->GetCellCelsius(StoveCell) > Heat->GetAmbientCelsius() + 5.0);
+	// The door still belongs to its opening: shut, its cells are wall again.
+	TestTrue(TEXT("After: the door shuts"), Build->SetDoorOpen(DoorBefore.Id, false) && !Heat->IsAirCell(Doorway.Min));
+	// New numbers go on after the saved ones: none is given twice, not even that of a piece long gone.
+	const int32 Next = Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(40, 0, 0)));
+	TestEqual(TEXT("The next piece gets the next number"), Next, PieceCount + 2);
 
-	// Loading the same save again changes nothing; saving again gives the same text.
-	TestTrue(TEXT("Loads a second time"), Build->LoadPiecesFromString(Saved, Error, &Skipped));
-	TestEqual(TEXT("Same pieces"), DescribePieces(Build), Before);
-	TestEqual(TEXT("Same save text"), Build->SavePiecesToString(), Saved);
-
-	// Through a file.
-	const FString Path = FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests"), TEXT("pieces-roundtrip.json"));
-	TestTrue(TEXT("Saved to a file"), Build->SavePiecesToFile(Path, Error));
-	Build->RemoveAllPieces();
-	TestTrue(TEXT("Loaded from the file"), Build->LoadPiecesFromFile(Path, Error, &Skipped));
-	TestEqual(TEXT("Same pieces from the file"), DescribePieces(Build), Before);
+	// Into another game, through a file.
+	const FString Path = FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests"), TEXT("roundtrip.json"));
+	TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Saved, Error));
+	TestTrue(TEXT("Saved to a file"), Game.Saves->SaveToFile(Path, Error));
+	TestFalse(TEXT("No half-written file is left"), IFileManager::Get().FileExists(*(Path + TEXT(".tmp"))));
+	{
+		FGame Other;
+		Other.Build->PlaceFieldStation(FIntVector(0, 0, 0));
+		TestTrue(TEXT("Loaded from the file"), Other.Saves->LoadFromFile(Path, Error));
+		TestEqual(TEXT("Same pieces from the file"), DescribePieces(Other.Build), Before);
+		TestTrue(TEXT("Same everything"), Other.Saves->SaveToString() == Saved);
+		TestEqual(TEXT("...and the same station"), Other.Build->GetStationStore(), Store);
+	}
 	IFileManager::Get().Delete(*Path);
-	TestFalse(TEXT("A missing file does not load"), Build->LoadPiecesFromFile(Path, Error, &Skipped));
+	TestFalse(TEXT("A missing file does not load"), Game.Saves->LoadFromFile(Path, Error));
 	TestTrue(TEXT("...and says so"), Error.Contains(TEXT("could not read")));
-	TestEqual(TEXT("...and leaves the base alone"), DescribePieces(Build), Before);
+	TestTrue(TEXT("...and leaves the game alone"), Game.Saves->SaveToString() == Saved);
 
-	// An empty base saves and loads too.
+	// An empty world saves and loads too, and knows no station.
 	Build->RemoveAllPieces();
-	const FString Empty = Build->SavePiecesToString();
-	TestTrue(TEXT("Something placed"), Build->PlacePiece(SaveTestPiece(EAAPieceType::Stove, FIntVector(0, 0, 0), 0)) != 0);
-	TestTrue(TEXT("The empty save loads"), Build->LoadPiecesFromString(Empty, Error, &Skipped));
-	TestEqual(TEXT("...to an empty base"), Build->GetPieces().Num(), 0);
+	const FString Empty = Game.Saves->SaveToString();
+	TestTrue(TEXT("The station again"), Game.Saves->LoadFromString(Saved, Error) && Build->GetStationStore() == Store);
+	TestTrue(TEXT("The empty save loads"), Game.Saves->LoadFromString(Empty, Error));
+	TestEqual(TEXT("...to an empty world"), Build->GetPieces().Num(), 0);
+	TestTrue(TEXT("...without a station"), Build->GetStationStore() == 0 && Build->GetStationBoard() == 0);
+	TestTrue(TEXT("...and without machines"), Heat->GetStats().Machines == 0 && Heat->IsAirCell(StoveCell));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveGoesOnTest, "AboveAmbient.Save.ALoadedGameGoesOnAsTheSavedOne", AATests::Flags)
+bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
+{
+	using namespace AASaveTest;
+	// In the evening, with fires, open vents and a door, the outdoor air stirred, and time running at
+	// uneven frames: everything that may differ between a game and its copy.
+	FGame Game;
+	FGame Copy;
+	if (!TestTrue(TEXT("Subsystems"), Game.IsReady() && Copy.IsReady()))
+	{
+		return false;
+	}
+	auto Frames = [](FGame& On, int32 Count, int32 Seed)
+	{
+		FRandomStream Random(Seed);
+		for (int32 Frame = 0; Frame < Count; ++Frame)
+		{
+			On.World.Tick(1, Random.FRandRange(0.004f, 0.05f));
+		}
+	};
+	Game.Heat->SetOutdoorAirFollowsAmbient(true);
+	Copy.Heat->SetOutdoorAirFollowsAmbient(true);
+	const AATests::FSimBudget Budget(1000.0f);  // no step is lost to a busy PC: that would be a difference of the PC, not of the game
+	Game.Clock->SetHours(19.3);
+	BuildBase(*this, Game);
+	// A hut with a vent in every wall and in the roof.
+	for (uint8 Rotation = 0; Rotation < 4; ++Rotation)
+	{
+		TestTrue(TEXT("Vent wall placed"), Game.Build->PlacePiece(Piece(EAAPieceType::WallVent, FIntVector(-40 + (Rotation == 0 ? 4 : 0), 20 + (Rotation == 1 ? 4 : 0), 0), Rotation)) != 0);
+	}
+	TestTrue(TEXT("Vent roof placed"), Game.Build->PlacePiece(Piece(EAAPieceType::RoofVent, FIntVector(-40, 20, AABuild::WallHeight))) != 0);
+	TArray<int32> Vents;
+	for (const FAAPiece& Each : Game.Build->GetPieces())
+	{
+		if (Each.Type == EAAPieceType::WallVent || Each.Type == EAAPieceType::RoofVent)
+		{
+			Vents.Insert(Each.Id, 0);  // the last first
+		}
+	}
+	Game.Clock->SetGameSpeed(8.0);
+	Copy.Clock->SetGameSpeed(8.0);
+	Frames(Game, 200, 1);
+	for (const int32 Vent : Vents)
+	{
+		TestTrue(TEXT("Vent opened"), Game.Build->SetDoorOpen(Vent, true));
+		Frames(Game, 7, Vent);
+	}
+	Game.Heat->PutGoods(Game.Build->GetStationStore(), { { TEXT("brick"), 27.0 }, { TEXT("clay"), 40.123456 } });
+	TestTrue(TEXT("Recipes set"), Game.Heat->SetRecipes(Game.Find(EAAPieceType::Bloomery), { TEXT("iron_bloom") }));
+	TestTrue(TEXT("The stove is switched off"), Game.Heat->SetMachineOn(Game.Find(EAAPieceType::Stove), false));
+
+	// In the middle of a step.
+	const FString Saved = Game.Saves->SaveToString();
+	TestTrue(TEXT("Part of a step is owed"), Game.Clock->GetDrawnHours() != Game.Clock->GetHours());
+	Copy.Build->PlaceFieldStation(FIntVector(8, 8, 0));
+	Frames(Copy, 50, 5);
+	FString Error;
+	if (!TestTrue(TEXT("Loads into another game"), Copy.Saves->LoadFromString(Saved, Error)))
+	{
+		AddError(Error);
+		return false;
+	}
+	TestEqual(TEXT("The same step"), Copy.Heat->GetStepCount(), Game.Heat->GetStepCount());
+	TestTrue(TEXT("The same time, to the last bit"), Copy.Clock->GetHours() == Game.Clock->GetHours() && Copy.Clock->GetDrawnHours() == Game.Clock->GetDrawnHours() && Copy.Clock->GetDay() == Game.Clock->GetDay());
+	FAAGoods Goods;
+	TestTrue(TEXT("The same goods"), Copy.Heat->GetStoreGoods(Copy.Build->GetStationStore(), Goods) && Goods.Count(TEXT("clay")) == 40.123456 && Goods.Count(TEXT("brick")) == 27.0);
+	FAAMachineView View;
+	TestTrue(TEXT("The same recipes"), Copy.Heat->GetMachineView(Copy.Find(EAAPieceType::Bloomery), View) && View.Recipes == TArray<FName>({ TEXT("iron_bloom") }) && View.bOn);
+	TestTrue(TEXT("The stove is off"), Copy.Heat->GetMachineView(Copy.Find(EAAPieceType::Stove), View) && !View.bOn);
+
+	// Both go on through the same frames, and through the same changes.
+	const uint64 StepsThen = Game.Heat->GetStepCount();
+	for (FGame* Each : { &Game, &Copy })
+	{
+		Frames(*Each, 400, 11);
+		Each->Build->SetDoorOpen(Vents[1], false);
+		Each->Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(-39, 21, 0)));
+		Each->Build->RemovePiece(Each->Find(EAAPieceType::Bloomery));
+		Frames(*Each, 400, 12);
+	}
+	TestTrue(FString::Printf(TEXT("A thousand steps on (%llu)"), Game.Heat->GetStepCount() - StepsThen), Game.Heat->GetStepCount() - StepsThen > 1000);
+	int32 Different = 0;
+	TArray<float> Mine;
+	TArray<float> Theirs;
+	const FAAGridBox Box = UAAHeatBridgeSubsystem::GetSimBox();
+	for (int32 Z = Box.Min.Z; Z < Box.Max.Z; ++Z)
+	{
+		Game.Heat->CopyLayerKelvin(Z, Mine);
+		Copy.Heat->CopyLayerKelvin(Z, Theirs);
+		for (int32 Index = 0; Index < Mine.Num() && Index < Theirs.Num(); ++Index)
+		{
+			Different += Mine[Index] != Theirs[Index] ? 1 : 0;
+		}
+		Different += Mine.Num() != Theirs.Num() ? 1 : 0;
+	}
+	TestEqual(TEXT("Cells whose temperature differs in the last bit"), Different, 0);
+	TestTrue(TEXT("All that is saved is the same, to the last bit"), Game.Saves->SaveToString() == Copy.Saves->SaveToString());
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveRefusesDamageTest, "AboveAmbient.Save.DamagedSavesAreRefused", AATests::Flags)
 bool FAASaveRefusesDamageTest::RunTest(const FString& Parameters)
 {
-	AATests::FTestWorld World(false);
-	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
-	if (!TestNotNull(TEXT("Build subsystem"), Build))
+	using namespace AASaveTest;
+	FGame Game;
+	if (!TestTrue(TEXT("Subsystems"), Game.IsReady()))
 	{
 		return false;
 	}
-	Build->SetVisualsEnabled(false);
-	TestEqual(TEXT("Hut pieces"), Build->PlaceSmallHut(FIntVector(0, 0, 0)) > 0, true);
-	const FString Before = DescribePieces(Build);
+	BuildBase(*this, Game);
+	Game.Heat->AdvanceSim(1.0, true);
+	Game.Heat->PutGoods(Game.Build->GetStationStore(), { { TEXT("clay"), 40.0 } });
+	const FString Good = Game.Saves->SaveToString();
 
-	const TCHAR* Head = TEXT("{ \"format\": \"AboveAmbient pieces\", \"version\": 1, \"pieces\": [");
-	const TCHAR* Good = TEXT("{ \"type\": \"Stove\", \"x\": 30, \"y\": 30, \"z\": 0, \"rotation\": 0, \"doorOpen\": false }");
-
-	struct FCase
-	{
-		const TCHAR* What;
-		FString Text;
-		const TCHAR* ErrorPart;
-	};
-	const FCase Cases[] = {
-		{ TEXT("empty text"), TEXT(""), TEXT("not JSON") },
-		{ TEXT("not JSON"), TEXT("pieces: many"), TEXT("not JSON") },
-		{ TEXT("cut off in the middle"), FString(Head) + Good + TEXT(", { \"type\": \"Wa"), TEXT("not JSON") },
-		{ TEXT("some other JSON"), TEXT("{ \"hello\": 1 }"), TEXT("not a save file of placed pieces") },
-		{ TEXT("another format name"), TEXT("{ \"format\": \"something else\", \"version\": 1, \"pieces\": [] }"), TEXT("not a save file of placed pieces") },
-		{ TEXT("no version"), TEXT("{ \"format\": \"AboveAmbient pieces\", \"pieces\": [] }"), TEXT("no version") },
-		{ TEXT("a newer version"), TEXT("{ \"format\": \"AboveAmbient pieces\", \"version\": 2, \"pieces\": [] }"), TEXT("version 2") },
-		{ TEXT("version 0"), TEXT("{ \"format\": \"AboveAmbient pieces\", \"version\": 0, \"pieces\": [] }"), TEXT("version 0") },
-		{ TEXT("no list of pieces"), TEXT("{ \"format\": \"AboveAmbient pieces\", \"version\": 1 }"), TEXT("no list of pieces") },
-		{ TEXT("pieces is not a list"), TEXT("{ \"format\": \"AboveAmbient pieces\", \"version\": 1, \"pieces\": 5 }"), TEXT("no list of pieces") },
-		{ TEXT("a piece that is a number"), FString(Head) + Good + TEXT(", 7 ] }"), TEXT("piece 2 is not an object") },
-		{ TEXT("an unknown type"), FString(Head) + TEXT("{ \"type\": \"Castle\", \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("piece 1 has an unknown type") },
-		{ TEXT("a type in the wrong case"), FString(Head) + TEXT("{ \"type\": \"stove\", \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("unknown type") },
-		{ TEXT("no type"), FString(Head) + TEXT("{ \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("unknown type") },
-		{ TEXT("a missing coordinate"), FString(Head) + TEXT("{ \"type\": \"Stove\", \"x\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("no usable position") },
-		{ TEXT("half a metre"), FString(Head) + TEXT("{ \"type\": \"Stove\", \"x\": 0.5, \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("no usable position") },
-		{ TEXT("a coordinate as text"), FString(Head) + TEXT("{ \"type\": \"Stove\", \"x\": \"three\", \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("no usable position") },
-		{ TEXT("a coordinate far too large"), FString(Head) + TEXT("{ \"type\": \"Stove\", \"x\": 1e30, \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false } ] }"), TEXT("no usable position") },
-		{ TEXT("rotation 4"), FString(Head) + TEXT("{ \"type\": \"Wall\", \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": 4, \"doorOpen\": false } ] }"), TEXT("no usable rotation") },
-		{ TEXT("rotation -1"), FString(Head) + TEXT("{ \"type\": \"Wall\", \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": -1, \"doorOpen\": false } ] }"), TEXT("no usable rotation") },
-		{ TEXT("no door state"), FString(Head) + TEXT("{ \"type\": \"Wall\", \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": 1 } ] }"), TEXT("door") },
-		{ TEXT("a good piece and then a bad one"), FString(Head) + Good + TEXT(", { \"type\": \"Wall\", \"x\": 0, \"y\": 0, \"z\": 0, \"rotation\": 9, \"doorOpen\": false } ] }"), TEXT("piece 2 has no usable rotation") },
-	};
-	for (const FCase& Case : Cases)
+	// Something else has happened since, and stays if a file is refused.
+	TestTrue(TEXT("One more stove"), Game.Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(40, 0, 0))) != 0);
+	Game.Heat->AdvanceSim(1.0, true);
+	const FString Before = Game.Saves->SaveToString();
+	const uint32 Revision = Game.Build->GetRevision();
+	int32 Refused = 0;
+	auto Refuse = [&](const TCHAR* What, const FString& Text, const TCHAR* ErrorPart)
 	{
 		FString Error;
-		int32 Skipped = -1;
-		const bool bLoaded = Build->LoadPiecesFromString(Case.Text, Error, &Skipped);
-		TestFalse(FString::Printf(TEXT("Refused: %s"), Case.What), bLoaded);
-		TestTrue(FString::Printf(TEXT("%s: the reason mentions \"%s\" (it says \"%s\")"), Case.What, Case.ErrorPart, *Error), Error.Contains(Case.ErrorPart));
-		TestEqual(FString::Printf(TEXT("%s: the base is untouched"), Case.What), DescribePieces(Build), Before);
-	}
-	AddInfo(FString::Printf(TEXT("%d damaged saves refused, each leaving the base untouched"), static_cast<int32>(UE_ARRAY_COUNT(Cases))));
+		TestFalse(FString::Printf(TEXT("Refused: %s"), What), Game.Saves->LoadFromString(Text, Error));
+		TestTrue(FString::Printf(TEXT("%s: the reason mentions \"%s\" (it says \"%s\")"), What, ErrorPart, *Error), Error.Contains(ErrorPart));
+		TestEqual(FString::Printf(TEXT("%s: no piece was touched"), What), Game.Build->GetRevision(), Revision);
+		TestTrue(FString::Printf(TEXT("%s: the game is untouched"), What), Game.Saves->SaveToString() == Before);
+		++Refused;
+	};
+	auto Number = [](double Value) { return MakeShared<FJsonValueNumber>(Value); };
 
-	// Well-formed pieces that do not fit are left out and counted; the rest load.
-	const FString Misfits = FString(Head) + Good
-		+ TEXT(", { \"type\": \"Stove\", \"x\": 30, \"y\": 30, \"z\": 0, \"rotation\": 0, \"doorOpen\": false }")       // on top of the first
-		+ TEXT(", { \"type\": \"Stove\", \"x\": 500, \"y\": 0, \"z\": 0, \"rotation\": 0, \"doorOpen\": false }")       // outside the build area
-		+ TEXT(", { \"type\": \"DoorWall\", \"x\": 40, \"y\": 40, \"z\": 0, \"rotation\": 2, \"doorOpen\": true }")
-		+ TEXT(", { \"type\": \"Stove\", \"x\": 34, \"y\": 30, \"z\": 0, \"rotation\": 0, \"doorOpen\": true } ] }");   // a stove has no door: ignored
+	Refuse(TEXT("empty text"), TEXT(""), TEXT("not JSON"));
+	Refuse(TEXT("not JSON"), TEXT("pieces: many"), TEXT("not JSON"));
+	Refuse(TEXT("cut off in the middle"), Good.Left(Good.Len() / 2), TEXT("not JSON"));
+	Refuse(TEXT("some other JSON"), TEXT("{ \"hello\": 1 }"), TEXT("not a saved game"));
+	Refuse(TEXT("the old save of pieces"), TEXT("{ \"format\": \"AboveAmbient pieces\", \"version\": 1, \"pieces\": [] }"), TEXT("not a saved game"));
+	Refuse(TEXT("a newer version"), Damage(Good, nullptr, [&](FJsonObject& Root) { Root.SetNumberField(TEXT("version"), 3); }), TEXT("version 3"));
+	for (const TCHAR* Part : { TEXT("pieces"), TEXT("sim"), TEXT("clock") })
+	{
+		Refuse(Part, Damage(Good, nullptr, [&](FJsonObject& Root) { Root.RemoveField(Part); }), TEXT("no part named"));
+		Refuse(Part, Damage(Good, nullptr, [&](FJsonObject& Root) { Root.SetObjectField(Part, MakeShared<FJsonObject>()); }), Part);
+	}
+
+	// Pieces.
+	auto InPiece = [&](const TCHAR* What, int32 Index, TFunctionRef<void(FJsonObject&)> Change, const TCHAR* ErrorPart)
+	{
+		Refuse(What, Damage(Good, TEXT("pieces"), [&](FJsonObject& Part) { Change(*Part.GetArrayField(TEXT("list"))[Index]->AsObject()); }), ErrorPart);
+	};
+	int32 DoorAt = 0;
+	int32 StoveAt = 0;
+	for (int32 Index = 0; Index < Game.Build->GetPieces().Num(); ++Index)
+	{
+		DoorAt = Game.Build->GetPieces()[Index].Id == Game.Find(EAAPieceType::DoorWall) ? Index : DoorAt;
+		StoveAt = Game.Build->GetPieces()[Index].Id == Game.Find(EAAPieceType::Stove) ? Index : StoveAt;
+	}
+	const FString StoveName = FString::Printf(TEXT("piece %d "), StoveAt + 1);
+	InPiece(TEXT("an unknown type"), StoveAt, [&](FJsonObject& P) { P.SetStringField(TEXT("type"), TEXT("Castle")); }, *(StoveName + TEXT("has an unknown type")));
+	InPiece(TEXT("a type in the wrong case"), StoveAt, [&](FJsonObject& P) { P.SetStringField(TEXT("type"), TEXT("stove")); }, TEXT("unknown type"));
+	InPiece(TEXT("no type"), StoveAt, [&](FJsonObject& P) { P.RemoveField(TEXT("type")); }, TEXT("unknown type"));
+	InPiece(TEXT("no number"), StoveAt, [&](FJsonObject& P) { P.RemoveField(TEXT("id")); }, TEXT("no number of its own"));
+	InPiece(TEXT("number 0"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("id"), 0); }, TEXT("no number of its own"));
+	InPiece(TEXT("the number of another"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("id"), 1); }, TEXT("no number of its own"));
+	InPiece(TEXT("a number still to be given"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("id"), 5000); }, TEXT("no number of its own"));
+	InPiece(TEXT("a missing coordinate"), StoveAt, [&](FJsonObject& P) { P.RemoveField(TEXT("y")); }, TEXT("no usable position"));
+	InPiece(TEXT("half a metre"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 0.5); }, TEXT("no usable position"));
+	InPiece(TEXT("a coordinate as text"), StoveAt, [&](FJsonObject& P) { P.SetStringField(TEXT("x"), TEXT("3")); }, TEXT("no usable position"));
+	InPiece(TEXT("a coordinate far too large"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 1.0e30); }, TEXT("no usable position"));
+	InPiece(TEXT("turn 4"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("turn"), 4); }, TEXT("no usable turn"));
+	InPiece(TEXT("turn -1"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("turn"), -1); }, TEXT("no usable turn"));
+	InPiece(TEXT("a door that is neither open nor shut"), DoorAt, [&](FJsonObject& P) { P.RemoveField(TEXT("open")); }, TEXT("whether it is open"));
+	InPiece(TEXT("a stove outside the area"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 500); }, TEXT("does not fit"));
+	InPiece(TEXT("a stove in the air"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("z"), 7); }, TEXT("does not fit"));
+	InPiece(TEXT("a stove in the bloomery"), StoveAt + 1, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 0); P.SetNumberField(TEXT("y"), -3); }, TEXT("does not fit"));
+	Refuse(TEXT("pieces is not a list"), Damage(Good, TEXT("pieces"), [&](FJsonObject& P) { P.SetNumberField(TEXT("list"), 5); }), TEXT("no list of pieces"));
+	Refuse(TEXT("a piece that is a number"), Damage(Good, TEXT("pieces"), [&](FJsonObject& P) { P.SetArrayField(TEXT("list"), { Number(7) }); }), TEXT("piece 1 is not an object"));
+	Refuse(TEXT("no next number"), Damage(Good, TEXT("pieces"), [&](FJsonObject& P) { P.RemoveField(TEXT("next_id")); }), TEXT("no usable number"));
+	Refuse(TEXT("a station store that is a wall"), Damage(Good, TEXT("pieces"), [&](FJsonObject& P) { P.SetNumberField(TEXT("station_store"), 2); }), TEXT("station's store"));
+	Refuse(TEXT("a station board that is gone"), Damage(Good, TEXT("pieces"), [&](FJsonObject& P) { P.SetNumberField(TEXT("station_board"), 4000); }), TEXT("station's store or board"));
+
+	// The clock.
+	auto InClock = [&](const TCHAR* What, TFunctionRef<void(FJsonObject&)> Change) { Refuse(What, Damage(Good, TEXT("clock"), Change), TEXT("clock: ")); };
+	InClock(TEXT("24 o'clock"), [&](FJsonObject& P) { P.SetNumberField(TEXT("hours"), 24.0); });
+	InClock(TEXT("before midnight"), [&](FJsonObject& P) { P.SetNumberField(TEXT("hours"), -0.1); });
+	InClock(TEXT("half a day"), [&](FJsonObject& P) { P.SetNumberField(TEXT("day"), 1.5); });
+	InClock(TEXT("an hour as text"), [&](FJsonObject& P) { P.SetStringField(TEXT("hours"), TEXT("9")); });
+
+	// The sim.
+	auto InSim = [&](const TCHAR* What, TFunctionRef<void(FJsonObject&)> Change, const TCHAR* ErrorPart) { Refuse(What, Damage(Good, TEXT("sim"), Change), ErrorPart); };
+	const FString Stove = FString::FromInt(Game.Find(EAAPieceType::Stove));
+	const FString Bloomery = FString::FromInt(Game.Find(EAAPieceType::Bloomery));
+	const FString Wall = FString::FromInt(Game.Find(EAAPieceType::Wall));
+	const FString Store = FString::FromInt(Game.Build->GetStationStore());
+	InSim(TEXT("no data"), [&](FJsonObject& P) { P.SetStringField(TEXT("world"), TEXT("")); }, TEXT("damaged"));
+	InSim(TEXT("data that is no text of bytes"), [&](FJsonObject& P) { P.SetStringField(TEXT("world"), TEXT("***")); }, TEXT("damaged"));
+	InSim(TEXT("one letter changed"), [&](FJsonObject& P)
+	{
+		FString World = P.GetStringField(TEXT("world"));
+		World[World.Len() / 2] = World[World.Len() / 2] == TEXT('A') ? TEXT('B') : TEXT('A');
+		P.SetStringField(TEXT("world"), World);
+	}, TEXT("damaged"));
+	InSim(TEXT("data cut short"), [&](FJsonObject& P) { P.SetStringField(TEXT("world"), P.GetStringField(TEXT("world")).Left(4000)); }, TEXT("damaged"));
+	InSim(TEXT("another size"), [&](FJsonObject& P) { P.SetNumberField(TEXT("world_bytes"), 1000); }, TEXT("damaged"));
+	InSim(TEXT("an absurd size"), [&](FJsonObject& P) { P.SetNumberField(TEXT("world_bytes"), 2.0e9); }, TEXT("missing"));
+	InSim(TEXT("another count of steps"), [&](FJsonObject& P) { P.SetNumberField(TEXT("steps"), 11); }, TEXT("count of steps"));
+	InSim(TEXT("ten steps owed"), [&](FJsonObject& P) { P.SetNumberField(TEXT("seconds_owed"), 1.1); }, TEXT("next step"));
+	InSim(TEXT("a machine missing"), [&](FJsonObject& P) { P.GetObjectField(TEXT("machines"))->RemoveField(Stove); }, TEXT("machines"));
+	InSim(TEXT("a machine that is not there"), [&](FJsonObject& P) { P.GetObjectField(TEXT("machines"))->SetNumberField(Stove, 77); }, TEXT("machines"));
+	InSim(TEXT("two machines changed about"), [&](FJsonObject& P)
+	{
+		const TSharedPtr<FJsonObject> Machines = P.GetObjectField(TEXT("machines"));
+		const double One = Machines->GetNumberField(Stove);
+		Machines->SetNumberField(Stove, Machines->GetNumberField(Bloomery));
+		Machines->SetNumberField(Bloomery, One);
+	}, TEXT("machines"));
+	InSim(TEXT("a wall as a machine"), [&](FJsonObject& P) { P.GetObjectField(TEXT("machines"))->SetNumberField(Wall, 0); }, TEXT("machines"));
+	InSim(TEXT("goods in a wall"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->SetObjectField(Wall, MakeShared<FJsonObject>()); }, TEXT("stores"));
+	InSim(TEXT("goods nobody knows"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->GetObjectField(Store)->SetNumberField(TEXT("gold"), 1.0); }, TEXT("stores"));
+	InSim(TEXT("less than nothing"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->GetObjectField(Store)->SetNumberField(TEXT("clay"), -1.0); }, TEXT("stores"));
+	InSim(TEXT("a recipe of another machine"), [&](FJsonObject& P) { P.GetObjectField(TEXT("recipes"))->SetArrayField(Stove, { MakeShared<FJsonValueString>(TEXT("coil")) }); }, TEXT("to do"));
+	InSim(TEXT("a wall switched off"), [&](FJsonObject& P) { P.GetObjectField(TEXT("switched_off"))->SetBoolField(Wall, true); }, TEXT("to do"));
+	// The sim of one save with the pieces of another: the stove stands elsewhere.
+	InPiece(TEXT("a stove moved by hand"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 40); P.SetNumberField(TEXT("y"), -40); }, TEXT("sim: its machines"));
+	AddInfo(FString::Printf(TEXT("%d damaged saves refused, each leaving the game untouched"), Refused));
+
+	// What was refused did not stick anywhere: the good one still loads.
 	FString Error;
-	int32 Skipped = -1;
-	TestTrue(TEXT("A save with two misfits loads"), Build->LoadPiecesFromString(Misfits, Error, &Skipped));
-	TestEqual(TEXT("Two pieces left out"), Skipped, 2);
-	TestEqual(TEXT("Three pieces loaded"), Build->GetPieces().Num(), 3);
-	TestEqual(TEXT("What loaded"), DescribePieces(Build), FString(TEXT("Stove@30,30,0 r0 shut; DoorWall@40,40,0 r2 open; Stove@34,30,0 r0 shut; ")));
+	TestTrue(TEXT("The good save loads"), Game.Saves->LoadFromString(Good, Error));
+	TestTrue(TEXT("...and is what it was"), Game.Saves->SaveToString() == Good);
+
+	// A save that could not be loaded again never takes the place of one that can.
+	const FString Path = FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests"), TEXT("kept.json"));
+	TestTrue(TEXT("A good file"), Game.Saves->SaveToFile(Path, Error));
+	FAASaveSection Bad;
+	Bad.Name = TEXT("bad");
+	Bad.Save = []() { return MakeShared<FJsonObject>(); };
+	Bad.Check = [](const FJsonObject&, FString& OutError) { OutError = TEXT("never right"); return false; };
+	Bad.Load = [](const FJsonObject&) {};
+	Game.Saves->AddSection(Bad);
+	TestFalse(TEXT("A bad one is not written"), Game.Saves->SaveToFile(Path, Error));
+	TestTrue(FString::Printf(TEXT("...and the reason is told (%s)"), *Error), Error.Contains(TEXT("bad: never right")));
+	Game.Saves->RemoveSection(TEXT("bad"));
+	TestTrue(TEXT("The good file is still there"), Game.Saves->LoadFromFile(Path, Error));
+	IFileManager::Get().Delete(*Path);
 	return true;
 }
 
@@ -225,20 +472,100 @@ bool FAASaveKeysTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("F6"), ActionOf(EKeys::F6), FString(TEXT("IA_QuickSave")));
 	TestEqual(TEXT("F7"), ActionOf(EKeys::F7), FString(TEXT("IA_QuickLoad")));
 	TestTrue(TEXT("The quick save is under the project's Saved folder"),
-		UAABuildSubsystem::GetQuickSavePath().StartsWith(FPaths::ProjectSavedDir()) && UAABuildSubsystem::GetQuickSavePath().EndsWith(TEXT("SaveGames/pieces.json")));
+		UAASaveSubsystem::GetQuickSavePath().StartsWith(FPaths::ProjectSavedDir()) && UAASaveSubsystem::GetQuickSavePath().EndsWith(TEXT("SaveGames/quick.json")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveWholeGameTest, "AboveAmbient.Save.F6AndF7BringTheGameBack", AATests::Flags)
+bool FAASaveWholeGameTest::RunTest(const FString& Parameters)
+{
+	using namespace AASaveTest;
+	// Never into the player's own file.
+	const FString Path = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests"), TEXT("quick.json")));
+	const FString CommandLine = FCommandLine::Get();
+	FCommandLine::Set(*(CommandLine + FString::Printf(TEXT(" -AAQuickSave=\"%s\""), *Path)));
+	ON_SCOPE_EXIT
+	{
+		FCommandLine::Set(*CommandLine);
+		IFileManager::Get().Delete(*Path);
+	};
+	IFileManager::Get().Delete(*Path);
+
+	AATests::FTestWorld World(true);
+	FString Error;
+	AAAPlayerController* Player = Cast<AAAPlayerController>(World.LogInPlayer(Error, FVector(-1400.0, 150.0, 100.0)));
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+	UAATimeOfDaySubsystem* Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
+	if (!TestTrue(TEXT("A player with a body"), Player && Player->GetPawn()) || !TestTrue(TEXT("Subsystems"), Build && Heat && Heat->IsReady() && Clock))
+	{
+		return false;
+	}
+	TestEqual(TEXT("The quick save goes to the test's own file"), UAASaveSubsystem::GetQuickSavePath(), Path);
+	Build->PlaceFieldStation(FIntVector(-4, -4, 0));
+	Clock->SetHours(17.7);
+	World.Tick(30);
+
+	// Nothing saved yet.
+	const uint32 Revision = Build->GetRevision();
+	TestFalse(TEXT("F7 without a saved game"), Player->QuickLoad());
+	TestEqual(TEXT("...says so"), Player->GetNotice(), FString(TEXT("There is no saved game yet")));
+	TestEqual(TEXT("...and touches nothing"), Build->GetRevision(), Revision);
+
+	// Saved with a look at something, then all is changed.
+	const FRotator View(-12.5, 47.25, 0.0);
+	Player->SetControlRotation(View);
+	const FVector At = Player->GetPawn()->GetActorLocation();
+	const double Hours = Clock->GetHours();
+	const FString Pieces = DescribePieces(Build);
+	TestTrue(TEXT("F6"), Player->QuickSave());
+	TestEqual(TEXT("...says so"), Player->GetNotice(), FString(TEXT("Game saved")));
+	TestTrue(TEXT("...and there is a file"), IFileManager::Get().FileExists(*Path));
+
+	Player->GetPawn()->SetActorLocation(At + FVector(700.0, -900.0, 400.0));
+	Player->SetControlRotation(FRotator(30.0, -100.0, 0.0));
+	Player->GetBuildTool()->SelectSlot(5);
+	Player->GetWindows().Open(AAGameWindows::MakeBuildMenu(*Player));
+	TestTrue(TEXT("A tool in hand and a window open"), Player->GetBuildTool()->GetSlot() == 5 && Player->GetWindows().IsOpen());
+	Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(4, 4, 0)));
+	Clock->SetHours(3.0);
+	World.Tick(60);
+
+	TestTrue(TEXT("F7"), Player->QuickLoad());
+	TestEqual(TEXT("...says so"), Player->GetNotice(), FString(TEXT("Game loaded")));
+	TestEqual(TEXT("The pieces are back"), DescribePieces(Build), Pieces);
+	TestTrue(TEXT("The clock is back, to the last bit"), Clock->GetHours() == Hours);
+	TestTrue(TEXT("The player stands where he stood"), Player->GetPawn()->GetActorLocation().Equals(At, 1.0e-6));
+	TestTrue(TEXT("...and looks where he looked"), Player->GetControlRotation().Equals(View, 1.0e-6));
+	TestEqual(TEXT("...and does not fall on"), Player->GetPawn()->GetVelocity().Size(), 0.0);
+	TestEqual(TEXT("The tool is put away"), Player->GetBuildTool()->GetSlot(), 0);
+	TestFalse(TEXT("The window is closed"), Player->GetWindows().IsOpen());
+	World.Tick(30);
+	TestTrue(TEXT("Half a second later he still stands there"), Player->GetPawn()->GetActorLocation().Equals(At, 0.5));
+
+	// A damaged file changes nothing, and the reason is on the screen.
+	FString Text;
+	TestTrue(TEXT("The file reads"), FFileHelper::LoadFileToString(Text, *Path));
+	FFileHelper::SaveStringToFile(Damage(Text, TEXT("player"), [](FJsonObject& Part) { Part.SetNumberField(TEXT("z"), 1.0e9); }), *Path);
+	const FVector Then = Player->GetPawn()->GetActorLocation();
+	const uint32 RevisionThen = Build->GetRevision();
+	TestFalse(TEXT("F7 with a player ten thousand km up"), Player->QuickLoad());
+	TestEqual(TEXT("...says why"), Player->GetNotice(), FString(TEXT("Not loaded: player: there is no usable place and view")));
+	TestTrue(TEXT("...and touches nothing"), Build->GetRevision() == RevisionThen && Player->GetPawn()->GetActorLocation() == Then);
 	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveLargeBaseTest, "AboveAmbient.Save.LargeBaseLoadsQuickly", AATests::Flags)
 bool FAASaveLargeBaseTest::RunTest(const FString& Parameters)
 {
+	using namespace AASaveTest;
 	// With the pieces drawn, as in the game: every other test of saving switches the drawing off.
-	AATests::FTestWorld World(false);
-	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
-	if (!TestNotNull(TEXT("Build subsystem"), Build))
+	FGame Game(/*bVisuals*/ true);
+	if (!TestTrue(TEXT("Subsystems"), Game.IsReady()))
 	{
 		return false;
 	}
+	UAABuildSubsystem* Build = Game.Build;
 	// 400 foundations in a 20 x 20 square, a stove on each, and a wall on every second one: 1,000 pieces.
 	int32 Asked = 0;
 	const double BuildStart = FPlatformTime::Seconds();
@@ -247,12 +574,12 @@ bool FAASaveLargeBaseTest::RunTest(const FString& Parameters)
 		for (int32 Column = 0; Column < 20; ++Column)
 		{
 			const FIntVector At(-40 + 4 * Column, -40 + 4 * Row, 0);
-			Build->PlacePiece(SaveTestPiece(EAAPieceType::Foundation, At, 0));
-			Build->PlacePiece(SaveTestPiece(EAAPieceType::Stove, At + FIntVector(1, 1, 0), 0));
+			Build->PlacePiece(Piece(EAAPieceType::Foundation, At));
+			Build->PlacePiece(Piece(EAAPieceType::Stove, At + FIntVector(1, 1, 0)));
 			Asked += 2;
 			if ((Row + Column) % 2 == 0)
 			{
-				Build->PlacePiece(SaveTestPiece(EAAPieceType::Wall, At + FIntVector(4, 0, 0), 0));
+				Build->PlacePiece(Piece(EAAPieceType::Wall, At + FIntVector(4, 0, 0)));
 				++Asked;
 			}
 		}
@@ -262,18 +589,24 @@ bool FAASaveLargeBaseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Pieces in the large base"), PieceCount, 1000);
 	TestEqual(TEXT("Every piece asked for was placed"), PieceCount, Asked);
 	const FString Before = DescribePieces(Build);
-	const FString Saved = Build->SavePiecesToString();
+	// With the fires burning for a while: a sim that is all alike packs too well.
+	Game.Heat->AdvanceSim(20.0, true, 200, 60.0);
 
+	const FString Path = FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests"), TEXT("large.json"));
 	FString Error;
-	int32 Skipped = -1;
+	const double SaveStart = FPlatformTime::Seconds();
+	TestTrue(TEXT("The large base saves"), Game.Saves->SaveToFile(Path, Error));
+	const double SaveSeconds = FPlatformTime::Seconds() - SaveStart;
+	const int64 FileBytes = IFileManager::Get().FileSize(*Path);
 	const double LoadStart = FPlatformTime::Seconds();
-	const bool bLoaded = Build->LoadPiecesFromString(Saved, Error, &Skipped);
+	const bool bLoaded = Game.Saves->LoadFromFile(Path, Error);
 	const double LoadSeconds = FPlatformTime::Seconds() - LoadStart;
-	AddInfo(FString::Printf(TEXT("1,000 pieces, drawn: placed one by one in %.2f s, loaded from a save of %d characters in %.2f s"), BuildSeconds, Saved.Len(), LoadSeconds));
+	AddInfo(FString::Printf(TEXT("1,000 pieces, drawn: placed one by one in %.2f s, saved in %.2f s (%lld kB), loaded in %.2f s"), BuildSeconds, SaveSeconds, FileBytes / 1024, LoadSeconds));
 	TestTrue(TEXT("The large save loads"), bLoaded);
-	TestEqual(TEXT("Nothing left out"), Skipped, 0);
 	TestEqual(TEXT("Every piece is back"), DescribePieces(Build), Before);
+	TestTrue(FString::Printf(TEXT("Saving 1,000 pieces takes under 2 s (%.2f s)"), SaveSeconds), SaveSeconds < 2.0);
 	TestTrue(FString::Printf(TEXT("Loading 1,000 pieces takes under 2 s (%.2f s)"), LoadSeconds), LoadSeconds < 2.0);
+	IFileManager::Get().Delete(*Path);
 	return true;
 }
 

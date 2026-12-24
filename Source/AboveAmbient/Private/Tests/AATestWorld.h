@@ -6,6 +6,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AAGameMode.h"
+#include "AAGameSettings.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -106,6 +107,25 @@ namespace AATests
 	private:
 		UWorld* World = nullptr;
 		UGameInstance* GameInstance = nullptr;
+	};
+
+	/**
+	 * Gives the sim another time budget per frame for the length of a test: 0 for a PC that manages one
+	 * step a frame, a second for one that is never too slow.
+	 */
+	class FSimBudget
+	{
+	public:
+		explicit FSimBudget(float Milliseconds) : Was(UAAGameSettings::Get().SimBudgetMsPerFrame)
+		{
+			GetMutableDefault<UAAGameSettings>()->SimBudgetMsPerFrame = Milliseconds;
+		}
+		~FSimBudget() { GetMutableDefault<UAAGameSettings>()->SimBudgetMsPerFrame = Was; }
+		FSimBudget(const FSimBudget&) = delete;
+		FSimBudget& operator=(const FSimBudget&) = delete;
+
+	private:
+		float Was;
 	};
 }
 

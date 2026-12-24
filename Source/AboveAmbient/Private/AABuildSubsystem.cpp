@@ -1,22 +1,60 @@
 #include "AABuildSubsystem.h"
 
 #include "AAPieceRenderer.h"
+#include "AASaveSubsystem.h"
 #include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "Engine/World.h"
-#include "Misc/CommandLine.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Parse.h"
-#include "Misc/Paths.h"
-#include "Serialization/JsonReader.h"
-#include "Serialization/JsonSerializer.h"
+
+namespace
+{
+	const FName PiecesSectionName(TEXT("pieces"));
+	constexpr int32 PiecesSectionOrder = 10;  // before every section that speaks of pieces
+	/** More entries than this in a file is taken as damage, not as a base. */
+	constexpr int32 MaxSavedPieces = 20000;
+	/** Grid coordinates beyond this are taken as damage. The build area is far smaller. */
+	constexpr int32 MaxSavedCoordinate = 1000000;
+	constexpr int32 MaxSavedId = 1000000000;
+}
 
 bool UAABuildSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
 {
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
 }
 
+void UAABuildSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	if (UAASaveSubsystem* Saves = Collection.InitializeDependency<UAASaveSubsystem>())
+	{
+		FAASaveSection Section;
+		Section.Name = PiecesSectionName;
+		Section.Order = PiecesSectionOrder;
+		Section.Save = [this]() { return Save(); };
+		Section.Check = [](const FJsonObject& Saved, FString& OutError)
+		{
+			FSavedPieces NotUsed;
+			return ReadSaved(Saved, NotUsed, OutError);
+		};
+		Section.Load = [this](const FJsonObject& Saved)
+		{
+			FSavedPieces Read;
+			FString NotUsed;
+			if (ReadSaved(Saved, Read, NotUsed))
+			{
+				Load(Read);
+			}
+		};
+		Saves->AddSection(Section);
+	}
+}
+
 void UAABuildSubsystem::Deinitialize()
 {
+	if (UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr)
+	{
+		Saves->RemoveSection(PiecesSectionName);
+	}
 	OnPieceChanged.Clear();
 	Pieces.Reset();
 	Renderer = nullptr;
@@ -31,6 +69,11 @@ FAAGridBox UAABuildSubsystem::GetBuildArea()
 }
 
 FText UAABuildSubsystem::GetRefusal(const FAAPiece& Piece) const
+{
+	return GetRefusalAmong(Piece, Pieces);
+}
+
+FText UAABuildSubsystem::GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others)
 {
 	if (Piece.Type >= EAAPieceType::Count)
 	{
@@ -87,7 +130,7 @@ FText UAABuildSubsystem::GetRefusal(const FAAPiece& Piece) const
 	}
 
 	// Nothing in the way.
-	for (const FAAPiece& Other : Pieces)
+	for (const FAAPiece& Other : Others)
 	{
 		if (Faces.SharesFaceWith(AABuild::GetFaces(Other)))
 		{
@@ -379,184 +422,130 @@ void UAABuildSubsystem::RefreshVisuals()
 // Save and load
 // ---------------------------------------------------------------------------------------------
 
-namespace
+TSharedRef<FJsonObject> UAABuildSubsystem::Save() const
 {
-	const TCHAR* PieceSaveFormatName = TEXT("AboveAmbient pieces");
-	/** More entries than this in a file is taken as damage, not as a base. */
-	constexpr int32 MaxSavedPieces = 100000;
-	/** Grid coordinates beyond this are taken as damage. The build area is far smaller. */
-	constexpr double MaxSavedCoordinate = 1.0e6;
-
-	/** Reads a whole number from a JSON object; false if it is missing, not a number, not whole or out of range. */
-	bool ReadWholeNumber(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field, double Min, double Max, int32& OutValue)
+	const TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+	Out->SetNumberField(TEXT("next_id"), NextId);
+	Out->SetNumberField(TEXT("station_store"), GetStationStore());
+	Out->SetNumberField(TEXT("station_board"), GetStationBoard());
+	TArray<TSharedPtr<FJsonValue>> List;
+	List.Reserve(Pieces.Num());
+	for (const FAAPiece& Piece : Pieces)
 	{
-		double Value = 0.0;
-		if (!Object->TryGetNumberField(Field, Value) || !FMath::IsFinite(Value) || Value < Min || Value > Max || FMath::Floor(Value) != Value)
+		const TSharedRef<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetNumberField(TEXT("id"), Piece.Id);
+		Entry->SetStringField(TEXT("type"), AABuild::TypeId(Piece.Type));
+		Entry->SetNumberField(TEXT("x"), Piece.Origin.X);
+		Entry->SetNumberField(TEXT("y"), Piece.Origin.Y);
+		Entry->SetNumberField(TEXT("z"), Piece.Origin.Z);
+		Entry->SetNumberField(TEXT("turn"), Piece.Rotation);
+		if (AABuild::HasOpening(Piece.Type))
 		{
-			return false;
+			Entry->SetBoolField(TEXT("open"), Piece.bDoorOpen);
 		}
-		OutValue = static_cast<int32>(Value);
-		return true;
+		List.Add(MakeShared<FJsonValueObject>(Entry));
 	}
+	Out->SetArrayField(TEXT("list"), List);
+	return Out;
 }
 
-FString UAABuildSubsystem::GetQuickSavePath()
+bool UAABuildSubsystem::ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError)
 {
-	// Harness runs keep away from the player's own file: -AAQuickSave=<path>.
-	FString Override;
-	if (FParse::Value(FCommandLine::Get(), TEXT("AAQuickSave="), Override) && !Override.IsEmpty())
+	Out = FSavedPieces();
+	const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+	if (!Saved.TryGetArrayField(TEXT("list"), List) || List == nullptr)
 	{
-		return FPaths::ConvertRelativePathToFull(Override);
-	}
-	return FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("SaveGames"), TEXT("pieces.json"));
-}
-
-FString UAABuildSubsystem::SavePiecesToString() const
-{
-	FString Text;
-	Text += TEXT("{\n");
-	Text += FString::Printf(TEXT("  \"format\": \"%s\",\n"), PieceSaveFormatName);
-	Text += FString::Printf(TEXT("  \"version\": %d,\n"), SaveVersion);
-	Text += TEXT("  \"pieces\": [");
-	for (int32 Index = 0; Index < Pieces.Num(); ++Index)
-	{
-		const FAAPiece& Piece = Pieces[Index];
-		Text += FString::Printf(TEXT("%s\n    { \"type\": \"%s\", \"x\": %d, \"y\": %d, \"z\": %d, \"rotation\": %d, \"doorOpen\": %s }"),
-			Index == 0 ? TEXT("") : TEXT(","), AABuild::TypeId(Piece.Type), Piece.Origin.X, Piece.Origin.Y, Piece.Origin.Z,
-			static_cast<int32>(Piece.Rotation), Piece.bDoorOpen ? TEXT("true") : TEXT("false"));
-	}
-	Text += Pieces.Num() > 0 ? TEXT("\n  ]\n}\n") : TEXT("]\n}\n");
-	return Text;
-}
-
-bool UAABuildSubsystem::LoadPiecesFromString(const FString& Text, FString& OutError, int32* OutSkipped)
-{
-	if (OutSkipped)
-	{
-		*OutSkipped = 0;
-	}
-
-	// Check the whole text before touching anything.
-	TSharedPtr<FJsonObject> Root;
-	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
-	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
-	{
-		OutError = TEXT("not a save file: the text is not JSON");
+		OutError = TEXT("there is no list of pieces");
 		return false;
 	}
-	FString Format;
-	if (!Root->TryGetStringField(TEXT("format"), Format) || Format != PieceSaveFormatName)
+	if (List->Num() > MaxSavedPieces)
 	{
-		OutError = TEXT("not a save file of placed pieces");
+		OutError = FString::Printf(TEXT("%d pieces, more than the %d a save may hold"), List->Num(), MaxSavedPieces);
 		return false;
 	}
-	int32 Version = 0;
-	if (!ReadWholeNumber(Root, TEXT("version"), 0.0, 2.0e9, Version))
+	if (!AASaved::ReadWhole(Saved, TEXT("next_id"), 1, MaxSavedId, Out.NextId))
 	{
-		OutError = TEXT("the save has no version");
+		OutError = TEXT("the next piece has no usable number");
 		return false;
 	}
-	if (Version != SaveVersion)
-	{
-		OutError = FString::Printf(TEXT("the save is version %d; this build reads version %d"), Version, SaveVersion);
-		return false;
-	}
-	const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
-	if (!Root->TryGetArrayField(TEXT("pieces"), Entries) || Entries == nullptr)
-	{
-		OutError = TEXT("the save has no list of pieces");
-		return false;
-	}
-	if (Entries->Num() > MaxSavedPieces)
-	{
-		OutError = FString::Printf(TEXT("the save lists %d pieces, more than the %d a save may hold"), Entries->Num(), MaxSavedPieces);
-		return false;
-	}
-
-	TArray<FAAPiece> Loaded;
-	Loaded.Reserve(Entries->Num());
-	for (int32 Index = 0; Index < Entries->Num(); ++Index)
+	TSet<int32> Ids;
+	Out.Pieces.Reserve(List->Num());
+	for (int32 Index = 0; Index < List->Num(); ++Index)
 	{
 		const TSharedPtr<FJsonObject>* Entry = nullptr;
-		if (!(*Entries)[Index].IsValid() || !(*Entries)[Index]->TryGetObject(Entry) || Entry == nullptr || !Entry->IsValid())
+		if (!(*List)[Index].IsValid() || !(*List)[Index]->TryGetObject(Entry) || Entry == nullptr || !Entry->IsValid())
 		{
 			OutError = FString::Printf(TEXT("piece %d is not an object"), Index + 1);
 			return false;
 		}
-		FString TypeName;
+		const FJsonObject& From = **Entry;
 		FAAPiece Piece;
-		int32 Rotation = 0;
-		bool bDoorOpen = false;
-		if (!(*Entry)->TryGetStringField(TEXT("type"), TypeName) || !AABuild::TypeFromId(TypeName, Piece.Type))
+		FString TypeName;
+		int32 Turn = 0;
+		if (!From.TryGetStringField(TEXT("type"), TypeName) || !AABuild::TypeFromId(TypeName, Piece.Type))
 		{
 			OutError = FString::Printf(TEXT("piece %d has an unknown type"), Index + 1);
 			return false;
 		}
-		if (!ReadWholeNumber(*Entry, TEXT("x"), -MaxSavedCoordinate, MaxSavedCoordinate, Piece.Origin.X)
-			|| !ReadWholeNumber(*Entry, TEXT("y"), -MaxSavedCoordinate, MaxSavedCoordinate, Piece.Origin.Y)
-			|| !ReadWholeNumber(*Entry, TEXT("z"), -MaxSavedCoordinate, MaxSavedCoordinate, Piece.Origin.Z))
+		bool bTwice = false;
+		if (!AASaved::ReadWhole(From, TEXT("id"), 1, Out.NextId - 1, Piece.Id) || (Ids.Add(Piece.Id, &bTwice), bTwice))
+		{
+			OutError = FString::Printf(TEXT("piece %d has no number of its own"), Index + 1);
+			return false;
+		}
+		if (!AASaved::ReadWhole(From, TEXT("x"), -MaxSavedCoordinate, MaxSavedCoordinate, Piece.Origin.X)
+			|| !AASaved::ReadWhole(From, TEXT("y"), -MaxSavedCoordinate, MaxSavedCoordinate, Piece.Origin.Y)
+			|| !AASaved::ReadWhole(From, TEXT("z"), -MaxSavedCoordinate, MaxSavedCoordinate, Piece.Origin.Z))
 		{
 			OutError = FString::Printf(TEXT("piece %d has no usable position"), Index + 1);
 			return false;
 		}
-		if (!ReadWholeNumber(*Entry, TEXT("rotation"), 0.0, 3.0, Rotation))
+		if (!AASaved::ReadWhole(From, TEXT("turn"), 0, 3, Turn))
 		{
-			OutError = FString::Printf(TEXT("piece %d has no usable rotation"), Index + 1);
+			OutError = FString::Printf(TEXT("piece %d has no usable turn"), Index + 1);
 			return false;
 		}
-		if (!(*Entry)->TryGetBoolField(TEXT("doorOpen"), bDoorOpen))
+		Piece.Rotation = static_cast<uint8>(Turn);
+		if (AABuild::HasOpening(Piece.Type) && !From.TryGetBoolField(TEXT("open"), Piece.bDoorOpen))
 		{
-			OutError = FString::Printf(TEXT("piece %d does not say whether its door is open"), Index + 1);
+			OutError = FString::Printf(TEXT("piece %d does not say whether it is open"), Index + 1);
 			return false;
 		}
-		Piece.Rotation = static_cast<uint8>(Rotation);
-		Piece.bDoorOpen = bDoorOpen && AABuild::HasOpening(Piece.Type);
-		Loaded.Add(Piece);
+		const FText Refusal = GetRefusalAmong(Piece, Out.Pieces);
+		if (!Refusal.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("piece %d does not fit (%s)"), Index + 1, *Refusal.ToString());
+			return false;
+		}
+		Out.Pieces.Add(Piece);
 	}
+	auto ReadStation = [&Saved, &Out](const TCHAR* Field, EAAPieceType Type, int32& OutId)
+	{
+		return AASaved::ReadWhole(Saved, Field, 0, MaxSavedId, OutId)
+			&& (OutId == 0 || Out.Pieces.ContainsByPredicate([OutId, Type](const FAAPiece& Piece) { return Piece.Id == OutId && Piece.Type == Type; }));
+	};
+	if (!ReadStation(TEXT("station_store"), EAAPieceType::Store, Out.StationStoreId) || !ReadStation(TEXT("station_board"), EAAPieceType::Board, Out.StationBoardId))
+	{
+		OutError = TEXT("the station's store or board is not among the pieces");
+		return false;
+	}
+	return true;
+}
 
-	// The text is sound: replace what is placed.
+void UAABuildSubsystem::Load(const FSavedPieces& Saved)
+{
 	BeginVisualsBatch();
+	bLoading = true;
 	RemoveAllPieces();
-	int32 Skipped = 0;
-	for (const FAAPiece& Piece : Loaded)
+	for (const FAAPiece& Piece : Saved.Pieces)
 	{
-		const int32 Id = PlacePiece(Piece);
-		if (Id == 0)
-		{
-			++Skipped;
-		}
-		else if (Piece.bDoorOpen)
-		{
-			SetDoorOpen(Id, true);
-		}
+		Pieces.Add(Piece);
+		++Revision;
+		OnPieceChanged.Broadcast(Piece, EAAPieceChange::Added);
 	}
+	NextId = Saved.NextId;
+	StationStoreId = Saved.StationStoreId;
+	StationBoardId = Saved.StationBoardId;
+	bLoading = false;
 	EndVisualsBatch();
-	if (OutSkipped)
-	{
-		*OutSkipped = Skipped;
-	}
-	OutError.Reset();
-	return true;
-}
-
-bool UAABuildSubsystem::SavePiecesToFile(const FString& Path, FString& OutError) const
-{
-	if (!FFileHelper::SaveStringToFile(SavePiecesToString(), *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
-	{
-		OutError = FString::Printf(TEXT("could not write %s"), *Path);
-		return false;
-	}
-	OutError.Reset();
-	return true;
-}
-
-bool UAABuildSubsystem::LoadPiecesFromFile(const FString& Path, FString& OutError, int32* OutSkipped)
-{
-	FString Text;
-	if (!FFileHelper::LoadFileToString(Text, *Path))
-	{
-		OutError = FString::Printf(TEXT("could not read %s"), *Path);
-		return false;
-	}
-	return LoadPiecesFromString(Text, OutError, OutSkipped);
 }

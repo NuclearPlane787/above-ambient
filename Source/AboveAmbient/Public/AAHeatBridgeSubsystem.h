@@ -8,6 +8,7 @@
 #include "AAHeatBridgeSubsystem.generated.h"
 
 class FAASimWorld;
+class FJsonObject;
 
 /** Called right after every sim step, with the step's length in seconds of sim time. The clock has already moved on. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FAAOnSimStepped, double /*DtSeconds*/);
@@ -166,7 +167,20 @@ public:
 	uint64 GetStepCount() const;
 
 private:
+	// ---- The section "sim" of a saved game ----
+	struct FSavedSim;
+	/** The whole sim as bytes, compressed and as text, and which of its machines belongs to which piece. */
+	TSharedRef<FJsonObject> Save() const;
+	/**
+	 * Reads the section, which speaks of the pieces given. False, with the reason, if it is damaged, made
+	 * with other materials, or does not go with the pieces. Changes nothing here.
+	 */
+	bool ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError) const;
+	/** Puts a saved sim in place of this one. The pieces must be those of the same save. */
+	void Load(FSavedSim& Saved);
+
 	void HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change);
+	void AddOpening(const FAAPiece& Piece);
 	/** Sets the sim materials of a box of grid cells from the ground rule and the pieces that touch it. */
 	void RefreshCells(const FAAGridBox& GridBox);
 	/** One step, with the clock moving on first unless it is to stand still. */
