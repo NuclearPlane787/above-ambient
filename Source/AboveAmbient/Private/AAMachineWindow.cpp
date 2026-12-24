@@ -3,6 +3,7 @@
 #include "AABuildSubsystem.h"
 #include "AAEconomySubsystem.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AANightSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AAPanels.h"
@@ -737,23 +738,9 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 
 FText AAPanels::MachineName(const UWorld& World, int32 PieceId)
 {
-	const UAABuildSubsystem* Build = World.GetSubsystem<UAABuildSubsystem>();
-	const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
-	if (Piece == nullptr)
-	{
-		return FText::GetEmpty();
-	}
-	int32 Number = 1;
-	for (const FAAPiece& Other : Build->GetPieces())
-	{
-		if (Other.Id == PieceId)
-		{
-			break;
-		}
-		Number += Other.Type == Piece->Type ? 1 : 0;
-	}
-	const FText Name = AABuild::DisplayName(Piece->Type);
-	return Number == 1 ? Name : FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Numbered", "{0} {1}"), Name, FText::AsNumber(Number));
+	// The night's names: a machine keeps its number as long as it stands, here as on the notice board.
+	UAANightSubsystem* Night = World.GetSubsystem<UAANightSubsystem>();
+	return Night ? Night->GetMachineName(PieceId) : FText::GetEmpty();
 }
 
 const TArray<FAARecipeView>& AAPanels::RecipesOf(const UWorld& World, EAAPieceType Type)
