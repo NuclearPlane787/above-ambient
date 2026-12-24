@@ -19,6 +19,7 @@ class UWorld;
  *   -AAStove=0                removes every stove (a hut without heat)
  *   -AAExtraPieces=N          places N more pieces in rows east of the hut (for frame-time numbers)
  *   -AASimAdvance=S           runs the heat sim S seconds ahead at once (caps: 100,000 steps, 120 s)
+ *   -AANumbers=1              writes what the sim says then into the log, unrounded: the room and every machine
  *   -AAVisor=1                switches the thermal visor on
  *   -AAHud=0                  hides the HUD
  *   -AAWindow=Build           opens a window: Build, Board, or Machine (the machine or store under the crosshair)

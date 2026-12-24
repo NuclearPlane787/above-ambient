@@ -156,16 +156,27 @@ void FAAPieceYard::Apply(UWorld* World)
 	{
 		UE_LOG(LogAboveAmbient, Display, TEXT("AAScenario: the workshop has %d pieces"), PlaceWorkshop(*Pieces, WorkshopOrigin));
 		TArray<int32> ToOpen;
+		TArray<int32> ToRemove;
 		for (const FAAPiece& Piece : Pieces->GetPieces())
 		{
-			if (Piece.Origin.X >= WorkshopOrigin.X && ((Piece.Type == EAAPieceType::DoorWall && Value >= 2) || (Piece.Type == EAAPieceType::RoofVent && Value >= 3)))
+			const FIntVector Place = Piece.Origin - WorkshopOrigin;
+			if (Place.X >= 0 && ((Piece.Type == EAAPieceType::DoorWall && (Value == 2 || Value == 3)) || (Piece.Type == EAAPieceType::RoofVent && Value == 3)))
 			{
 				ToOpen.Add(Piece.Id);
+			}
+			if ((Value == 4 && Piece.Type == EAAPieceType::Wall && Place == FIntVector(2 * AABuild::FoundationSize, AABuild::FoundationSize, 0))
+				|| (Value == 5 && Place.X >= 0 && Place.Z == AABuild::WallHeight))
+			{
+				ToRemove.Add(Piece.Id);
 			}
 		}
 		for (const int32 Id : ToOpen)
 		{
 			Pieces->SetDoorOpen(Id, true);
+		}
+		for (const int32 Id : ToRemove)
+		{
+			Pieces->RemovePiece(Id);
 		}
 	}
 	if (FParse::Value(FCommandLine::Get(), TEXT("AAYard="), Value) && Value != 0)

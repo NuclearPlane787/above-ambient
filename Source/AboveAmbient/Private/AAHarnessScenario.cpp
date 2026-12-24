@@ -25,7 +25,7 @@ namespace
 	const TCHAR* ScenarioSwitches[] = {
 		TEXT("AAShowNight="), TEXT("AAEveningUntil="),
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
-		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
+		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="), TEXT("AANumbers="),
 		TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
 		TEXT("AAShowView="), TEXT("AAYard="), TEXT("AAWorkshop="), TEXT("AAShowStore="), TEXT("AAShowHand="), TEXT("AAShowSweep="),
 	};
@@ -33,6 +33,25 @@ namespace
 	bool ReadInt(const TCHAR* Switch, int32& OutValue)
 	{
 		return FParse::Value(FCommandLine::Get(), Switch, OutValue);
+	}
+
+	/** What the sim says at this moment, unrounded, to hold beside the numbers in a picture. */
+	void LogNumbers(const UAAHeatBridgeSubsystem& Heat, const UAABuildSubsystem& Build, const FVector& EyesCm)
+	{
+		FAARoomView Room;
+		Heat.GetRoomView(EyesCm, Room);
+		UE_LOG(LogAboveAmbient, Display, TEXT("AANumbers: here %.2f C, %.1f m3 of air, machines %+.2f, walls %+.2f, floor %+.2f, openings %+.2f kW, %d of %d open; outdoors %.2f C"),
+			Room.Celsius, Room.AirCubicMetres, Room.FromMachines, Room.ThroughWalls, Room.ThroughFloor, Room.ThroughOpenings, Room.OpeningsOpen, Room.Openings, Heat.GetAmbientCelsius());
+		for (const FAAPiece& Piece : Build.GetPieces())
+		{
+			FAAMachineView View;
+			if (Heat.GetMachineView(Piece.Id, View))
+			{
+				UE_LOG(LogAboveAmbient, Display, TEXT("AANumbers: %s %d: work %d, speed %.3f, batch %.3f, feels %.2f C, body %.2f C, hearth %.1f C, fire %.2f, flue %.2f, room %+.2f kW, %lld batches"),
+					AABuild::TypeName(Piece.Type), Piece.Id, static_cast<int32>(View.Work), View.Speed, View.Progress, View.FeltCelsius, View.BodyCelsius, View.HearthCelsius,
+					View.FireKilowatts, View.FlueKilowatts, View.RoomKilowatts, View.BatchesDone);
+			}
+		}
 	}
 
 	/** Places up to Count more pieces in a fixed pattern: small roofed rooms in rows, east of the hut. */
@@ -167,6 +186,10 @@ void FAAHarnessScenario::Apply(UWorld* World)
 		const int32 Steps = Heat->AdvanceSim(Seconds, /*bAdvanceClock*/ false, 100000, 120.0);
 		UE_LOG(LogAboveAmbient, Display, TEXT("AAScenario: ran the sim %d steps ahead (%.0f s asked), mean %.3f ms per step"),
 			Steps, Seconds, Heat->GetStats().MeanStepMs > 0.0 ? Heat->GetStats().MeanStepMs : Before);
+	}
+	if (Heat && Build && Player && ReadInt(TEXT("AANumbers="), Value) && Value != 0)
+	{
+		LogNumbers(*Heat, *Build, Player->GetPawnViewLocation());
 	}
 
 	FString Window;
