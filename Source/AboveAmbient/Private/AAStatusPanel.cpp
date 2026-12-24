@@ -14,9 +14,9 @@
 /** The top left corner of the screen: the time and the air outside, the order, tonight's test, and what the survey says. */
 namespace
 {
-	constexpr double StatusLeft = 20.0;
-	constexpr double StatusTop = 20.0;
-	constexpr double StatusWide = 400.0;
+	constexpr double StatusLeft = AAPanels::CornerMargin;
+	constexpr double StatusTop = AAPanels::CornerMargin;
+	constexpr double StatusWide = 400.0;  // where there is the place for it
 	constexpr double StatusPad = 14.0;
 	constexpr double StatusSmall = 16.0;
 	constexpr double StatusBody = 18.0;
@@ -62,14 +62,16 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 	}
 	const FAAOrder* Order = Night->GetOrder();
 	const FAANightResult* Tonight = Night->GetTonight();
+	const double PanelWide = AAPanels::CornerWidth(Painter.Width(), StatusWide);
 	const double Left = StatusLeft + StatusPad;
-	const double Right = StatusLeft + StatusWide - StatusPad;
+	const double Right = StatusLeft + PanelWide - StatusPad;
+	const double Inner = Right - Left;
 
 	const double ClockTall = 50.0;
 	const double OrderTall = Order ? 46.0 : 0.0;
 	const double TestTall = Tonight ? 62.0 : 0.0;
 	double Y = StatusTop;
-	Painter.Box(StatusLeft, StatusTop, StatusWide, StatusPad + ClockTall + OrderTall + TestTall, StatusShade());
+	Painter.Box(StatusLeft, StatusTop, PanelWide, StatusPad + ClockTall + OrderTall + TestTall, StatusShade());
 	Y += StatusPad;
 
 	// The time, big; the day and the air outside beside it. That air is the only air there is outside
@@ -87,13 +89,13 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 
 	if (Order)
 	{
-		Painter.Text(Left, Y, Order->Title, StatusBody, FAAHudPainter::Accent());
 		FText Count = AANightPanel::CountOf(*Order);
 		if (Order->DueHours >= 0.0)
 		{
 			Count = FText::Format(NSLOCTEXT("AboveAmbient", "Status_CountAndTime", "{0}, {1}"), Count, FAAOrderBook::TimeLeftText(Order->DueHours));
 		}
-		Painter.Text(Right, Y, Count, StatusBody, FAAHudPainter::Ink(), EAAAlign::Right);
+		const double CountWide = Painter.Text(Right, Y, Count, StatusBody, FAAHudPainter::Ink(), EAAAlign::Right);
+		Painter.TextIn(Left, Y, Inner - CountWide - 12.0, Order->Title, StatusBody, FAAHudPainter::Accent());
 		// How far it is, as a thin line under it.
 		Painter.Box(Left, Y + 29.0, Right - Left, 3.0, FLinearColor(1.0f, 1.0f, 1.0f, 0.16f));
 		Painter.Box(Left, Y + 29.0, (Right - Left) * AANightPanel::ShareOf(*Order), 3.0, FAAHudPainter::Accent());
@@ -105,7 +107,8 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 		// Tonight's test: iron, frames, the slowest machine with its name.
 		const TArray<AANightPanel::FScore> Scores = AANightPanel::ScoresOf(*Tonight);
 		const FAANightStrip* Slowest = Tonight->FindSlowest();
-		const double Columns[] = { Left, Left + 92.0, Left + 190.0 };
+		const double Columns[] = { Left, Left + Inner * 0.24, Left + Inner * 0.52 };
+		const double ColumnWide[] = { Inner * 0.22, Inner * 0.27, Inner * 0.48 };
 		const FText Names[] = { Scores[0].Name, Scores[1].Name, Slowest && Slowest->LowestSpeed < 1.0
 			? FText::Format(NSLOCTEXT("AboveAmbient", "Status_Slowest", "Slowest: {0}"), Slowest->Name) : Scores[2].Name };
 		// More than was asked for is no "4 of 3".
@@ -114,7 +117,7 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Status_Frames", "{0} of {1}"), Scores[1].Value, FText::AsNumber(AANight::LeastFrames)), Scores[2].Value };
 		for (int32 Index = 0; Index < 3; ++Index)
 		{
-			Painter.Text(Columns[Index], Y, Names[Index], StatusSmall, FAAHudPainter::Dim());
+			Painter.TextIn(Columns[Index], Y, ColumnWide[Index], Names[Index], StatusSmall, FAAHudPainter::Dim());
 			const double Wide = Painter.Text(Columns[Index], Y + 21.0, Values[Index], 20.0, Scores[Index].Color, EAAAlign::Left, true);
 			if (Index == 1 && bMore)
 			{
@@ -136,9 +139,9 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 		{
 			continue;
 		}
-		const TArray<FText> Lines = AANightPanel::BreakLines(Painter, News[Index].Text, StatusBody, StatusWide - 2.0 * StatusPad);
+		const TArray<FText> Lines = AANightPanel::BreakLines(Painter, News[Index].Text, StatusBody, Inner);
 		const double Tall = Lines.Num() * FAAHudPainter::LineHeight(StatusBody) + 16.0;
-		Painter.Box(StatusLeft, Y, StatusWide, Tall, StatusShade(Fade));
+		Painter.Box(StatusLeft, Y, PanelWide, Tall, StatusShade(Fade));
 		Painter.Box(StatusLeft, Y, 3.0, Tall, StatusFaded(FAAHudPainter::Accent(), Fade));
 		AANightPanel::DrawLines(Painter, Left, Y + 7.0, Lines, StatusBody, StatusFaded(FAAHudPainter::Ink(), Fade));
 		Y += Tall + 6.0;

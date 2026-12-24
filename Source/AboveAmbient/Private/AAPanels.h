@@ -174,6 +174,19 @@ namespace AAPanels
 	/** The watch that belongs to this player. */
 	FRoomWatch& RoomWatchOf(const AAAPlayerController& Player);
 
+	// ---- Where things stand (AAPanels.cpp) ----
+
+	/** A machine's window and a store's: in the middle of the screen, so many units wide. */
+	constexpr double WindowWidth = 980.0;
+	/** From the edge of the screen to a panel in one of its corners. */
+	constexpr double CornerMargin = 20.0;
+	/** How wide a panel in a corner is: as wide as it wants to be, on a screen of 16:10 only as wide as the place beside a window. */
+	double CornerWidth(double ScreenWidth, double Wanted);
+	/** False on a screen narrower than 16:10: there is no such place, and the panels in the corners are away while a window is open. */
+	bool HasPlaceBesideWindow(double ScreenWidth);
+	/** No window reaches higher than this: above it is the line in the top middle. */
+	constexpr double WindowTop = 74.0;
+
 	// ---- The rest of the HUD (AAHUD.cpp) ----
 
 	/** What stands in the top middle: how fast time runs, and a message or the first keys to know. */
@@ -184,9 +197,9 @@ namespace AAPanels
 		double Real = 1.0;      // what the PC manages
 		FText Message;
 		bool bKeys = false;     // shown only when there is no message
+		bool bWindow = false;   // a window is open, and it may begin right below: the message stands beside the speed
+		bool bCorners = true;   // the panels in the corners are there
 	};
-	/** Units on either side that the top middle leaves to the corners. */
-	constexpr double TopMargin = 440.0;
 	/** Returns the area it covers; not valid if there is nothing to say. */
 	FBox2D DrawTop(FAAHudPainter& Painter, const FTopScene& Scene);
 

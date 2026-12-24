@@ -12,6 +12,8 @@
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AANightPanel.h"
+#include "AANightRules.h"
+#include "AANightScenes.h"
 #include "AANightSubsystem.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
@@ -27,13 +29,14 @@
 #include <limits>
 
 // The machine and store windows, the room panel, fast time and the HUD as a whole. What a panel says is tested
-// as text; how it is laid out with a painter that writes down what it is asked to draw, on four shapes of screen.
+// as text; how it is laid out with a painter that writes down what it is asked to draw, on every common shape of screen.
 
 namespace AAPanelTests
 {
 	using namespace AAPanels;
 
-	const FIntPoint Screens[] = { FIntPoint(1280, 720), FIntPoint(1920, 1080), FIntPoint(2560, 1440), FIntPoint(3440, 1440) };
+	const FIntPoint Screens[] = { FIntPoint(1280, 720), FIntPoint(1280, 800), FIntPoint(1728, 1080), FIntPoint(1920, 1080), FIntPoint(2560, 1440), FIntPoint(3440, 1440), FIntPoint(3840, 2160),
+		FIntPoint(7680, 2160), FIntPoint(1280, 1024), FIntPoint(1024, 768) };
 
 	/** A machine with the temperatures of Data/machines.json. */
 	FAAMachineView View(EAAPieceType Type, EAAWork Work, double Felt = 10.0, double Speed = 1.0)
@@ -613,7 +616,8 @@ namespace AAPanelTests
 	void SetCamera(FAAHudPainter& Painter, const FVector& Eye, bool bBack = false)
 	{
 		const double Half = Painter.Width() * 0.5;
-		Painter.SetProjection([Eye, bBack, Half](const FVector& WorldCm, FVector2D& Out)
+		const double Focus = FMath::Min(Half, 960.0);  // a wide screen shows more to the sides, not less above and below
+		Painter.SetProjection([Eye, bBack, Half, Focus](const FVector& WorldCm, FVector2D& Out)
 		{
 			FVector Local = AABuild::WorldToGrid(WorldCm) - Eye;
 			if (bBack)
@@ -625,7 +629,7 @@ namespace AAPanelTests
 			{
 				return false;
 			}
-			Out = FVector2D(Half + Half * Local.Y / Local.X, 540.0 - Half * Local.Z / Local.X);
+			Out = FVector2D(Half + Focus * Local.Y / Local.X, 540.0 - Focus * Local.Z / Local.X);
 			return true;
 		});
 	}
@@ -1238,10 +1242,144 @@ bool FAAHudFitsTest::RunTest(const FString& Parameters)
 			TestTrue(What + TEXT(": fast time"), Shows(Painter, TEXT("6.1x")) && Shows(Painter, TEXT("of 8x")));
 			TestTrue(What + TEXT(": the message, cut short"), Shows(Painter, TEXT("Assembler 12")) && Shows(Painter, TEXT("ww...")));
 			TestTrue(What + TEXT(": the developers' box"), Shows(Painter, TEXT("frame")) && Shows(Painter, TEXT("ms/tick")));
-			TestTrue(What + TEXT(": the visor's scale"), Shows(Painter, TEXT("-30")));
-			TestTrue(What + TEXT(": the room"), Shows(Painter, TEXT("Not closed in")));
+			// On a narrow screen a window takes the place of what stands in the corners.
+			const bool bCorners = *Window == 0 || Screen.X * 10 >= Screen.Y * 16;
+			TestEqual(What + TEXT(": the visor's scale"), Shows(Painter, TEXT("-30")), bCorners);
+			TestEqual(What + TEXT(": the room"), Shows(Painter, TEXT("Not closed in")), bCorners);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudApartTest, "AboveAmbient.Hud.NothingLiesOverAnything", AATests::Flags)
+bool FAAHudApartTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	AAAHUD* Hud = Cast<AAAHUD>(Stage.Player->GetHUD());
+	UAANightSubsystem* Night = Stage.World->GetSubsystem<UAANightSubsystem>();
+	if (!TestTrue(TEXT("the HUD and the nights"), Hud && Night))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Stage.Player->GetWindows();
+	Stage.Player->GetVisor()->SetVisorEnabled(true);
+	Stage.Player->GetBuildTool()->SelectPiece(EAAPieceType::Assembler);
+	Stage.LookAt(FVector(4.0, 0.0, 0.0));
+	TestTrue(TEXT("a machine in the hand"), Stage.Player->GetBuildTool()->GetSelected() == EAAPieceType::Assembler);
+	const FString Clock = AANight::ClockText(Stage.World->GetSubsystem<UAATimeOfDaySubsystem>()->GetHours()).ToString();
+
+	AAPanels::FTopScene Top;
+	auto AreaOf = [](const FIntPoint& Screen, TFunctionRef<void(FAAHudPainter&)> Draw)
+	{
+		FAAHudPainter Painter(Screen.X, Screen.Y);
+		Draw(Painter);
+		FBox2D Area(ForceInit);
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			Area += Mark.Area;
+		}
+		return Area;
+	};
+
+	int32 Looks = 0;
+	for (const FString& Scene : AANightScenes::Names())
+	{
+		AANightScenes::FScene Made;
+		TestTrue(TEXT("the scene can be made"), AANightScenes::Make(Scene, Made));
+		// All its messages have just been said, and one that is long.
+		Made.News.Add({ NSLOCTEXT("AATests", "LongNews", "Assembler 12 down to 79 % at 19:04, too cold at -18.5 °C: tonight's test can't be passed any more. The night goes on.") });
+		for (FAAMessage& Message : Made.News)
+		{
+			Message.SaidAt = Night->GetNewsSeconds();
+		}
+		Night->ShowMadeUp(Made.Nights, Made.Orders, Made.News);
+		for (const bool bFast : { false, true })
+		{
+			// Fast time on a slow PC, with and without a message below it.
+			const FText Message = NSLOCTEXT("AATests", "Notice", "Assembler 12: Waits for 4 iron plate, 6 iron rod and 2 coil.");
+			Hud->PretendFast(bFast ? 8.0 : 1.0, bFast ? 6.1 : 1.0, Message);
+			Top.bFast = bFast;
+			Top.Asked = bFast ? 8.0 : 1.0;
+			Top.Real = bFast ? 6.1 : 1.0;
+			Top.Message = Message;
+			Top.bWindow = false;
+			// The board is another one every night; the rest of the windows are looked at in one of them.
+			TArray<FString> Names = { FString(), TEXT("Board"), TEXT("Press") };
+			if (Scene == TEXT("underway"))
+			{
+				Names.Append({ TEXT("Keys"), TEXT("Build") });
+				Names.Append(AAShowView::Names().FilterByPredicate([](const FString& Name) { return !Name.StartsWith(TEXT("Room")) && !Name.StartsWith(TEXT("Fast")) && Name != TEXT("Outdoors") && Name != TEXT("UnderRoof") && Name != TEXT("Keys"); }));
+			}
+			for (const FString& Name : Names)
+			{
+				const TCHAR* Window = *Name;
+				TestTrue(TEXT("the longest card of a room"), AAShowView::Show(*Stage.Player, TEXT("RoomVent")));
+				Windows.Close();
+				if (Name == TEXT("Build"))
+				{
+					Windows.Open(AAGameWindows::MakeBuildMenu(*Stage.Player));
+				}
+				else if (Name == TEXT("Board"))
+				{
+					Windows.Open(AAGameWindows::MakeBoardWindow(*Stage.Player));
+				}
+				else if (!Name.IsEmpty())
+				{
+					TestTrue(TEXT("the window ") + Name, AAShowView::Show(*Stage.Player, Name));
+				}
+				for (const FIntPoint& Screen : Screens)
+				{
+					++Looks;
+					const FString What = FString::Printf(TEXT("%d x %d, night '%s', window '%s'%s"), Screen.X, Screen.Y, *Scene, Window, bFast ? TEXT(", fast") : TEXT(""));
+					const FAAHudPainter Painter = DrawHud(Stage, Screen);
+					CheckMarks(*this, Painter, What);
+					// Each part alone, and whether it is on the screen now. No two of them may share a place, with their plates.
+					struct FPart { const TCHAR* Name; FBox2D Area; };
+					TArray<FPart> Parts;
+					auto Add = [&](const TCHAR* Part, bool bShown, TFunctionRef<void(FAAHudPainter&)> Draw)
+					{
+						if (bShown)
+						{
+							Parts.Add({ Part, AreaOf(Screen, Draw) });
+						}
+					};
+					FAARoomView Vent;
+					AAShowView::MakeRoom(TEXT("RoomVent"), FIntVector::ZeroValue, Vent);
+					const bool bStatus = Painter.GetMarks().ContainsByPredicate([&Clock](const FAAHudPainter::FMark& Mark) { return Mark.Text == Clock && Mark.TextSize > 30.0; });
+					Add(TEXT("the status and the survey's messages"), bStatus, [&](FAAHudPainter& Alone) { AAGameWindows::DrawStatusPanel(*Stage.Player, Alone); });
+					Add(TEXT("the room"), Shows(Painter, TEXT("of air")), [&](FAAHudPainter& Alone) { AAPanels::DrawRoom(Alone, Vent, 0.0); });
+					Add(TEXT("the visor's scale"), Shows(Painter, TEXT("-30")), [&](FAAHudPainter& Alone) { Alone.Box(Alone.Width() - 186.0, 372.0, 166.0, 336.0, FLinearColor::Black); });
+					Top.bWindow = Windows.IsOpen();
+					Top.bCorners = bStatus;
+					const bool bTools = Shows(Painter, TEXT("Foundation")) && Name != TEXT("Build");
+					TestEqual(What + TEXT(": the line of the tools"), bTools, Name != TEXT("Build") && Name != TEXT("Board"));
+					Add(TEXT("the tool line"), bTools, [&](FAAHudPainter& Alone) { AAGameWindows::DrawToolLine(*Stage.Player, Alone); });
+					// The build menu is as high as the whole screen where that is narrow.
+					Add(TEXT("the top line"), Name != TEXT("Build") || Screen.X * 10 >= Screen.Y * 16, [&](FAAHudPainter& Alone) { AAPanels::DrawTop(Alone, Top); });
+					Add(TEXT("the window"), Windows.IsOpen(), [&](FAAHudPainter& Alone) { Windows.Get()->Draw(Alone, FVector2D::ZeroVector); });
+					for (int32 A = 0; A < Parts.Num(); ++A)
+					{
+						for (int32 B = A + 1; B < Parts.Num(); ++B)
+						{
+							// Side by side may touch.
+							const FBox2D Shared = Parts[A].Area.Overlap(Parts[B].Area);
+							if (Shared.bIsValid && Shared.GetSize().X > 0.5 && Shared.GetSize().Y > 0.5)
+							{
+								AddError(FString::Printf(TEXT("%s: %s and %s share %.0f x %.0f units at %.0f, %.0f"), *What, Parts[A].Name, Parts[B].Name,
+									Shared.GetSize().X, Shared.GetSize().Y, Shared.Min.X, Shared.Min.Y));
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d screens looked at"), Looks));
 	return true;
 }
 

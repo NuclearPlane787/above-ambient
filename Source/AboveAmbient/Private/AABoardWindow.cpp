@@ -12,7 +12,7 @@
 namespace
 {
 	constexpr double BoardWidest = 1560.0;
-	constexpr double BoardTallest = 1000.0;
+	constexpr double BoardTallest = 1080.0 - 24.0 - AAPanels::WindowTop;
 	constexpr double BoardPad = 34.0;
 	constexpr double BoardGap = 24.0;      // between its three parts
 	constexpr double VerdictHead = 118.0;  // the verdict and its numbers, above what went wrong
@@ -76,7 +76,7 @@ namespace
 			const double RowTall = FMath::Clamp((BoardTallest - Fixed - StripsFixed) / (1 + Strips.Num()), RowLowest, RowTallest);
 			const double Tall = Fixed + (Shown ? StripsFixed + RowTall * (1 + Strips.Num()) : StripsFoot + BoardGap);
 			const double X = (Painter.Width() - Wide) * 0.5;
-			double Y = (Painter.Height() - Tall) * 0.5;
+			double Y = FMath::Max((Painter.Height() - Tall) * 0.5, AAPanels::WindowTop);
 			Area = FBox2D(FVector2D(X, Y), FVector2D(X + Wide, Y + Tall));
 			Painter.Box(X, Y, Wide, Tall, BoardAlpha(FAAHudPainter::Panel(), 0.93f));
 			Painter.Frame(X, Y, Wide, Tall, 1.5, BoardLine);

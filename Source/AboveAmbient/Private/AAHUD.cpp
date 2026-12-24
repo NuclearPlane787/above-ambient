@@ -138,8 +138,9 @@ FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 
 FBox2D AAPanels::DrawTop(FAAHudPainter& Painter, const FTopScene& Scene)
 {
-	const double Middle = Painter.Width() * 0.5;
-	const double Room = FMath::Min(1000.0, Painter.Width() - 2.0 * TopMargin);  // the corners belong to others
+	double Middle = Painter.Width() * 0.5;
+	// What the panels in the corners leave, or as much as it can have.
+	const double Room = FMath::Min(1000.0, Painter.Width() - 2.0 * (CornerMargin + (Scene.bCorners ? CornerWidth(Painter.Width(), 404.0) + 16.0 : 0.0)));
 	constexpr double Padding = 18.0;
 	double Y = 20.0;
 	FBox2D Area(ForceInit);
@@ -148,6 +149,8 @@ FBox2D AAPanels::DrawTop(FAAHudPainter& Painter, const FTopScene& Scene)
 		Painter.Box(Middle - W * 0.5, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
 		Area += FBox2D(FVector2D(Middle - W * 0.5, Y), FVector2D(Middle + W * 0.5, Y + H));
 	};
+
+	double MessageRoom = Room;
 
 	// How fast time runs: what the PC really manages, and what was asked for if that is more.
 	if (Scene.bFast)
@@ -161,6 +164,13 @@ FBox2D AAPanels::DrawTop(FAAHudPainter& Painter, const FTopScene& Scene)
 		constexpr double Arrows = 48.0;
 		const double NumberWide = Painter.Measure(Number, 30.0, true).X;
 		const double W = Padding + Arrows + NumberWide + (Of.IsEmpty() ? 0.0 : 12.0 + Painter.Measure(Of, 18.0).X) + Padding;
+		const bool bBeside = Scene.bWindow && !Scene.Message.IsEmpty();
+		constexpr double Apart = 8.0;
+		if (bBeside)
+		{
+			MessageRoom = Room - W - Apart;
+			Middle -= (Apart + FMath::Min(MessageRoom, Painter.Measure(Scene.Message, 20.0).X + 2.0 * Padding)) * 0.5;
+		}
 		Plate(W, 46.0);
 		const double X = Middle - W * 0.5 + Padding;
 		for (const double Arrow : { X, X + 18.0 })
@@ -169,12 +179,19 @@ FBox2D AAPanels::DrawTop(FAAHudPainter& Painter, const FTopScene& Scene)
 		}
 		Painter.Text(X + Arrows, Y + 4.0, Number, 30.0, FAAHudPainter::Accent(), EAAAlign::Left, true);
 		Painter.Text(X + Arrows + NumberWide + 12.0, Y + 14.0, Of, 18.0, FAAHudPainter::Ink());
-		Y += 54.0;
+		if (bBeside)
+		{
+			Middle = Painter.Width() * 0.5 + (W + Apart) * 0.5;
+		}
+		else
+		{
+			Y += 54.0;
+		}
 	}
 
 	if (!Scene.Message.IsEmpty())
 	{
-		const double Wide = FMath::Min(Room - 2.0 * Padding, Painter.Measure(Scene.Message, 20.0).X);
+		const double Wide = FMath::Min(MessageRoom - 2.0 * Padding, Painter.Measure(Scene.Message, 20.0).X);
 		Plate(Wide + 2.0 * Padding, 42.0);
 		Painter.TextIn(Middle, Y + 8.0, Wide + 1.0, Scene.Message, 20.0, FAAHudPainter::Ink(), EAAAlign::Center);
 	}
@@ -191,17 +208,28 @@ FBox2D AAPanels::DrawTop(FAAHudPainter& Painter, const FTopScene& Scene)
 			{ TEXT("H"), NSLOCTEXT("AboveAmbient", "Start_List", "All keys") },
 		};
 		constexpr double Between = 26.0;
-		double W = 2.0 * Padding - Between;
+		constexpr double RowTall = 34.0;
+		// In one row; between the corners of a narrow screen in two.
+		TArray<double> Rows = { -Between };
+		TArray<int32> RowOf;
 		for (const TPair<const TCHAR*, FText>& Key : Keys)
 		{
-			W += Painter.KeyCapWidth(FText::FromString(Key.Key), 18.0) + 8.0 + Painter.Measure(Key.Value, 18.0).X + Between;
+			const double Wide = Between + Painter.KeyCapWidth(FText::FromString(Key.Key), 18.0) + 8.0 + Painter.Measure(Key.Value, 18.0).X;
+			if (Rows.Last() > 0.0 && Rows.Last() + Wide > Room - 2.0 * Padding)
+			{
+				Rows.Add(-Between);
+			}
+			Rows.Last() += Wide;
+			RowOf.Add(Rows.Num() - 1);
 		}
-		Plate(W, 42.0);
-		double X = Middle - W * 0.5 + Padding;
-		for (const TPair<const TCHAR*, FText>& Key : Keys)
+		Plate(FMath::Max(Rows) + 2.0 * Padding, 42.0 + RowTall * (Rows.Num() - 1));
+		double X = 0.0;
+		for (int32 Index = 0; Index < RowOf.Num(); ++Index)
 		{
-			X += Painter.KeyCap(X, Y + 10.0, FText::FromString(Key.Key), 18.0) + 8.0;
-			X += Painter.Text(X, Y + 9.0, Key.Value, 18.0, FAAHudPainter::Ink()) + Between;
+			const int32 Row = RowOf[Index];
+			X = Index == 0 || RowOf[Index - 1] != Row ? Middle - Rows[Row] * 0.5 : X;
+			X += Painter.KeyCap(X, Y + 10.0 + RowTall * Row, FText::FromString(Keys[Index].Key), 18.0) + 8.0;
+			X += Painter.Text(X, Y + 9.0 + RowTall * Row, Keys[Index].Value, 18.0, FAAHudPainter::Ink()) + Between;
 		}
 	}
 	return Area;
@@ -356,8 +384,10 @@ void AAAHUD::DrawAll(FAAHudPainter& Painter)
 
 	// What is marked in the world comes first and lies under everything else.
 	DrawVisorGhost(Painter, *Controller);
-	// The build menu and the notice board reach into the corners: the panels there would stick out from under them, cut in half.
-	const bool bCorners = !Controller->GetWindows().IsOpen(TEXT("Build")) && !Controller->GetWindows().IsOpen(TEXT("Board"));
+	// The build menu and the notice board reach into the corners, on a narrow screen every window does: the panels there
+	// would stick out from under them, cut in half.
+	const bool bCorners = !bWindow || (!Controller->GetWindows().IsOpen(TEXT("Build")) && !Controller->GetWindows().IsOpen(TEXT("Board"))
+		&& AAPanels::HasPlaceBesideWindow(Painter.Width()));
 	if (UAANightSubsystem* Night = GetWorld()->GetSubsystem<UAANightSubsystem>())
 	{
 		Night->SetNewsShown(bCorners);  // what the survey says waits until it can be seen
@@ -377,7 +407,7 @@ void AAAHUD::DrawAll(FAAHudPainter& Painter)
 		AAHudParts::DrawMissingModels(Painter);
 	}
 	AAGameWindows::DrawToolLine(*Controller, Painter);
-	DrawTopMiddle(Painter, *Controller);
+	DrawTopMiddle(Painter, *Controller, bCorners);
 	if (bDeveloperBox)
 	{
 		DrawDeveloperBox(Painter);
@@ -424,7 +454,7 @@ void AAAHUD::DrawCrosshair(FAAHudPainter& Painter)
 	}
 }
 
-void AAAHUD::DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controller)
+void AAAHUD::DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controller, bool bCorners)
 {
 	const UAAFastTimeComponent* Fast = Controller.GetFastTime();
 	AAPanels::FTopScene Scene;
@@ -434,6 +464,8 @@ void AAAHUD::DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controll
 	// Why time let go by itself stays as long as the key is down; everything else for a few seconds.
 	Scene.Message = Fast && !Fast->GetStopText().IsEmpty() ? Fast->GetStopText() : FText::FromString(Controller.GetNotice());
 	Scene.bKeys = !bKeysSeen && !Controller.GetWindows().IsOpen() && GetWorld()->GetRealTimeSeconds() - FirstDrawn < AAHudParts::KeysStaySeconds;
+	Scene.bWindow = Controller.GetWindows().IsOpen();
+	Scene.bCorners = bCorners;
 	if (bPretend)
 	{
 		Scene.bFast = PretendAsked > 1.0;

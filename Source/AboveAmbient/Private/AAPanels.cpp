@@ -321,3 +321,23 @@ FText AAPanels::LastsText(const AAFuel::FForecast& Forecast, double NowHours)
 		? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsDays", "{0} lasts {1}."), Fuel, ClockSpan(Hours))
 		: FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsUntil", "{0} lasts {1}, until {2}."), Fuel, ClockSpan(Hours), ClockText(NowHours + Hours));
 }
+
+namespace AAPanelPlaces
+{
+	/** Between a panel in a corner and a window. */
+	constexpr double Gap = 12.0;
+	/** The panels' texts need so much; at 16:10 there are two units more than that. */
+	constexpr double LeastWidth = 340.0;
+
+	double BesideWindow(double ScreenWidth) { return (ScreenWidth - AAPanels::WindowWidth) * 0.5 - AAPanels::CornerMargin - Gap; }
+}
+
+double AAPanels::CornerWidth(double ScreenWidth, double Wanted)
+{
+	return FMath::Clamp(AAPanelPlaces::BesideWindow(ScreenWidth), AAPanelPlaces::LeastWidth, Wanted);
+}
+
+bool AAPanels::HasPlaceBesideWindow(double ScreenWidth)
+{
+	return AAPanelPlaces::BesideWindow(ScreenWidth) >= AAPanelPlaces::LeastWidth;
+}

@@ -47,7 +47,7 @@ private:
 	bool GetCrosshairCelsius(double& OutCelsius) const;
 
 	void DrawCrosshair(FAAHudPainter& Painter);
-	void DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controller);
+	void DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controller, bool bCorners);
 	void DrawDeveloperBox(FAAHudPainter& Painter);
 	void DrawVisorScale(FAAHudPainter& Painter, const AAAPlayerController& Controller);
 	/** While the visor is on: the build preview as outlines, since the visor replaces the whole picture. */

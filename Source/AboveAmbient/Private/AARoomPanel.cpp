@@ -116,7 +116,9 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 {
 	using namespace AARoomPanelParts;
 	const bool bRoom = View.Kind == FAARoomView::EKind::Room;
-	constexpr double W = 404.0;
+	constexpr double Wanted = 404.0;
+	const double W = CornerWidth(Painter.Width(), Wanted);
+	const double Less = Wanted - W;  // what a narrow screen takes off comes off the bars
 	constexpr double RowHeight = 27.0;
 	struct FFlow { FText Name; double Kilowatts; };
 	TArray<FFlow> Flows;
@@ -133,8 +135,8 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	constexpr double SmallHeight = 24.0;
 	const int32 SmallPrint = bRoom && View.Openings > 0 ? (View.bNoDraught ? 2 : 1) : 0;
 	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + SmallHeight * SmallPrint + 8.0 : 0.0);
-	const double X = Painter.Width() - 20.0 - W;
-	constexpr double Y = 20.0;
+	const double X = Painter.Width() - CornerMargin - W;
+	constexpr double Y = CornerMargin;
 	Painter.Box(X, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
 
 	// The temperature, big; what this place is beside it.
@@ -173,8 +175,8 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 		Largest = FMath::Max(Largest, FMath::Abs(Flow.Kilowatts));
 	}
 	const double Full = FullBar(FMath::IsFinite(Largest) ? Largest : 0.0);
-	const double Middle = X + 232.0;
-	constexpr double HalfBar = 80.0;
+	const double Middle = X + 232.0 - Less * 0.5;
+	const double HalfBar = 80.0 - Less * 0.5;
 	double Top = Y + 78.0;
 	Painter.Box(X + 18.0, Top - 6.0, W - 36.0, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.16));
 	Painter.Box(Middle - 0.5, Top + 2.0, 1.0, RowHeight * Flows.Num() - 4.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.45));

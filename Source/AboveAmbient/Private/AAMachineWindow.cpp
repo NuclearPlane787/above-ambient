@@ -20,7 +20,6 @@ namespace AAMachineWindowParts
 {
 	using namespace AAPanels;
 
-	constexpr double WindowWidth = 980.0;
 	constexpr double Pad = 26.0;
 	/** The player's reach with E: walk farther away and the window closes. */
 	constexpr double CloseMetres = 6.0;

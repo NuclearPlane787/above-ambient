@@ -640,9 +640,9 @@ namespace AAToolLine
 void AAGameWindows::DrawToolLine(AAAPlayerController& Player, FAAHudPainter& Painter)
 {
 	const UAABuildToolComponent* Tool = Player.GetBuildTool();
-	if (Tool == nullptr || Player.GetWindows().IsOpen(TEXT("Build")))
+	if (Tool == nullptr || Player.GetWindows().IsOpen(TEXT("Build")) || Player.GetWindows().IsOpen(TEXT("Board")))
 	{
-		return;  // the menu shows all of it
+		return;  // the menu shows all of it, and the notice board reaches down here
 	}
 	constexpr double SlotsTop = 1036.0;
 	AAToolLine::DrawSlots(Painter, *Tool, SlotsTop);
