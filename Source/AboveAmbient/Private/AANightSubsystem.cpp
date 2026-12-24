@@ -231,7 +231,7 @@ void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 	const FAANightBook::EEvent Event = State.Nights.Step(Sample);
 	if (Event == FAANightBook::EEvent::Began && bFirst)
 	{
-		SayAt(Sample.Hours, NSLOCTEXT("AboveAmbient", "Night_FirstBegins", "The night's test has begun. It goes on until 07:30; what it asks is on the notice board."));
+		SayAt(Sample.Hours, AANight::FirstBeginsText());
 	}
 	if (Event == FAANightBook::EEvent::Ended)
 	{
@@ -270,6 +270,7 @@ void UAANightSubsystem::StepOrders(double Hours, TFunctionRef<double(FName)> Mad
 			UE_LOG(LogAboveAmbient, Warning, TEXT("No store took the survey's thanks: %s"), *News.Goods.ToText().ToString());
 		}
 		SayAt(Hours, News.Text);
+		SayAt(Hours, News.Besides);
 	}
 }
 

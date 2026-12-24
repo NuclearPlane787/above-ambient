@@ -129,7 +129,40 @@ namespace AANightWorldTests
 		TestEqual(TEXT("The third still stands"), Game.Standing(), TEXT("twenty_frames"));
 		TestEqual(TEXT("No more timber"), Game.Heat->CountGoods(Station, TEXT("timber")), 700.0);
 		TestEqual(TEXT("No more bloomeries"), Game.Economy->GetCrates(EAAPieceType::Bloomery), Bloomeries + 1);
-		TestEqual(TEXT("Three things were said"), Game.Night->GetMessages().Num(), 3);
+		TestEqual(TEXT("Four things were said: three orders, and what the night asks for"), Game.Night->GetMessages().Num(), 4);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldArrivalTest, "AboveAmbient.Night.World.TheRulesAreSaidOnArrival", AATests::Flags)
+	bool FAANightWorldArrivalTest::RunTest(const FString& /*Parameters*/)
+	{
+		FNightWorld Game;
+		auto Said = [&Game](int32 Index) { return Game.Night->GetMessages().IsValidIndex(Index) ? Game.Night->GetMessages()[Index].ToString() : FString(); };
+		// The numbers in the text are the rules': they aren't typed in a second time.
+		auto NamesTheRules = [](const FString& Text)
+		{
+			return Text.Contains(AANight::ClockText(AANight::ToHour).ToString()) && Text.Contains(TEXT("iron without a break"))
+				&& Text.Contains(FString::Printf(TEXT("%d frames"), AANight::LeastFrames)) && Text.Contains(AANight::PercentText(AANight::LeastSpeed).ToString() + TEXT(" speed"));
+		};
+		Game.Heat->AdvanceSim(0.1, /*bAdvanceClock*/ true);
+		TestEqual(TEXT("Two messages with the very first step"), Game.Night->GetMessages().Num(), 2);
+		TestTrue(TEXT("The first names the key that places a machine"), Said(0).Contains(TEXT("ready to place (B)")));
+		TestTrue(TEXT("The second says when the test is"), Said(1).Contains(TEXT("Tonight from ") + AANight::ClockText(AANight::FromHour).ToString()));
+		TestTrue(TEXT("what it asks"), NamesTheRules(Said(1)));
+		TestTrue(TEXT("and where it is kept"), Said(1).Contains(TEXT("notice board in the hut")));
+		FString Error;
+		TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Game.Saves->SaveToString(), Error));
+		Game.Heat->AdvanceSim(1.0, true);
+		TestEqual(TEXT("Not said again, also not after a load"), Game.Night->GetMessages().Num(), 2);
+		Game.Clock->SetHours(17.49);
+		Game.Heat->AdvanceSim(2.0, true);
+		TestEqual(TEXT("At 17:30 a third"), Game.Night->GetMessages().Num(), 3);
+		TestTrue(TEXT("The test has begun, with what it asks"), Said(2).StartsWith(TEXT("The night's test has begun.")) && NamesTheRules(Said(2)));
+
+		const TArray<FText> Asked = AANight::WhatIsAsked();
+		TestTrue(TEXT("The board's words have the same numbers"), Asked.Num() == 4
+			&& Asked[0].ToString().Contains(TEXT("from 17:30 to 07:30")) && Asked[1].ToString().Contains(TEXT("at least 97 % of the time"))
+			&& Asked[2].ToString().StartsWith(TEXT("3 frames")) && Asked[3].ToString().Contains(TEXT("below 80 % of its speed")));
 		return true;
 	}
 

@@ -6,6 +6,7 @@
 #include "AANightSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AANightPanel.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -678,7 +679,8 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 	constexpr double RowHeight = 30.0;
 	constexpr int32 MostUsers = 10;
 	const int32 Shown = FMath::Min(Scene.Users.Num(), MostUsers);
-	const double GoodsHeight = 46.0 + RowHeight * Most + 14.0;
+	const double SledgeHeight = Scene.bSledge ? RowHeight + 8.0 : 0.0;
+	const double GoodsHeight = 46.0 + RowHeight * Most + SledgeHeight + 14.0;
 	const double UsersHeight = 40.0 + RowHeight * FMath::Max(1, FMath::DivideAndRoundUp(Shown, 2)) + (Scene.Users.Num() > Shown ? RowHeight : 0.0) + 10.0;
 	const double W = FMath::Min(WindowWidth, Painter.Width() - 40.0);
 	const double H = 98.0 + GoodsHeight + UsersHeight + 38.0;
@@ -710,6 +712,10 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 		{
 			Painter.TextIn(ColumnX, Top + 1.0, ColumnW, NSLOCTEXT("AboveAmbient", "Store_NothingOfIt", "none"), 18.0, FAAHudPainter::Fade(FAAHudPainter::Dim(), 0.7));
 		}
+	}
+	if (Scene.bSledge)
+	{
+		Painter.TextIn(Left, Y + 46.0 + RowHeight * Most + 8.0, Inner, AANightPanel::SledgeText(/*bWhereTo*/ false), 17.0, FAAHudPainter::Ink());
 	}
 	Y += GoodsHeight;
 
@@ -846,6 +852,8 @@ bool AAPanels::GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out)
 		return false;
 	}
 	Out.Name = AABuild::DisplayName(EAAPieceType::Store);
+	const UAAEconomySubsystem* Economy = World.GetSubsystem<UAAEconomySubsystem>();
+	Out.bSledge = Economy && Economy->GetStationStore() == PieceId;
 	for (const FAAPiece& Other : Build->GetPieces())
 	{
 		FStoreScene::FUser User;

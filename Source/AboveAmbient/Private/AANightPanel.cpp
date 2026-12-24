@@ -1,5 +1,6 @@
 #include "AANightPanel.h"
 
+#include "AAEconomySubsystem.h"
 #include "AAHudPainter.h"
 
 TArray<FText> AANightPanel::BreakLines(const FAAHudPainter& Painter, const FText& Text, double Size, double MaxWidth)
@@ -10,10 +11,10 @@ TArray<FText> AANightPanel::BreakLines(const FAAHudPainter& Painter, const FText
 	FString Line;
 	for (int32 Index = 0; Index < Parts.Num(); ++Index)
 	{
-		// "80 %", "-21 °C" and "600 kg" are one word.
+		// "80 %", "-21 °C", "600 kg" and "3 frames" are one word.
 		FString Word = Parts[Index];
-		while (FChar::IsDigit(Word[Word.Len() - 1]) && Parts.IsValidIndex(Index + 1)
-			&& (Parts[Index + 1][0] == TEXT('%') || Parts[Index + 1][0] == TCHAR(0x00B0) || Parts[Index + 1].StartsWith(TEXT("kg"))))
+		while (Parts[Index].Replace(TEXT(","), TEXT("")).IsNumeric() && Parts.IsValidIndex(Index + 1)
+			&& (Parts[Index + 1][0] == TEXT('%') || Parts[Index + 1][0] == TCHAR(0x00B0) || FChar::IsLower(Parts[Index + 1][0])))
 		{
 			Word += TEXT(" ") + Parts[++Index];
 		}
@@ -66,6 +67,14 @@ TArray<AANightPanel::FScore> AANightPanel::ScoresOf(const FAANightResult& Night)
 		Slowest == nullptr && Night.SlowestSpeed >= 1.0 ? NSLOCTEXT("AboveAmbient", "Night_NoneWorked", "none") : AANight::PercentText(Night.SlowestSpeed),
 		FText::Format(Asked, AANight::PercentText(AANight::LeastSpeed)), ColorOf(Night.bOver, bSlow) });
 	return Scores;
+}
+
+FText AANightPanel::SledgeText(bool bWhereTo)
+{
+	return FText::Format(bWhereTo
+		? NSLOCTEXT("AboveAmbient", "Sledge_ComesTo", "Every morning at {0} the sledge brings {1} to the station's store.")
+		: NSLOCTEXT("AboveAmbient", "Sledge_Comes", "Every morning at {0} the sledge brings {1}."),
+		AANight::ClockText(UAAEconomySubsystem::SledgeHour), UAAEconomySubsystem::SledgeGoods().ToText());
 }
 
 FText AANightPanel::CountOf(const FAAOrder& Order)

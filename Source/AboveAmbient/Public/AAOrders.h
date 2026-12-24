@@ -22,6 +22,7 @@ struct FAAOrder
 struct FAAOrderNews
 {
 	FText Text;
+	FText Besides;                                 // said right after it, as a message of its own; mostly empty
 	FAAGoods Goods;                                // for the station's store
 	TArray<TPair<EAAPieceType, int32>> Crates;     // machines in crates
 };
@@ -49,7 +50,8 @@ public:
 	 * Moves on by one step of the sim. Hours is the clock since the start (see AANightRules.h), Made
 	 * what machines have finished since the game began, InStores what lies in all stores together. Take
 	 * is asked once, when an order is met, to fetch what the survey takes with it: true if it could.
-	 * Returns true if there is news: the first order at the first step, then each time one is met or missed.
+	 * Returns true if there is news: the first order at the first step, by day with what the coming night
+	 * asks for, then each time one is met or missed.
 	 */
 	bool Step(double Hours, FCount Made, FCount InStores, TFunctionRef<bool(const FAAGoods&)> Take, FAAOrderNews& OutNews);
 

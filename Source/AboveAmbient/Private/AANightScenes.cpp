@@ -48,12 +48,17 @@ namespace
 					[this](const FAAGoods& Goods) { Taken += Goods.Count(TEXT("frame")); return true; }, News))
 				{
 					Say(News.Text);
+					Say(News.Besides);
 				}
 			}
 		}
 
 		void Say(const FText& Text)
 		{
+			if (Text.IsEmpty())
+			{
+				return;
+			}
 			FAAMessage Message;
 			Message.Text = Text;
 			Message.Hours = Scene.Hours;

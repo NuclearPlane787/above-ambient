@@ -34,15 +34,18 @@ namespace
 		return FLinearColor(Color.R, Color.G, Color.B, static_cast<float>(Color.A * Fade));
 	}
 
-	/** How much of a message is still to be seen: 1, falling to 0 in its last second. */
-	double StatusFadeOf(const FAAMessage& Message, double NowSeconds)
+	/**
+	 * How much of a message is still to be seen: 1, falling to 0 in its last second. ReadUntil: until then the
+	 * reader is busy with the messages before it, for nobody reads two at a time; it moves on by this one.
+	 */
+	double StatusFadeOf(const FAAMessage& Message, double NowSeconds, double& ReadUntil)
 	{
 		if (Message.SaidAt < 0.0)
 		{
 			return 0.0;  // said before this game was loaded
 		}
-		const double Lasts = StatusSecondsLeast + Message.Text.ToString().Len() / StatusLettersPerSecond;
-		return FMath::Clamp(Lasts - (NowSeconds - Message.SaidAt), 0.0, 1.0);
+		ReadUntil = FMath::Max(Message.SaidAt, ReadUntil) + Message.Text.ToString().Len() / StatusLettersPerSecond;
+		return FMath::Clamp(ReadUntil + StatusSecondsLeast - NowSeconds, 0.0, 1.0);
 	}
 }
 
@@ -109,10 +112,11 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 	// What the survey said in the last seconds, the latest at the bottom.
 	const TArray<FAAMessage>& News = Night->GetNews();
 	const double Now = Night->GetNewsSeconds();
+	double ReadUntil = 0.0;
 	Y += 8.0;
 	for (int32 Index = FMath::Max(0, News.Num() - StatusMessages); Index < News.Num(); ++Index)
 	{
-		const double Fade = StatusFadeOf(News[Index], Now);
+		const double Fade = StatusFadeOf(News[Index], Now, ReadUntil);
 		if (Fade <= 0.0)
 		{
 			continue;

@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AAEconomySubsystem.h"
 #include "AAGameWindows.h"
 #include "AAHUD.h"
 #include "AAHudPainter.h"
@@ -127,6 +128,8 @@ namespace AABoardTests
 				TestEqual(TEXT("Board, ") + Where, FaultsOf(Drawn, Screen), FString());
 				TestTrue(TEXT("It has the order"), Says(Drawn, TEXT("The survey's order")));
 				TestTrue(TEXT("It says how to close it"), Says(Drawn, TEXT("Close")));
+				TestTrue(TEXT("It says when the sledge comes, and with what"), Says(Drawn, TEXT("Every morning at 07:30 the sledge brings 900 kg timber, 300 kg ore,"))
+					&& Says(Drawn, UAAEconomySubsystem::SledgeGoods().ToText().ToString()));
 				Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); });
 				TestEqual(TEXT("Status panel, ") + Where, FaultsOf(Drawn, Screen), FString());
 				TestTrue(TEXT("It has the air outside"), Says(Drawn, TEXT("outdoors")));
@@ -268,18 +271,51 @@ namespace AABoardTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardArrivalTest, "AboveAmbient.Night.Board.TwoMessagesAtOnceAreReadInTurn", AATests::Flags)
+	bool FAABoardArrivalTest::RunTest(const FString& /*Parameters*/)
+	{
+		// The arrival brings two at once. The second has to stay until both can have been read.
+		FBoardWorld Game(*this);
+		if (Game.Player == nullptr)
+		{
+			return false;
+		}
+		Game.Night->ShowMadeUp(FAANightBook(), FAAOrderBook(), {});
+		for (const FIntPoint& Screen : Screens)
+		{
+			TArray<FDrawn> Drawn;
+			auto Draw = [&]() { Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); }); };
+			const FString First = FString::ChrN(20, TEXT('m')) + TEXT(" ") + FString::ChrN(109, TEXT('i'));   // 130 letters: 10 seconds to read
+			const FString Second = FString::ChrN(20, TEXT('n')) + TEXT(" ") + FString::ChrN(174, TEXT('l'));  // 195: 15 seconds
+			Game.Night->Say(FText::FromString(First));
+			Game.Night->Say(FText::FromString(Second));
+			Draw();
+			TestTrue(TEXT("Both show"), Says(Drawn, TEXT("mmm")) && Says(Drawn, TEXT("nnn")));
+			Game.World.Tick(60 * 17, 1.0f / 60.0f);
+			Draw();
+			TestTrue(TEXT("After 17 seconds"), Says(Drawn, TEXT("mmm")) && Says(Drawn, TEXT("nnn")));
+			Game.World.Tick(60 * 15, 1.0f / 60.0f);
+			Draw();
+			TestTrue(TEXT("After 32 only the second"), !Says(Drawn, TEXT("mmm")) && Says(Drawn, TEXT("nnn")));
+			Game.World.Tick(60 * 2, 1.0f / 60.0f);
+			Draw();
+			TestFalse(TEXT("After 34 none"), Says(Drawn, TEXT("nnn")));
+		}
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardWordsTest, "AboveAmbient.Night.Board.Words", AATests::Flags)
 	bool FAABoardWordsTest::RunTest(const FString& /*Parameters*/)
 	{
 		const FAAHudPainter Painter(1920.0, 1080.0);
-		const FText Text = FText::FromString(TEXT("Press: down to 62 % at 01:50, too cold at -21 \u00B0C, with 600 kg timber"));
+		const FText Text = FText::FromString(TEXT("Press: down to 62 % at 01:50, too cold at -21 \u00B0C, with 600 kg timber, 1,200 kg ore and 3 frames"));
 		for (double Wide = 60.0; Wide < 900.0; Wide += 7.0)
 		{
 			TArray<FString> Lines;
 			for (const FText& Line : AANightPanel::BreakLines(Painter, Text, 20.0, Wide))
 			{
 				Lines.Add(Line.ToString());
-				if (Line.ToString().StartsWith(TEXT("%")) || Line.ToString().StartsWith(TEXT("\u00B0C")) || Line.ToString().StartsWith(TEXT("kg")))
+				if (Line.ToString().StartsWith(TEXT("%")) || Line.ToString().StartsWith(TEXT("\u00B0C")) || Line.ToString().StartsWith(TEXT("kg")) || Line.ToString().StartsWith(TEXT("frames")))
 				{
 					AddError(FString::Printf(TEXT("A unit alone at the start of a line, %.0f wide"), Wide));
 				}

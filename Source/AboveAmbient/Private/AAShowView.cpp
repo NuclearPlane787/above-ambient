@@ -310,6 +310,7 @@ bool AAShowView::MakeStore(const UWorld& World, const FString& Name, AAPanels::F
 		return true;
 	}
 	Out.Goods = AAShowViewParts::Evening();
+	Out.bSledge = true;
 	for (const TCHAR* User : { TEXT("Bloomery"), TEXT("KilnNoFuel"), TEXT("Press"), TEXT("PressCold"), TEXT("Stove") })
 	{
 		AAPanels::FMachineScene Machine;

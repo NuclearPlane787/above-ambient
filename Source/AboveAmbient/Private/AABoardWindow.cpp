@@ -102,6 +102,7 @@ namespace
 			const double Half = Inner * 0.46;
 			DrawOrder(Painter, *Source, Left, Y, Half);
 			DrawSaid(Painter, *Source, Left + Half + 50.0, Y, Inner - Half - 50.0);
+			Painter.Text(Left, Area.Max.Y - 28.0, AANightPanel::SledgeText(/*bWhereTo*/ true), BoardSmall, FAAHudPainter::Ink());
 			AAPanels::DrawClose(Painter, Left + Inner, Area.Max.Y - 28.0);
 		}
 
@@ -183,9 +184,10 @@ namespace
 		void DrawVerdict(FAAHudPainter& Painter, const UAANightSubsystem& Source, const FAANightResult& Shown, double X, double Y, double Wide, double Tall) const
 		{
 			const bool bLast = Source.GetNights().Num() > 0 && &Source.GetNights().Last() == &Shown;
-			Painter.Text(X, Y, FText::Format(!Shown.bOver ? NSLOCTEXT("AboveAmbient", "Board_Tonight", "Tonight ({0}), from 17:30 to 07:30")
-				: bLast ? NSLOCTEXT("AboveAmbient", "Board_LastNight", "Last night ({0}), from 17:30 to 07:30")
-				: NSLOCTEXT("AboveAmbient", "Board_EarlierNight", "{0}, from 17:30 to 07:30"), NightName(Shown)), BoardSmall, FAAHudPainter::Dim());
+			Painter.Text(X, Y, FText::Format(!Shown.bOver ? NSLOCTEXT("AboveAmbient", "Board_Tonight", "Tonight ({0}), from {1} to {2}")
+				: bLast ? NSLOCTEXT("AboveAmbient", "Board_LastNight", "Last night ({0}), from {1} to {2}")
+				: NSLOCTEXT("AboveAmbient", "Board_EarlierNight", "{0}, from {1} to {2}"), NightName(Shown), AANight::ClockText(AANight::FromHour), AANight::ClockText(AANight::ToHour)),
+				BoardSmall, FAAHudPainter::Dim());
 
 			// Pass or fail in one glance: a sign and a word.
 			const FLinearColor Color = !Shown.bOver ? FAAHudPainter::Accent() : Shown.bPassed ? FAAHudPainter::Good() : FAAHudPainter::Hot();
@@ -321,8 +323,8 @@ namespace
 			double At = StripX;
 			const TPair<FLinearColor, FText> Keys[] = {
 				{ FAAHudPainter::Good(), NSLOCTEXT("AboveAmbient", "Board_KeyWork", "at work: the higher, the faster") },
-				{ FAAHudPainter::Cold(), NSLOCTEXT("AboveAmbient", "Board_KeyCold", "too cold, below 80 %") },
-				{ FAAHudPainter::Hot(), NSLOCTEXT("AboveAmbient", "Board_KeyHot", "too hot, below 80 %") },
+				{ FAAHudPainter::Cold(), FText::Format(NSLOCTEXT("AboveAmbient", "Board_KeyCold", "too cold, below {0}"), AANight::PercentText(AANight::LeastSpeed)) },
+				{ FAAHudPainter::Hot(), FText::Format(NSLOCTEXT("AboveAmbient", "Board_KeyHot", "too hot, below {0}"), AANight::PercentText(AANight::LeastSpeed)) },
 				{ BoardAlpha(FLinearColor::White, 0.18f), NSLOCTEXT("AboveAmbient", "Board_KeyIdle", "nothing to do") } };
 			for (const TPair<FLinearColor, FText>& Key : Keys)
 			{

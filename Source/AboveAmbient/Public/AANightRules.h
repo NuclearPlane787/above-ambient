@@ -201,6 +201,9 @@ namespace AANight
 
 	/** What the test asks, in plain words: a heading and one line for each of the three things. */
 	ABOVEAMBIENT_API TArray<FText> WhatIsAsked();
+	/** The same in one breath: what the survey says on the first day, and when the first test begins. */
+	ABOVEAMBIENT_API FText AnnouncementText();
+	ABOVEAMBIENT_API FText FirstBeginsText();
 	/** What is said in the morning: "Night 2 passed. ...", with the first thing that went wrong. */
 	ABOVEAMBIENT_API FText VerdictText(const FAANightResult& Night, bool bFirstToPass);
 

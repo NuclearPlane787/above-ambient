@@ -131,6 +131,13 @@ namespace
 			: NSLOCTEXT("AboveAmbient", "Night_TwoFrames", "Two frames of three.");
 	}
 
+	/** The three things in a few words. The exact numbers are on the notice board. */
+	FText AskedInShort()
+	{
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Night_InShort", "iron without a break, {0} frames, no working machine below {1} speed"),
+			FText::AsNumber(AANight::LeastFrames), AANight::PercentText(AANight::LeastSpeed));
+	}
+
 	// ---- Saving ----
 
 	/** In the runs of a saved strip: added to the speed in percent where the heat slowed the machine. */
@@ -402,11 +409,22 @@ FText AANight::CelsiusText(double Celsius)
 TArray<FText> AANight::WhatIsAsked()
 {
 	return {
-		NSLOCTEXT("AboveAmbient", "Night_Asked", "Every night is a test, from 17:30 to 07:30. It asks for three things."),
-		NSLOCTEXT("AboveAmbient", "Night_AskedIron", "Iron all night: a bloomery makes some for at least 97 % of the time."),
-		NSLOCTEXT("AboveAmbient", "Night_AskedFrames", "Three frames, finished during the night."),
-		NSLOCTEXT("AboveAmbient", "Night_AskedSpeed", "No machine with work to do falls below 80 % of its speed."),
+		FText::Format(NSLOCTEXT("AboveAmbient", "Night_Asked", "Every night is a test, from {0} to {1}. It asks for three things."), ClockText(FromHour), ClockText(ToHour)),
+		FText::Format(NSLOCTEXT("AboveAmbient", "Night_AskedIron", "Iron all night: a bloomery makes some for at least {0} of the time."), PercentText(IronShare)),
+		FText::Format(NSLOCTEXT("AboveAmbient", "Night_AskedFrames", "{0} frames, finished during the night."), FText::AsNumber(LeastFrames)),
+		FText::Format(NSLOCTEXT("AboveAmbient", "Night_AskedSpeed", "No machine with work to do falls below {0} of its speed."), PercentText(LeastSpeed)),
 	};
+}
+
+FText AANight::AnnouncementText()
+{
+	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_Announced", "Tonight from {0} to {1} the survey tests the workshop: {2}. The notice board in the hut keeps count."),
+		ClockText(FromHour), ClockText(ToHour), AskedInShort());
+}
+
+FText AANight::FirstBeginsText()
+{
+	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_FirstBegins", "The night's test has begun. It goes on until {0}: {1}."), ClockText(ToHour), AskedInShort());
 }
 
 FText AANight::VerdictText(const FAANightResult& Night, bool bFirstToPass)
@@ -502,8 +520,8 @@ void AANight::Judge(FAANightResult& Night)
 	if (Night.bPassed)
 	{
 		Night.Lines.Add(Night.IronShare >= 0.995
-			? NSLOCTEXT("AboveAmbient", "Night_AllWell", "Iron all night, and no machine below 80 %.")
-			: FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWellNearly", "Iron for {0} of the night, and no machine below 80 %."), PercentText(Night.IronShare)));
+			? FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWell", "Iron all night, and no machine below {0}."), PercentText(LeastSpeed))
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWellNearly", "Iron for {0} of the night, and no machine below {1}."), PercentText(Night.IronShare), PercentText(LeastSpeed)));
 		return;
 	}
 
@@ -533,9 +551,9 @@ void AANight::Judge(FAANightResult& Night)
 	const int32 NotNamed = Slow.Num() - MachinesNamed;
 	if (NotNamed > 0)
 	{
-		Night.Lines.Add(NotNamed == 1
-			? NSLOCTEXT("AboveAmbient", "Night_OneMoreSlow", "One more machine fell below 80 %.")
-			: FText::Format(NSLOCTEXT("AboveAmbient", "Night_MoreSlow", "{0} more machines fell below 80 %."), FText::AsNumber(NotNamed)));
+		Night.Lines.Add(FText::Format(NotNamed == 1
+			? NSLOCTEXT("AboveAmbient", "Night_OneMoreSlow", "One more machine fell below {1}.")
+			: NSLOCTEXT("AboveAmbient", "Night_MoreSlow", "{0} more machines fell below {1}."), FText::AsNumber(NotNamed), PercentText(LeastSpeed)));
 	}
 	if (!bFrames)
 	{

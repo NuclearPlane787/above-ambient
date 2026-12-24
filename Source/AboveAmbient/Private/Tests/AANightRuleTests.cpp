@@ -624,6 +624,7 @@ namespace AANightRuleTests
 		double FramesInStores = 0.0;
 		bool bStoresLocked = false;
 		TArray<FString> Said;
+		TArray<FString> Besides;
 		FAAGoods Got;
 		TMap<EAAPieceType, int32> Crates;
 
@@ -645,6 +646,10 @@ namespace AANightRuleTests
 				}, News))
 			{
 				Said.Add(News.Text.ToString());
+				if (!News.Besides.IsEmpty())
+				{
+					Besides.Add(News.Besides.ToString());
+				}
 				Got.Add(News.Goods);
 				for (const TPair<EAAPieceType, int32>& Crate : News.Crates)
 				{
@@ -669,9 +674,23 @@ namespace AANightRuleTests
 		Trade.MakeFrames(4.0);  // long before anybody asked
 		Trade.Step();
 		TestEqual(TEXT("The first order"), Trade.Standing(), TEXT("iron"));
-		TestEqual(TEXT("What the survey says"), Trade.Said.Last(), TEXT("Make iron. Everything for the first evening is in the crates and in the store."));
+		TestEqual(TEXT("What the survey says"), Trade.Said.Last(), TEXT("Make iron. You have one of each machine, ready to place (B). Ore, charcoal and timber are in the store."));
+		TestEqual(TEXT("What stays on the board"), Trade.Orders.GetOrder()->Text.ToString(), TEXT("The survey asks for a first bloom of iron. It stays here."));
+		if (TestEqual(TEXT("And at once what the night asks for"), Trade.Besides.Num(), 1))
+		{
+			TestEqual(TEXT("in one breath"), Trade.Besides[0],
+				TEXT("Tonight from 17:30 to 07:30 the survey tests the workshop: iron without a break, 3 frames, no working machine below 80 % speed. The notice board in the hut keeps count."));
+		}
 		Trade.Step();
 		TestEqual(TEXT("Said once"), Trade.Said.Num(), 1);
+		for (const double Hours : { 17.5, 23.0, 26.0, 31.4 })
+		{
+			// Only tools begin a game at night: that night isn't judged, so nothing is said of "tonight".
+			FMadeUpTrade AtNight;
+			AtNight.Hours = Hours;
+			AtNight.Step();
+			TestTrue(TEXT("A game that begins at night"), AtNight.Said.Num() == 1 && AtNight.Besides.Num() == 0);
+		}
 		Trade.Blooms = 1.0;
 		Trade.Step();
 		TestEqual(TEXT("The second order"), Trade.Standing(), TEXT("ten_frames"));
@@ -703,7 +722,7 @@ namespace AANightRuleTests
 		TestEqual(TEXT("Thanks: timber"), Trade.Got.Count(TEXT("timber")), 600.0);
 		TestEqual(TEXT("Thanks: a bloomery"), Trade.Crates.FindRef(EAAPieceType::Bloomery), 1);
 		TestEqual(TEXT("Thanks: a press"), Trade.Crates.FindRef(EAAPieceType::Press), 1);
-		TestEqual(TEXT("Its words"), Trade.Said.Last(), TEXT("Ten frames received. Sent with thanks: a bloomery and a press in their crates, and 600 kg timber in the station's store. The survey asks for twenty more frames before its party leaves."));
+		TestEqual(TEXT("Its words"), Trade.Said.Last(), TEXT("Ten frames received. Sent with thanks: a bloomery and a press, ready to place (B), and 600 kg timber in the station's store. The survey asks for twenty more frames before its party leaves."));
 		Trade.Step();
 		TestEqual(TEXT("The two left over were made before this order"), Trade.Have(), 0.0);
 		TestTrue(TEXT("At least 30 hours are left"), Trade.Orders.GetOrder()->DueHours >= 30.0 - 0.01 && Trade.Orders.GetOrder()->DueHours < 44.0);
@@ -719,6 +738,7 @@ namespace AANightRuleTests
 			Trade.Step();
 		}
 		TestEqual(TEXT("Nothing more is said"), Trade.Said.Num(), Said);
+		TestEqual(TEXT("And of the night nothing after the first time"), Trade.Besides.Num(), 1);
 		TestEqual(TEXT("Or given"), Trade.Got.Count(TEXT("timber")), 1200.0);
 		return true;
 	}

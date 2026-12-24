@@ -11,6 +11,7 @@
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AANightPanel.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -462,6 +463,14 @@ bool FAAPanelStoreTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("400 kg clay"), Shows(Painter, TEXT("400 kg")) && Shows(Painter, TEXT("clay")));
 	TestTrue(TEXT("27 bricks"), Shows(Painter, TEXT("27")) && Shows(Painter, TEXT("bricks")));
 	TestTrue(TEXT("half a kilogram of coal"), Shows(Painter, TEXT("0.5 kg")));
+	// The sledge comes to one store: the station's, or without a station the first that was placed.
+	TestTrue(TEXT("the sledge comes here"), Shows(Painter, *AANightPanel::SledgeText(false).ToString()) && Shows(Painter, TEXT("Every morning at 07:30 the sledge brings 900 kg timber")));
+	const int32 Shed = Stage.Place(EAAPieceType::Store, FIntVector(24, 20, 0));
+	FStoreScene Other;
+	TestTrue(TEXT("another store"), GatherStore(*Stage.World.Get(), Shed, Other));
+	FAAHudPainter OtherPainter(1920.0, 1080.0);
+	DrawStore(OtherPainter, Other);
+	TestTrue(TEXT("doesn't say so"), Shows(OtherPainter, TEXT("Machines that work from it")) && !Shows(OtherPainter, TEXT("sledge")));
 	FStoreScene Full;
 	AAShowView::MakeStore(*Stage.World.Get(), TEXT("StoreFull"), Full);
 	FAAHudPainter Heavy(1920.0, 1080.0);

@@ -80,6 +80,7 @@ namespace AAPanels
 		FAAGoods Goods;
 		struct FUser { FText Name; FAAMachineView View; };
 		TArray<FUser> Users;
+		bool bSledge = false;             // the station's store: the morning sledge comes here
 	};
 
 	/** A place in a window that does something when it is clicked. */

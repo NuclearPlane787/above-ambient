@@ -11,6 +11,7 @@ namespace
 		FName Id;
 		FText Title;
 		FText Text;
+		FText Said;              // when it is given, if that is not the text: the board shows the text for as long as the order stands
 		FText Answer;            // when it is met, with what comes along
 		FAAGoods Want;
 		bool bStays = false;     // what is asked for stays here: being made is enough
@@ -28,7 +29,8 @@ namespace
 			FOrderPlan& Iron = Result.AddDefaulted_GetRef();
 			Iron.Id = TEXT("iron");
 			Iron.Title = NSLOCTEXT("AboveAmbient", "Order_IronTitle", "The first iron");
-			Iron.Text = NSLOCTEXT("AboveAmbient", "Order_Iron", "Make iron. Everything for the first evening is in the crates and in the store.");
+			Iron.Text = NSLOCTEXT("AboveAmbient", "Order_Iron", "The survey asks for a first bloom of iron. It stays here.");
+			Iron.Said = NSLOCTEXT("AboveAmbient", "Order_IronSaid", "Make iron. You have one of each machine, ready to place (B). Ore, charcoal and timber are in the store.");
 			Iron.Answer = NSLOCTEXT("AboveAmbient", "Order_IronMet", "That is iron.");
 			Iron.Want = { { TEXT("iron_bloom"), 1.0 } };
 			Iron.bStays = true;
@@ -37,7 +39,7 @@ namespace
 			Ten.Id = TEXT("ten_frames");
 			Ten.Title = NSLOCTEXT("AboveAmbient", "Order_TenTitle", "Ten frames");
 			Ten.Text = NSLOCTEXT("AboveAmbient", "Order_Ten", "The survey asks for ten frames, for its relay masts.");
-			Ten.Answer = NSLOCTEXT("AboveAmbient", "Order_TenMet", "Ten frames received. Sent with thanks: a bloomery and a press in their crates, and 600 kg timber in the station's store.");
+			Ten.Answer = NSLOCTEXT("AboveAmbient", "Order_TenMet", "Ten frames received. Sent with thanks: a bloomery and a press, ready to place (B), and 600 kg timber in the station's store.");
 			Ten.Want = { { TEXT("frame"), 10.0 } };
 			Ten.Goods = { { TEXT("timber"), 600.0 } };
 			Ten.Crates = { { EAAPieceType::Bloomery, 1 }, { EAAPieceType::Press, 1 } };
@@ -127,7 +129,13 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	if (!bBegun)
 	{
 		Give(0, Hours, Made);
-		OutNews.Text = Order.Text;
+		OutNews.Text = OrderPlans()[0].Said;
+		// The first evening is short: what it asks for is said at once, not when it has begun.
+		const double Clock = FMath::Fmod(Hours, 24.0);
+		if (Clock >= AANight::ToHour && Clock < AANight::FromHour)
+		{
+			OutNews.Besides = AANight::AnnouncementText();
+		}
 		return true;
 	}
 	if (!bStands)
