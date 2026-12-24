@@ -150,6 +150,23 @@ bool FAAValleyDayAndNightLightsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("At midnight the moon gives some light, so the night is playable"), Moon > 0.01f);
 	TestTrue(TEXT("The moon is far dimmer than the sun"), Moon < NoonSun * 0.1f);
 	TestTrue(TEXT("The moon light points down"), Environment->GetMoon()->GetForwardVector().Z < -0.4);
+
+	// Between day and night it is never darker than at night. In the shadow of the mountains only the sky's
+	// share of the sunlight is left, about a tenth.
+	const float Night = Moon;
+	float Darkest = 1.0e6f;
+	double DarkestHour = 0.0;
+	for (int32 Minute = 0; Minute < 24 * 60; Minute += 2)
+	{
+		const double Hour = Minute / 60.0;
+		const float Light = 0.1f * static_cast<float>(AAAEnvironment::SunStrengthAt(Hour)) * NoonSun + static_cast<float>(AAAEnvironment::MoonStrengthAt(Hour)) * Night;
+		if (Light < Darkest)
+		{
+			Darkest = Light;
+			DarkestHour = Hour;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("No moment is darker than midnight (%.3f lux at %.2f h, %.3f at midnight)"), Darkest, DarkestHour, Night), Darkest >= Night * 0.95f);
 	return true;
 }
 

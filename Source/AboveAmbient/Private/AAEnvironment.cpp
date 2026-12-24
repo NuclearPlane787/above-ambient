@@ -73,8 +73,10 @@ double AAAEnvironment::SunStrengthAt(double Hours)
 
 double AAAEnvironment::MoonStrengthAt(double Hours)
 {
-	// Comes up as the sun goes under: full once the sun is 6 degrees below the horizon.
-	return 1.0 - FMath::SmoothStep(-6.0, 0.0, UAATimeOfDaySubsystem::SunElevationAt(Hours));
+	// Full when the sun has gone, and up before that: the valley floor lies in the mountains' shadow then
+	// and has only the sky's light, which goes with the sun. With a moon that came later the picture was
+	// black for a quarter of a minute at every nightfall.
+	return 1.0 - FMath::SmoothStep(-1.0, 2.0, UAATimeOfDaySubsystem::SunElevationAt(Hours));
 }
 
 void AAAEnvironment::ApplyHour(double Hours)
