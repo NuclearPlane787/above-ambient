@@ -47,7 +47,7 @@ namespace AAToolTest
 	 * A player on a flat floor, with a store beside the building site. Everything he does goes through the
 	 * keys, the mouse button and the direction of his view, and takes the time a hand needs.
 	 */
-	struct FPlayerRig
+	struct FToolRig
 	{
 		AATests::FTestWorld World;
 		UAABuildSubsystem* Build = nullptr;
@@ -60,7 +60,7 @@ namespace AAToolTest
 		double Seconds = 0.0;
 		int32 Clicks = 0;
 
-		explicit FPlayerRig(const FAAGoods& Goods)
+		explicit FToolRig(const FAAGoods& Goods)
 		{
 			Build = World->GetSubsystem<UAABuildSubsystem>();
 			Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
@@ -155,14 +155,11 @@ namespace AAToolTest
 			return Goods.ToText().ToString();
 		}
 	};
-}
-
-using namespace AAToolTest;
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolHandTest, "AboveAmbient.Tool.WhatIsInTheHand", AATests::Flags)
 bool FAAToolHandTest::RunTest(const FString& Parameters)
 {
-	FPlayerRig Rig(UAAEconomySubsystem::StartingGoods());
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
 	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
 	{
 		return false;
@@ -479,7 +476,7 @@ bool FAAToolAgainstThingsTest::RunTest(const FString& Parameters)
 }
 
 /** The hut of the spec, 8 x 12 m, built by a player who stands in two places. Returns the pieces and the goods it left. */
-static bool BuildHut(FAutomationTestBase& Test, FPlayerRig& Rig, bool bInRows)
+static bool BuildHut(FAutomationTestBase& Test, FToolRig& Rig, bool bInRows)
 {
 	// Each strip of pieces: from the middle of its first to the middle of its last.
 	auto Lay = [&](const FVector& First, const FVector& Last)
@@ -548,7 +545,7 @@ bool FAAToolHutTest::RunTest(const FString& Parameters)
 	for (const bool bInRows : { false, true })
 	{
 		const TCHAR* How = bInRows ? TEXT("in rows") : TEXT("piece by piece");
-		FPlayerRig Rig(UAAEconomySubsystem::StartingGoods());
+		FToolRig Rig(UAAEconomySubsystem::StartingGoods());
 		if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
 		{
 			return false;
@@ -571,7 +568,7 @@ bool FAAToolHutTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolRoofFromAnywhereTest, "AboveAmbient.Tool.ARoofFromTheGround", AATests::Flags)
 bool FAAToolRoofFromAnywhereTest::RunTest(const FString& Parameters)
 {
-	FPlayerRig Rig(UAAEconomySubsystem::StartingGoods());
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
 	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
 	{
 		return false;
@@ -643,7 +640,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolRowsTest, "AboveAmbient.Tool.RowsArePaid
 bool FAAToolRowsTest::RunTest(const FString& Parameters)
 {
 	// Timber for two foundations and a half.
-	FPlayerRig Rig(FAAGoods({ { TEXT("timber"), 40.0 } }));
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 40.0 } }));
 	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
 	{
 		return false;
@@ -755,7 +752,7 @@ bool FAAToolRowsTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolReasonsTest, "AboveAmbient.Tool.SaysWhyAndWhatItCosts", AATests::Flags)
 bool FAAToolReasonsTest::RunTest(const FString& Parameters)
 {
-	FPlayerRig Rig(FAAGoods({ { TEXT("timber"), 100.0 } }));
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 100.0 } }));
 	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
 	{
 		return false;
@@ -842,7 +839,7 @@ bool FAAToolReasonsTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolRemoveTest, "AboveAmbient.Tool.RemovingSaysWhatComesBack", AATests::Flags)
 bool FAAToolRemoveTest::RunTest(const FString& Parameters)
 {
-	FPlayerRig Rig(FAAGoods({ { TEXT("timber"), 200.0 } }));
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 200.0 } }));
 	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
 	{
 		return false;
@@ -888,6 +885,8 @@ bool FAAToolRemoveTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The crate is back"), Rig.Economy->GetCrates(EAAPieceType::Press), 1);
 	TestEqual(TEXT("The store as before"), Rig.Stock(), FString(TEXT("200 kg timber")));
 	return true;
+}
+
 }
 
 #endif
