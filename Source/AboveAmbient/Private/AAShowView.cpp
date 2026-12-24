@@ -1,6 +1,7 @@
 #include "AAShowView.h"
 
 #include "AAHUD.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AAHudWindow.h"
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
@@ -35,6 +36,10 @@ namespace AAShowViewParts
 		View.bOn = Work != EAAWork::Off;
 		View.BatchesDone = 38;
 		View.bHasLimits = FuelsOf(Type).Num() == 0;
+		if (const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>(); Heat && Work == EAAWork::NoFuel)
+		{
+			View.WouldBurn = FuelsOf(Type).FilterByPredicate([Heat](FName Fuel) { return Heat->CanBeHad(Fuel); });
+		}
 		if (View.bHasLimits)
 		{
 			View.SlowColdCelsius = -5.0;

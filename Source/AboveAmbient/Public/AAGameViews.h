@@ -71,6 +71,7 @@ struct FAAMachineView
 	double Speed = 1.0;           // 0 to 1, from the temperature it feels; 1 for a stove, kiln or bloomery
 	bool bHasWork = false;        // a batch in hand, or the goods for one in the store: what the night's test asks
 	FAAGoods Missing;             // WaitingForGoods: what its first recipe still needs
+	TArray<FName> WouldBurn;      // NoFuel: what it burns, first choice first; only what one can have in the game as it is
 
 	// What it feels: the air that touches it.
 	double FeltCelsius = 0.0;

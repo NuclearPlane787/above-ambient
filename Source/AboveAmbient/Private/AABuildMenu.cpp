@@ -119,7 +119,7 @@ namespace AABuildMenuParts
 	{
 		switch (Type)
 		{
-		case EAAPieceType::Stove: return NSLOCTEXT("AboveAmbient", "Menu_StoveMakes", "burns timber, charcoal or coal");
+		case EAAPieceType::Stove: return NSLOCTEXT("AboveAmbient", "Menu_StoveMakes", "burns timber or charcoal");
 		case EAAPieceType::Bloomery: return NSLOCTEXT("AboveAmbient", "Menu_BloomeryMakes", "makes blooms of iron from crushed ore and charcoal");
 		case EAAPieceType::Kiln: return NSLOCTEXT("AboveAmbient", "Menu_KilnMakes", "makes charcoal from timber, bricks from clay, quicklime from limestone, soft copper from copper");
 		case EAAPieceType::Crusher: return NSLOCTEXT("AboveAmbient", "Menu_CrusherMakes", "makes crushed ore from ore");

@@ -336,6 +336,14 @@ void UAAHeatBridgeSubsystem::LearnNames()
 	RecipeNames.Reset();
 	BuildingOfType.Reset();
 	RecipesOfType.Reset();
+	ToBeHad.Reset();
+	for (const FAAGoods& Brought : { UAAEconomySubsystem::StartingGoods(), UAAEconomySubsystem::SledgeGoods() })
+	{
+		for (const FAAGoodsLine& Line : Brought.Lines)
+		{
+			ToBeHad.Add(Line.Item);
+		}
+	}
 	for (int32 Item = 0; Item < Items.Num(); ++Item)
 	{
 		ItemNames.Add(*Items[Item].Name);
@@ -367,6 +375,7 @@ void UAAHeatBridgeSubsystem::LearnNames()
 			for (const FAARecipeOutput& Output : Recipes[Recipe].Outputs)
 			{
 				View.Out.Add(ItemNames[Output.Item], Output.Amount);
+				ToBeHad.Add(ItemNames[Output.Item]);
 			}
 			View.BatchSeconds = Recipes[Recipe].BatchSeconds;
 			View.HeatKilowatts = Recipes[Recipe].HeatJoules / Recipes[Recipe].BatchSeconds / 1000.0;
@@ -1094,6 +1103,10 @@ bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) 
 	for (const int32 Fuel : Processes.GetFuels(Machine.Building))
 	{
 		Out.Fuel.Add(ItemNames[Fuel], Processes.Count(Machine.Store, Fuel));
+		if (Out.Work == EAAWork::NoFuel && CanBeHad(ItemNames[Fuel]))
+		{
+			Out.WouldBurn.Add(ItemNames[Fuel]);
+		}
 	}
 	if (const FAALot* Burning = Machine.Firebox.FindByPredicate([](const FAALot& Lot) { return Lot.Quantity > 0.0; }))
 	{

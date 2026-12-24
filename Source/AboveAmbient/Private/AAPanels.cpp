@@ -34,17 +34,16 @@ namespace AAPanelWords
 		return FText::FromString(Text.Left(1).ToUpper() + Text.Mid(1));
 	}
 
-	/** "No charcoal.", "No timber, charcoal or coal." */
-	FText NoFuelLine(EAAPieceType Type)
+	/** "No charcoal.", "No timber or charcoal.", "No timber, charcoal or coal." */
+	FText NoFuelLine(const TArray<FName>& Fuels)
 	{
-		const TArray<FName>& Fuels = AAPanels::FuelsOf(Type);
-		if (Fuels.Num() == 3)
+		switch (Fuels.Num())
 		{
-			return FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoFuelOfThree", "No {0}, {1} or {2}."), AAGoods::ItemName(Fuels[0]), AAGoods::ItemName(Fuels[1]), AAGoods::ItemName(Fuels[2]));
+		case 1: return FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoFuelOfOne", "No {0}."), AAGoods::ItemName(Fuels[0]));
+		case 2: return FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoFuelOfTwo", "No {0} or {1}."), AAGoods::ItemName(Fuels[0]), AAGoods::ItemName(Fuels[1]));
+		case 3: return FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoFuelOfThree", "No {0}, {1} or {2}."), AAGoods::ItemName(Fuels[0]), AAGoods::ItemName(Fuels[1]), AAGoods::ItemName(Fuels[2]));
+		default: return NSLOCTEXT("AboveAmbient", "Work_NoFuel", "No fuel.");
 		}
-		return Fuels.Num() == 1
-			? FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoFuelOfOne", "No {0}."), AAGoods::ItemName(Fuels[0]))
-			: NSLOCTEXT("AboveAmbient", "Work_NoFuel", "No fuel.");
 	}
 }
 
@@ -193,7 +192,7 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 	}
 
 	case EAAWork::NoFuel:
-		return AAPanelWords::NoFuelLine(View.Type);
+		return AAPanelWords::NoFuelLine(View.WouldBurn);
 
 	case EAAWork::HeatingUp:
 		// After a hotter recipe the hearth has to cool first.

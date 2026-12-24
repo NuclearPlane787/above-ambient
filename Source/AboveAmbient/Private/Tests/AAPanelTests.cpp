@@ -4,6 +4,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAEconomySubsystem.h"
 #include "AAFastTime.h"
 #include "AAGameSettings.h"
 #include "AAGameWindows.h"
@@ -56,6 +57,8 @@ namespace AAPanelTests
 			Result.StopHotCelsius = 90.0;
 			Result.RestartHotCelsius = 50.0;
 		}
+		// What the bridge says once its fuel is gone; a test may take that away later.
+		Result.WouldBurn = FuelsOf(Type).FilterByPredicate([](FName Fuel) { return Fuel != TEXT("coal"); });
 		return Result;
 	}
 
@@ -285,8 +288,13 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 	Says(View(EAAPieceType::Press, EAAWork::TooCold, -15.2, 0.0), TEXT("Stopped by the cold at -15.2 °C. Runs again at -15 °C."));
 	Says(View(EAAPieceType::Press, EAAWork::TooHot, 92.0, 0.0), TEXT("Stopped by the heat at 92 °C. Runs again at 50 °C."));
 	Says(View(EAAPieceType::Bloomery, EAAWork::NoFuel), TEXT("No charcoal."));
-	Says(View(EAAPieceType::Kiln, EAAWork::NoFuel), TEXT("No timber, charcoal or coal."));
-	Says(View(EAAPieceType::Stove, EAAWork::NoFuel), TEXT("No timber, charcoal or coal."));
+	Says(View(EAAPieceType::Kiln, EAAWork::NoFuel), TEXT("No timber or charcoal."));
+	FAAMachineView Cold = View(EAAPieceType::Stove, EAAWork::NoFuel);
+	Says(Cold, TEXT("No timber or charcoal."));
+	Cold.WouldBurn = { TEXT("timber"), TEXT("charcoal"), TEXT("coal") };
+	Says(Cold, TEXT("No timber, charcoal or coal."));
+	Cold.WouldBurn.Reset();
+	Says(Cold, TEXT("No fuel."));
 	Says(View(EAAPieceType::Crusher, EAAWork::NoStore), TEXT("No store within 40 m."));
 	Says(View(EAAPieceType::Kiln, EAAWork::NoRecipe), TEXT("Nothing chosen to make."));
 	Says(View(EAAPieceType::Stove, EAAWork::NoRecipe), TEXT("Not burning."));
@@ -590,6 +598,59 @@ bool FAAPanelClosesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("one that never was"), MachineName(*Stage.World.Get(), 9999).IsEmpty());
 	FMachineScene Scene;
 	TestFalse(TEXT("and it has no window to show"), GatherMachine(*Stage.World.Get(), 9999, Scene));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelFuelNamesTest, "AboveAmbient.Panels.NamesOnlyFuelsOneCanHave", AATests::Flags)
+bool FAAPanelFuelNamesTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	// What one can come by at all: what one arrives with, what the sledge brings, what a machine makes.
+	FAAGoods ToBeHad = UAAEconomySubsystem::StartingGoods();
+	ToBeHad.Add(UAAEconomySubsystem::SledgeGoods());
+	for (int32 Index = 0; Index < static_cast<int32>(EAAPieceType::Count); ++Index)
+	{
+		for (const FAARecipeView& Recipe : Stage.Heat->GetRecipesFor(static_cast<EAAPieceType>(Index)))
+		{
+			ToBeHad.Add(Recipe.Out);
+		}
+	}
+	for (const FName Item : AAGoods::AllItems())
+	{
+		TestEqual(TEXT("can be had: ") + Item.ToString(), Stage.Heat->CanBeHad(Item), ToBeHad.Count(Item) > 0.0);
+	}
+	TestFalse(TEXT("there is no coal in the game yet"), Stage.Heat->CanBeHad(TEXT("coal")));
+
+	// A stove and a kiln with clay, and nothing to burn.
+	const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(6, -4, 0));
+	const int32 Stove = Stage.Place(EAAPieceType::Stove, FIntVector(3, 0, 0));
+	const int32 Kiln = Stage.Place(EAAPieceType::Kiln, FIntVector(3, 4, 0));
+	Stage.Heat->PutGoods(Store, { { TEXT("clay"), 100.0 } });
+	Stage.Heat->SetMachineOn(Stove, true);
+	Stage.Heat->SetRecipes(Kiln, { TEXT("bricks") });
+	Stage.Heat->AdvanceSim(1.0, true);
+	for (const int32 Id : { Stove, Kiln })
+	{
+		FAAMachineView Seen;
+		Stage.Heat->GetMachineView(Id, Seen);
+		TestEqual(TEXT("without fuel it names what one can have"), WorkLine(Seen).ToString(), FString(TEXT("No timber or charcoal.")));
+	}
+	// Coal burns all the same if there is some, and has its line then.
+	Stage.Heat->PutGoods(Store, { { TEXT("coal"), 50.0 } });
+	Stage.Heat->AdvanceSim(1.0, true);
+	FMachineScene Scene;
+	TestTrue(TEXT("the stove's window"), GatherMachine(*Stage.World.Get(), Stove, Scene));
+	TestTrue(TEXT("it burns"), Scene.View.Work == EAAWork::Working);
+	TArray<FButton> Buttons;
+	FAAHudPainter Painter(1920.0, 1080.0);
+	DrawMachine(Painter, Scene, FVector2D(-1.0, -1.0), Buttons);
+	FVector2D Where;
+	TestTrue(TEXT("coal is in the list"), FindText(Painter, TEXT("coal"), Where));
 	return true;
 }
 
@@ -1028,8 +1089,8 @@ bool FAAFastTimeStopsTest::RunTest(const FString& Parameters)
 	Stage.Machines[0].Work = EAAWork::NoFuel;
 	Stage.World.Tick(1);
 	TestEqual(TEXT("the stove is out: normal at once"), Stage.Speed(), 1.0);
-	TestEqual(TEXT("and why"), Stage.Player->GetNotice(), FString(TEXT("Stove: No timber, charcoal or coal.")));
-	TestEqual(TEXT("as long as the key is down"), Stage.Fast->GetStopText().ToString(), FString(TEXT("Stove: No timber, charcoal or coal.")));
+	TestEqual(TEXT("and why"), Stage.Player->GetNotice(), FString(TEXT("Stove: No timber or charcoal.")));
+	TestEqual(TEXT("as long as the key is down"), Stage.Fast->GetStopText().ToString(), FString(TEXT("Stove: No timber or charcoal.")));
 
 	// Once: with the key still down nothing starts again and nothing is said again.
 	Stage.Player->SetNotice(TEXT("something else"));

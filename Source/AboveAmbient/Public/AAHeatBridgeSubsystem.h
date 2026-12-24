@@ -177,6 +177,8 @@ public:
 	FAAFireView GetFireOf(EAAPieceType Type) const;
 	/** The temperatures between which it works; none for a machine that no cold and no heat stops. */
 	FAALimitsView GetLimitsOf(EAAPieceType Type) const;
+	/** Whether one can come by an item at all: at the start, with the sledge or from a machine. Coal burns, but there is none to be had yet. */
+	bool CanBeHad(FName Item) const { return ToBeHad.Contains(Item); }
 	/** What a machine is set to make when it is placed, first choice first. None for a kiln and a stove: a kiln waits to be told, a stove to be lit. */
 	static const TArray<FName>& GetFirstRecipes(EAAPieceType Type);
 	/** What a machine is to make: the first in the list whose goods are there. A batch in hand of another recipe is given back. */
@@ -281,6 +283,7 @@ private:
 	TArray<FName> RecipeNames;
 	TMap<EAAPieceType, int32> BuildingOfType;
 	TMap<EAAPieceType, TArray<FAARecipeView>> RecipesOfType;
+	TSet<FName> ToBeHad;
 
 	FDelegateHandle PieceChangedHandle;
 

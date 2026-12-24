@@ -305,7 +305,9 @@ bool FAAMenuNeedsTest::RunTest(const FString& Parameters)
 			}
 			for (const FAAFireView::FFuel& Fuel : Rig.Heat->GetFireOf(Pointed.Type).Fuels)
 			{
-				TestTrue(What + TEXT(": names what a stove burns"), Pointed.Type != EAAPieceType::Stove || Said.Contains(AAGoods::ItemName(Fuel.Item).ToString()));
+				// Of what one can have. "charcoal" has "coal" in it: whole words count.
+				TestTrue(What + TEXT(": names what a stove burns"), Pointed.Type != EAAPieceType::Stove
+					|| Said.Contains(TEXT(" ") + AAGoods::ItemName(Fuel.Item).ToString()) == Rig.Heat->CanBeHad(Fuel.Item));
 			}
 			for (const FText& Line : AAPanels::KindLines(Pointed.Type, Rig.Heat->GetRecipesFor(Pointed.Type), Rig.Heat->GetFireOf(Pointed.Type), Rig.Heat->GetLimitsOf(Pointed.Type), Rig.Heat->GetAmbientCelsius()))
 			{
