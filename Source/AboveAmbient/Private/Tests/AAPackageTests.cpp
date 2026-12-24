@@ -207,6 +207,11 @@ bool FAAFrameRateLimitTest::RunTest(const FString& Parameters)
 	UAAGameUserSettings* Settings = GEngine ? Cast<UAAGameUserSettings>(GEngine->GetGameUserSettings()) : nullptr;
 	TestNotNull(TEXT("The engine uses the game's own class of user settings"), Settings);
 
+	// A player's own limit is in a file that the engine writes anew when it saves settings.
+	TArray<FString> KeptSections;
+	GConfig->GetArray(TEXT("SectionsToSave"), TEXT("Section"), KeptSections, GGameIni);
+	TestTrue(TEXT("The engine keeps a player's own values of the game's settings"), KeptSections.Contains(UAAGameSettings::StaticClass()->GetPathName()));
+
 	TestEqual(TEXT("Without anything else the game's limit holds"), UAAGameUserSettings::ChooseFrameRateLimit(TEXT(""), 0.0f, 120.0f), 120.0f);
 	TestEqual(TEXT("A limit that the player set in the engine's settings beats it"), UAAGameUserSettings::ChooseFrameRateLimit(TEXT(""), 60.0f, 120.0f), 60.0f);
 	TestEqual(TEXT("0 in the game's settings is no limit"), UAAGameUserSettings::ChooseFrameRateLimit(TEXT(""), 0.0f, 0.0f), 0.0f);
