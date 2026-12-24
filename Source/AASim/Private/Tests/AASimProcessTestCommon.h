@@ -99,7 +99,8 @@ namespace AASimTests
 		}
 
 		/**
-		 * Adds a process machine that makes one thing, its body at a given temperature.
+		 * Adds a process machine that makes one thing and works at a given temperature: that of its hearth
+		 * if it has one (its body is then at 20 C), else that of its body.
 		 * The body is large (heat capacity 10.7 kJ/K per cell), so recipe heat moves it only a little.
 		 */
 		int32 AddMachine(FAAProcessSystem& Processes, FAAHeatWorld& Heat, const TCHAR* RecipeName, const FAACellBox& Box, float Kelvin) const
@@ -108,9 +109,72 @@ namespace AASimTests
 			const int32 Index = Recipe >= 0 ? Processes.AddMachine(Heat, Recipes[Recipe].Building, Box, BodyMaterial) : -1;
 			if (Index >= 0 && Processes.SetRecipes(Index, MakeArrayView(&Recipe, 1)))
 			{
-				Heat.SetTemperature(Box, Kelvin);
+				Heat.SetTemperature(Box, Processes.SetHearthKelvin(Index, Kelvin) ? 293.15f : Kelvin);
 			}
 			return Index;
+		}
+	};
+
+	/**
+	 * Machines of the data file in a room that never changes: its air passes heat on as the air of a
+	 * room does (40 W/(m K)) and could take any amount of it, and nothing goes through the floor. A machine has
+	 * the body its type says: heat_mass_kg of steel at 490 J/(kg K) that conducts 5 W/(m K) (spec 004, A2).
+	 */
+	struct FSteadyRoom
+	{
+		const FProcessData& Data;
+		FAAMaterialTable Materials;  // 0 air, 1 floor, then one body per building type
+
+		explicit FSteadyRoom(const FProcessData& InData) : Data(InData)
+		{
+			const auto Add = [this](const TCHAR* Name, double Density, double SpecificHeat, double Conductivity, bool bSolid)
+			{
+				FAAMaterial Material;
+				Material.Name = Name;
+				Material.Density = static_cast<float>(Density);
+				Material.SpecificHeat = static_cast<float>(SpecificHeat);
+				Material.Conductivity = static_cast<float>(Conductivity);
+				Material.bIsSolid = bSolid;
+				Materials.Add(Material);
+			};
+			Add(TEXT("room_air"), 1000.0, 1.0e6, 40.0, false);
+			Add(TEXT("floor"), 1000.0, 1000.0, 0.0, true);
+			for (int32 Building = 0; Building < Data.Buildings.Num(); ++Building)
+			{
+				const FAABuildingType& Type = Data.Buildings[Building];
+				const FIntVector Size = SizeOf(Type.Name);
+				Add(*FString::Printf(TEXT("body_%s"), *Type.Name), Type.HeatMassKg / (Size.X * Size.Y * Size.Z), 490.0 / Data.TimeScale, 5.0, true);
+			}
+		}
+
+		/** Cells, as the machines of the game are: width, depth, height. */
+		static FIntVector SizeOf(const FString& Building)
+		{
+			return Building == TEXT("kiln") ? FIntVector(3, 3, 3) : Building == TEXT("crusher") ? FIntVector(2, 3, 2) : Building == TEXT("stove") ? FIntVector(1, 1, 1) :
+				Building == TEXT("assembler") ? FIntVector(3, 3, 2) : FIntVector(2, 2, 3);  // bloomery and press
+		}
+
+		bool Init(FAASimWorld& World, double Kelvin) const
+		{
+			FAAHeatParams Params = TestParams(1.0f);
+			Params.AmbientTemperature = static_cast<float>(Kelvin);
+			Params.AmbientLossCoefficient = 0.0f;
+			Params.BuoyancyDiffusivity = 0.0f;
+			if (!World.Heat.Init(Materials, Params) || !World.Processes.Init(Data.Components, Data.Items, Data.Buildings, Data.Recipes))
+			{
+				return false;
+			}
+			World.Heat.SetMaterial(PBox(0, 0, 0, 16, 16, 1), 1);
+			return true;
+		}
+
+		/** Adds a machine on the floor, its lowest corner at a cell of the floor plan. */
+		int32 AddMachine(FAASimWorld& World, const TCHAR* Building, int32 X, int32 Y, int32 Store = -1) const
+		{
+			const FIntVector Corner(X, Y, 1);
+			const int32 Type = Data.Buildings.Find(Building);
+			const int32 Machine = World.Processes.AddMachine(World.Heat, Type, FAACellBox(Corner, Corner + SizeOf(Building)), 2 + Type);
+			return Machine >= 0 && (Store < 0 || World.Processes.LinkStore(Machine, Store)) ? Machine : -1;
 		}
 	};
 

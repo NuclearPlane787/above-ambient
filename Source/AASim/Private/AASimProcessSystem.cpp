@@ -1134,7 +1134,7 @@ void FAAProcessSystem::StepStove(FAAProcessMachine& Machine, double Dt, FAAHeatW
 		const double Given = Heat.AddMachineHeat(Machine.HeatMachine, Burnt * (1.0 - Fire.FlueShare));
 		Joules.Fuel += Burnt;
 		Joules.Body += Given;
-		Joules.Flue += Burnt - Given;
+		Joules.Flue += FMath::Max(Burnt - Given, 0.0);  // what the cells take is rounded: it can be a hair more than was given
 	}
 	Machine.State = Joules.Fuel > 0.0 ? EAAProcessState::Running : EAAProcessState::NoFuel;
 	Machine.WaitsFor = Joules.Fuel > 0.0 ? -1 : FuelsOf[Machine.Building][0];
