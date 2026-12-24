@@ -1245,6 +1245,54 @@ bool FAAHudFitsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudOutsideTest, "AboveAmbient.Hud.TheAirOutsideIsSaidOnce", AATests::Flags)
+bool FAAHudOutsideTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	const UAATimeOfDaySubsystem* Clock = Stage.World->GetSubsystem<UAATimeOfDaySubsystem>();
+	auto Look = [&](const TCHAR* Where, const TCHAR* Card, bool bBesideTheClock)
+	{
+		const FAAHudPainter Painter = DrawHud(Stage);
+		const FString Outside = Degrees(Clock->GetAmbientCelsius()).ToString();
+		int32 Times = 0;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			Times += Mark.Text == Outside || Mark.Text.Contains(Outside + TEXT(" ")) ? 1 : 0;
+		}
+		TestTrue(FString::Printf(TEXT("%s: the card says '%s'"), Where, Card), Painter.GetMarks().ContainsByPredicate([Card](const FAAHudPainter::FMark& Mark) { return Mark.Text.Contains(Card, ESearchCase::CaseSensitive); }));
+		TestEqual(FString::Printf(TEXT("%s: %s stands on the screen so many times"), Where, *Outside), Times, 1);
+		TestEqual(FString::Printf(TEXT("%s: beside the clock"), Where), Shows(Painter, Outside + TEXT(" outdoors")), bBesideTheClock);
+	};
+	Look(TEXT("outdoors"), TEXT("Outdoors"), false);
+
+	// A hut of 8 x 4 m is built round the player, and gets warm: now the card has the air of the room.
+	for (int32 X = 0; X < 8; X += AABuild::FoundationSize)
+	{
+		Stage.Place(EAAPieceType::Foundation, FIntVector(X, 0, 0));
+		Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(X, 0, 0), 1));
+		Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(X, 4, 0), 1));
+		Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(2 * X, 0, 0), 0));
+	}
+	const int32 Stove = Stage.Place(EAAPieceType::Stove, FIntVector(6, 1, 0));
+	Stage.Heat->PutGoods(Stage.Place(EAAPieceType::Store, FIntVector(12, 0, 0)), { { TEXT("timber"), 100.0 } });
+	Stage.Heat->SetMachineOn(Stove, true);
+	Stage.Avatar->SetActorLocation(AABuild::GridToWorld(FVector(2.0, 2.0, 1.1)), false, nullptr, ETeleportType::TeleportPhysics);
+	Stage.World.Tick(60);
+	Look(TEXT("walls without a roof"), TEXT("Not closed in"), false);
+	for (int32 X = 0; X < 8; X += AABuild::FoundationSize)
+	{
+		Stage.Place(EAAPieceType::Roof, FIntVector(X, 0, AABuild::WallHeight));
+	}
+	Stage.World.Tick(1200);
+	Look(TEXT("in the hut"), TEXT("of air"), true);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudHintTest, "AboveAmbient.Hud.HintSaysWhatEDoes", AATests::Flags)
 bool FAAHudHintTest::RunTest(const FString& Parameters)
 {

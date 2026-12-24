@@ -5,9 +5,11 @@
 #include "AAHudWindow.h"
 #include "AANightPanel.h"
 #include "AANightSubsystem.h"
+#include "AAPanels.h"
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 
 /** The top left corner of the screen: the time and the air outside, the order, tonight's test, and what the survey says. */
 namespace
@@ -70,11 +72,17 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 	Painter.Box(StatusLeft, StatusTop, StatusWide, StatusPad + ClockTall + OrderTall + TestTall, StatusShade());
 	Y += StatusPad;
 
-	// The time, big; the day and the air outside beside it.
+	// The time, big; the day and the air outside beside it. That air is the only air there is outside
+	// of a closed room, and there the card at the top right says how cold it is.
+	const APawn* Pawn = Player.GetPawn();
+	const FAARoomView* Here = Pawn ? AAPanels::RoomWatchOf(Player).Look(*World, Pawn->GetActorLocation(), World->GetRealTimeSeconds()) : nullptr;
 	const double ClockWide = Painter.Text(Left, Y - 6.0, AANight::ClockText(Clock->GetHours()), 34.0, FAAHudPainter::Ink(), EAAAlign::Left, true);
 	Painter.Text(Left + ClockWide + 16.0, Y + 8.0, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Day", "Day {0}"), FText::AsNumber(Clock->GetDay() + 1)), StatusBody, FAAHudPainter::Ink());
-	Painter.Text(Right, Y + 8.0, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Outdoors", "{0} outdoors"), AANight::CelsiusText(Clock->GetAmbientCelsius())),
-		StatusBody, FAAHudPainter::Ink(), EAAAlign::Right);
+	if (Here == nullptr || Here->Kind == FAARoomView::EKind::Room)
+	{
+		Painter.Text(Right, Y + 8.0, FText::Format(NSLOCTEXT("AboveAmbient", "Status_Outdoors", "{0} outdoors"), AANight::CelsiusText(Clock->GetAmbientCelsius())),
+			StatusBody, FAAHudPainter::Ink(), EAAAlign::Right);
+	}
 	Y += ClockTall;
 
 	if (Order)

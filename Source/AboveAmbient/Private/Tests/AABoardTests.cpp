@@ -134,7 +134,7 @@ namespace AABoardTests
 					&& Says(Drawn, UAAEconomySubsystem::SledgeGoods().ToText().ToString()));
 				Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); });
 				TestEqual(TEXT("Status panel, ") + Where, FaultsOf(Drawn, Screen), FString());
-				TestTrue(TEXT("It has the air outside"), Says(Drawn, TEXT("outdoors")));
+				TestTrue(TEXT("It has the time and the day"), Says(Drawn, *AANight::ClockText(Game.World->GetSubsystem<UAATimeOfDaySubsystem>()->GetHours()).ToString()) && Says(Drawn, TEXT("Day 1")));
 			}
 		}
 		TestFalse(TEXT("No scene of another name"), Game.Show(TEXT("nonsense")));
