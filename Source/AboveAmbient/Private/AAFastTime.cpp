@@ -1,15 +1,284 @@
 #include "AAFastTime.h"
 
+#include "AABuildSubsystem.h"
+#include "AAHeatBridgeSubsystem.h"
+#include "AAPanels.h"
+#include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Engine/World.h"
 
-// STUB (lead, spec 004): speeds time up while held, and never lets go by itself. The B5 agent replaces this file.
+namespace AAFastTimeParts
+{
+	bool IsBusy(const FAAMachineView& View)
+	{
+		return View.Work == EAAWork::Working || View.Work == EAAWork::HeatingUp;
+	}
+
+	/**
+	 * True if everything this machine waits for is being made, or can be made from what is being made, by
+	 * machines that work from the same store.
+	 */
+	bool GoodsAreOnTheirWay(const FAAMachineView& Waiting, TConstArrayView<FAAMachineView> Machines, FAARunWatch::FRecipesOf RecipesOf)
+	{
+		if (Waiting.Missing.IsEmpty() || Waiting.StorePieceId == 0)
+		{
+			return false;
+		}
+		auto AddGoods = [](TSet<FName>& Coming, const FAAGoods& Goods)
+		{
+			const int32 Before = Coming.Num();
+			for (const FAAGoodsLine& Line : Goods.Lines)
+			{
+				Coming.Add(Line.Item);
+			}
+			return Coming.Num() != Before;
+		};
+
+		// What the batches in hand will give.
+		TSet<FName> Coming;
+		for (const FAAMachineView& Machine : Machines)
+		{
+			if (Machine.StorePieceId == Waiting.StorePieceId && IsBusy(Machine))
+			{
+				const FName Batch = !Machine.Recipe.IsNone() ? Machine.Recipe : Machine.Recipes.Num() > 0 ? Machine.Recipes[0] : FName();
+				for (const FAARecipeView& Recipe : RecipesOf(Machine.Type))
+				{
+					if (Recipe.Id == Batch)
+					{
+						AddGoods(Coming, Recipe.Out);
+					}
+				}
+			}
+		}
+		// And what the others make of that, step by step: bloom, bar, plate.
+		bool bMore = Coming.Num() > 0;
+		for (int32 Step = 0; bMore && Step < 8; ++Step)
+		{
+			bMore = false;
+			for (const FAAMachineView& Machine : Machines)
+			{
+				if (Machine.StorePieceId != Waiting.StorePieceId || !(IsBusy(Machine) || Machine.Work == EAAWork::WaitingForGoods))
+				{
+					continue;
+				}
+				for (const FAARecipeView& Recipe : RecipesOf(Machine.Type))
+				{
+					if (Machine.Recipes.Contains(Recipe.Id) && Recipe.In.Lines.ContainsByPredicate([&Coming](const FAAGoodsLine& Line) { return Coming.Contains(Line.Item); }))
+					{
+						bMore |= AddGoods(Coming, Recipe.Out);
+					}
+				}
+			}
+		}
+		return !Waiting.Missing.Lines.ContainsByPredicate([&Coming](const FAAGoodsLine& Line) { return !Coming.Contains(Line.Item); });
+	}
+
+	bool Runs(const FAAMachineView& View, TConstArrayView<FAAMachineView> Machines, FAARunWatch::FRecipesOf RecipesOf)
+	{
+		return IsBusy(View) || (View.Work == EAAWork::WaitingForGoods && GoodsAreOnTheirWay(View, Machines, RecipesOf));
+	}
+}
+
+void FAARunWatch::Begin(TConstArrayView<FAAMachineView> Machines, FRecipesOf RecipesOf)
+{
+	Running.Reset();
+	Look(Machines, RecipesOf);
+}
+
+TArray<int32> FAARunWatch::Look(TConstArrayView<FAAMachineView> Machines, FRecipesOf RecipesOf)
+{
+	TArray<int32> Stopped;
+	TSet<int32> Now;
+	for (int32 Index = 0; Index < Machines.Num(); ++Index)
+	{
+		const FAAMachineView& View = Machines[Index];
+		if (AAFastTimeParts::Runs(View, Machines, RecipesOf))
+		{
+			Now.Add(View.PieceId);
+		}
+		else if (Running.Contains(View.PieceId) && View.Work != EAAWork::Off && View.Work != EAAWork::NoRecipe)
+		{
+			Stopped.Add(Index);
+		}
+	}
+	Running = MoveTemp(Now);
+	return Stopped;
+}
+
+UAAFastTimeComponent::UAAFastTimeComponent()
+{
+	PrimaryComponentTick.bCanEverTick = true;
+	// Also in a pause: a key let go then must not be missed.
+	PrimaryComponentTick.bTickEvenWhenPaused = true;
+}
+
+void UAAFastTimeComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+	SetHeld(false);
+	Super::EndPlay(Reason);
+}
 
 void UAAFastTimeComponent::SetHeld(bool bInHeld)
 {
-	bFast = bInHeld;
-	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
+	if (bHeld == bInHeld)
 	{
-		Clock->SetGameSpeed(bFast ? FastSpeed : 1.0);
+		return;
+	}
+	bHeld = bInHeld;
+	bKeySeen = false;
+	StopText = FText::GetEmpty();
+	if (bHeld)
+	{
+		Begin();
+	}
+	else
+	{
+		End();
+	}
+}
+
+void UAAFastTimeComponent::Begin()
+{
+	const UWorld* World = GetWorld();
+	const UAATimeOfDaySubsystem* Clock = World ? World->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
+	if (Clock == nullptr || Clock->GetGameSpeed() <= 0.0 || World->IsPaused())
+	{
+		return;  // time stands still: there is nothing to make faster
+	}
+	bFast = true;
+	BaseSpeed = SetSpeed = Clock->GetGameSpeed();
+	HeldSeconds = 0.0;
+	Asked = Real = 1.0;
+	SampleSeconds = 0.0;
+	SampleSim = GetSimSeconds();
+	TArray<FAAMachineView> Machines;
+	GatherMachines(Machines);
+	Watch.Begin(Machines, [World](EAAPieceType Type) -> const TArray<FAARecipeView>& { return AAPanels::RecipesOf(*World, Type); });
+}
+
+void UAAFastTimeComponent::End()
+{
+	if (!bFast)
+	{
+		return;
+	}
+	bFast = false;
+	UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
+	// If somebody else has set the speed meanwhile, that stands.
+	if (Clock && FMath::IsNearlyEqual(Clock->GetGameSpeed(), SetSpeed, 1.0e-6))
+	{
+		Clock->SetGameSpeed(BaseSpeed);
+	}
+}
+
+void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	const UWorld* World = GetWorld();
+	if (!bHeld || World == nullptr)
+	{
+		return;
+	}
+
+	// The key's release can get lost (in a pause, or when the window loses the focus). So once the key itself
+	// has been seen down, it is asked every frame.
+	const APlayerController* Player = Cast<APlayerController>(GetOwner());
+	const bool bKeyDown = Player && Player->IsInputKeyDown(EKeys::F);
+	bKeySeen |= bKeyDown;
+	if (World->IsPaused() || (bKeySeen && !bKeyDown))
+	{
+		SetHeld(false);
+		return;
+	}
+	UAATimeOfDaySubsystem* Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
+	if (!bFast || Clock == nullptr)
+	{
+		return;  // it has let go by itself: the key must come up first
+	}
+	if (!FMath::IsNearlyEqual(Clock->GetGameSpeed(), SetSpeed, 1.0e-6))
+	{
+		End();  // somebody else has taken the clock
+		return;
+	}
+
+	// Has a machine stopped since the last frame?
+	TArray<FAAMachineView> Machines;
+	GatherMachines(Machines);
+	const TArray<int32> Stopped = Watch.Look(Machines, [World](EAAPieceType Type) -> const TArray<FAARecipeView>& { return AAPanels::RecipesOf(*World, Type); });
+	if (Stopped.Num() > 0)
+	{
+		End();
+		const FAAMachineView& First = Machines[Stopped[0]];
+		FText Name = AAPanels::MachineName(*World, First.PieceId);
+		if (Name.IsEmpty())
+		{
+			Name = AABuild::DisplayName(First.Type);
+		}
+		StopText = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Name, AAPanels::WorkLine(First));
+		if (Stopped.Num() > 1)
+		{
+			StopText = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_StoppedMore", "{0} And {1} more."), StopText, FText::AsNumber(Stopped.Num() - 1));
+		}
+		if (AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwner()))
+		{
+			Controller->SetNotice(StopText.ToString());
+		}
+		return;
+	}
+
+	HeldSeconds += DeltaTime;
+	Asked = FMath::Lerp(1.0, FastSpeed, FMath::Clamp(HeldSeconds / RiseSeconds, 0.0, 1.0));
+	Clock->SetGameSpeed(BaseSpeed * Asked);
+	SetSpeed = Clock->GetGameSpeed();
+
+	// How fast it really goes, twice a second, by the steps the sim has taken. The clock follows them.
+	SampleSeconds += DeltaTime;
+	if (SampleSeconds >= 0.5)
+	{
+		const double Now = GetSimSeconds();
+		Real = FMath::Clamp((Now - SampleSim) / SampleSeconds / BaseSpeed, 0.0, Asked);
+		SampleSeconds = 0.0;
+		SampleSim = Now;
+	}
+	else if (HeldSeconds < 0.5)
+	{
+		Real = Asked;  // nothing measured yet
+	}
+}
+
+double UAAFastTimeComponent::GetSimSeconds() const
+{
+	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
+	if (Heat && Heat->IsReady())
+	{
+		return static_cast<double>(Heat->GetStepCount()) * Heat->GetStepSeconds();
+	}
+	const UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
+	return Clock ? (Clock->GetDay() * 24.0 + Clock->GetHours()) * 3600.0 / UAATimeOfDaySubsystem::ClockSecondsPerSimSecond() : 0.0;
+}
+
+void UAAFastTimeComponent::GatherMachines(TArray<FAAMachineView>& Out) const
+{
+	if (MachineSource)
+	{
+		MachineSource(Out);
+		return;
+	}
+	const UWorld* World = GetWorld();
+	const UAABuildSubsystem* Build = World ? World->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	const UAAHeatBridgeSubsystem* Heat = World ? World->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
+	if (Build == nullptr || Heat == nullptr)
+	{
+		return;
+	}
+	for (const FAAPiece& Piece : Build->GetPieces())
+	{
+		FAAMachineView View;
+		if (AABuild::IsMachine(Piece.Type) && Heat->GetMachineView(Piece.Id, View))
+		{
+			View.PieceId = Piece.Id;
+			View.Type = Piece.Type;
+			Out.Add(MoveTemp(View));
+		}
 	}
 }
