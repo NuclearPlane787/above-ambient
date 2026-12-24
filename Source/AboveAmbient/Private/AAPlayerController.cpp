@@ -346,6 +346,8 @@ void AAAPlayerController::OnJumpCompleted(const FInputActionValue& /*Value*/)
 
 void AAAPlayerController::OnBuildSlot(int32 Slot)
 {
+	// A window that has no use for the number makes room: whoever takes a piece wants to see where it goes.
+	Windows.Close();
 	BuildTool->SelectSlot(Slot);
 }
 

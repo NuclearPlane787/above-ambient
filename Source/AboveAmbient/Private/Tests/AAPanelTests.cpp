@@ -1215,6 +1215,12 @@ bool FAAHudKeysTest::RunTest(const FString& Parameters)
 	}
 	TestFalse(TEXT("who has seen the list needs no line"), Shows(DrawHud(Stage), LastOfLine));
 	Stage.Press(EKeys::H);
+	Stage.Press(EKeys::Two);
+	TestFalse(TEXT("a number takes a piece and closes the list"), Windows.IsOpen());
+	TestTrue(TEXT("a wall is in the hand"), Stage.Player->GetBuildTool()->GetSlot() == 2);
+	Stage.Press(EKeys::Two);
+	TestTrue(TEXT("and away again"), Stage.Player->GetBuildTool()->IsAway());
+	Stage.Press(EKeys::H);
 	DrawHud(Stage);
 	Windows.SetCursor(FVector2D(960.0, 540.0));
 	Stage.Press(EKeys::LeftMouseButton);
