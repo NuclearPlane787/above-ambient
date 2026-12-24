@@ -2,6 +2,7 @@
 
 #include "AASimArchive.h"
 #include "AASimJson.h"
+#include "AASimRooms.h"
 #include "Async/ParallelFor.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
@@ -512,7 +513,21 @@ namespace
 			P.AmbientTemperature > 0.0f && P.AmbientTemperature <= AALimits::MaxTemperature &&
 			AALimits::InRange(P.AmbientLossCoefficient, 0.0, AALimits::MaxHeatTransferCoefficient) &&
 			AALimits::InRange(P.BuoyancyDiffusivity, 0.0, AALimits::MaxBuoyancyDiffusivity) &&
-			AALimits::InRange(P.SleepThreshold, 0.0, AALimits::MaxTemperature);
+			AALimits::InRange(P.SleepThreshold, 0.0, AALimits::MaxTemperature) &&
+			// Rooms
+			(P.TimeScale == 0.0 || AASim::TimeScaleIsUsable(P.TimeScale)) &&
+			AALimits::InRange(P.AirConductivity, 0.0, AALimits::MaxConductivity) &&
+			AALimits::InRange(P.MixingSeconds, 0.0, AALimits::MaxMixingSeconds) &&
+			AALimits::InRange(P.IndoorFilm, 0.0, AALimits::MaxSurfaceResistance) &&
+			AALimits::InRange(P.OutdoorFilm, 0.0, AALimits::MaxSurfaceResistance) &&
+			AALimits::InRange(P.FloorResistance, 0.0, AALimits::MaxSurfaceResistance) &&
+			AALimits::InRange(P.GroundResistance, 0.0, AALimits::MaxSurfaceResistance) &&
+			P.DeepGroundTemperature > 0.0f && P.DeepGroundTemperature <= AALimits::MaxTemperature &&
+			AALimits::InRange(P.AmbientWakeThreshold, 0.0, AALimits::MaxTemperature) &&
+			AALimits::InRange(P.RevisionThreshold, 0.0, AALimits::MaxTemperature) &&
+			AALimits::InRange(P.OpeningDischarge, 0.0, AALimits::MaxOpeningFactor) &&
+			AALimits::InRange(P.OpeningStrip, AALimits::MinOpeningStrip, AALimits::MaxOpeningHeight) &&
+			AALimits::InRange(P.RoomExchange, 0.0, AALimits::MaxOpeningFactor);
 	}
 
 	/** What a machine may be given: used by AddMachine, SetMachineWatts and when loading a save. */
@@ -588,11 +603,6 @@ struct FAAHeatWorld::FChunk
 	double TickLoss = 0.0;  // joules lost to ambient in the last tick
 };
 
-/** A world with rooms (spec 004, part A). */
-struct FAAHeatWorld::FRooms
-{
-};
-
 // ---------------------------------------------------------------------------------------------
 // World: setup
 // ---------------------------------------------------------------------------------------------
@@ -602,16 +612,23 @@ FAAHeatWorld::~FAAHeatWorld() = default;
 
 bool FAAHeatWorld::Init(const FAAMaterialTable& InMaterials, const FAAHeatParams& InParams)
 {
+	// Above every number GetChunkRevision has given out.
+	RevisionBase = FMath::Max(RevisionBase + static_cast<uint32>(StepCount), Rooms.IsValid() ? Rooms->HighestRevision : 0u) + 1;
+	Rooms.Reset();
 	Chunks.Reset();
 	ChunkMap.Reset();
 	Machines.Reset();
+	FreeMachines = 0;
 	ActiveChunks.Reset();
 	WallTypes = FAAWallTable();
 	WallResistance.Reset();
 	StepCount = 0;
 	EnergyFromMachines = 0.0;
 	EnergyFromBodies = 0.0;
+	EnergyFromBuilding = 0.0;
 	EnergyLostToAmbient = 0.0;
+	EnergyThroughOpenings = 0.0;
+	EnergyToGround = 0.0;
 	CoefDt = -1.0f;
 	Substeps = 1;
 	NumMaterials = 0;
@@ -620,11 +637,23 @@ bool FAAHeatWorld::Init(const FAAMaterialTable& InMaterials, const FAAHeatParams
 	{
 		return false;
 	}
+	if (InParams.bRooms && (InMaterials[0].bIsSolid || InMaterials[0].MeltingPoint > 0.0f))
+	{
+		return false;  // rooms are full of material 0: it has to be a gas
+	}
 
 	Materials = InMaterials;
 	Params = InParams;
+	if (Params.TimeScale == 0.0)
+	{
+		Params.TimeScale = Materials.TimeScale;
+	}
 	NumMaterials = Materials.Num();
 	RebuildDerived();
+	if (Params.bRooms)
+	{
+		Rooms = MakeUnique<FRooms>(*this);
+	}
 	return true;
 }
 
@@ -700,6 +729,19 @@ void FAAHeatWorld::RebuildDerived()
 	MaxStableDt = MaxDiffusivity > 0.0 ? StabilityMargin * StabilityLimit : TNumericLimits<double>::Max();
 	CoefDt = -1.0f;
 	RebuildWallDerived();
+	if (Rooms.IsValid())
+	{
+		Rooms->UpdateCoefficients();
+	}
+}
+
+double FAAHeatWorld::GetMaxStableDt() const
+{
+	if (Rooms.IsValid())
+	{
+		Rooms->Refresh();  // there it goes by what stands
+	}
+	return MaxStableDt;
 }
 
 void FAAHeatWorld::RebuildWallDerived()
@@ -799,6 +841,10 @@ void FAAHeatWorld::SetSleepingEnabled(bool bEnabled)
 	Params.bEnableSleeping = bEnabled;
 	if (!bEnabled)
 	{
+		if (Rooms.IsValid())
+		{
+			Rooms->WakeAll();
+		}
 		for (int32 Index = 0; Index < Chunks.Num(); ++Index)
 		{
 			WakeChunk(Index);
@@ -811,6 +857,10 @@ void FAAHeatWorld::SetAmbientTemperature(float Kelvin)
 	if (Kelvin > 0.0f && Kelvin <= AALimits::MaxTemperature && Kelvin != Params.AmbientTemperature)
 	{
 		Params.AmbientTemperature = Kelvin;
+		if (Rooms.IsValid())
+		{
+			Rooms->AmbientChanged();  // the next step wakes what this is enough for
+		}
 		for (int32 Index = 0; Index < Chunks.Num(); ++Index)
 		{
 			WakeChunk(Index);
@@ -893,6 +943,7 @@ void FAAHeatWorld::WakeChunk(int32 Index)
 		Chunk.bNeedSnapshot = true;
 	}
 	Chunk.QuietSteps = 0;
+	++RevisionBase;  // whatever wakes a chunk may have changed what a copy of it shows
 }
 
 void FAAHeatWorld::WakeChunkAndNeighbours(int32 Index)
@@ -910,7 +961,7 @@ void FAAHeatWorld::WakeChunkAndNeighbours(int32 Index)
 template <typename FuncType>
 void FAAHeatWorld::ForEachChunkSpan(const FAACellBox& Box, bool bCreate, FuncType&& Func)
 {
-	if (Box.IsEmpty() || !IsInitialized())
+	if (Box.IsEmpty() || !IsInitialized() || Rooms.IsValid())  // a world with rooms has no chunks, and nothing here makes any
 	{
 		return;
 	}
@@ -1055,6 +1106,11 @@ void FAAHeatWorld::SetTemperature(const FAACellBox& Box, float Kelvin)
 	{
 		return;
 	}
+	if (Rooms.IsValid())
+	{
+		Rooms->SetTemperature(Box, Kelvin);
+		return;
+	}
 	ForEachChunkSpan(Box, true, [this, Kelvin](int32 Index, FChunk& Chunk, const FIntVector& Lo, const FIntVector& Hi)
 	{
 		for (int32 Z = Lo.Z; Z < Hi.Z; ++Z)
@@ -1118,11 +1174,19 @@ double FAAHeatWorld::AddHeat(const FAACellBox& Box, double Joules)
 	{
 		return 0.0;  // refused: nothing changes, no chunk is made
 	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->AddHeat(Box, Joules);
+	}
 	return DepositHeat(Box, Joules, true, true);
 }
 
 float FAAHeatWorld::GetTemperature(const FIntVector& Cell) const
 {
+	if (Rooms.IsValid())
+	{
+		return static_cast<float>(Rooms->GetKelvin(Cell));
+	}
 	const FChunk* Chunk = FindChunk(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z)));
 	if (Chunk == nullptr)
 	{
@@ -1133,6 +1197,10 @@ float FAAHeatWorld::GetTemperature(const FIntVector& Cell) const
 
 double FAAHeatWorld::GetEnergy(const FIntVector& Cell) const
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetEnergy(Cell);
+	}
 	const FChunk* Chunk = FindChunk(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z)));
 	if (Chunk == nullptr)
 	{
@@ -1150,6 +1218,10 @@ int32 FAAHeatWorld::GetBytesPerCell()
 
 int32 FAAHeatWorld::GetMaterial(const FIntVector& Cell) const
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetMaterial(Cell);
+	}
 	const FChunk* Chunk = FindChunk(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z)));
 	if (Chunk == nullptr)
 	{
@@ -1160,6 +1232,10 @@ int32 FAAHeatWorld::GetMaterial(const FIntVector& Cell) const
 
 bool FAAHeatWorld::HasChunkAt(const FIntVector& Cell) const
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->IsSimulated(Cell);
+	}
 	return FindChunkIndex(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z))) >= 0;
 }
 
@@ -1169,6 +1245,10 @@ double FAAHeatWorld::GetMeanTemperature(const FAACellBox& Box) const
 	if (NumCells <= 0)
 	{
 		return Params.AmbientTemperature;
+	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetMeanTemperature(Box);
 	}
 	double Sum = 0.0;
 	int64 Counted = 0;
@@ -1193,6 +1273,10 @@ double FAAHeatWorld::GetMeanTemperature(const FAACellBox& Box) const
 
 double FAAHeatWorld::GetHeatCapacity(const FAACellBox& Box) const
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetHeatCapacity(Box);
+	}
 	double Sum = 0.0;
 	ForEachChunkSpanConst(Box, [this, &Sum](int32, const FChunk& Chunk, const FIntVector& Lo, const FIntVector& Hi)
 	{
@@ -1223,6 +1307,15 @@ bool FAAHeatWorld::SetWallTypes(const FAAWallTable& InWalls)
 		return false;
 	}
 	// A wall that stands must still be of a known type.
+	if (Rooms.IsValid())
+	{
+		if (Rooms->HighestWallType() >= InWalls.Num())
+		{
+			return false;
+		}
+		Rooms->ChangeWallTypes(InWalls);
+		return true;
+	}
 	int32 Highest = 0;  // type + 1
 	for (const TUniquePtr<FChunk>& Chunk : Chunks)
 	{
@@ -1257,6 +1350,10 @@ int32 FAAHeatWorld::SetWalls(const FAACellBox& Cells, EAAAxis Axis, int32 WallTy
 	if (WallType < 0 || WallType >= WallTypes.Num() || AxisIndex < 0 || AxisIndex > 2 || Cells.IsEmpty() || Cells.NumCells() > MAX_int32)
 	{
 		return 0;
+	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->SetWalls(Cells, AxisIndex, WallType);
 	}
 	const uint8 Stored = static_cast<uint8>(WallType + 1);
 	int32 Faces = 0;
@@ -1301,6 +1398,10 @@ int32 FAAHeatWorld::ClearWalls(const FAACellBox& Cells, EAAAxis Axis)
 	if (AxisIndex < 0 || AxisIndex > 2 || Cells.IsEmpty())
 	{
 		return 0;
+	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->ClearWalls(Cells, AxisIndex);
 	}
 	int32 Faces = 0;
 	ForEachChunkSpan(Cells, false, [this, AxisIndex, &Faces](int32 Index, FChunk& Chunk, const FIntVector& Lo, const FIntVector& Hi)
@@ -1349,6 +1450,10 @@ int32 FAAHeatWorld::ClearWalls(const FAACellBox& Cells, EAAAxis Axis)
 int32 FAAHeatWorld::GetWall(const FIntVector& Cell, EAAAxis Axis) const
 {
 	const int32 AxisIndex = static_cast<int32>(Axis);
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetWall(Cell, AxisIndex);
+	}
 	const FChunk* Chunk = FindChunk(FIntVector(ChunkOf(Cell.X), ChunkOf(Cell.Y), ChunkOf(Cell.Z)));
 	if (Chunk == nullptr || !Chunk->Walls.IsValid() || AxisIndex < 0 || AxisIndex > 2)
 	{
@@ -1379,7 +1484,7 @@ int32 FAAHeatWorld::SetWallsAround(const FAACellBox& Room, int32 WallType)
 
 int64 FAAHeatWorld::NumWallFaces() const
 {
-	int64 Total = 0;
+	int64 Total = Rooms.IsValid() ? Rooms->NumWalls() : 0;
 	for (const TUniquePtr<FChunk>& Chunk : Chunks)
 	{
 		Total += Chunk->Walls.IsValid() ? Chunk->Walls->Count : 0;
@@ -1393,6 +1498,10 @@ double FAAHeatWorld::GetFaceConductance(const FIntVector& Cell, EAAAxis Axis) co
 	if (AxisIndex < 0 || AxisIndex > 2 || Cell[AxisIndex] == MIN_int32)
 	{
 		return 0.0;
+	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetFaceConductance(Cell, AxisIndex);
 	}
 	FIntVector Before = Cell;
 	Before[AxisIndex] -= 1;
@@ -1423,7 +1532,7 @@ int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, floa
 {
 	if (Box.IsEmpty() || !IsInitialized() || !BoxSpansAtMost(Box, MaxDeviceChunks) || !MachineWattsAreUsable(WasteHeatWatts) ||
 		!MachineThresholdIsUsable(TWarn) || !MachineThresholdIsUsable(TTrip) || !MachineThresholdIsUsable(TReset) ||
-		BodyMaterial >= NumMaterials)
+		BodyMaterial >= NumMaterials || (Rooms.IsValid() && !Rooms->CanPlaceMachine(Box, BodyMaterial)))
 	{
 		return -1;
 	}
@@ -1433,13 +1542,35 @@ int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, floa
 		SetMaterial(Box, BodyMaterial);
 	}
 
-	FAAMachine Machine;
+	// The lowest index that is free: that of a machine that was removed, or a new one.
+	int32 Added = 0;
+	if (FreeMachines > 0)
+	{
+		while (Machines[Added].bAlive)
+		{
+			++Added;
+		}
+		--FreeMachines;
+	}
+	else
+	{
+		Added = Machines.AddDefaulted();
+	}
+	Machines[Added] = FAAMachine();
+	FAAMachine& Machine = Machines[Added];
 	Machine.Box = Box;
 	Machine.WasteHeatWatts = WasteHeatWatts;
 	// Keep the three thresholds in order, so the hysteresis band can never be empty or inverted.
 	Machine.TTrip = TTrip;
 	Machine.TWarn = FMath::Min(TWarn, TTrip);
 	Machine.TReset = FMath::Min(TReset, TTrip);
+	if (Rooms.IsValid())
+	{
+		Rooms->MachineAdded(Added, BodyMaterial);
+		Machine.MeanTemperature = static_cast<float>(Rooms->FeltKelvin(Added));
+		Machine.BodyTemperature = static_cast<float>(Rooms->BodyKelvin(Added));
+		return Added;
+	}
 	Machine.MeanTemperature = static_cast<float>(GetMeanTemperature(Box));
 	Machine.BodyTemperature = Machine.MeanTemperature;
 	CollectMachineChunks(Machine);
@@ -1447,7 +1578,7 @@ int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, floa
 	{
 		WakeChunk(Index);
 	}
-	return Machines.Add(MoveTemp(Machine));
+	return Added;
 }
 
 int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, const FAAMachineThresholds& Thresholds, int32 BodyMaterial)
@@ -1459,15 +1590,36 @@ int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, cons
 	const int32 Index = AddMachine(Box, WasteHeatWatts, Thresholds.TWarn, Thresholds.TTrip, Thresholds.TReset, BodyMaterial);
 	if (Index >= 0 && Thresholds.TCold > 0.0f && !SetMachineColdBand(Index, Thresholds.TCold, Thresholds.TFreeze, Thresholds.FreezeResetMargin))
 	{
-		Machines.RemoveAt(Index);  // cannot happen after IsUsable; kept so a refusal never leaves half a machine
+		RemoveMachine(Index);  // cannot happen after IsUsable; kept so a refusal never leaves half a machine
 		return -1;
 	}
 	return Index;
 }
 
+bool FAAHeatWorld::RemoveMachine(int32 Index)
+{
+	if (!Machines.IsValidIndex(Index) || !Machines[Index].bAlive)
+	{
+		return false;
+	}
+	if (Rooms.IsValid())
+	{
+		Rooms->MachineRemoved(Index);
+	}
+	else
+	{
+		SetMaterial(Machines[Index].Box, 0);
+	}
+	Machines[Index] = FAAMachine();
+	Machines[Index].bAlive = false;
+	Machines[Index].bEnabled = false;
+	++FreeMachines;
+	return true;
+}
+
 bool FAAHeatWorld::SetMachineColdBand(int32 Index, float TCold, float TFreeze, float ResetMargin)
 {
-	if (!Machines.IsValidIndex(Index))
+	if (!Machines.IsValidIndex(Index) || !Machines[Index].bAlive)
 	{
 		return false;
 	}
@@ -1490,6 +1642,14 @@ bool FAAHeatWorld::SetMachineColdBand(int32 Index, float TCold, float TFreeze, f
 	{
 		Machine.State = EAAMachineState::Running;  // nothing holds it any more
 	}
+	if (Rooms.IsValid())
+	{
+		if (RespondToTemperature(Machine, static_cast<float>(Rooms->FeltKelvin(Index))))
+		{
+			Rooms->WakeMachine(Index);
+		}
+		return true;
+	}
 	RespondToTemperature(Machine, static_cast<float>(GetMeanTemperature(Machine.Box)));
 	return true;
 }
@@ -1497,9 +1657,13 @@ bool FAAHeatWorld::SetMachineColdBand(int32 Index, float TCold, float TFreeze, f
 double FAAHeatWorld::AddMachineHeat(int32 Index, double Joules)
 {
 	const double Most = static_cast<double>(AALimits::MaxMachineWatts) * AALimits::MaxStepSeconds;
-	if (!Machines.IsValidIndex(Index) || !FMath::IsFinite(Joules) || FMath::Abs(Joules) > Most || Joules == 0.0)
+	if (!Machines.IsValidIndex(Index) || !Machines[Index].bAlive || !FMath::IsFinite(Joules) || FMath::Abs(Joules) > Most || Joules == 0.0)
 	{
 		return 0.0;
+	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->AddMachineHeat(Index, Joules);
 	}
 	const double Taken = DepositHeat(Machines[Index].Box, Joules, false, true);
 	EnergyFromMachines += Taken;
@@ -1529,7 +1693,15 @@ double FAAHeatWorld::GetMeltedFraction(const FIntVector& Cell) const
 double FAAHeatWorld::ExchangeWithCell(const FIntVector& Cell, double BodyHeatCapacity, double& BodyEnergy, double UA, double Dt)
 {
 	if (!(BodyHeatCapacity > 0.0) || !FMath::IsFinite(BodyHeatCapacity) || !(BodyEnergy >= 0.0) || !FMath::IsFinite(BodyEnergy) ||
-		!(UA > 0.0) || !FMath::IsFinite(UA) || !(Dt > 0.0) || !FMath::IsFinite(Dt) || !HasChunkAt(Cell))
+		!(UA > 0.0) || !FMath::IsFinite(UA) || !(Dt > 0.0) || !FMath::IsFinite(Dt))
+	{
+		return 0.0;
+	}
+	if (Rooms.IsValid())
+	{
+		return Rooms->ExchangeWithCell(Cell, BodyHeatCapacity, BodyEnergy, UA, Dt);
+	}
+	if (!HasChunkAt(Cell))
 	{
 		return 0.0;
 	}
@@ -1556,9 +1728,13 @@ double FAAHeatWorld::ExchangeWithCell(const FIntVector& Cell, double BodyHeatCap
 
 void FAAHeatWorld::SetMachineEnabled(int32 Index, bool bEnabled)
 {
-	if (Machines.IsValidIndex(Index) && Machines[Index].bEnabled != bEnabled)
+	if (Machines.IsValidIndex(Index) && Machines[Index].bAlive && Machines[Index].bEnabled != bEnabled)
 	{
 		Machines[Index].bEnabled = bEnabled;
+		if (Rooms.IsValid())
+		{
+			Rooms->WakeMachine(Index);
+		}
 		for (const int32 ChunkIndex : Machines[Index].Chunks)
 		{
 			WakeChunk(ChunkIndex);
@@ -1568,9 +1744,13 @@ void FAAHeatWorld::SetMachineEnabled(int32 Index, bool bEnabled)
 
 void FAAHeatWorld::SetMachineWatts(int32 Index, float WasteHeatWatts)
 {
-	if (Machines.IsValidIndex(Index) && MachineWattsAreUsable(WasteHeatWatts) && Machines[Index].WasteHeatWatts != WasteHeatWatts)
+	if (Machines.IsValidIndex(Index) && Machines[Index].bAlive && MachineWattsAreUsable(WasteHeatWatts) && Machines[Index].WasteHeatWatts != WasteHeatWatts)
 	{
 		Machines[Index].WasteHeatWatts = WasteHeatWatts;
+		if (Rooms.IsValid())
+		{
+			Rooms->WakeMachine(Index);
+		}
 		for (const int32 ChunkIndex : Machines[Index].Chunks)
 		{
 			WakeChunk(ChunkIndex);
@@ -1977,10 +2157,13 @@ void FAAHeatWorld::UpdateMachines()
 	}
 }
 
-void FAAHeatWorld::RespondToTemperature(FAAMachine& Machine, float Mean)
+bool FAAHeatWorld::RespondToTemperature(FAAMachine& Machine, float Mean)
 {
 	Machine.MeanTemperature = Mean;
-	Machine.BodyTemperature = Mean;
+	if (!Rooms.IsValid())
+	{
+		Machine.BodyTemperature = Mean;
+	}
 	const bool bColdBand = Machine.HasColdBand();
 	const EAAMachineState OldState = Machine.State;
 
@@ -2041,7 +2224,9 @@ void FAAHeatWorld::RespondToTemperature(FAAMachine& Machine, float Mean)
 		{
 			WakeChunk(Index);
 		}
+		return true;
 	}
+	return false;
 }
 
 void FAAHeatWorld::UpdateSleeping()
@@ -2140,6 +2325,23 @@ void FAAHeatWorld::Step(float Dt)
 {
 	if (!IsInitialized() || !(Dt > 0.0f) || Dt > AALimits::MaxStepSeconds)  // also refuses NaN
 	{
+		return;
+	}
+	if (Rooms.IsValid())
+	{
+		const uint64 Start = FPlatformTime::Cycles64();
+		const double Needed = FMath::CeilToDouble(static_cast<double>(Dt) / GetMaxStableDt());
+		const uint64 Ready = FPlatformTime::Cycles64();
+		if (Needed > static_cast<double>(MaxSubsteps))
+		{
+			return;  // a step this large is refused instead of being run unstably
+		}
+		Substeps = FMath::Max(static_cast<int32>(Needed), 1);
+		Rooms->Step(Dt, Substeps);
+		Profile.PrepareSeconds += static_cast<double>(Ready - Start) * FPlatformTime::GetSecondsPerCycle64();
+		Profile.ConductionSeconds += static_cast<double>(FPlatformTime::Cycles64() - Ready) * FPlatformTime::GetSecondsPerCycle64();
+		++Profile.Steps;
+		++StepCount;
 		return;
 	}
 	UpdateCoefficients(Dt);
@@ -2262,6 +2464,10 @@ void FAAHeatWorld::Step(float Dt)
 
 double FAAHeatWorld::GetTotalEnergy() const
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetTotalEnergy();
+	}
 	double Total = 0.0;
 	for (const TUniquePtr<FChunk>& Chunk : Chunks)
 	{
@@ -2286,7 +2492,7 @@ FAAHeatStats FAAHeatWorld::GetStats() const
 		Stats.AllocatedBytes += (Chunk->Walls.IsValid() ? sizeof(FChunk::FWallFaces) : 0) + (Chunk->WallPad.IsValid() ? sizeof(FChunk::FWallPad) : 0);
 	}
 	Stats.NumAwake = Stats.NumChunks - Stats.NumAsleep;
-	Stats.NumMachines = Machines.Num();
+	Stats.NumMachines = Machines.Num() - FreeMachines;
 	for (const FAAMachine& Machine : Machines)
 	{
 		Stats.NumTripped += Machine.State == EAAMachineState::Tripped ? 1 : 0;
@@ -2298,6 +2504,10 @@ FAAHeatStats FAAHeatWorld::GetStats() const
 	Stats.AllocatedBytes += static_cast<int64>(Chunks.Num()) * sizeof(FChunk) + Chunks.GetAllocatedSize() +
 		ChunkMap.GetAllocatedSize() + Machines.GetAllocatedSize() + ConductCoef.GetAllocatedSize() +
 		BuoyancyCoef.GetAllocatedSize() + LossCoef.GetAllocatedSize() + ActiveChunks.GetAllocatedSize();
+	if (Rooms.IsValid())
+	{
+		Rooms->AddStats(Stats);
+	}
 	return Stats;
 }
 
@@ -2347,6 +2557,10 @@ uint64 FAAHeatWorld::ComputeStateHash() const
 		HashBytes(Hash, &EnergyFromBodies, sizeof(double));
 	}
 	HashBytes(Hash, &EnergyLostToAmbient, sizeof(double));
+	if (Rooms.IsValid())
+	{
+		Rooms->Hash([&Hash](const void* Data, int64 NumBytes) { HashBytes(Hash, Data, NumBytes); });
+	}
 	return Hash;
 }
 
@@ -2369,6 +2583,30 @@ void FAAHeatWorld::CopySlice(int32 CellZ, int32 MinX, int32 MinY, int32 MaxX, in
 	}
 }
 
+bool FAAHeatWorld::CopyChunk(const FIntVector& Chunk, TArrayView<float> OutKelvin) const
+{
+	if (OutKelvin.Num() != CellsPerChunk)
+	{
+		return false;
+	}
+	if (Rooms.IsValid())
+	{
+		Rooms->CopyChunk(Chunk, OutKelvin.GetData());
+		return true;
+	}
+	const FChunk* Found = FindChunk(Chunk);
+	for (int32 Cell = 0; Cell < CellsPerChunk; ++Cell)
+	{
+		OutKelvin[Cell] = Found ? Found->Cur[Cell] : Params.AmbientTemperature;
+	}
+	return true;
+}
+
+uint32 FAAHeatWorld::GetChunkRevision(const FIntVector& Chunk) const
+{
+	return Rooms.IsValid() ? Rooms->GetChunkRevision(Chunk) : RevisionBase + static_cast<uint32>(StepCount);
+}
+
 // ---------------------------------------------------------------------------------------------
 // World: save and load
 // ---------------------------------------------------------------------------------------------
@@ -2381,6 +2619,8 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	FAAHeatParams P = Params;
 	Ar << P.CellSize << P.AmbientTemperature << P.AmbientLossCoefficient << P.AmbientLossFaces << P.BuoyancyDiffusivity;
 	Ar << P.bEnableSleeping << P.SleepThreshold << P.SleepAfterSteps << P.bParallel << P.bUseFastKernels;
+	Ar << P.bRooms << P.TimeScale << P.AirConductivity << P.MixingSeconds << P.IndoorFilm << P.OutdoorFilm << P.FloorResistance << P.GroundResistance;
+	Ar << P.DeepGroundTemperature << P.AmbientWakeThreshold << P.RevisionThreshold << P.OpeningDischarge << P.OpeningStrip << P.RoomExchange;
 
 	FAAMaterialTable Table;
 	int32 MaterialCount = NumMaterials;
@@ -2429,7 +2669,10 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	}
 
 	Ar << StepCount << EnergyFromMachines << EnergyLostToAmbient << EnergyFromBodies;
-	if (bLoading && (Ar.IsError() || !FMath::IsFinite(EnergyFromMachines) || !FMath::IsFinite(EnergyLostToAmbient) || !FMath::IsFinite(EnergyFromBodies)))
+	double FromBuilding = EnergyFromBuilding;
+	Ar << FromBuilding << EnergyThroughOpenings << EnergyToGround;
+	if (bLoading && (Ar.IsError() || !FMath::IsFinite(EnergyFromMachines) || !FMath::IsFinite(EnergyLostToAmbient) || !FMath::IsFinite(EnergyFromBodies) ||
+		!FMath::IsFinite(FromBuilding) || !FMath::IsFinite(EnergyThroughOpenings) || !FMath::IsFinite(EnergyToGround)))
 	{
 		Init(FAAMaterialTable(), FAAHeatParams());
 		return false;
@@ -2450,7 +2693,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	for (int32 Index = 0; Index < WallTypeCount; ++Index)
 	{
 		FAAWallType Type = bLoading ? FAAWallType() : WallTypes[Index];
-		Ar << Type.Name << Type.Thickness << Type.Conductivity;
+		Ar << Type.Name << Type.Thickness << Type.Conductivity << Type.HeatCapacity << Type.Layers;
 		if (bLoading && (Ar.IsError() || LoadedWalls.Add(Type) < 0))  // Add holds it to the rules of any wall type
 		{
 			Init(FAAMaterialTable(), FAAHeatParams());
@@ -2461,6 +2704,10 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	{
 		WallTypes = LoadedWalls;
 		RebuildWallDerived();
+		if (Rooms.IsValid())
+		{
+			Rooms->UpdateCoefficients();
+		}
 	}
 
 	// Chunks
@@ -2468,7 +2715,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	Ar << ChunkCount;
 	if (bLoading)
 	{
-		if (Ar.IsError() || ChunkCount < 0 || ChunkCount > MaxChunksOnLoad || (ChunkCount > 0 && NumMaterials == 0))
+		if (Ar.IsError() || ChunkCount < 0 || ChunkCount > MaxChunksOnLoad || (ChunkCount > 0 && (NumMaterials == 0 || Rooms.IsValid())))
 		{
 			Init(FAAMaterialTable(), FAAHeatParams());
 			return false;
@@ -2569,7 +2816,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 	Ar << MachineCount;
 	if (bLoading)
 	{
-		if (Ar.IsError() || MachineCount < 0 || MachineCount > (1 << 24) || !AASim::CountFitsInArchive(Ar, MachineCount, 85) ||  // a machine is 85 bytes in a save
+		if (Ar.IsError() || MachineCount < 0 || MachineCount > (1 << 24) || !AASim::CountFitsInArchive(Ar, MachineCount, 90) ||  // a machine is 90 bytes in a save
 			(MachineCount > 0 && NumMaterials == 0))
 		{
 			Init(FAAMaterialTable(), FAAHeatParams());
@@ -2583,6 +2830,17 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 		Ar << Machine.Box.Min << Machine.Box.Max << Machine.WasteHeatWatts << Machine.TWarn << Machine.TTrip << Machine.TReset;
 		Ar << State << Machine.Speed << Machine.MeanTemperature << Machine.bEnabled << Machine.TripCount << Machine.WakeSpeed;
 		Ar << Machine.TCold << Machine.TFreeze << Machine.TFreezeReset << Machine.HotFactor << Machine.ColdFactor << Machine.FreezeCount;
+		uint8 Alive = Machine.bAlive ? 1 : 0;
+		Ar << Alive << Machine.BodyTemperature;
+		if (bLoading && Alive == 0 && !Ar.IsError())
+		{
+			// One that was removed: only its place is kept.
+			Machine = FAAMachine();
+			Machine.bAlive = false;
+			Machine.bEnabled = false;
+			++FreeMachines;
+			continue;
+		}
 		if (bLoading)
 		{
 			// The same rules as AddMachine and SetMachineWatts, and what the sim itself keeps true.
@@ -2591,6 +2849,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 				Machine.TWarn <= Machine.TTrip && Machine.TReset <= Machine.TTrip &&
 				AALimits::InRange(Machine.Speed, 0.0, 1.0) && AALimits::InRange(Machine.WakeSpeed, 0.0, 1.0) &&
 				AALimits::InRange(Machine.MeanTemperature, 0.0, AALimits::MaxLoadedTemperature) &&
+				AALimits::InRange(Machine.BodyTemperature, 0.0, AALimits::MaxLoadedTemperature) && Alive == 1 &&
 				Machine.TripCount >= 0 && Machine.FreezeCount >= 0 &&
 				MachineThresholdIsUsable(Machine.TCold) && MachineThresholdIsUsable(Machine.TFreeze) && MachineThresholdIsUsable(Machine.TFreezeReset) &&
 				Machine.TFreeze <= Machine.TCold && Machine.TFreeze <= Machine.TFreezeReset &&
@@ -2606,6 +2865,15 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 			CollectMachineChunks(Machine);
 		}
 	}
+	if (Rooms.IsValid() && !Rooms->Serialize(Ar))
+	{
+		if (bLoading)
+		{
+			Init(FAAMaterialTable(), FAAHeatParams());
+		}
+		return false;
+	}
+	EnergyFromBuilding = FromBuilding;  // putting it all up again was no building
 	return !Ar.IsError();
 }
 
@@ -2623,6 +2891,10 @@ bool FAAHeatWorld::BoxSpansAtMost(const FAACellBox& Box, int64 MaxChunks)
 
 double FAAHeatWorld::GetLumpTemperature(const FAACellBox& Box) const
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->GetLumpTemperature(Box);
+	}
 	double Heat = 0.0;      // sum of capacity x temperature
 	double Capacity = 0.0;
 	ForEachChunkSpanConst(Box, [this, &Heat, &Capacity](int32, const FChunk& Chunk, const FIntVector& Lo, const FIntVector& Hi)
@@ -2656,6 +2928,10 @@ double FAAHeatWorld::AddHeatAsLump(const FAACellBox& Box, double Joules)
 
 double FAAHeatWorld::DepositLump(const FAACellBox& Box, double Joules)
 {
+	if (Rooms.IsValid())
+	{
+		return Rooms->AddHeatAsLump(Box, Joules);
+	}
 	const double Capacity = GetHeatCapacity(Box);
 	if (!(Capacity > 0.0) || !FMath::IsFinite(Joules) || Joules == 0.0)
 	{
@@ -2700,5 +2976,5 @@ bool FAAHeatWorld::CanStep(float Dt) const
 	{
 		return false;
 	}
-	return !IsInitialized() || FMath::CeilToDouble(static_cast<double>(Dt) / MaxStableDt) <= static_cast<double>(MaxSubsteps);
+	return !IsInitialized() || FMath::CeilToDouble(static_cast<double>(Dt) / GetMaxStableDt()) <= static_cast<double>(MaxSubsteps);
 }

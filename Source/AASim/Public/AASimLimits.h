@@ -115,6 +115,12 @@ namespace AALimits
 	constexpr double MinOpeningArea = 1.0e-6;
 	constexpr double MaxOpeningArea = 1.0e6;
 	constexpr double MaxOpeningHeight = 1.0e3;
+	/** m. The thinnest strips an opening may be cut into, to find what flows through it. */
+	constexpr double MinOpeningStrip = 1.0e-2;
+	/** Discharge coefficient of openings, and the factor for openings between rooms. Real ones are below 1. */
+	constexpr double MaxOpeningFactor = 1.0e2;
+	/** Seconds the air of a room takes to mix. */
+	constexpr double MaxMixingSeconds = 1.0e9;
 	/** kg. The part of a machine that warms and cools with the room. */
 	constexpr double MinHeatMass = 1.0e-3;
 	constexpr double MaxHeatMass = 1.0e12;
