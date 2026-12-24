@@ -3,7 +3,7 @@ Back: the lift brings the metal up, a chute drops it into the pot: a crucible in
 Air comes from the blower at the back left, oil runs down from the tank on its stand; both go in through the hollow left trunnion, by a gland in which it turns, so that they stay joined while the pot tips.
 Right: worm and worm wheel tip the pot, twice a minute by a motor, or by hand with the cream wheel; a worm holds it wherever it stops.
 The spout, iron lined with firebrick, comes down into a deep box, also lined, which two arms of the frames hold; from the box's nozzle an even stream falls into the mould below.
-Ten iron moulds stand on the arms of a wheel that rolls on a ring rail; a pinion on the left drives its toothed ring on by one mould for each pour. The pits have five cores: what comes out is a wheel with spokes. The metal grows solid on its way round the back and the left side.
+Ten moulding boxes of cast iron, each in two halves, stand on the arms of a wheel that rolls on a ring rail; a pinion on the left drives its toothed ring on by one mould for each pour. The pits have five cores: what comes out is a wheel with spokes. The metal grows solid on its way round the back and the left side.
 In front a curved ramp lifts the pin under the mould, the pin lifts the casting out, the slanting blade leads it over the edge onto the slide, and it leaves over the rollers. The empty moulds go on to the next pour.
 The switch stands at the front left, with the wire on top of its post; steel pipes take the wires to the four motors.
 The wheel moves by one mould and starts again (motion.loop), so that the hot moulds always stand behind the pour and the cold ones before it. The pool in the pot is a part of its own, which stays level; so is the metal in the spout, which hides in its floor until the pot lies over."""
@@ -32,21 +32,35 @@ def skin(k, rings, mat, first=False, last=False, **q):
     """A part of a closed skin over rings, with a floor at its first or its last ring if asked for."""
     n, m = len(rings[0]), len(rings); k.add([p for r in rings for p in r], [[i * n + j, i * n + (j + 1) % n, (i + 1) * n + (j + 1) % n, (i + 1) * n + j] for i in range(m - 1) for j in range(n)] + [list(range(n))[::-1]] * first + [[(m - 1) * n + j for j in range(n)]] * last, mat, smooth=True, back=False, **q)
 
+def lid(k, edge, hole, mid, mat, **q):
+    """A flat plate with a hole: both outlines run anticlockwise round mid."""
+    g = lambda p: math.atan2(p.y - mid.y, p.x - mid.x) % tau; A, B = sorted(edge, key=g), sorted(hole, key=g); n, m = len(A), len(B); at = lambda L, i: g(L[i % len(L)]) + tau * (i // len(L)); fs, i, j = [], 0, 0
+    while i < n or j < m:
+        if j == m or i < n and at(B, j) + math.pi / m >= (at(A, i) + at(A, i + 1)) / 2: fs.append([i % n, (i + 1) % n, n + j % m]); i += 1
+        else: fs.append([i % n, n + (j + 1) % m, n + j % m]); j += 1
+    k.add(A + B, fs, mat, back=False, **q)
+
+def fin(k, p, s, z0, z1, wide, d, mat, **q):
+    """An upright rib on a wall: p: the middle of its foot on the wall, s: along the wall, to the right as one stands before it; d: how far it stands out. Its ends lie against flanges."""
+    o = s.cross(Z); k.add([p + s * x + o * y + Z * z for z in (z0, z1) for x, y in ((-wide / 2, -.002), (-wide / 2, d), (wide / 2, d), (wide / 2, -.002))], [[i, i + 1, i + 5, i + 4] for i in range(3)], mat, back=False, **q)
+
 def mould(k, i):
-    """One of the ten, made along x from the wheel's middle: an iron box in two halves, clamped together at the sides, with a round pit, five cores and a core for the bore, bolted to its arm; under it the pin that lifts the casting."""
-    hot = HOT[i] if i < len(HOT) else 0; out = i == len(HOT); warm = .27 if i < 6 else .14; r0, h0, h1, low, pit = .645, .180, .272, TOP - .20, TOP - .085; R = .147; c = [V((r0, -h0, 0)), V((RO, -h1, 0)), V((RO, h1, 0)), V((r0, h0, 0))]; m = V((RM, 0, 0))
-    edge = [c[j].lerp(c[(j + 1) % 4], t) for j in range(4) for t in (.05, .35, .65, .95)]; part = TOP - .105; own = lambda q, z: [m + (p - m) * q + Z * z for p in edge]; round_ = [(p - m).normalized() for p in edge]
-    burnt = dict(heat=warm, soot=.15 + .5 * k.dice("burnt", i).random(), tone=k.dice("tone", i).random()); a, b, c_, d, e_ = own(.965, low), own(1, part), own(.945, part + .004), own(.925, TOP - .014), own(.885, TOP); lip = [m + o * (R + .030) + Z * TOP for o in round_]
-    skin(k, [a, b], "rust", first=True, **burnt); skin(k, [b, c_, d, e_, lip], "rust", **burnt)
-    skin(k, [lip, [m + o * (R + .004) + Z * (TOP + .003) for o in round_], [m + o * R * .95 + Z * pit for o in round_]], "sand", last=True, heat=warm, soot=.25)          # moulding sand, tamped round the pattern
-    for e in (-1, 1): t = Matrix.Rotation(e * math.atan2(h1 - h0, RO - r0), 3, "Z"); k.box((.062, .034, .064), "cast_iron", at=(RM, e * .222, part - .030), rot=t, bevel=0, heat=warm)      # the clamps over the joint
+    """One of the ten, made along x from the wheel's middle: a cast-iron moulding box in two halves with flanges and ribs, held together by a hinge towards the hub and two pins at the outer end, a handle on each half; in it tamped sand with a round pit, five cores and a core for the bore; under it the pin that lifts the casting."""
+    hot = HOT[i] if i < len(HOT) else 0; out = i == len(HOT); warm = .27 if i < 6 else .14; r0, h0, h1, low, pit, part = .645, .180, .272, TOP - .20, TOP - .085, TOP - .105; R, N, W = .147, 22, .91; m = V((RM, 0, 0)); c = [V((r0, -h0, 0)), V((RO, -h1, 0)), V((RO, h1, 0)), V((r0, h0, 0))]
+    edge = [c[j].lerp(c[(j + 1) % 4], t) for j in range(4) for t in (.06, .94)]; own = lambda q, z: [m + (p - m) * q + Z * z for p in edge]; round_ = lambda r, z: [m + way(360 * j / N) * r + Z * z for j in range(N)]
+    r = k.dice("mould", i).random; iron = dict(heat=warm, soot=.08 + .30 * r(), tone=r())
+    skin(k, [own(q, z) for q, z in ((.985, low), (.985, low + .015), (W, low + .015), (W, part - .015), (1, part - .015), (1, part), (.982, part), (.982, part + .015), (W, part + .015), (W, TOP - .015), (.972, TOP - .015), (.972, TOP))], "cast_iron", **iron)
+    lid(k, own(.972, TOP), round_(R + .030, TOP), m, "cast_iron", **iron); skin(k, [round_(R + .030, TOP), round_(R + .004, TOP + .003), round_(R * .95, pit)], "sand", last=True, heat=warm, soot=.25)          # moulding sand, tamped round the pattern
+    for a, b, ts in ((0, 1, (.22, .78)), (1, 2, (.27, .73)), (2, 3, (.22, .78))):
+        for t in ts: [fin(k, m + (c[a].lerp(c[b], t) - m) * W, (c[b] - c[a]).normalized(), z0, z1, .018, .0125, "cast_iron", **iron) for z0, z1 in ((low + .015, part - .015), (part + .015, TOP - .015))]
+    for y in (-.196, .196): k.box((.040, .040, .038), "cast_iron", at=(RO, y, part - .019), bevel=0, heat=warm); k.rod((RO + .008, y, part + .010), (RO + .008, y, part + .052), .0095, "steel", n=5, bevel=0, heat=warm)      # lugs on both halves, a pin through them
+    for z in (low + .052, part + .054): k.pipe([(RO - .028, -.062, z), (RO + .026, -.062, z), (RO + .026, .062, z), (RO - .028, .062, z)], .0085, "steel", n=4, bend=0, heat=warm)      # one lifts each half by its handles
     for j in range(5): a = 72 * j; k.extrude([(m.x + r * way(a + e).x, r * way(a + e).y) for r, e in ((.056, 13), (.056, -13), (.109, -26), (.113, 0), (.109, 26))][::-1], (0, 0, pit - .004), (0, 0, TOP - .006), "cast_iron", up=Y, edge=0, heat=max(warm, hot * .45))
     k.rod(m + Z * (pit - .004), m + Z * (TOP - .004), .019, "cast_iron", n=6, bevel=0, heat=max(warm, hot * .45))
-    k.box((.050, .080, .030), "cast_iron", at=(RO + .012, .10, low - .004), bevel=0, heat=warm); k.bolt((RO + .018, .10, low + .026), Z, .0124)
-    for y in (-.19, .19): k.box((.026, .030, .100), "cast_iron", at=(RO + .002, y, low + .004), bevel=0, taper=(1, .7), heat=warm)
+    k.box((.026, .080, .040), "cast_iron", at=(RO + .004, 0, low - .018), bevel=0, heat=warm)                      # a nose before the end of the arm: the box cannot slide outwards
     k.box((.036, .130, .056), "cast_iron", at=(r0 - .004, 0, part - .028), bevel=0, heat=warm)                      # towards the hub the halves hang together in a hinge
     if hot:                                                                                                       # the metal: hottest between the spokes and at the hub, where it is thick; its edge freezes first
-        n, rings = 16, (.017, .055, .108, .146); rough = k.dice("metal", i).uniform; g = [[max(.30, hot + rough(-.05, .05) - .12 * (r > .14)) for _ in range(n)] for r in rings]; each = iter([h for r in g for h in r])
+        n, rings = 16, (.017, .055, .108, .150); rough = k.dice("metal", i).uniform; g = [[max(.30, hot + rough(-.05, .05) - .12 * (r > .14)) for _ in range(n)] for r in rings]; each = iter([h for r in g for h in r])
         k.add([m + way(360 * j / n) * r + Z * (TOP - .017 - .004 * (r > .14)) for r in rings for j in range(n)], [[a * n + j, a * n + (j + 1) % n, (a + 1) * n + (j + 1) % n, (a + 1) * n + j][::-1] for a in range(3) for j in range(n)], "steel", heat=lambda p: next(each), frost=.4, tone=.5, back=False, smooth=True, loose=True)
     k.rod(m + Z * (.27 + .105 * out), m + Z * (TOP + .010 if out else .48), .014, "steel", n=6, bevel=0, loose=True)
     if out: k.lathe([(.114, pit), (.142, pit), (.142, TOP + .018), (.114, TOP + .018)], "steel", at=m, n=18, closed=True, loose=True)      # the ring on the pin that lifts the casting by its rim, past the cores
@@ -92,10 +106,10 @@ def build(k):
         k.loft([across(y, [(-g - .020, h), (-g - .020, -.045), (g + .020, -.045), (g + .020, h), (g, h), (f, 0), (-f, 0), (-g, h)]) for y, g, f, h in us], "firebrick", smooth=False, heat=lip, frost=.4)      # the spout: iron outside, thick firebrick inside
         [(k.box((.080, .050, .066), "cast_iron", at=(e * .134, -.474, .398), bevel=.005, heat=.22), k.bolt((e * .146, -.498, .431), -Y, .015)) for e in (-1, 1)]; k.extrude([(-.62, .312), (-.455, .20), (-.455, .345)], (-.018, 0, 0), (.018, 0, 0), "cast_iron", up=Z, heat=.2)      # its lugs on the rim, the rib under it
         for s in (-1, 1):
-            with k.face((s * .452, 0, 0), (s, 0, 0)): k.lathe([(0, -.05), (.175, -.05), (.175, .018), (.160, .028), (.088, .036), (.078, .070), (0, .070)], "cast_iron", n=20, cap=False, heat=.2); [k.bolt(way(90 * i + 45) * .130 + Z * .028, Z, .016) for i in range(4)]
+            with k.face((s * .452, 0, 0), (s, 0, 0)): k.lathe([(0, -.05), (.175, -.05), (.175, .018), (.160, .028), (.088, .036), (.078, .070), (0, .070)], "cast_iron", n=20, cap=False, heat=.2); [k.bolt(way(90 * i + 45) * .130 + Z * .028, Z, .016 if s < 0 else .0124) for i in range(4)]
         k.rod((.50, 0, 0), (.865, 0, 0), .055, "steel", n=14, bevel=0); k.rod((-.75, 0, 0), (-.50, 0, 0), .055, "steel", n=14, bevel=0); k.gear((gx - px, 0, 0), X, .24, .070, hub=.092); k.bolt((.862, 0, 0), X, .034)
         o, u = way(225), -.34; b = o * .56 + Z * u
-        with k.face(o * .44 + Z * u, o): k.lathe([(0, -.03), (.098, -.03), (.098, .022), (.066, .030), (.058, .085), (.058, .165), (.072, .168), (.072, .190), (.040, .198), (.036, .225), (0, .225)], "cast_iron", n=18, cap=False, heat=.24); [k.bolt(way(60 * i) * .081 + Z * .022, Z, .012) for i in range(6)]; k.rod((0, 0, .222), (0, 0, .240), .024, "brass", n=10)
+        with k.face(o * .44 + Z * u, o): k.lathe([(0, -.03), (.098, -.03), (.098, .022), (.066, .030), (.058, .085), (.058, .165), (.072, .168), (.072, .190), (.040, .198), (.036, .225), (0, .225)], "cast_iron", n=18, cap=False, heat=.24); [k.bolt(way(90 * i) * .081 + Z * .022, Z, .012) for i in range(4)]; k.rod((0, 0, .222), (0, 0, .240), .024, "brass", n=10)
         k.pipe([(-.507, 0, .0), (-.507, 0, u), (-.498, -.20, u), b], .031, "copper", n=10, bend=.09, heat=.15); k.lathe([(.030, -.02), (.047, -.02), (.047, .02), (.030, .02)], "cast_iron", at=(-.507, 0, -.16), n=12, closed=True)
         a = way(258) * .458 + Z * -.29
         with k.face(a, way(258)): k.lathe([(.024, -.004), (.050, -.004), (.050, .016), (.024, .016)], "cast_iron", n=14, closed=True); k.lathe([(.026, .004), (0, .004)], "dark", n=12, cap=False, heat=1, frost=0, back=False)      # a hole to look at the flame
@@ -125,22 +139,22 @@ def build(k):
     for y, s in ((py - .455, -1), (py - .950, 1)): k.beam((px - AF + .02, y, .80), (px + AF - .02, y, .80), .07, "L", "paint", up=Z); [k.box((.07, .085, .028), "cast_iron", at=(px + e * .085, y + s * .030, .828), bevel=.004) for e in (-1, 1)]
     with k.moves("stream", (px, yp, .80), -Z, motion.slide(.17, CYCLE)): k.lathe([(0, .781), (.010, .783), (.014, .82), (.019, .901), (0, .901)], "steel", at=(px, yp, 0), n=10, cap=False, heat=1, frost=0, loose=True)
     # 6. the wheel's bed: a cast foot in the middle, a ring rail on ten soles
-    k.lathe([(0, 0), (.30, 0), (.30, .035), (.18, .065), (.12, .285), (0, .285)], "paint", at=C, n=22, cap=False); [k.bolt(C + way(60 * i + 30) * .25 + Z * .04, Z, .0124) for i in range(6)]
+    k.lathe([(0, 0), (.30, 0), (.30, .035), (.18, .065), (.12, .285), (0, .285)], "paint", at=C, n=22, cap=False);
     k.lathe([(.757, .18), (.813, .18), (.800, .140), (.835, .036), (.735, .036), (.770, .140)], "steel", at=C, n=36, closed=True)
     for i in range(10):
         with k.place(C, 36 * i): k.box((.24, .13, .040), "paint", at=(.785, 0, 0), bevel=0); k.bolt((.872, 0, .040), Z, .012)
     [k.beam(C + way(36 * i + 18) * .24 + Z * .045, C + way(36 * i + 18) * .76 + Z * .045, .05, "O", "paint", wide=.08) for i in range(0, 10, 2)]
     # 7. the wheel: hub, ten arms, a roller under each, the toothed ring, ten moulds
     with k.moves("mould_wheel", C + Z * .3, Z, motion.loop(0, CYCLE, STEP), bearing=.20, mates=("pinion",)):
-        k.lathe([(0, .295), (.17, .295), (.18, .310), (.18, .455), (.165, .475), (.11, .480), (.10, .530), (0, .540)], "trim", at=C, n=22, cap=False); k.lathe([(.93, .30), (.976, .30), (.976, .372), (.93, .372)], "cast_iron", at=C, n=40, closed=True)
+        k.lathe([(0, .295), (.17, .295), (.18, .310), (.18, .455), (.165, .475), (.11, .480), (.10, .530), (0, .540)], "trim", at=C, n=22, cap=False); k.lathe([(.976, .30), (.976, .372), (.93, .372), (.93, .30)], "cast_iron", at=C, n=40, cap=False, back=False)
         for i in range(10):
             with k.place(C, POUR + STEP / 2 + STEP * i):
-                k.loft([[(r, w * y, .468 - h * (1 - z) / 2) for y, z in ((1, .7), (.8, 1), (-.8, 1), (-1, .7), (-1, -.7), (-.8, -1), (.8, -1), (1, -.7))] for r, w, h in ((.15, .046, .160), (.45, .034, .115), (.72, .036, .100), (1.05, .040, .095))], "trim"); mould(k, i)
-                k.rod((.753, 0, .240), (.817, 0, .240), .0597, "trim", n=12, bevel=0); k.rod((.727, 0, .240), (.843, 0, .240), .014, "steel", n=6, bevel=0); [k.box((.012, .060, .160), "cast_iron", at=(x, 0, .220), bevel=0) for x in (.735, .835)]
-        for i in range(80): o = way(4.5 * i); k.box((.041, .068, .050), "cast_iron", at=C + o * .972 + Z * .336, rot=radial(o), bevel=0, taper=(.62, 1))
+                k.loft([[(r, w * y, .468 - h * (1 - z) / 2) for y, z in ((1, .7), (.8, 1), (-.8, 1), (-1, .7), (-1, -1), (1, -1))] for r, w, h in ((.15, .046, .160), (.45, .034, .115), (1.05, .040, .095))], "trim"); mould(k, i)
+                k.rod((.753, 0, .240), (.831, 0, .240), .0597, "trim", n=8, bevel=0); k.box((.012, .060, .160), "cast_iron", at=(.835, 0, .220), bevel=0)
+        for i in range(80): o = way(4.5 * i); s = Z.cross(o); k.add([C + o * r + s * x + Z * z for z in (.302, .370) for r, x in ((.972, -.0205), (1.022, -.0127), (1.022, .0127), (.972, .0205))], [[0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [4, 5, 6, 7]], "cast_iron", back=False)
         [k.bolt(C + way(60 * i) * .140 + Z * .476, Z, .015) for i in range(6)]; k.oiler(C + Z * .534)
     # 8. its drive: motor, worm box, upright pinion
-    q = C - X * 1.125; k.box((.80, .34, .050), "paint", at=q + V((-.25, 0, 0))); [k.bolt(q + V((x, y, .050)), Z, .014) for x in (-.61, .11) for y in (-.13, .13)]
+    q = C - X * 1.125; k.box((.80, .34, .050), "paint", at=q + V((-.25, 0, 0))); [k.bolt(q + V((x, y, .050)), Z, .0124) for x in (-.61, .11) for y in (-.13, .13)]
     k.lathe([(0, .045), (.150, .045), (.150, .062), (.125, .070), (.125, .200), (.105, .222), (.058, .232), (.054, .280), (0, .280)], "paint", at=q, n=20, cap=False); [k.bolt(q + way(90 * i + 45) * .110 + Z * .210, Z, .012) for i in range(4)]; k.rod(q + V((-.20, 0, .150)), q + V((.0, 0, .150)), .062, "paint", n=14, bevel=0); k.rod(q + V((-.225, 0, .150)), q + V((-.195, 0, .150)), .078, "paint", n=16); k.motor(q + V((-.42, 0, .150)), X, .088, .26, .08, .10)
     with k.moves("pinion", q + Z * .335, -Z, motion.turn(1.6), bearing=.07, mates=("mould_wheel",)): k.gear(q + Z * .336, Z, .125, .068, 10, turned=math.radians(18), hub=.05); k.rod(q + Z * .27, q + Z * .41, .030, "steel", n=12); k.bolt(q + Z * .405, Z, .022)
     # 9. the castings' way out: ramp and pin, blade, slide, rollers
@@ -155,7 +169,7 @@ def build(k):
     k.pipe([sheet[0] + Z * .09, sheet[7] + Z * .09], .010, "steel", n=6, bend=0); k.beam((2.46, .372, .045), (2.46, .372, .555), .05, "L", "paint", up=Y); k.foot((2.46, .372, 0), .11); k.bar((2.24, .372, .556), (2.72, .372, .556), .04, .010, "paint", up=Z)
     blank(k, V((2.62, .165, .501)), .385)
     # 10. air: the blower, its pipe to the gland on the left trunnion; oil: the tank on its stand, a valve within reach, a copper pipe clipped to the lift
-    b = V((.56, py, .50)); mouth, eye = k.snail(b, -Y, .17, .15, 0, .30, round_=False); k.box((.30, .13, .26), "paint", at=(b.x - .02, py, 0), taper=(.8, .9)); k.box((.42, .60, .035), "cast_iron", at=(b.x, py + .16, 0), bevel=.006); [k.bolt((b.x + x, py + y, .035), Z, .014) for x in (-.17, .17) for y in (-.09, .41)]
+    b = V((.56, py, .50)); mouth, eye = k.snail(b, -Y, .17, .15, 0, .30, round_=False); k.box((.30, .13, .26), "paint", at=(b.x - .02, py, 0), taper=(.8, .9)); k.box((.42, .60, .035), "cast_iron", at=(b.x, py + .16, 0), bevel=.006); [k.bolt((b.x + x, py + y, .035), Z, .0124) for x in (-.17, .17) for y in (-.09, .41)]
     k.box((.22, .26, .355), "paint", at=(b.x, py + .27, .03), bevel=.010, taper=(.86, .9)); k.motor((b.x, py + .27, b.z), -Y, .095, .26, .06, .118)
     with k.face(eye, -Y), k.moves("blower_wheel", (0, 0, -.03), Z, motion.turn(200)):
         k.lathe([(0, -.012), (.012, -.013), (.022, -.022), (.024, -.044), (0, -.044)], "trim", n=14, cap=False)
@@ -168,7 +182,10 @@ def build(k):
     for x in (1.10, 1.62): k.box((.05, .05, mouth.z - .07), "paint", at=(x, py, .03), bevel=.004); k.box((.13, .11, .022), "cast_iron", at=(x, py, 0), bevel=.005); k.box((.06, .11, .035), "paint", at=(x, py, mouth.z - .062), bevel=.005)
     t = V((.40, 2.32, 1.76))
     with k.face(t, -Y):
-        k.lathe([(0, -.352), (.090, -.340), (.150, -.312), (.166, -.285), (.166, .285), (.150, .312), (.090, .340), (0, .352)], "paint", n=22, cap=False); [k.lathe([(.165, z - .022), (.178, z - .020), (.178, z + .020), (.165, z + .022)], "paint", n=22, closed=True) for z in (-.255, .255)]
+        k.lathe([(0, -.336), (.110, -.322), (.170, -.302), (.170, .302), (.156, .302), (.156, .286), (.110, .322), (0, .340)], "paint", n=28, cap=False); st = 360 / 28; head = lambda p, o: k.lathe([(.014, -.001), (.009, .0065), (0, .0080)], "paint", at=p, rot=radial(o), n=5, cap=False, back=False)
+        [head(way(2 * st * i) * .170 + Z * z, way(2 * st * i)) for z in (-.274, .274) for i in range(14) if z > 0 or i % 7 < 5]; o = way(3 * st); k.bar(o * .170 - Z * .255, o * .170 + Z * .255, .060, .009, "paint", up=o); [head(o * .1745 + Z.cross(o) * e * .018 + Z * z, o) for e in (-1, 1) for z in (-.120, -.040, .040, .120, .240)]
+        for z in (-.19, .19): k.lathe([(.168, z - .020), (.1785, z - .018), (.1785, z + .018), (.168, z + .020)], "cast_iron", n=18, a0=math.radians(-2 * st), a1=math.radians(180 + 2 * st), back=False)
+    [(k.box((.036, .040, .050), "cast_iron", at=(t.x + e * .168, t.y + y, 1.648), bevel=0), y < 0 and k.bolt((t.x + e * .173, t.y + y, 1.698), Z, .0124)) for e in (-1, 1) for y in (-.19, .19)]
     [k.box((.31, .05, .13), "paint", at=(t.x, t.y + y, 1.535), bevel=.006) for y in (-.19, .19)]; k.lathe([(0, 0), (.035, 0), (.035, .020), (.046, .024), (.046, .045), (0, .050)], "brass", at=(t.x, t.y - .10, 1.926), n=14, cap=False)
     for sx in (-1, 1):
         for y in (-.19, .19): k.beam((t.x + sx * .135, t.y + y, .045), (t.x + sx * .135, t.y + y, 1.56), .045, "L", "paint", up=(0, 1, 0)); k.foot((t.x + sx * .135, t.y + y, 0), .11)
@@ -180,11 +197,11 @@ def build(k):
     for x in (1.5 - LW / 2 - .026, 1.5 + LW / 2 + .026): k.box((.040, .040, .030), "cast_iron", at=(x, 3.166, 1.105), bevel=.003)
     # 11. electricity: the switch, and pipes for the wires along the floor and up to the motors
     sw = V((.34, .36, 0)); k.switch_post(sw, -Y, "power", moves="main_switch", needle="load_needle"); k.hand("switch", (sw.x, .02, 1.40)); f, c = .035, .19
-    def wire(*p): k.pipe(p, .012, "steel", n=5, bend=.05)
+    def wire(*p, bend=.05): k.pipe(p, .012, "steel", n=5, bend=bend)
     def saddle(x, y): k.box((.05, .05, .030), "cast_iron", at=(x, y, 0), bevel=0)
     mx, yb = .70, 3.74; box = lambda x, y: k.box((.11, .11, .075), "cast_iron", at=(x, y, 0), bevel=.008); wire(sw + V((.055, .03, 1.30)), sw + V((.055, .055, 1.22)), sw + V((.055, .055, f)), (sw.x + .055, C.y - .14, f), (mx, C.y - .14, f)); box(mx, C.y - .14)
-    wire((mx, C.y - .14, f), (.900, C.y - .14, f + .03), (.900, C.y - .14, .22), (.918, C.y - .09, .255)); wire((mx, C.y - .14, f), (mx, 2.78, f), (.95, 2.78, f), (.95, yb, f)); box(.95, yb); [saddle(*p) for p in ((mx, 2.05), (.95, 3.35), (1.80, yb), (2.75, yb))]
-    wire((.95, yb, f), (.60, yb, f), (.60, py + .435, f + .02), (.60, py + .435, .590), (.585, py + .33, .612)); k.box((.034, .050, .026), "cast_iron", at=(.60, py + .410, .28), bevel=0); lx = 1.5 - LW / 2 - .045; wire((.95, yb, f), (lx, yb, f), (lx, 3.635, f + .02), (lx, 3.635, up - .02), (lx - .15, 3.50, up + .06), (lx - .15, 3.42, up + .09))
-    wire((lx, yb, f), (gx + .03, yb, f), (gx + .03, yb, zw + .11), (gx, yb - .10, zw + .11)); [k.box((.050, .034, .026), "cast_iron", at=(lx + .006, 3.625, z), bevel=0) for z in (.75, 1.55, 2.35, 2.95)]
+    wire((mx, C.y - .14, f), (.900, C.y - .14, f + .03), (.900, C.y - .14, .22), (.918, C.y - .09, .255), bend=0); wire((mx, C.y - .14, f), (mx, 2.78, f), (.95, 2.78, f), (.95, yb, f)); box(.95, yb); [saddle(*p) for p in ((mx, 2.05), (.95, 3.35), (1.80, yb), (2.75, yb))]
+    wire((.95, yb, f), (.60, yb, f), (.60, py + .435, f + .02), (.60, py + .435, .590), (.585, py + .33, .612), bend=0); k.box((.034, .050, .026), "cast_iron", at=(.60, py + .410, .28), bevel=0); lx = 1.5 - LW / 2 - .045; wire((.95, yb, f), (lx, yb, f), (lx, 3.635, f + .02), (lx, 3.635, up - .02), (lx - .15, 3.50, up + .06), (lx - .15, 3.42, up + .09), bend=0)
+    wire((lx, yb, f), (gx + .024, yb + .004, f), (gx + .024, yb + .004, zw + .11), (gx, yb - .10, zw + .11), bend=0); [k.box((.050, .034, .026), "cast_iron", at=(lx + .006, 3.625, z), bevel=0) for z in (.75, 1.55, 2.35, 2.95)]
     k.collide((0, 0, 0), (4, 4, 1.9)); k.collide((2.42, 2.36, 1.9), (3.46, 3.80, 2.12)); k.collide((1.0, 3.14, 1.9), (2.75, 3.66, 3.36))
     return k
