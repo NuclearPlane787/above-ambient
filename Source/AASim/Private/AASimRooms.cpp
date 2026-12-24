@@ -764,7 +764,8 @@ void FAAHeatWorld::FRooms::ChangeWallTypes(const FAAWallTable& NewTypes)
 	const TArray<FWallCoef> Old = WallCoef;
 	W.WallTypes = NewTypes;
 	UpdateCoefficients();
-	for (int32 Index = 0; Index < Old.Num(); ++Index)
+	// The new table may be the shorter one, if none of the kinds that it lacks stands anywhere.
+	for (int32 Index = 0; Index < FMath::Min(Old.Num(), WallCoef.Num()); ++Index)
 	{
 		WallCoef[Index].Standing = Old[Index].Standing;
 	}
@@ -928,12 +929,17 @@ void FAAHeatWorld::FRooms::MachineAdded(int32 Machine, int32 BodyMaterial)
 void FAAHeatWorld::FRooms::MachineRemoved(int32 Machine)
 {
 	const FAACellBox Box = W.Machines[Machine].Box;
-	// The room's air as it is now, if it stands in one.
-	const FRef First = Find(Box.Min);
-	const int32 Room = Sites[First.Site]->Room[First.Cell];
-	double RoomKelvin = -1.0;
-	if (Room >= 0)
+	// The air of the room it stands in, as it is now; of each of them, if a wall goes through the machine.
+	TArray<TPair<int32, double>, TInlineAllocator<2>> Means;
+	const auto RoomKelvin = [&](int32 Room)
 	{
+		for (const TPair<int32, double>& Known : Means)
+		{
+			if (Known.Key == Room)
+			{
+				return Known.Value;
+			}
+		}
 		double Sum = 0.0;
 		int32 Count = 0;
 		for (const FRef& Ref : RoomList[Room].Cells)
@@ -944,14 +950,17 @@ void FAAHeatWorld::FRooms::MachineRemoved(int32 Machine)
 				++Count;
 			}
 		}
-		RoomKelvin = Count > 0 ? Sum / Count : -1.0;
-	}
+		const double Mean = Count > 0 ? Sum / Count : -1.0;
+		Means.Emplace(Room, Mean);
+		return Mean;
+	};
 	ForEachCell(Box, [&](const FIntVector& Cell)
 	{
-		TouchAround(Cell);
 		const FRef Ref = Find(Cell);
 		FSite& Site = *Sites[Ref.Site];
-		const double Joules = RoomKelvin >= 0.0 && Site.Room[Ref.Cell] >= 0 ? AirC * RoomKelvin : -1.0;
+		const double Kelvin = Site.Room[Ref.Cell] >= 0 ? RoomKelvin(Site.Room[Ref.Cell]) : -1.0;
+		TouchAround(Cell);
+		const double Joules = Kelvin >= 0.0 ? AirC * Kelvin : -1.0;
 		W.EnergyFromBuilding += FMath::Max(Joules, 0.0) - Site.Energy[Ref.Cell];
 		Site.Kind[Ref.Cell] = Air;
 		Site.Machine[Ref.Cell] = -1;

@@ -549,6 +549,11 @@ bool FAARoomsBadInputTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARoomsSpeedTest, "AASim.Rooms.Speed", AASimTests::Flags)
 bool FAARoomsSpeedTest::RunTest(const FString& Parameters)
 {
+#if defined(__SANITIZE_ADDRESS__) || USING_ADDRESS_SANITISER
+	constexpr double Slower = 10.0;  // a build that checks every access (build.ps1 -Asan)
+#else
+	constexpr double Slower = 1.0;
+#endif
 	FAAHeatParams Params = RoomParams(-15.0);
 	Params.bParallel = true;
 	Params.bEnableSleeping = true;
@@ -608,7 +613,7 @@ bool FAARoomsSpeedTest::RunTest(const FString& Parameters)
 			Back = FMath::Min(Back, Best(1, [&] { Undo(); World.Heat.GetRoomAt(Inside); }));
 		}
 		AddInfo(FString::Printf(TEXT("%s: %.3f ms, and back: %.3f ms"), What, Forth, Back));
-		TestTrue(FString::Printf(TEXT("%s: in good time (%.3f and %.3f ms)"), What, Forth, Back), Forth < 10.0 && Back < 10.0);
+		TestTrue(FString::Printf(TEXT("%s: in good time (%.3f and %.3f ms)"), What, Forth, Back), Forth < 10.0 * Slower && Back < 10.0 * Slower);
 	};
 	Change(TEXT("A piece of roof taken out"), [&] { World.Heat.ClearWall(FIntVector(2, 5, 5), EAAAxis::Z); }, [&] { World.Heat.SetWall(FIntVector(2, 5, 5), EAAAxis::Z, World.Timber); });
 	Change(TEXT("A piece of foundation taken out"), [&] { World.Heat.RemoveFoundation(CellBox(FIntVector(2, 5, 0))); }, [&] { World.Heat.AddFoundation(CellBox(FIntVector(2, 5, 0))); });
@@ -622,7 +627,7 @@ bool FAARoomsSpeedTest::RunTest(const FString& Parameters)
 	World.Heat.FindWayOut(Inside, Way);
 	const double Out = Best(20, [&] { World.Heat.FindWayOut(Inside, Way); });
 	AddInfo(FString::Printf(TEXT("The way out of a hut with a hole in the far corner of its roof, %d cells: %.3f ms"), Way.Num(), Out));
-	TestTrue(TEXT("A step takes less than 3 ms, on one thread or more"), Step < 3.0 && Alone < 3.0);
+	TestTrue(TEXT("A step takes less than 3 ms, on one thread or more"), Step < 3.0 * Slower && Alone < 3.0 * Slower);
 
 	// The same huts on one platform: all of it passes heat to all of it, so it is one part and put together as one.
 	World.Heat.SetWall(FIntVector(7, 11, 5), EAAAxis::Z, World.Timber);
