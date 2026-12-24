@@ -373,7 +373,7 @@ namespace AANightWorldTests
 				TEXT("No iron from 17:30 to 17:57: no bloomery was set up. That is more than 3 % of the night: tonight's test can't be passed any more. The night goes on until 07:30."));
 			TestNearlyEqual(TEXT("At 17:57"), Game.Night->GetNews()[1].Hours, 17.95, 1.0e-6);
 		}
-		TestEqual(TEXT("The first that passed"), Night(2, true), TEXT("Night 2 passed. Iron all night, 28 frames, and no machine below 80 %. That was the test of Era 1. The nights go on."));
+		TestEqual(TEXT("The first that passed"), Night(2, true), TEXT("Night 2 passed. Iron all night, 28 frames, and no machine below 80 %. That was the survey's test. The nights go on."));
 		TestEqual(TEXT("The next"), Night(3, true), TEXT("Night 3 passed. Iron all night, 28 frames, and no machine below 80 %."));
 		TestEqual(TEXT("One message a night from then on"), Game.Night->GetMessages().Num(), 5);
 		for (int32 Day = 4; Day <= 46; ++Day)

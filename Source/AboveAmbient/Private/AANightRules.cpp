@@ -474,7 +474,7 @@ FText AANight::VerdictText(const FAANightResult& Night, bool bFirstToPass)
 {
 	const FText Verdict = FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), VerdictInShort(Night), Night.Lines.Num() > 0 ? Night.Lines[0] : FText::GetEmpty());
 	return Night.bPassed && bFirstToPass
-		? FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Verdict, NSLOCTEXT("AboveAmbient", "Night_EraPassed", "That was the test of Era 1. The nights go on."))
+		? FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Verdict, NSLOCTEXT("AboveAmbient", "Night_EraPassed", "That was the survey's test. The nights go on."))
 		: Verdict;
 }
 
