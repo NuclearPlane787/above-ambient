@@ -59,6 +59,11 @@ struct FAAWallType
 	FString Name;
 	double Thickness = 0.1;      // m
 	double Conductivity = 1.0;   // W/(m K), real. 0 is a perfect insulator.
+
+	// What the wall itself stores (spec 004, A2). Only a world with rooms goes by these two
+	// (FAAHeatParams::bRooms); without rooms a wall is a resistance and nothing else.
+	double HeatCapacity = 0.0;   // J/(m2 K) of wall face, divided by the time scale. 0: the wall holds no heat.
+	int32 Layers = 1;            // layers in series the heat is held in, 1 to AALimits::MaxWallLayers
 };
 
 /** The kinds of wall. Loaded from Data/walls.json. */
@@ -140,6 +145,9 @@ struct AASIM_API FAAMachineThresholds
 	float TFreeze = 0.0f;             // at this it stops
 	float FreezeResetMargin = 0.0f;   // a frozen machine restarts only above TFreeze + this
 
+	/** For what neither heat nor cold ever stops: a stove, a kiln, a bloomery (spec 004, A4). It always runs at full speed. */
+	static FAAMachineThresholds NoLimits();
+
 	/** Reads the "defaults" object of Data/machines.json style text. */
 	bool LoadFromJsonString(const FString& Json, FString& OutError);
 	bool LoadFromFile(const FString& Path, FString& OutError);
@@ -152,6 +160,7 @@ struct AASIM_API FAAMachineThresholds
 /** A heat-producing machine: a box of cells that receives waste heat while it runs. */
 struct FAAMachine
 {
+	bool bAlive = true;           // false: removed. The index is free and the next AddMachine may get it.
 	FAACellBox Box;
 	float WasteHeatWatts = 0.0f;  // at full speed
 	float TWarn = 0.0f;           // kelvin: above this it slows down
@@ -166,7 +175,15 @@ struct FAAMachine
 	float Speed = 1.0f;            // 0..1: HotFactor x ColdFactor
 	float HotFactor = 1.0f;        // 0..1; falls linearly from 1 at TWarn to 0 at TTrip; 0 while tripped
 	float ColdFactor = 1.0f;       // 0..1; falls linearly from 1 at TCold to 0 at TFreeze; 0 while frozen
-	float MeanTemperature = 0.0f;  // as read by the last machine-response step
+	/**
+	 * Kelvin: what the machine responds to, as read at the end of the last step. In a world with rooms
+	 * (spec 004, A4) it is the mean of the air cells that touch its sides or its top with no wall
+	 * between; an outdoor cell counts with the outdoor temperature. If it touches no air, and in a
+	 * world without rooms, it is the machine's own temperature.
+	 */
+	float MeanTemperature = 0.0f;
+	/** Kelvin: the mean of the machine's own cells, as read at the end of the last step. */
+	float BodyTemperature = 0.0f;
 	bool bEnabled = true;          // a disabled machine makes no heat but still tracks its temperature
 	int32 TripCount = 0;           // times it has tripped so far
 	int32 FreezeCount = 0;         // times it has frozen so far
@@ -178,6 +195,90 @@ struct FAAMachine
 	float WakeSpeed = 1.0f;
 	// No longer used (always 0): cells hold energy in double since spec 003a, so nothing is owed.
 	double CarryJoules = 0.0;
+};
+
+/**
+ * An opening in a wall, a floor or a roof (spec 004, A3): a door, a wall vent, a roof vent. It takes
+ * whole cell faces and joins what lies on either side of them: a room and outdoors, or two rooms.
+ *
+ * A wall of its own type stands in its faces, open or shut: AddOpening puts it there and
+ * RemoveOpening takes it away. So a door always closes a room, and an open one goes on conducting
+ * like a shut one; what being open adds is the air that passes.
+ */
+struct AASIM_API FAAOpening
+{
+	/** Its faces: the low face, on Axis, of every cell in this box, as in SetWalls. The box is one cell thick on Axis. */
+	FAACellBox Cells;
+	EAAAxis Axis = EAAAxis::X;
+	/** The kind of wall in its faces: an index into the world's wall types. */
+	int32 WallType = -1;
+	/** m2 of air that passes when it is open. */
+	double Area = 0.0;
+	/** m from its lower edge to its upper edge. 0 for one that lies flat, like a vent in a roof. */
+	double Height = 0.0;
+	/** m: the height of its middle, counted from the bottom of cell layer z = 0. (A 2 m door on a floor whose air starts at cell z = 1 has its middle at 2.) */
+	double Middle = 0.0;
+	bool bOpen = false;
+
+	/**
+	 * The opening that fills these faces from edge to edge: area, height and middle are worked out
+	 * from the box. A door of 1 x 2 m is two faces one above the other, a roof vent of 2 m2 is two
+	 * faces on Z side by side.
+	 */
+	static FAAOpening OnFaces(const FAACellBox& Cells, EAAAxis Axis, int32 WallType, bool bOpen = false, float CellSize = 1.0f);
+
+	// What the world says about it.
+	bool bAlive = false;   // false: removed, or never added
+	int32 RoomLow = -1;    // the room on the side of the cells before its faces; -1: outdoors
+	int32 RoomHigh = -1;   // the room on the side of Cells; -1: outdoors
+};
+
+/**
+ * A room (spec 004, A3): air cells closed in on every side by walls, foundations, floors, roofs, or
+ * doors and vents, whether those are open or shut. A machine inside takes up room but does not divide it.
+ *
+ * The four watts are averages over the last step, and ALL FOUR ARE POSITIVE INTO THE ROOM: a heated
+ * room in the cold has WattsFromMachines above zero and the other three below. "The room" is its air
+ * and the machines that stand in it, so the four together are what these two gained in the step.
+ */
+struct FAARoom
+{
+	bool bAlive = false;             // false: no such room (the index is free)
+	FIntVector Cell = FIntVector::ZeroValue;  // its lowest air cell: lowest z, then y, then x
+	FAACellBox Bounds;               // the smallest box round its air and machines
+	int32 NumAirCells = 0;
+	double Volume = 0.0;             // m3 of air
+	double MeanKelvin = 0.0;         // mean temperature of its air cells now
+	double WattsFromMachines = 0.0;  // heat the machines inside put into themselves: waste heat, and recipe and fire heat (AddMachineHeat)
+	double WattsThroughWalls = 0.0;  // walls, roof and shut or open doors, by conduction
+	double WattsThroughFloor = 0.0;  // to and from the foundations under it
+	double WattsThroughOpenings = 0.0;  // with the air that passes open doors and vents, to outdoors and to other rooms
+	double OutdoorAir = 0.0;         // m3/s of outdoor air that came in, and of room air that went out for it
+	TArray<int32> Openings;          // every opening in its walls, floor and roof, open or shut
+};
+
+/**
+ * Where the heat of a world came from and went, in joules since Init (spec 004, A3). At any time, and
+ * to the rounding of a double,
+ *   GetTotalEnergy() = FromMachines + FromBodies + FromBuilding + (what AddHeat, AddHeatAsLump and
+ *   heat exchangers returned) - ToOutdoorAir - ThroughOpenings - ToGround.
+ * What sleeps adds to none of them.
+ */
+struct FAAHeatBooks
+{
+	double FromMachines = 0.0;     // waste heat and AddMachineHeat
+	double FromBodies = 0.0;       // lots on belts (ExchangeWithCell)
+	/**
+	 * What came in (or left, negative) because something was built, taken away or set by hand: the heat
+	 * a new wall, foundation or machine brings and an old one takes along, the outdoor air a new room
+	 * closes in, the air a room loses when it is opened up, SetTemperature and SetWallTemperature.
+	 */
+	double FromBuilding = 0.0;
+	double ToOutdoorAir = 0.0;     // through walls and roofs, from bare foundations and from the sides of machines in the open
+	double ThroughOpenings = 0.0;  // to outdoors with the air that passed open doors and vents
+	double ToGround = 0.0;         // from foundations to the deep ground
+	/** Everything that left: GetEnergyLostToAmbient. */
+	double Lost() const { return ToOutdoorAir + ThroughOpenings + ToGround; }
 };
 
 /** Settings of one heat world. All defaults are placeholders. */
@@ -232,6 +333,49 @@ struct FAAHeatParams
 
 	/** Step chunks on several threads. Results are bitwise identical either way. */
 	bool bParallel = true;
+
+	// ---- Rooms (spec 004, part A). None of what follows does anything while bRooms is off. ----
+
+	/**
+	 * Off, the old way: every cell of every chunk is simulated, open air too, walls are resistances,
+	 * and heat leaves through the faces of the simulated region (AmbientLossCoefficient). Older tests
+	 * and scenarios run this way.
+	 *
+	 * On, what the game uses: only what is built is simulated. That is the air of rooms, foundations,
+	 * machines and walls, which hold heat. All other air is outdoors: it is not simulated and always has
+	 * AmbientTemperature. AmbientLossCoefficient, AmbientLossFaces and the conductivity of material 0
+	 * in the table do nothing. Cells are made by AddFoundation and AddMachine only; SetMaterial does nothing.
+	 */
+	bool bRooms = false;
+	/**
+	 * How many times faster than real time the world runs: air that passes an opening counts this many
+	 * times. 0 (the default) takes the time scale the material table was loaded with, which is the one
+	 * number of Data/scale.json. GetParams() gives the number in use.
+	 */
+	double TimeScale = 0.0;
+	/** W/(m K). Air in a room: moving air, not still air. */
+	double AirConductivity = 40.0;
+	/** Seconds of sim time in which an air cell comes 63 % closer to the mean of its room. 0: no mixing. */
+	double MixingSeconds = 30.0;
+	/** m2 K/W. Surface film on the side of a wall that faces a room, a machine or a floor, and on a floor. */
+	double IndoorFilm = 0.13;
+	/** m2 K/W. Surface film on a side that faces outdoors. */
+	double OutdoorFilm = 0.04;
+	/** m2 K/W. The floor that lies on every foundation: between the slab and the room (the film comes on top), or the slab and a machine on it. */
+	double FloorResistance = 2.4;
+	/** m2 K/W. Between a foundation and the deep ground. */
+	double GroundResistance = 1.5;
+	/** Kelvin. The deep ground: -12 C. */
+	float DeepGroundTemperature = 261.15f;
+	/** What sleeps is woken by a change of the outdoor temperature only when that has moved this far (kelvin) since it fell asleep. */
+	float AmbientWakeThreshold = 0.05f;
+	/** Kelvin a cell must have moved for GetChunkRevision to go up. */
+	float RevisionThreshold = 0.02f;
+	/** Openings to outdoors: the discharge coefficient, and the tallest strip (m) an opening is cut into. */
+	double OpeningDischarge = 0.6;
+	double OpeningStrip = 0.125;
+	/** Openings between two rooms: air each way = this x A sqrt(g H dT / T). */
+	double RoomExchange = 0.2;
 };
 
 struct FAAHeatStats
@@ -242,8 +386,11 @@ struct FAAHeatStats
 	int32 NumMachines = 0;
 	int32 NumTripped = 0;
 	int32 NumFrozen = 0;
+	int32 NumRooms = 0;      // with rooms: how many there are
+	int32 NumOpenings = 0;
 	int32 Substeps = 0;      // conduction substeps taken by the last Step
-	int64 NumCells = 0;
+	int64 NumCells = 0;      // cells simulated: with rooms, only the air of rooms, foundations and machines
+	int64 NumWallLayers = 0; // with rooms: layers of walls, which are stepped as well
 	int64 AllocatedBytes = 0;
 };
 
@@ -295,7 +442,12 @@ public:
 	void SetParallel(bool bInParallel) { Params.bParallel = bInParallel; }
 	void SetFastKernels(bool bEnabled) { Params.bUseFastKernels = bEnabled; }
 	void SetSleepingEnabled(bool bEnabled);
+	/** The outdoor temperature. With rooms, a change wakes what sleeps only once it adds up to AmbientWakeThreshold. */
 	void SetAmbientTemperature(float Kelvin);
+	/** The temperature of the deep ground under foundations (worlds with rooms). Refused outside 0 K .. AALimits::MaxTemperature. */
+	void SetDeepGroundTemperature(float Kelvin);
+	/** Whether this world has rooms: FAAHeatParams::bRooms. */
+	bool HasRooms() const { return Params.bRooms; }
 
 	// ---- Cells. Writing to a cell creates its chunk (air at ambient) if needed. ----
 
@@ -304,8 +456,12 @@ public:
 	 * is refused (nothing happens); the same holds for every call below that creates chunks.
 	 */
 	void EnsureChunks(const FAACellBox& Box);
+	/** Does nothing in a world with rooms: cells are made by AddFoundation and AddMachine there. */
 	void SetMaterial(const FAACellBox& Box, int32 MaterialIndex);
-	/** Refused (nothing changes, no chunk is made) below 0 K, above AALimits::MaxTemperature, or for NaN. */
+	/**
+	 * Refused (nothing changes, no chunk is made) below 0 K, above AALimits::MaxTemperature, or for NaN.
+	 * With rooms only the cells that are simulated change; outdoor air stays what it is, and walls have SetWallTemperature.
+	 */
 	void SetTemperature(const FAACellBox& Box, float Kelvin);
 	/**
 	 * Adds heat (joules, may be negative) spread evenly by volume over the box: every cell gets the
@@ -319,7 +475,7 @@ public:
 	 */
 	double AddHeat(const FAACellBox& Box, double Joules);
 
-	/** Temperature of a cell; ambient if the cell is in no chunk. */
+	/** Temperature of a cell; ambient if the cell is in no chunk, and for every outdoor cell of a world with rooms. */
 	float GetTemperature(const FIntVector& Cell) const;
 	/** Heat energy of a cell, joules above 0 K; 0 if the cell is in no chunk. */
 	double GetEnergy(const FIntVector& Cell) const;
@@ -386,6 +542,11 @@ public:
 	 * stands there. A 4 x 4 m wall at x = 10 is the box (10, 0, 0) to (11, 4, 4) with Axis X: 16
 	 * faces at 1 m cells. Creates chunks as needed. Returns the number of faces set, or 0 if refused
 	 * (unknown wall type, empty or absurd box).
+	 *
+	 * With rooms (spec 004, A2) a wall holds heat, in its layers, and stands between two surface films. A new
+	 * wall is as cold as outdoors; one that replaces another starts at the mean temperature of the old one.
+	 * Faces that belong to an opening are left alone, by this call and by ClearWalls, and don't count: only
+	 * RemoveOpening frees them.
 	 */
 	int32 SetWalls(const FAACellBox& Cells, EAAAxis Axis, int32 WallType);
 	/** Takes the walls off the low face (on Axis) of every cell in the box. Returns how many were standing. */
@@ -408,8 +569,93 @@ public:
 	 * cell is in no chunk. For overlays and tests; the solver uses the same numbers.
 	 */
 	double GetFaceConductance(const FIntVector& Cell, EAAAxis Axis) const;
+	/**
+	 * The temperature of a wall's surface as seen from a cell (worlds with rooms): From is the cell you
+	 * look from, and the wall is the one on its low face on Axis, or on its high face if bHighFace. The
+	 * two sides of a wall differ: seen from inside it is warm, from outdoors cold. False (and OutKelvin
+	 * is left alone) if no wall stands there or the world has no rooms.
+	 */
+	bool GetWallFaceTemperature(const FIntVector& From, EAAAxis Axis, bool bHighFace, float& OutKelvin) const;
+	/** Brings the walls on the low faces (on Axis) of the cells in the box to a temperature through and through (worlds with rooms). Refused outside 0 K .. AALimits::MaxTemperature. */
+	void SetWallTemperature(const FAACellBox& Cells, EAAAxis Axis, float Kelvin);
+
+	// ---- Foundations (spec 004, A2; worlds with rooms) ----
+	//
+	// A foundation is a slab of concrete cells with a floor on top and the ground below. The floor
+	// (FloorResistance) lies between the slab and the room above, or a machine that stands on it. Below,
+	// the slab loses heat to the deep ground through GroundResistance. Its cells pass heat sideways to each
+	// other, and nothing goes out of its sides. It closes a room at the bottom. Bare ground does not: the
+	// sim knows no ground, so a hut without a foundation (or a floor of walls on Z faces) is no room.
+
+	/**
+	 * Turns the cells of the box into foundation: concrete ("concrete" in the material table) at the
+	 * outdoor temperature. The room above starts at the cells one higher. Cells that are foundation
+	 * already stay as they are.
+	 * Returns the number of cells in the box that are foundation now, or 0 if refused: no rooms in
+	 * this world, no "concrete", an empty or absurd box, or a machine stands in one of the cells.
+	 */
+	int32 AddFoundation(const FAACellBox& Cells);
+	/** Takes foundation cells away: they are air again, of the room that closes round them or of outdoors. Returns how many there were. */
+	int32 RemoveFoundation(const FAACellBox& Cells);
+	bool IsFoundation(const FIntVector& Cell) const;
+
+	// ---- Rooms and openings (spec 004, A3; worlds with rooms) ----
+	//
+	// Rooms are worked out from what stands: nobody declares one. What is built or removed between two
+	// steps counts as one change, however many calls it took (unless a room or a temperature is asked for
+	// in between), so swapping a wall for one with a door does not let the warm air out. Only what the
+	// change can have touched is worked out again.
+	//
+	// Each open opening to outdoors is cut into strips. Where as much air comes in below as goes out
+	// above is the neutral height, and the flow follows from the strips above it: this gives a single
+	// door's own exchange, and the draught between a low and a high opening. That air replaces a share of
+	// the room's air. Two rooms exchange air through an opening between them, both sides booked.
+
+	/**
+	 * Adds an opening and puts a wall of its type into its faces. Returns its index, or -1 if refused: no
+	 * rooms in this world, an unknown wall type, a box that is empty, absurd or thicker than one cell on
+	 * its axis, faces that already belong to an opening, or an area, height or middle outside AALimits
+	 * (MaxOpeningArea, MaxOpeningHeight, MaxElevation).
+	 */
+	int32 AddOpening(const FAAOpening& Opening);
+	/** Opens or shuts an opening. Nothing happens for an index that is no opening. */
+	void SetOpeningOpen(int32 Opening, bool bOpen);
+	/** Takes an opening away, with the wall in its faces: there is a hole until something else is put there. The index is free again. */
+	void RemoveOpening(int32 Opening);
+	/** One more than the highest index an opening has had. Removed ones count: see FAAOpening::bAlive. */
+	int32 NumOpenings() const;
+	/** The opening with this index; one that is not alive for an index that is none. */
+	const FAAOpening& GetOpening(int32 Opening) const;
+
+	/** The room a cell is in: the room of an air cell, or of the machine in it. -1: outdoors, a foundation, or a world without rooms. */
+	int32 GetRoomAt(const FIntVector& Cell) const;
+	/** One more than the highest room index in use. Some below it may be free: see FAARoom::bAlive. */
+	int32 NumRooms() const;
+	/**
+	 * The room with this index; one that is not alive for an index that is none. An index is good until something is built or
+	 * removed that touches the room: ask GetRoomAt again then. The reference is good until the next step or change.
+	 */
+	const FAARoom& GetRoom(int32 Room) const;
+	/**
+	 * Why this is no room: the shortest way from a cell outdoors, as cells that each share an open face with
+	 * the one before, from the cell itself to the first one with open sky above it. In a hut with a gap it
+	 * leads through the gap; in one without a floor, down through the ground cell and out under the wall.
+	 * A machine is no obstacle. False, with an empty path, if the cell is in a room or in a foundation, or if the
+	 * world has no rooms.
+	 */
+	bool FindWayOut(const FIntVector& Cell, TArray<FIntVector>& OutPath) const;
 
 	// ---- Machines ----
+
+	/**
+	 * The material for the body of a machine, for AddMachine: the part of the machine that warms and
+	 * cools with the room, HeatMassKg of steel at 490 J/(kg K) (divided by the time scale), spread evenly over
+	 * NumCells cells that conduct 5 W/(m K). The first call with given numbers adds a material to this
+	 * world's table (it is saved with the world); later ones find it again.
+	 * -1 if refused: a heat mass or a number of cells that is not positive or gives a density outside
+	 * AALimits, or a full table (FAAMaterialTable::MaxMaterials).
+	 */
+	int32 GetBodyMaterial(double HeatMassKg, int64 NumCells);
 
 	/**
 	 * Adds a machine. If BodyMaterial >= 0 the box is filled with that material first.
@@ -417,6 +663,11 @@ public:
 	 * at most AALimits::MaxMachineWatts either way; the three temperatures are from 0 to
 	 * AALimits::MaxTemperature.
 	 * Returns the machine's index, or -1 if the box is empty or too large or a value is out of range.
+	 * The index of a machine that was removed is used again (the lowest first).
+	 *
+	 * With rooms a machine must have a body (see GetBodyMaterial): a solid that does not melt. Refused as well
+	 * if a foundation or another machine is in one of its cells. Its body starts at the temperature of the air it
+	 * replaces. It responds to the air around it (FAAMachine::MeanTemperature), not to its body.
 	 */
 	int32 AddMachine(const FAACellBox& Box, float WasteHeatWatts, float TWarn, float TTrip, float TReset, int32 BodyMaterial = -1);
 	/**
@@ -441,6 +692,13 @@ public:
 	 * AALimits::MaxMachineWatts x AALimits::MaxStepSeconds either way.
 	 */
 	double AddMachineHeat(int32 Index, double Joules);
+	/**
+	 * Takes a machine away. Its cells turn back into air: of the room it stood in, at that room's mean
+	 * temperature, or of outdoors. The heat of its body leaves with it and is booked (FAAHeatBooks::FromBuilding).
+	 * Its index is free again: the next AddMachine may return it. False if there is no such machine.
+	 */
+	bool RemoveMachine(int32 Index);
+	/** One more than the highest index in use. Machines that were removed count: see FAAMachine::bAlive. */
 	int32 NumMachines() const { return Machines.Num(); }
 	const FAAMachine& GetMachine(int32 Index) const { return Machines[Index]; }
 	void SetMachineEnabled(int32 Index, bool bEnabled);
@@ -469,8 +727,10 @@ public:
 
 	// ---- Queries ----
 
-	/** Total stored heat energy: the sum of every cell's energy, in joules above 0 K. */
+	/** Total stored heat energy: the sum of every cell's energy, in joules above 0 K. With rooms: of every simulated cell and every wall. */
 	double GetTotalEnergy() const;
+	/** All the energy books at once: what came in, by where from, and what left, by where to. */
+	FAAHeatBooks GetBooks() const;
 	/** Joules put in by machines, and lost to ambient, since Init. Sleeping chunks add to neither. */
 	double GetEnergyFromMachines() const { return EnergyFromMachines; }
 	/** Joules put into cells by bodies that are not cells (lots on belts, spec 003a) since Init: negative if they took more than they gave. */
@@ -512,6 +772,23 @@ public:
 	 */
 	void CopySlice(int32 CellZ, int32 MinX, int32 MinY, int32 MaxX, int32 MaxY, TArray<float>& Out) const;
 
+	/** The chunk a cell is in: its coordinates are the cell's, divided by ChunkSize and rounded down. */
+	static FIntVector ChunkOfCell(const FIntVector& Cell);
+	/**
+	 * Copies the temperatures of all 4,096 cells of a chunk (kelvin), x fastest, then y, then z. Outdoor
+	 * cells, and all cells of a chunk with nothing in it, have the outdoor temperature. False, and
+	 * nothing is written, unless OutKelvin holds exactly CellsPerChunk values.
+	 */
+	bool CopyChunk(const FIntVector& Chunk, TArrayView<float> OutKelvin) const;
+	/**
+	 * A number that goes up when a cell of the chunk has moved by RevisionThreshold (0.02 K) since it last
+	 * went up, when the outdoor temperature has, and when something in the chunk is built or removed. The
+	 * same number twice means that a copy made at the first is still good to 0.02 K. Works for every
+	 * chunk, also one with nothing in it. It never goes back, not even after Init or loading a save (those raise
+	 * it), and it is not saved. Without rooms it goes up with every step in which the chunk is awake.
+	 */
+	uint32 GetChunkRevision(const FIntVector& Chunk) const;
+
 	/** Saves or loads the whole state. Returns false (leaving an empty world) if loading fails. */
 	bool Serialize(FArchive& Ar);
 
@@ -519,6 +796,8 @@ private:
 	friend class FAASimWorld;  // heat exchangers move heat with DepositLump, which has no limit per call
 
 	struct FChunk;
+	struct FRooms;  // everything of a world with rooms: AASimRooms.cpp
+	friend struct FRooms;
 
 	FChunk* FindChunk(const FIntVector& ChunkCoord) const;
 	int32 FindChunkIndex(const FIntVector& ChunkCoord) const;
@@ -555,6 +834,7 @@ private:
 	TArray<TUniquePtr<FChunk>> Chunks;
 	TMap<FIntVector, int32> ChunkMap;
 	TArray<FAAMachine> Machines;
+	TUniquePtr<FRooms> Rooms;  // only in a world with rooms; Chunks and ChunkMap are empty then
 	FAAWallTable WallTypes;
 
 	// Per material, derived in RebuildDerived.
@@ -623,7 +903,11 @@ private:
 	uint64 StepCount = 0;
 	double EnergyFromMachines = 0.0;
 	double EnergyFromBodies = 0.0;
-	double EnergyLostToAmbient = 0.0;
+	double EnergyFromBuilding = 0.0;
+	double EnergyLostToAmbient = 0.0;  // everything that left; with rooms the sum of the two below and what went to outdoor air
+	double EnergyThroughOpenings = 0.0;
+	double EnergyToGround = 0.0;
+	uint32 RevisionBase = 1;  // see GetChunkRevision: raised by Init, so numbers never go back
 
 	FAAHeatProfile Profile;
 };

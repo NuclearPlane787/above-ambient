@@ -1,10 +1,11 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER machine data (spec 003a, stages D and E). Real game content comes later from Shane. 'defaults' are the temperatures a machine responds to when nothing more specific is given. Hot side: above t_warn it slows linearly, at t_trip it trips, and it restarts below t_reset. Cold side: below t_cold it slows linearly, at t_freeze it stops, and it restarts only above t_freeze + freeze_reset_margin. Speed = hot factor x cold factor, from 0 to 1. The temperature is the mean of the machine's own cells. 'types' are the kinds of process building a recipe can name. A type may give any of the six temperatures (the rest come from 'defaults'; t_cold 0 means no cold band). 'idle_watts' is heat the building gives all the time it is switched on, batch or no batch: it stands in for fuel and power, which are not simulated yet, and is how a kiln comes up to its working temperature. 'buffer_batches' is how many batches each input and output buffer holds.",
+  "about": "PLACEHOLDER machine data (spec 003a, stages D and E). Real game content comes later from Shane. 'defaults' are the temperatures a machine responds to when nothing more specific is given. Hot side: above t_warn it slows linearly, at t_trip it trips, and it restarts below t_reset. Cold side: below t_cold it slows linearly, at t_freeze it stops, and it restarts only above t_freeze + freeze_reset_margin. Speed = hot factor x cold factor, from 0 to 1. The temperature is that of the air that touches the machine (spec 004, A4). 'types' are the kinds of process building a recipe can name. A type may give any of the six temperatures (the rest come from 'defaults'; t_cold 0 means no cold band). 'idle_watts' is heat the building gives all the time it is switched on, batch or no batch: it stands in for fuel and power, which are not simulated yet, and is how a kiln comes up to its working temperature. 'buffer_batches' is how many batches each input and output buffer holds. 'heat_mass_kg' is the part of the machine that warms and cools with the room, as steel of 490 J/(kg K).",
   "units": {
     "t_warn": "K", "t_trip": "K", "t_reset": "K", "t_cold": "K", "t_freeze": "K",
     "freeze_reset_margin": "K (a difference)",
     "idle_watts": "W",
+    "heat_mass_kg": "kg",
     "buffer_batches": "batches"
   },
   "defaults": {
@@ -18,11 +19,11 @@
   },
   "types": [
     { "name": "kiln",          "t_warn": 1573.15, "t_trip": 1773.15, "t_reset": 1473.15, "t_cold": 0.0, "t_freeze": 0.0, "freeze_reset_margin": 0.0,
-      "idle_watts": 20000.0, "buffer_batches": 4, "about": "Built to be hot; does not mind the cold." },
-    { "name": "crusher",       "idle_watts": 0.0, "buffer_batches": 4 },
+      "idle_watts": 20000.0, "heat_mass_kg": 1000.0, "buffer_batches": 4, "about": "Built to be hot; does not mind the cold." },
+    { "name": "crusher",       "idle_watts": 0.0, "heat_mass_kg": 1200.0, "buffer_batches": 4 },
     { "name": "shaft_furnace", "t_warn": 1873.15, "t_trip": 2073.15, "t_reset": 1773.15, "t_cold": 0.0, "t_freeze": 0.0, "freeze_reset_margin": 0.0,
-      "idle_watts": 30000.0, "buffer_batches": 4, "about": "A bloomery. Built to be hot; does not mind the cold." },
-    { "name": "press",         "idle_watts": 0.0, "buffer_batches": 4 },
-    { "name": "assembler",     "idle_watts": 0.0, "buffer_batches": 4 }
+      "idle_watts": 30000.0, "heat_mass_kg": 600.0, "buffer_batches": 4, "about": "A bloomery. Built to be hot; does not mind the cold." },
+    { "name": "press",         "idle_watts": 0.0, "heat_mass_kg": 1600.0, "buffer_batches": 4 },
+    { "name": "assembler",     "idle_watts": 0.0, "heat_mass_kg": 600.0, "buffer_batches": 4 }
   ]
 }

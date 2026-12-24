@@ -1,14 +1,15 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER wall types for walls on cell faces (spec 003a, stage C). Real game content comes later from Shane. The numbers under 'walls' are real-world values (SI units). A wall stands on the face between two cells and conducts in series with the half-cell on either side: the face passes 1 / (R_half_a + R_wall + R_half_b) watts per kelvin, with R_wall = thickness / (conductivity x face area). It also blocks buoyancy through that face. In this version a wall holds no heat of its own.",
+  "about": "PLACEHOLDER wall types for walls on cell faces (spec 003a, stage C; spec 004, A2). Real game content comes later from Shane. The numbers under 'walls' are real-world values (SI units). A wall stands on the face between two cells. It conducts in series with a surface film and half a cell on either side, it blocks buoyancy, and it holds heat: 'store' joules per square metre and kelvin, in 'layers' equal layers one behind the other. 'store' is density x specific heat x thickness of the real wall; the sim divides it by the time scale (Data/scale.json).",
   "units": {
     "thickness": "m",
-    "conductivity": "W/(m K)"
+    "conductivity": "W/(m K)",
+    "store": "J/(m2 K)"
   },
   "walls": [
-    { "name": "brick",           "thickness": 0.240, "conductivity": 0.70 },
-    { "name": "timber_plank",    "thickness": 0.050, "conductivity": 0.13 },
-    { "name": "sheet_steel",     "thickness": 0.002, "conductivity": 50.0 },
-    { "name": "insulated_panel", "thickness": 0.100, "conductivity": 0.04 }
+    { "name": "brick",           "thickness": 0.240, "conductivity": 0.70, "store": 363000, "layers": 4 },
+    { "name": "timber_plank",    "thickness": 0.050, "conductivity": 0.13, "store": 40000, "layers": 4 },
+    { "name": "sheet_steel",     "thickness": 0.002, "conductivity": 50.0, "store": 7700, "layers": 1 },
+    { "name": "insulated_panel", "thickness": 0.100, "conductivity": 0.04, "store": 8400, "layers": 4 }
   ]
 }
