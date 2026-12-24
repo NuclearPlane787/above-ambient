@@ -541,6 +541,22 @@ bool FAAShortGoodsTest::RunTest(const FString& /*Parameters*/)
 	TestEqual(TEXT("60 g"), AAGoods::AmountText(TEXT("charcoal"), 0.06).ToString(), FString(TEXT("0.1 kg charcoal")));
 	TestEqual(TEXT("140 g"), AAGoods::AmountText(TEXT("charcoal"), 0.14).ToString(), FString(TEXT("0.1 kg charcoal")));
 	TestEqual(TEXT("nothing"), AAGoods::AmountText(TEXT("charcoal"), 0.0).ToString(), FString(TEXT("0 kg charcoal")));
+
+	// So it is in the tables, where a stove burns the last of the timber: that takes ten seconds of play, and the window says until when.
+	AAPanels::FStoreScene Store;
+	Store.Goods = { { TEXT("timber"), 0.03 } };
+	AAPanels::FMachineScene Stove;
+	Stove.View.Type = EAAPieceType::Stove;
+	Stove.View.StorePieceId = 1;
+	Stove.Store = Store.Goods;
+	for (const bool bStore : { true, false })
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		TArray<AAPanels::FButton> Buttons;
+		bStore ? AAPanels::DrawStore(Painter, Store) : AAPanels::DrawMachine(Painter, Stove, FVector2D::ZeroVector, Buttons);
+		auto Shows = [&Painter](const TCHAR* Text) { return Painter.GetMarks().ContainsByPredicate([Text](const FAAHudPainter::FMark& Mark) { return Mark.Text == Text; }); };
+		TestTrue(bStore ? TEXT("In the store's window") : TEXT("In the stove's"), Shows(TEXT("0.1 kg")) && !Shows(TEXT("0 kg")));
+	}
 	return true;
 }
 

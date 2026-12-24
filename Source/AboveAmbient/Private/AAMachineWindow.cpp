@@ -26,7 +26,7 @@ namespace AAMachineWindowParts
 
 	FLinearColor Faint(double Alpha) { return FAAHudPainter::Fade(FAAHudPainter::Ink(), Alpha); }
 
-	/** "40 kg", "120 t" or "4": a quantity whose item is named beside it. */
+	/** "40 kg", "120 t" or "4": a quantity whose item is named beside it. The last grams are "0.1 kg", as in AAGoods::AmountText. */
 	FText QuantityText(FName Item, double Quantity)
 	{
 		FNumberFormattingOptions Format;
@@ -41,7 +41,7 @@ namespace AAMachineWindowParts
 			return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Tonnes", "{0} t"), FText::AsNumber(Quantity / 1000.0, &Format));
 		}
 		Format.MaximumFractionalDigits = FMath::Abs(Quantity) < 10.0 ? 1 : 0;
-		return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Kilograms", "{0} kg"), FText::AsNumber(Quantity, &Format));
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Kilograms", "{0} kg"), FText::AsNumber(Quantity > AAGoods::Tolerance ? FMath::Max(Quantity, 0.1) : Quantity, &Format));
 	}
 
 	/** The same for what falls short of the quantity that is asked for: with a digit more where it would read as if it were enough. */
