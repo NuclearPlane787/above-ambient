@@ -378,6 +378,7 @@ bool FAAPlayerKeysTest::RunTest(const FString& Parameters)
 	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
 	if (TestNotNull(TEXT("Build subsystem"), Build))
 	{
+		World->GetSubsystem<UAAEconomySubsystem>()->AddCrates(EAAPieceType::Stove, 1);  // building costs something
 		Controller->SetControlRotation(FRotator(-40.0, 0.0, 0.0));
 		Tap(EKeys::Five);
 		World.Tick(3);

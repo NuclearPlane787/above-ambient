@@ -345,6 +345,11 @@ bool FAABuildToolTest::RunTest(const FString& Parameters)
 	}
 	World.Tick(90);  // land
 
+	// Building costs something: a store out of the way pays for what follows. It is not counted below.
+	const int32 StoreId = Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(-20, -20, 0)));
+	World->GetSubsystem<UAAHeatBridgeSubsystem>()->PutGoods(StoreId, UAAEconomySubsystem::StartingGoods());
+	auto CountPlaced = [Build]() { return Build->GetPieces().Num() - 1; };
+
 	// The menu: seven slots.
 	const TCHAR* Names[] = { TEXT("Foundation"), TEXT("Wall"), TEXT("Wall with door"), TEXT("Roof"), TEXT("Stove"), TEXT("Bloomery"), TEXT("Remove") };
 	for (int32 Slot = 1; Slot <= UAABuildToolComponent::NumSlots; ++Slot)
@@ -376,14 +381,14 @@ bool FAABuildToolTest::RunTest(const FString& Parameters)
 
 	// Left mouse places it. Then the same spot is blocked and the ghost turns red.
 	TestTrue(TEXT("Foundation: placed"), Tool->PrimaryAction());
-	TestEqual(TEXT("One piece"), Build->GetPieces().Num(), 1);
+	TestEqual(TEXT("One piece"), CountPlaced(), 1);
 	World.Tick(2);
 	TestTrue(TEXT("The same spot: still a candidate"), Tool->HasCandidate());
 	TestFalse(TEXT("The same spot: blocked"), Tool->IsCandidateValid());
 	TestFalse(TEXT("The same spot: the ghost is red"), Tool->IsGhostGreen());
 	TestFalse(TEXT("The same spot: the reason is given"), Tool->GetBlockedReason().IsEmpty());
 	TestFalse(TEXT("The same spot: left mouse places nothing"), Tool->PrimaryAction());
-	TestEqual(TEXT("Still one piece"), Build->GetPieces().Num(), 1);
+	TestEqual(TEXT("Still one piece"), CountPlaced(), 1);
 
 	// Stand in the middle of the foundation.
 	const FVector Middle = AABuild::GridToWorld(FVector(FoundationOrigin) + FVector(2.0, 2.0, 0.0)) + FVector(0.0, 0.0, 100.0);
@@ -407,7 +412,7 @@ bool FAABuildToolTest::RunTest(const FString& Parameters)
 	World.Tick(2);
 	TestTrue(TEXT("Stove at the player's feet: a candidate"), Tool->HasCandidate());
 	TestFalse(TEXT("Stove at the player's feet: blocked"), Tool->IsCandidateValid());
-	TestEqual(TEXT("Stove at the player's feet: reason"), Tool->GetBlockedReason(), FString(TEXT("you are standing there")));
+	TestEqual(TEXT("Stove at the player's feet: reason"), Tool->GetBlockedReason(), FString(TEXT("You are standing there")));
 
 	// Slot 3, looking north: a wall with a door on the north edge.
 	Tool->SelectSlot(3);
@@ -417,7 +422,7 @@ bool FAABuildToolTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Door wall: on the north edge"), Tool->GetCandidate().Origin, FoundationOrigin + FIntVector(0, 4, 0));
 	TestEqual(TEXT("Door wall: faces north"), static_cast<int32>(Tool->GetCandidate().Rotation), 1);
 	TestTrue(TEXT("Door wall: placed"), Tool->PrimaryAction());
-	TestEqual(TEXT("Three pieces"), Build->GetPieces().Num(), 3);
+	TestEqual(TEXT("Three pieces"), CountPlaced(), 3);
 	const FAAPiece* Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
 
 	// E opens and closes the door under the crosshair. The doorway is the second metre of the wall,
@@ -450,7 +455,7 @@ bool FAABuildToolTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Remove: the target is marked"), Tool->GetVisibleGhostParts() >= 1);
 	TestFalse(TEXT("Remove: the mark is red"), Tool->IsGhostGreen());
 	TestTrue(TEXT("Remove: left mouse removes it"), Tool->PrimaryAction());
-	TestEqual(TEXT("Two pieces left"), Build->GetPieces().Num(), 2);
+	TestEqual(TEXT("Two pieces left"), CountPlaced(), 2);
 	TestEqual(TEXT("No plain wall left"), Build->CountPieces(EAAPieceType::Wall), 0);
 
 	// Selecting the current slot again puts the tool away and hides the ghost.
