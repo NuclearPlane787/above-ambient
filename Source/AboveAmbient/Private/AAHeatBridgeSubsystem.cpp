@@ -922,6 +922,12 @@ bool UAAHeatBridgeSubsystem::IsIronBeingMade() const
 
 namespace
 {
+	/** The room a machine stands in, or -1. The cell on top of it is air of that room: walls are higher than any machine. */
+	int32 RoomOf(const FAASimWorld& Sim, const FAAMachine& Body)
+	{
+		return Sim.Heat.GetRoomAt(FIntVector(Body.Box.Min.X, Body.Box.Min.Y, Body.Box.Max.Z));
+	}
+
 	/**
 	 * What a machine is doing, or the one thing that keeps it from it. In the order in which one would
 	 * have to deal with them: a frozen press does not tell of the goods it lacks.
@@ -1066,6 +1072,7 @@ bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) 
 	// a tenth of a second. That is no fire, and only a flash in the window.
 	Out.FlueKilowatts = FMath::Min(Machine.FlueWatts, Machine.FireWatts + FMath::Max(Machine.RecipeWatts, 0.0)) / 1000.0;
 	Out.RoomKilowatts = Machine.BodyWatts / 1000.0;
+	Out.bInRoom = RoomOf(*Sim, Body) >= 0;
 	for (const int32 Fuel : Processes.GetFuels(Machine.Building))
 	{
 		Out.Fuel.Add(ItemNames[Fuel], Processes.Count(Machine.Store, Fuel));
@@ -1264,9 +1271,8 @@ namespace
 			{
 				continue;
 			}
-			// The cell on top of it is air of the room it stands in: walls are higher than any machine.
 			const FAAMachine& Body = Sim.Heat.GetMachine(Machine.HeatMachine);
-			if (Sim.Heat.GetRoomAt(FIntVector(Body.Box.Min.X, Body.Box.Min.Y, Body.Box.Max.Z)) == Room)
+			if (RoomOf(Sim, Body) == Room)
 			{
 				Watts += Machine.BodyWatts + Body.WasteHeatWatts * Body.Speed;
 			}

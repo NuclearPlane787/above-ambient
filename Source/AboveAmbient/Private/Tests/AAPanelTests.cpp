@@ -386,6 +386,30 @@ bool FAAPanelTimeTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelHeatTest, "AboveAmbient.Panels.HeatGoesIntoARoomOrTheOpenAir", AATests::Flags)
+bool FAAPanelHeatTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	AATests::FTestWorld World(false);
+	for (const bool bInRoom : { true, false })
+	{
+		FMachineScene Kiln;
+		if (TestTrue(TEXT("A kiln"), AAShowView::MakeMachine(*World.Get(), TEXT("Kiln"), Kiln)))
+		{
+			Kiln.View.bInRoom = bInRoom;
+			FAAHudPainter Painter(1280.0, 720.0);
+			TArray<FButton> Buttons;
+			DrawMachine(Painter, Kiln, FVector2D(-1.0, -1.0), Buttons);
+			TestTrue(TEXT("With a fire: into the room or the open air, and up the flue"), Shows(Painter, bInRoom ? TEXT("17 kW into the room, 8.5 kW up the flue.") : TEXT("17 kW into the open air, 8.5 kW up the flue.")));
+			Kiln.View.RoomKilowatts = Kiln.View.FlueKilowatts = 0.0;
+			FAAHudPainter Cold(1280.0, 720.0);
+			DrawMachine(Cold, Kiln, FVector2D(-1.0, -1.0), Buttons);
+			TestTrue(TEXT("Without one"), Shows(Cold, bInRoom ? TEXT("0.0 kW into the room.") : TEXT("0.0 kW into the open air.")));
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelChoiceTest, "AboveAmbient.Panels.ClicksAndKeysChooseRecipes", AATests::Flags)
 bool FAAPanelChoiceTest::RunTest(const FString& Parameters)
 {

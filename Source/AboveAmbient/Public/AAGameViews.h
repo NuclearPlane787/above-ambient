@@ -81,7 +81,8 @@ struct FAAMachineView
 	FAAGoods Fuel;                // what it can burn, in its store
 	double FuelKgPerMinute = 0.0; // burning now, per real minute
 
-	double RoomKilowatts = 0.0;   // what it gives to the room now
+	double RoomKilowatts = 0.0;   // what it gives to the air round it now
+	bool bInRoom = false;         // that air is a room's; false in the open and under a roof that is not closed in
 	int32 StorePieceId = 0;       // 0: no store within reach
 	FAAGoods Inside;              // held in the machine: inputs of the batch in hand, remainders
 	int64 BatchesDone = 0;

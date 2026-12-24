@@ -190,9 +190,10 @@ namespace AAMachineWindowParts
 	/** Where its heat goes. */
 	FText HeatText(const FAAMachineView& View)
 	{
+		const FText Where = View.bInRoom ? NSLOCTEXT("AboveAmbient", "Heat_Room", "into the room") : NSLOCTEXT("AboveAmbient", "Heat_Open", "into the open air");
 		return View.FlueKilowatts > 0.05
-			? FText::Format(NSLOCTEXT("AboveAmbient", "Machine_HeatAndFlue", "{0} into the room, {1} up the flue."), Kilowatts(View.RoomKilowatts), Kilowatts(View.FlueKilowatts))
-			: FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Heat", "{0} into the room."), Kilowatts(View.RoomKilowatts));
+			? FText::Format(NSLOCTEXT("AboveAmbient", "Machine_HeatGoes", "{0} {1}, {2} up the flue."), Kilowatts(View.RoomKilowatts), Where, Kilowatts(View.FlueKilowatts))
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Machine_HeatGoesOne", "{0} {1}."), Kilowatts(View.RoomKilowatts), Where);
 	}
 
 	/** One line of the table of goods. */

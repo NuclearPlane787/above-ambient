@@ -332,6 +332,15 @@ bool FAAViewWayOutTest::RunTest(const FString& /*Parameters*/)
 		&& Game.Room(Here).Kind == FAARoomView::EKind::Room && Game.Room(Here).OpeningsOpen == 1);
 	Game.Build->RemovePiece(Front);
 	TestTrue(TEXT("The wall gone: under a roof again, with another way than before"), Game.Room(Here).Kind == FAARoomView::EKind::UnderRoof && Game.Room(Here).WayOut.Num() >= 2);
+
+	// Whether a machine's heat stays in a room goes by the same.
+	const int32 Stove = Game.Place(EAAPieceType::Stove, 2, 1);
+	const int32 Outside = Game.Place(EAAPieceType::Stove, 7, 1);
+	TestTrue(TEXT("Under a mere roof the stove heats the open air"), Stove != 0 && Outside != 0 && !Game.See(Stove).bInRoom);
+	Game.Place(EAAPieceType::Wall, 0, 0, 1);
+	TestTrue(TEXT("With the wall it heats a room; the one outside does not"), Game.See(Stove).bInRoom && !Game.See(Outside).bInRoom);
+	Game.Build->RemovePiece(Game.Find(EAAPieceType::RoofVent));
+	TestFalse(TEXT("No roof, no room"), Game.See(Stove).bInRoom);
 	return true;
 }
 

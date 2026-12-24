@@ -31,6 +31,7 @@ namespace AAShowViewParts
 		View.FeltCelsius = Felt;
 		View.BodyCelsius = Felt + 3.0;
 		View.StorePieceId = Work == EAAWork::NoStore ? 0 : 2;
+		View.bInRoom = true;
 		View.bOn = Work != EAAWork::Off;
 		View.BatchesDone = 38;
 		View.bHasLimits = FuelsOf(Type).Num() == 0;
@@ -175,6 +176,7 @@ namespace AAShowViewParts
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::HeatingUp, -11.0);
 				Fire(Scene, 640.0, 1100.0, 1500.0, 5.04, 9.6, 0.0);
+				Scene.View.bInRoom = false;
 				Scene.View.BatchesDone = 0;
 				Stock(World, Scene, Evening());
 				return Scene;
@@ -199,6 +201,7 @@ namespace AAShowViewParts
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::NoRecipe, -26.0);
 				Fire(Scene, -26.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+				Scene.View.bInRoom = false;
 				Scene.View.BatchesDone = 0;
 				Stock(World, Scene, Evening());
 				return Scene;
