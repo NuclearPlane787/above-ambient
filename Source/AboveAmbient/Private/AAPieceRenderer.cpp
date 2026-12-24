@@ -281,6 +281,9 @@ void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSe
 			Light->SetAttenuationRadius(1500.0f);
 			Light->SetSourceRadius(12.0f);
 			Light->SetCastShadows(true);
+			// PLACEHOLDER: from so far away one sees the lantern, but not what it lights. There is one for every door.
+			Light->MaxDrawDistance = 9000.0f;
+			Light->MaxDistanceFadeRange = 2000.0f;
 			Light->RegisterComponent();
 			GlowLights.Add(Light);
 		}
