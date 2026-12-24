@@ -461,8 +461,10 @@ void AAAHUD::DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controll
 	Scene.bFast = Fast && Fast->IsFast();
 	Scene.Asked = Fast ? Fast->GetAskedSpeed() : 1.0;
 	Scene.Real = Fast ? Fast->GetRealSpeed() : 1.0;
-	// Why time let go by itself stays as long as the key is down; everything else for a few seconds.
-	Scene.Message = Fast && !Fast->GetStopText().IsEmpty() ? Fast->GetStopText() : FText::FromString(Controller.GetNotice());
+	// Why time let go by itself stays as long as the key is down; everything else for a few seconds, and before it:
+	// it was said later.
+	const FString Notice = Controller.GetNotice();
+	Scene.Message = Fast && Notice.IsEmpty() ? Fast->GetStopText() : FText::FromString(Notice);
 	Scene.bKeys = !bKeysSeen && !Controller.GetWindows().IsOpen() && GetWorld()->GetRealTimeSeconds() - FirstDrawn < AAHudParts::KeysStaySeconds;
 	Scene.bWindow = Controller.GetWindows().IsOpen();
 	Scene.bCorners = bCorners;

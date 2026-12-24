@@ -1287,6 +1287,34 @@ namespace AAPanelTests
 	}
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudNewestTest, "AboveAmbient.Hud.WhoeverSavesWithFHeldSeesHowItWent", AATests::Flags)
+bool FAAHudNewestTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this))
+	{
+		return false;
+	}
+	Stage.Add(1, EAAPieceType::Press, EAAWork::Working);
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	Stage.Machines[0].Work = EAAWork::TooCold;
+	Stage.World.Tick(2);
+	TestTrue(TEXT("A press has stopped, and that is said"), !Stage.Fast->IsFast() && Shows(DrawHud(Stage), TEXT("Press: ")));
+
+	// F6, with the other finger still on F.
+	Stage.Player->SetNotice(TEXT("Not saved: the disk is full"));
+	FAAHudPainter Painter = DrawHud(Stage);
+	TestTrue(TEXT("The answer of F6"), Shows(Painter, TEXT("Not saved: the disk is full")) && !Shows(Painter, TEXT("Press: ")));
+	Stage.World.Tick(60 * 6, 1.0f / 60.0f);
+	Painter = DrawHud(Stage);
+	TestTrue(TEXT("Then again why time let go, for as long as F is down"), Shows(Painter, TEXT("Press: ")) && !Shows(Painter, TEXT("Not saved")));
+	Stage.KeyUp();
+	TestFalse(TEXT("And no longer"), Shows(DrawHud(Stage), TEXT("Press: ")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudFitsTest, "AboveAmbient.Hud.FitsEveryScreen", AATests::Flags)
 bool FAAHudFitsTest::RunTest(const FString& Parameters)
 {
