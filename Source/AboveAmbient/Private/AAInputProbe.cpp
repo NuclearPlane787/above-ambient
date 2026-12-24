@@ -206,17 +206,30 @@ namespace
 			Add([Key, InKey]() { Key(InKey, true); });
 			Add([Key, InKey]() { Key(InKey, false); });
 		};
-		// The snow two metres in front of the player, a little to the right of the line to the door.
-		const FVector StoveSpot(-480.0, 350.0, 0.0);
+		// 3 m in front of the hut's door, and the snow two metres before that place, a little to the right of
+		// the line to the door.
+		FVector InFront = FVector::ZeroVector;
+		FVector StoveSpot = FVector::ZeroVector;
+		const UAABuildSubsystem* Now = GetBuild();
+		if (const FAAPiece* Door = Now ? Now->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; }) : nullptr)
+		{
+			FVector Min;
+			FVector Max;
+			AABuild::GetOpeningHole(*Door, Min, Max);
+			const FVector Out(AABuild::WallNormal(Door->Rotation));
+			const FVector Doorstep = AABuild::GridToWorld(FVector((Min.X + Max.X) * 0.5, (Min.Y + Max.Y) * 0.5, 0.0));
+			const FVector Right = FVector::CrossProduct(FVector::UpVector, -Out);
+			InFront = Doorstep + Out * 300.0;
+			StoveSpot = InFront - Out * 220.0 + Right * 200.0;
+		}
 
-		Add([&State, GetController, GetBuild, AimAt, StoveSpot]()
+		Add([&State, GetController, GetBuild, AimAt, InFront, StoveSpot]()
 		{
 			AAAPlayerController* Controller = GetController();
 			const UAABuildSubsystem* Build = GetBuild();
 			if (APawn* Avatar = Controller ? Controller->GetPawn() : nullptr)
 			{
-				// 3 m west of the hut's door, facing it.
-				Avatar->SetActorLocation(FVector(-700.0, 150.0, Avatar->GetActorLocation().Z));
+				Avatar->SetActorLocation(FVector(InFront.X, InFront.Y, Avatar->GetActorLocation().Z));
 			}
 			State.PiecesAtStart = Build ? Build->GetPieces().Num() : 0;
 			AimAt(StoveSpot);

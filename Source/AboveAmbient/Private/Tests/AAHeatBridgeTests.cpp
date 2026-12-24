@@ -5,12 +5,13 @@
 #include "AABuildSubsystem.h"
 #include "AAGameSettings.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAPieceYard.h"
 #include "AATimeOfDaySubsystem.h"
 #include "HAL/PlatformTime.h"
 
 namespace
 {
-	/** The field station hut at its place in the Valley map: corner (-4, -4, 0), air inside from -3 to 3. */
+	/** A hut of 8 x 8 m with a stove: corner (-4, -4, 0), air inside from -3 to 3. */
 	const FIntVector HeatTestHutOrigin(-4, -4, 0);
 	const FAAGridBox HeatTestHutInside(FIntVector(-3, -3, 0), FIntVector(3, 3, 4));
 
@@ -40,7 +41,7 @@ namespace
 			return false;
 		}
 		Build->SetVisualsEnabled(false);
-		Test.TestEqual(TEXT("Hut pieces placed"), Build->PlaceFieldStation(HeatTestHutOrigin), 17);
+		Test.TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), 17);
 
 		const FAAPiece* Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
 		const FAAPiece* Stove = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Stove; });
@@ -134,7 +135,7 @@ bool FAAHeatMappingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Ground at the bottom of the box"), Material(20, 20, -2), Concrete);
 	TestEqual(TEXT("Everything starts at ambient"), Heat->GetCellCelsius(FIntVector(20, 20, 0)), Clock->GetAmbientCelsius(), 0.01);
 
-	TestEqual(TEXT("Hut pieces"), Build->PlaceFieldStation(HeatTestHutOrigin), 17);
+	TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), 17);
 
 	// Foundation: the layer under z = 0, within the footprint. Roof: the layer at z = 4.
 	TestEqual(TEXT("Foundation cell"), Material(0, 0, -1), Insulation);
@@ -307,7 +308,7 @@ bool FAAHeatOutdoorAirTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("The stand-in is off in the bridge"), Heat->GetOutdoorAirFollowsAmbient());
 
 	// The sky floor: the lowest cell of a column with only air above it.
-	TestEqual(TEXT("Hut pieces placed"), Build->PlaceFieldStation(HeatTestHutOrigin), 17);
+	TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), 17);
 	FAAPiece Wall;
 	Wall.Type = EAAPieceType::Wall;
 	Wall.Origin = FIntVector(20, 20, 0);

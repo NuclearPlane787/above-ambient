@@ -170,6 +170,8 @@ bool FAAValleyMapContentsTest::RunTest(const FString& Parameters)
 	bool bHasWideFloor = false;
 	FIntVector HutOrigin(MAX_int32);
 	FVector StartLocation = FVector::ZeroVector;
+	FRotator StartRotation = FRotator::ZeroRotator;
+	TArray<FBox> Standing;  // what rises above the snow, in grid metres
 	for (AActor* Actor : Map->PersistentLevel->Actors)
 	{
 		if (Actor == nullptr)
@@ -186,6 +188,7 @@ bool FAAValleyMapContentsTest::RunTest(const FString& Parameters)
 		{
 			++Starts;
 			StartLocation = Actor->GetActorLocation();
+			StartRotation = Actor->GetActorRotation();
 		}
 		if (const AStaticMeshActor* Shape = Cast<AStaticMeshActor>(Actor))
 		{
@@ -200,6 +203,14 @@ bool FAAValleyMapContentsTest::RunTest(const FString& Parameters)
 				++ShapesWithoutProjectMaterial;
 			}
 			const FVector Scale = Shape->GetActorScale3D();
+			if (Component && Mesh)
+			{
+				const FBox Bounds = Mesh->GetBounds().TransformBy(Shape->GetActorTransform()).GetBox();
+				if (Bounds.Max.Z > 2.0)
+				{
+					Standing.Add(FBox(AABuild::WorldToGrid(Bounds.Min), AABuild::WorldToGrid(Bounds.Max)));
+				}
+			}
 			bHasWideFloor |= Scale.X >= 512.0 && Scale.Y >= 512.0 && FMath::Abs(Shape->GetActorLocation().Z + Scale.Z * 50.0) < 1.0;
 		}
 	}
@@ -214,9 +225,38 @@ bool FAAValleyMapContentsTest::RunTest(const FString& Parameters)
 
 	// The hut and the player start are inside the box the heat sim covers.
 	const FAAGridBox Area = UAABuildSubsystem::GetBuildArea();
-	TestTrue(TEXT("The hut is inside the build area"), Area.Contains(FAAGridBox(HutOrigin, HutOrigin + FIntVector(8, 8, 5))));
+	TestTrue(TEXT("The hut is inside the build area"), Area.Contains(FAAGridBox(HutOrigin, HutOrigin + FIntVector(4, 4, 5))));
 	TestTrue(TEXT("The player start is inside the build area"), Area.ContainsCell(AABuild::WorldToCell(StartLocation)));
 	TestTrue(TEXT("The player start is near the hut"), FVector::Dist2D(StartLocation, FVector::ZeroVector) < 3000.0);
+
+	// From where the player starts, the whole station, its door, and a level place of 8 x 12 m beside it are in
+	// the picture (90 degrees wide), and nothing stands on that place or on the way to the door.
+	const FVector Start = AABuild::WorldToGrid(StartLocation);
+	const FVector Hut(HutOrigin);
+	const FBox Station(Hut, Hut + FVector(4.0, 4.0, 4.0));
+	const FBox Beside(Hut + FVector(0.0, 6.0, 0.0), Hut + FVector(12.0, 14.0, 5.0));
+	auto DegreesAside = [&Start, &StartRotation](double X, double Y) { return FMath::Abs(FRotator::NormalizeAxis(FVector(X - Start.X, Y - Start.Y, 0.0).Rotation().Yaw - StartRotation.Yaw)); };
+	double Widest = 0.0;
+	for (const FBox& Place : { Station, Beside })
+	{
+		for (int32 Corner = 0; Corner < 4; ++Corner)
+		{
+			Widest = FMath::Max(Widest, DegreesAside((Corner & 1) ? Place.Max.X : Place.Min.X, (Corner & 2) ? Place.Max.Y : Place.Min.Y));
+		}
+	}
+	TestTrue(FString::Printf(TEXT("the station and the place beside it lie within 45 degrees of the first look (%.0f)"), Widest), Widest < 45.0);
+	const FVector Doorway = Hut + FVector(0.0, AABuild::DoorOffset + 0.5, 0.0);
+	TestTrue(TEXT("the player starts on the door's side of the hut"), Start.X < Hut.X - 3.0);
+	TestTrue(TEXT("and sees the door at no more than 45 degrees aslant"), FMath::Abs(Start.Y - Doorway.Y) < Hut.X - Start.X);
+	FBox Way(ForceInit);
+	Way += Start;
+	Way += Doorway;
+	Way.Min.Z = 0.0;
+	for (const FBox& Clear : { Station.ExpandBy(FVector(2.0, 2.0, 0.0)), Beside.ExpandBy(FVector(1.0, 1.0, 0.0)), Way.ExpandBy(FVector(1.0, 1.0, 1.0)) })
+	{
+		const FBox* InTheWay = Standing.FindByPredicate([&Clear](const FBox& Box) { return Box.Intersect(Clear); });
+		TestNull(TEXT("nothing stands there"), InTheWay);
+	}
 	return true;
 }
 
@@ -236,13 +276,40 @@ bool FAAValleyFieldStationHutTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestEqual(TEXT("Pieces placed by the field station"), Station->GetPlacedCount(), 17);
-	TestEqual(TEXT("Pieces in the manager"), Build->GetPieces().Num(), 17);
-	TestEqual(TEXT("Foundations"), Build->CountPieces(EAAPieceType::Foundation), 4);
-	TestEqual(TEXT("Roofs"), Build->CountPieces(EAAPieceType::Roof), 4);
-	TestEqual(TEXT("Plain walls"), Build->CountPieces(EAAPieceType::Wall), 7);
+	TestEqual(TEXT("Pieces placed by the field station"), Station->GetPlacedCount(), 8);
+	TestEqual(TEXT("Pieces in the manager"), Build->GetPieces().Num(), 8);
+	TestEqual(TEXT("Foundations"), Build->CountPieces(EAAPieceType::Foundation), 1);
+	TestEqual(TEXT("Roofs"), Build->CountPieces(EAAPieceType::Roof), 1);
+	TestEqual(TEXT("Plain walls"), Build->CountPieces(EAAPieceType::Wall), 3);
 	TestEqual(TEXT("Walls with a door"), Build->CountPieces(EAAPieceType::DoorWall), 1);
-	TestEqual(TEXT("Stoves"), Build->CountPieces(EAAPieceType::Stove), 1);
+	TestEqual(TEXT("No stove"), Build->CountPieces(EAAPieceType::Stove), 0);
+	const int32 StoreId = Build->GetStationStore();
+	const int32 BoardId = Build->GetStationBoard();
+	const FAAPiece* StorePiece = Build->FindPiece(StoreId);
+	const FAAPiece* BoardPiece = Build->FindPiece(BoardId);
+	if (!TestTrue(TEXT("It tells its store and its board"), StorePiece && StorePiece->Type == EAAPieceType::Store && BoardPiece && BoardPiece->Type == EAAPieceType::Board))
+	{
+		return false;
+	}
+
+	// No furnace finds a shelter here: nothing of 2 x 2 m or more fits in, whichever way it is turned.
+	const FAAGridBox Room(FIntVector(-4, -4, 0), FIntVector(0, 0, 4));
+	int32 Tried = 0;
+	for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
+	{
+		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+		const FIntVector Size = AABuild::MachineCells(Type);
+		for (int32 Case = 0; FMath::Min(Size.X, Size.Y) >= 2 && Case < 6 * 6 * 4; ++Case)
+		{
+			const FAAPiece Piece(Type, FIntVector(-5 + Case % 6, -5 + (Case / 6) % 6, 0), static_cast<uint8>(Case / 36));
+			if (Room.Contains(AABuild::GetCells(Piece)))
+			{
+				++Tried;
+				TestFalse(FString::Printf(TEXT("%s at (%d, %d) turned %d"), AABuild::TypeId(Type), Piece.Origin.X, Piece.Origin.Y, Piece.Rotation), Build->CanPlace(Piece));
+			}
+		}
+	}
+	TestTrue(FString::Printf(TEXT("enough places tried (%d)"), Tried), Tried > 100);
 
 	// No piece is an actor: the whole hut is one renderer actor, and it does not tick.
 	int32 Renderers = 0;
@@ -254,17 +321,18 @@ bool FAAValleyFieldStationHutTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("The renderer does not tick"), It->IsActorTickEnabled());
 	}
 	TestEqual(TEXT("One renderer actor draws every piece"), Renderers, 1);
-	TestTrue(TEXT("The pieces are drawn as instances"), Instances >= 17);
+	TestTrue(TEXT("The pieces are drawn as instances"), Instances >= 8);
 
 	// Stand inside: the player rests on the foundation, 5 cm above the ground.
+	const FVector InDoorway(-350.0, -250.0, 150.0);  // the cell inside the door, which is at x = -4 m, y = -3 to -2 m
 	FString Error;
-	AAAPlayerController* Controller = Cast<AAAPlayerController>(World.LogInPlayer(Error, FVector(-150.0, 150.0, 150.0)));
+	AAAPlayerController* Controller = Cast<AAAPlayerController>(World.LogInPlayer(Error, InDoorway));
 	AAAPlayerCharacter* Player = Controller ? Cast<AAAPlayerCharacter>(Controller->GetPawn()) : nullptr;
 	if (!TestNotNull(TEXT("Player"), Player))
 	{
 		return false;
 	}
-	Player->SetActorLocation(FVector(-150.0, 150.0, 150.0));  // inside, in line with the door (y = 1 to 2 m)
+	Player->SetActorLocation(InDoorway);
 	Controller->SetControlRotation(FRotator(0.0, 180.0, 0.0));  // facing west, towards the door
 	World.Tick(60);
 	TestTrue(FString::Printf(TEXT("Standing on the foundation (z = %.1f)"), Player->GetActorLocation().Z),
@@ -284,11 +352,43 @@ bool FAAValleyFieldStationHutTest::RunTest(const FString& Parameters)
 	const double BlockedX = Player->GetActorLocation().X;
 	TestTrue(FString::Printf(TEXT("The closed door blocks the way (x = %.0f cm)"), BlockedX), BlockedX > -400.0 && BlockedX < -300.0);
 
+	// From here E reaches the board and the store. A look at a thing goes to the middle of its picture.
+	auto LookAt = [&](const FVector& GridMetres)
+	{
+		FVector Eye;
+		FVector Direction;
+		Player->GetAim(Eye, Direction);
+		Controller->SetControlRotation((AABuild::GridToWorld(GridMetres) - Eye).Rotation());
+	};
+	const FVector BoardMiddle = AABuild::FromUnturned(*BoardPiece, FVector(0.5, 0.26, 1.35));
+	const FVector StoreMiddle = AABuild::GetFootprintMiddle(*StorePiece) + FVector(0.0, 0.0, 1.0);
+	LookAt(BoardMiddle);
+	TestTrue(TEXT("E on the board"), Controller->Interact() && Controller->GetWindows().IsOpen(TEXT("Board")));
+	Controller->GetWindows().Close();
+	LookAt(StoreMiddle);
+	TestTrue(TEXT("E on the store"), Controller->Interact() && Controller->GetWindows().IsOpen(TEXT("Machine")));
+	Controller->GetWindows().Close();
+
+	// One can walk all the way round the store.
+	const FVector2D Corners[] = { FVector2D(-3.5, -3.5), FVector2D(-0.5, -3.5), FVector2D(-0.5, -0.5), FVector2D(-2.5, -0.5), FVector2D(-0.5, -0.5), FVector2D(-0.5, -3.5), FVector2D(-3.5, -3.5), FVector2D(-3.5, -2.5) };
+	for (const FVector2D& Corner : Corners)
+	{
+		int32 Frames = 0;
+		for (; Frames < 240 && FVector2D::Distance(FVector2D(Player->GetActorLocation()) / 100.0, Corner) > 0.15; ++Frames)
+		{
+			LookAt(FVector(Corner.X, Corner.Y, 1.6));
+			WalkForward(1);
+		}
+		TestTrue(FString::Printf(TEXT("walked to (%.1f, %.1f) in %d frames"), Corner.X, Corner.Y, Frames), Frames < 240);
+	}
+	Controller->SetControlRotation(FRotator(0.0, 180.0, 0.0));
+
 	// Open it and walk out.
 	const FAAPiece* Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
 	if (TestNotNull(TEXT("Door piece"), Door))
 	{
-		TestTrue(TEXT("The door opens"), Build->SetDoorOpen(Door->Id, true));
+		Player->SetActorLocation(FVector(-350.0, -250.0, Player->GetActorLocation().Z));
+		TestTrue(TEXT("E opens the door"), Controller->Interact() && Door->bDoorOpen);
 		World.Tick(2);
 		WalkForward(180);
 		const double OutsideX = Player->GetActorLocation().X;
@@ -298,11 +398,30 @@ bool FAAValleyFieldStationHutTest::RunTest(const FString& Parameters)
 	}
 
 	// A plain wall stops the player too: walk east from outside into the west wall beside the door.
-	Player->SetActorLocation(FVector(-700.0, -200.0, 150.0));
+	Player->SetActorLocation(FVector(-700.0, -100.0, 150.0));
 	Controller->SetControlRotation(FRotator::ZeroRotator);
 	World.Tick(60);
 	WalkForward(180);
 	TestTrue(FString::Printf(TEXT("The wall blocks the way in (x = %.0f cm)"), Player->GetActorLocation().X), Player->GetActorLocation().X < -400.0);
+
+	// And in again through the open door: two steps before the store the board is to the left, in plain view.
+	Player->SetActorLocation(FVector(-700.0, -250.0, 150.0));
+	World.Tick(60);
+	WalkForward(180);
+	TestTrue(FString::Printf(TEXT("In through the door as far as the store (x = %.0f cm)"), Player->GetActorLocation().X), Player->GetActorLocation().X > -375.0 && Player->GetActorLocation().X < -300.0);
+	FVector Eye;
+	FVector Direction;
+	Player->GetAim(Eye, Direction);
+	TestEqual(TEXT("Nothing hides the board"), Build->PickPiece(Eye, AABuild::GridToWorld(BoardMiddle) - Eye, 600.0), BoardId);
+	TestTrue(TEXT("It is seen from the front"), ((AABuild::WorldToGrid(Eye) - BoardMiddle) | (AABuild::FromUnturned(*BoardPiece, FVector(0.5, 1.0, 0.0)) - AABuild::FromUnturned(*BoardPiece, FVector(0.5, 0.0, 0.0)))) > 1.0);
+
+	// A second station (there is one in a map): the first keeps the name.
+	TestEqual(TEXT("Another station"), Build->PlaceFieldStation(FIntVector(12, 12, 0)), 8);
+	TestTrue(TEXT("The first one stays the station"), Build->GetStationStore() == StoreId && Build->GetStationBoard() == BoardId);
+	Build->RemovePiece(StoreId);
+	TestEqual(TEXT("Without its store there is none"), Build->GetStationStore(), 0);
+	Build->RemoveAllPieces();
+	TestEqual(TEXT("Nor a board"), Build->GetStationBoard(), 0);
 	return true;
 }
 

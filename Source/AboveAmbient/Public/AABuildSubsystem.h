@@ -78,13 +78,18 @@ public:
 	int32 PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance = nullptr, bool bDoorwaysCount = false) const;
 
 	/**
-	 * The field station hut: 2 x 2 foundations, eight walls (one with a door, on the -X side), a
-	 * roof and a stove. Origin is the lowest corner of its 8 x 8 m footprint. Returns the number of
-	 * pieces placed (17 if nothing was in the way).
+	 * The field station: a small hut with the store in its middle and the notice board in the corner to
+	 * the left of the door. Origin is the lowest corner of its 4 x 4 m footprint. What is left free is a
+	 * way of 1 m round the store: no furnace fits in, so none finds a ready-made shelter here. Returns
+	 * the number of pieces placed (8 if nothing was in the way).
 	 */
 	int32 PlaceFieldStation(const FIntVector& Origin);
 
-	/** A small closed hut on one foundation, for tests: 1 foundation, 4 walls (door on -X), 1 roof. Returns pieces placed. */
+	/** The piece ids of the field station's store and notice board, 0 while there is none. A saved game knows them again. */
+	int32 GetStationStore() const { return IsPieceOfType(StationStoreId, EAAPieceType::Store) ? StationStoreId : 0; }
+	int32 GetStationBoard() const { return IsPieceOfType(StationBoardId, EAAPieceType::Board) ? StationBoardId : 0; }
+
+	/** A small closed hut on one foundation: 1 foundation, 4 walls (door on -X), 1 roof. Returns pieces placed. */
 	int32 PlaceSmallHut(const FIntVector& Origin, int32* OutDoorId = nullptr);
 
 	// ---- Save and load ----
@@ -132,9 +137,12 @@ public:
 
 private:
 	void RefreshVisuals();
+	bool IsPieceOfType(int32 Id, EAAPieceType Type) const;
 
 	TArray<FAAPiece> Pieces;
 	int32 NextId = 1;
+	int32 StationStoreId = 0;
+	int32 StationBoardId = 0;
 	uint32 Revision = 0;
 	bool bVisualsEnabled = true;
 	int32 VisualsBatchDepth = 0;

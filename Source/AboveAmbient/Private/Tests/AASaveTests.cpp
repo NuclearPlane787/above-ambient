@@ -4,6 +4,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAPieceYard.h"
 #include "AAPlayerController.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
@@ -48,7 +49,7 @@ bool FAASaveRoundTripTest::RunTest(const FString& Parameters)
 	Build->SetVisualsEnabled(false);
 
 	// A base: the hut with its door open, a bloomery beside it, and walls in all four rotations.
-	TestEqual(TEXT("Hut pieces"), Build->PlaceFieldStation(FIntVector(-4, -4, 0)), 17);
+	TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Build, FIntVector(-4, -4, 0)), 17);
 	int32 DoorId = 0;
 	for (const FAAPiece& Piece : Build->GetPieces())
 	{

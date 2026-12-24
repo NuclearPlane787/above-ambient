@@ -5,6 +5,7 @@
 #include "AABuildSubsystem.h"
 #include "AAGameSettings.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAPieceYard.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
@@ -84,7 +85,7 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 	}
 	Clock->SetGameSpeed(0.0);  // hold the clock and the sim still, except where the test steps the sim
 	Build->SetVisualsEnabled(false);
-	TestEqual(TEXT("Hut pieces"), Build->PlaceFieldStation(FIntVector(-4, -4, 0)), 17);
+	TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Build, FIntVector(-4, -4, 0)), 17);
 
 	// V switches the visor on: its material goes onto the player's camera, and comes off again.
 	TestFalse(TEXT("The visor starts off"), Visor->IsVisorEnabled());

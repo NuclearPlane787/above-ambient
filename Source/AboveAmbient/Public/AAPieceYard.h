@@ -2,9 +2,12 @@
 
 #include "CoreMinimal.h"
 
+class UAABuildSubsystem;
 class UWorld;
 
 /**
+ * Pieces laid out for tests and pictures; the game itself uses none of it.
+ *
  * For pictures of every piece: `-AAYard=1` lays out a yard east of the station.
  *
  * Eight huts of one foundation in two rows, the first row shut (y = -24), the second open (y = -14):
@@ -19,4 +22,11 @@ public:
 	static void Apply(UWorld* World);
 	/** Builds it. Returns the number of pieces placed. */
 	static int32 Build(UWorld* World);
+
+	/**
+	 * A hut of 8 x 8 m with a stove: 4 foundations, 8 walls (one with a door, in the second stretch of
+	 * the -X side), 4 roofs, and the stove at Origin + (5, 2, 0). It was the field station until spec 004;
+	 * the tests of heat and the first night still need a warm room. Returns the number of pieces placed, 17.
+	 */
+	static int32 PlaceStoveHut(UAABuildSubsystem& Build, const FIntVector& Origin);
 };

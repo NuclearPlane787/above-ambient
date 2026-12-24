@@ -53,6 +53,38 @@ int32 FAAPieceYard::Build(UWorld* World)
 	return Placed;
 }
 
+int32 FAAPieceYard::PlaceStoveHut(UAABuildSubsystem& Build, const FIntVector& Origin)
+{
+	int32 Placed = 0;
+	Build.BeginVisualsBatch();
+	auto Place = [&Build, &Placed](EAAPieceType Type, const FIntVector& At, uint8 Rotation = 0)
+	{
+		Placed += Build.PlacePiece(FAAPiece(Type, At, Rotation)) != 0 ? 1 : 0;
+	};
+	const int32 F = AABuild::FoundationSize;
+	for (int32 Y = 0; Y < 2; ++Y)
+	{
+		for (int32 X = 0; X < 2; ++X)
+		{
+			Place(EAAPieceType::Foundation, Origin + FIntVector(X * F, Y * F, 0));
+			Place(EAAPieceType::Roof, Origin + FIntVector(X * F, Y * F, AABuild::WallHeight));
+		}
+	}
+	// -X side (the door is in the second stretch), +X side, -Y side, +Y side.
+	Place(EAAPieceType::Wall, Origin + FIntVector(0, 0, 0), 2);
+	Place(EAAPieceType::DoorWall, Origin + FIntVector(0, F, 0), 2);
+	Place(EAAPieceType::Wall, Origin + FIntVector(2 * F, 0, 0), 0);
+	Place(EAAPieceType::Wall, Origin + FIntVector(2 * F, F, 0), 0);
+	Place(EAAPieceType::Wall, Origin + FIntVector(0, 0, 0), 3);
+	Place(EAAPieceType::Wall, Origin + FIntVector(F, 0, 0), 3);
+	Place(EAAPieceType::Wall, Origin + FIntVector(0, 2 * F, 0), 1);
+	Place(EAAPieceType::Wall, Origin + FIntVector(F, 2 * F, 0), 1);
+	// The stove stands towards the far corner from the door.
+	Place(EAAPieceType::Stove, Origin + FIntVector(5, 2, 0));
+	Build.EndVisualsBatch();
+	return Placed;
+}
+
 void FAAPieceYard::Apply(UWorld* World)
 {
 	int32 Value = 0;

@@ -1,6 +1,7 @@
 #include "AAFieldStation.h"
 
 #include "AABuildSubsystem.h"
+#include "AAEconomySubsystem.h"
 #include "AboveAmbient.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
@@ -26,5 +27,10 @@ void AAAFieldStation::BeginPlay()
 		PlacedCount = Build->PlaceFieldStation(GetHutOrigin());
 		UE_LOG(LogAboveAmbient, Display, TEXT("Field station: placed %d pieces at grid (%d, %d, %d)"),
 			PlacedCount, GetHutOrigin().X, GetHutOrigin().Y, GetHutOrigin().Z);
+		// A new game starts here: what the player has brought lies in the store.
+		if (UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>())
+		{
+			Economy->GiveStartingGoods(Build->GetStationStore());
+		}
 	}
 }

@@ -1,6 +1,6 @@
-# The first night: the field station hut with its stove from dusk to morning, in the running game
-# (offscreen, no window) at a raised game speed, with one picture through the thermal visor and one
-# row of temperatures per game hour.
+# The first night: a hut of 8 x 8 m with a stove from dusk to morning, in the running game (offscreen,
+# no window) at a raised game speed, with one picture through the thermal visor and one row of
+# temperatures per game hour. The game builds the hut for this run, 8 m east of the field station.
 #   first-night.ps1                     17:00 to 07:00 at 10x: 15 pictures, about 4 minutes
 #   first-night.ps1 -Hours 3 -Speed 20  a short one
 # Writes into Tools/harness/out/night/: night-00.png ... (one per game hour), night.json (the
@@ -12,7 +12,7 @@ param(
     [ValidateRange(0, 23)][int]$StartHour = 17,
     [ValidateRange(1, 24)][int]$Hours = 14,
     [ValidateRange(1, 100)][int]$Speed = 10,
-    [string]$View = '-2.6,2.4,0.05,-8,-45',
+    [string]$View = '9.4,2.4,0.05,-8,-45',
     [string]$Sheet,
     [switch]$Wind,
     [ValidateRange(50, 100000)][int]$MaxKB = 500,

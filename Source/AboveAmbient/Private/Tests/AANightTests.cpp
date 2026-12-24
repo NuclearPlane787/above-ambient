@@ -6,6 +6,7 @@
 #include "AAGameSettings.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHUD.h"
+#include "AAPieceYard.h"
 #include "AATimeOfDaySubsystem.h"
 
 namespace
@@ -47,7 +48,7 @@ namespace
 		Clock->SetGameSpeed(0.0);
 		Clock->SetHours(17.0);
 		const int32 StartDay = Clock->GetDay();
-		Test.TestEqual(TEXT("Hut pieces placed"), Build->PlaceFieldStation(FIntVector(-4, -4, 0)), 17);
+		Test.TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, FIntVector(-4, -4, 0)), 17);
 		Heat->SetOutdoorAirFollowsAmbient(bWind);
 		Heat->ResetStats();
 		const uint64 StepsBefore = Heat->GetStepCount();

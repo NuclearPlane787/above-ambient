@@ -279,35 +279,25 @@ int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDi
 	return BestId;
 }
 
+bool UAABuildSubsystem::IsPieceOfType(int32 Id, EAAPieceType Type) const
+{
+	const FAAPiece* Piece = Id != 0 ? FindPiece(Id) : nullptr;
+	return Piece && Piece->Type == Type;
+}
+
 int32 UAABuildSubsystem::PlaceFieldStation(const FIntVector& Origin)
 {
-	int32 Placed = 0;
 	BeginVisualsBatch();
-	auto Place = [this, &Placed](EAAPieceType Type, const FIntVector& At, uint8 Rotation = 0)
-	{
-		Placed += PlacePiece(FAAPiece(Type, At, Rotation)) != 0 ? 1 : 0;
-	};
-
-	const int32 F = AABuild::FoundationSize;
-	for (int32 Y = 0; Y < 2; ++Y)
-	{
-		for (int32 X = 0; X < 2; ++X)
-		{
-			Place(EAAPieceType::Foundation, Origin + FIntVector(X * F, Y * F, 0));
-			Place(EAAPieceType::Roof, Origin + FIntVector(X * F, Y * F, AABuild::WallHeight));
-		}
-	}
-	// -X side (the door is in the second stretch), +X side, -Y side, +Y side.
-	Place(EAAPieceType::Wall, Origin + FIntVector(0, 0, 0), 2);
-	Place(EAAPieceType::DoorWall, Origin + FIntVector(0, F, 0), 2);
-	Place(EAAPieceType::Wall, Origin + FIntVector(2 * F, 0, 0), 0);
-	Place(EAAPieceType::Wall, Origin + FIntVector(2 * F, F, 0), 0);
-	Place(EAAPieceType::Wall, Origin + FIntVector(0, 0, 0), 3);
-	Place(EAAPieceType::Wall, Origin + FIntVector(F, 0, 0), 3);
-	Place(EAAPieceType::Wall, Origin + FIntVector(0, 2 * F, 0), 1);
-	Place(EAAPieceType::Wall, Origin + FIntVector(F, 2 * F, 0), 1);
-	// The stove stands towards the far corner from the door.
-	Place(EAAPieceType::Stove, Origin + FIntVector(5, 2, 0));
+	int32 Placed = PlaceSmallHut(Origin);
+	// The store leaves a way of 1 m along all four walls, its chute towards the door. Moved to a side it
+	// would leave a strip 2 m wide, and room for a furnace.
+	const int32 StoreId = PlacePiece(FAAPiece(EAAPieceType::Store, Origin + FIntVector(1, 1, 0), 1));
+	// Left of the door as one comes in, looking back along the wall.
+	const int32 BoardId = PlacePiece(FAAPiece(EAAPieceType::Board, Origin + FIntVector(0, 3, 0), 2));
+	Placed += (StoreId != 0 ? 1 : 0) + (BoardId != 0 ? 1 : 0);
+	// Were there ever two stations, the first one stays the one the sledge comes to.
+	StationStoreId = GetStationStore() != 0 ? StationStoreId : StoreId;
+	StationBoardId = GetStationBoard() != 0 ? StationBoardId : BoardId;
 	EndVisualsBatch();
 	return Placed;
 }

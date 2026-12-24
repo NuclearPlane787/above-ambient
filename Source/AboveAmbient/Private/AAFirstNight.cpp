@@ -3,6 +3,7 @@
 #include "AABuildSubsystem.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHUD.h"
+#include "AAPieceYard.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
 #include "AATimeOfDaySubsystem.h"
@@ -20,10 +21,12 @@
 
 namespace
 {
-	// The field station hut of the Valley map: its air, its stove, and open air well away from it.
-	const FAAGridBox NightHutInside(FIntVector(-3, -3, 0), FIntVector(3, 3, 4));
-	const FIntVector NightStoveCell(1, -2, 0);
-	const FAAGridBox NightOutside(FIntVector(24, -3, 0), FIntVector(30, 3, 4));
+	// The hut with a stove that is built for this run, 8 m east of the field station: its air, its stove,
+	// and open air well away from it.
+	const FIntVector NightHutOrigin(8, -4, 0);
+	const FAAGridBox NightHutInside(NightHutOrigin + FIntVector(1, 1, 0), NightHutOrigin + FIntVector(7, 7, 4));
+	const FIntVector NightStoveCell(NightHutOrigin + FIntVector(5, 2, 0));
+	const FAAGridBox NightOutside(FIntVector(36, -3, 0), FIntVector(42, 3, 4));
 
 	struct FAANightRow
 	{
@@ -205,6 +208,10 @@ bool FAAFirstNight::Tick(UWorld* World)
 	{
 	case EAANightPhase::NotStarted:
 		IFileManager::Get().MakeDirectory(*State.OutDir, true);
+		if (UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>())
+		{
+			FAAPieceYard::PlaceStoveHut(*Build, NightHutOrigin);
+		}
 		Clock->SetGameSpeed(0.0);
 		Clock->SetHours(State.StartHour);
 		Visor->SetVisorEnabled(true);
