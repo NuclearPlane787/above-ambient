@@ -11,7 +11,7 @@ namespace
 {
 	using namespace AASimTests;
 
-	constexpr float Tick = 0.1f;
+	constexpr float FluidTick = 0.1f;
 
 	bool LoadFluids(FAutomationTestBase& Test, FAAFluidTable& Table)
 	{
@@ -151,7 +151,7 @@ bool FAAFluidMassTest::RunTest(const FString& Parameters)
 		{
 			System.SetNodeEnabled(SinkB, false);
 		}
-		System.Step(Tick);
+		System.Step(FluidTick);
 		WorstImbalance = FMath::Max(WorstImbalance, WorstJunctionImbalance(System));
 		WorstOver = FMath::Max(WorstOver, WorstOverCapacity(System));
 	}
@@ -186,14 +186,14 @@ bool FAAFluidCapacityTest::RunTest(const FString& Parameters)
 	System.AddPipe(Source, J1, 600.0, 5.0);
 	const int32 Narrow = System.AddPipe(J1, J2, 120.0, 5.0);
 	System.AddPipe(J2, Sink, 500.0, 5.0);
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("The narrow pipe carries exactly its capacity"), System.GetSegment(Narrow).Flow, 120.0, 1.0e-9);
 	TestEqual(TEXT("The sink gets what the narrow pipe lets through"), System.GetNode(Sink).Flow, 120.0, 1.0e-9);
 	TestEqual(TEXT("The source makes no more than can leave"), System.GetNode(Source).Flow, 120.0, 1.0e-9);
 
 	// Two narrow pipes side by side carry twice as much.
 	System.AddPipe(J1, J2, 120.0, 5.0);
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("A second pipe in parallel doubles the throughput"), System.GetNode(Sink).Flow, 240.0, 1.0e-9);
 
 	// A big mixed network never breaks a limit.
@@ -203,7 +203,7 @@ bool FAAFluidCapacityTest::RunTest(const FString& Parameters)
 	double WorstImbalance = 0.0;
 	for (int32 Step = 0; Step < 200; ++Step)
 	{
-		Bench.Step(Tick);
+		Bench.Step(FluidTick);
 		WorstOver = FMath::Max(WorstOver, WorstOverCapacity(Bench));
 		WorstImbalance = FMath::Max(WorstImbalance, WorstJunctionImbalance(Bench));
 	}
@@ -239,7 +239,7 @@ bool FAAFluidBufferTest::RunTest(const FString& Parameters)
 	double Previous = 0.0;
 	for (int32 Step = 1; Step <= 150; ++Step)
 	{
-		System.Step(Tick);
+		System.Step(FluidTick);
 		const double Volume = System.GetNode(Tank).Volume;
 		bOrderly &= Volume >= Previous - 1e-12 && Volume <= 10.0 + 1e-12;
 		bOrderly &= FMath::Abs(System.GetNode(Sink).Flow - 60.0) <= 1.0e-9;  // the sink is served throughout
@@ -264,7 +264,7 @@ bool FAAFluidBufferTest::RunTest(const FString& Parameters)
 	Previous = System.GetNode(Tank).Volume;
 	for (int32 Step = 1; Step <= 150; ++Step)
 	{
-		System.Step(Tick);
+		System.Step(FluidTick);
 		const double Volume = System.GetNode(Tank).Volume;
 		bDrainOrderly &= Volume <= Previous + 1e-12 && Volume >= 0.0;
 		Previous = Volume;
@@ -328,7 +328,7 @@ bool FAAFluidPumpTest::RunTest(const FString& Parameters)
 		}
 		Out.Climb = System.AddPipe(AfterPump, Top, 200.0, 25.0);
 		System.AddPipe(Top, Out.Sink, 200.0, 25.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 	};
 
 	{
@@ -384,7 +384,7 @@ bool FAAFluidPumpTest::RunTest(const FString& Parameters)
 			System.AddPipe(B, C, 200.0, 1.0);
 		}
 		System.AddPipe(C, Sink, 200.0, 17.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestEqual(bSecondPump ? TEXT("Two pumps, the second at 18 m, reach 35 m") : TEXT("One 20 m pump does not reach 35 m"),
 			System.GetNode(Sink).Flow, bSecondPump ? 100.0 : 0.0, 1.0e-9);
 	}
@@ -399,11 +399,11 @@ bool FAAFluidPumpTest::RunTest(const FString& Parameters)
 		const int32 Pump = System.AddPump(A, B, 90.0, 10.0);
 		const int32 Up = System.AddPipe(B, C, 120.0, 10.0);
 		const int32 Down = System.AddPipe(C, A, 120.0, 10.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestEqual(TEXT("A closed loop turns at the pump's rate"), System.GetSegment(Pump).Flow, 90.0, 1.0e-9);
 		TestEqual(TEXT("The same flow goes all the way round"), System.GetSegment(Down).Flow, 90.0, 1.0e-9);
 		System.RemoveSegment(Up);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestEqual(TEXT("Break the loop and it stops"), System.GetSegment(Pump).Flow, 0.0);
 	}
 	return true;
@@ -452,7 +452,7 @@ bool FAAFluidSplitTest::RunTest(const FString& Parameters)
 			const int32 Slot = bReverseOrder ? Count - 1 - Index : Index;
 			System.AddPipe(Junction, Sinks[Slot], 300.0, 5.0);
 		}
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TArray<double> Result;
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
@@ -489,7 +489,7 @@ bool FAAFluidSplitTest::RunTest(const FString& Parameters)
 		System.AddPipe(Source, Junction, 300.0, 5.0);
 		System.AddPipe(Junction, Open, 300.0, 5.0);
 		System.AddPipe(Junction, Behind, 20.0, 5.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestEqual(TEXT("The sink behind a 20 m3/min pipe gets 20"), System.GetNode(Behind).Flow, 20.0, 1.0e-9);
 		TestEqual(TEXT("The other sink gets the remaining 80"), System.GetNode(Open).Flow, 80.0, 1.0e-9);
 	}
@@ -507,7 +507,7 @@ bool FAAFluidSplitTest::RunTest(const FString& Parameters)
 		System.AddPipe(A, B, 300.0, 5.0);
 		System.AddPipe(B, C, 300.0, 5.0);
 		System.AddPipe(C, Weak, 300.0, 5.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestTrue(TEXT("Every sink along the line is fully served"),
 			FMath::Abs(System.GetNode(A).Flow - 30.0) <= 1.0e-9 && FMath::Abs(System.GetNode(B).Flow - 30.0) <= 1.0e-9 &&
 			FMath::Abs(System.GetNode(C).Flow - 30.0) <= 1.0e-9);
@@ -525,14 +525,14 @@ bool FAAFluidSplitTest::RunTest(const FString& Parameters)
 		System.AddPipe(Source, Junction, 300.0, 5.0);
 		System.AddPipe(Junction, Tank, 300.0, 5.0);
 		System.AddPipe(Junction, Sink, 300.0, 5.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestEqual(TEXT("The sink is served in full"), System.GetNode(Sink).Flow, 80.0, 1.0e-9);
 		TestEqual(TEXT("The source is used first, flat out"), System.GetNode(Source).Flow, 50.0, 1.0e-9);
 		TestEqual(TEXT("The tank makes up the difference"), System.GetNode(Tank).Drain, 30.0, 1.0e-9);
 		TestEqual(TEXT("...and is not filled meanwhile"), System.GetNode(Tank).Fill, 0.0);
 
 		System.SetNodeRate(Sink, 20.0);
-		System.Step(Tick);
+		System.Step(FluidTick);
 		TestEqual(TEXT("With little demand the spare 30 goes into the tank"), System.GetNode(Tank).Fill, 30.0, 1.0e-9);
 		TestEqual(TEXT("...and nothing is drawn from it"), System.GetNode(Tank).Drain, 0.0);
 	}
@@ -583,7 +583,7 @@ bool FAAFluidSteadyTest::RunTest(const FString& Parameters)
 		double ReferenceVolume = 0.0;
 		for (int32 Step = 0; Step < Ticks; ++Step)
 		{
-			System.Step(Tick);
+			System.Step(FluidTick);
 			if (Step == SettleTicks)
 			{
 				for (int32 Index = 0; Index < System.NumSegments(); ++Index)
@@ -602,7 +602,7 @@ bool FAAFluidSteadyTest::RunTest(const FString& Parameters)
 			}
 		}
 		const double TemperatureBefore = System.GetNode(SinkA).Temperature;
-		System.Step(Tick);
+		System.Step(FluidTick);
 		const double TemperatureDrift = FMath::Abs(System.GetNode(SinkA).Temperature - TemperatureBefore);
 		AddInfo(FString::Printf(TEXT("cache %s, %d ticks: worst flow change %.3e m3/min, worst tank volume change %.3e m3, sink temperature change per tick %.3e K; sinks get %.3f, %.3f, %.3f; %lld solves, %lld reuses"),
 			bCache ? TEXT("on") : TEXT("off"), Ticks, WorstFlowChange, WorstVolumeChange, TemperatureDrift,
@@ -647,19 +647,19 @@ bool FAAFluidMergeSplitTest::RunTest(const FString& Parameters)
 	System.AddPipe(RightEnd, Sink, 200.0, 5.0);
 	TestEqual(TEXT("Two pipes make two networks"), System.NumNetworks(), 2);
 	TestTrue(TEXT("The two sides are different networks"), System.GetNetworkOf(Source) != System.GetNetworkOf(Sink));
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("Apart, nothing flows"), System.GetNode(Sink).Flow, 0.0);
 
 	const int32 Bridge = System.AddPipe(LeftEnd, RightEnd, 200.0, 5.0);
 	TestEqual(TEXT("A pipe between them merges the networks"), System.NumNetworks(), 1);
 	TestEqual(TEXT("Both sides are now the same network"), System.GetNetworkOf(Source), System.GetNetworkOf(Sink));
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("Merged, the sink is served"), System.GetNode(Sink).Flow, 40.0, 1.0e-9);
 	TestEqual(TEXT("...through the new pipe"), System.GetSegment(Bridge).Flow, 40.0, 1.0e-9);
 
 	System.RemoveSegment(Bridge);
 	TestEqual(TEXT("Removing the pipe splits them again"), System.NumNetworks(), 2);
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("Split, nothing flows"), System.GetNode(Sink).Flow, 0.0);
 	TestEqual(TEXT("The source stops making what nobody takes"), System.GetNode(Source).Flow, 0.0);
 
@@ -674,7 +674,7 @@ bool FAAFluidMergeSplitTest::RunTest(const FString& Parameters)
 	System.RemoveNode(RightEnd);
 	TestFalse(TEXT("The bridge went with the node"), System.IsSegment(Bridge2));
 	TestEqual(TEXT("Source side, the lone sink, and the oil node"), System.NumNetworks(), 3);
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("Nothing flows to the cut-off sink"), System.GetNode(Sink).Flow, 0.0);
 	return true;
 }
@@ -706,7 +706,7 @@ bool FAAFluidHeatTest::RunTest(const FString& Parameters)
 	const int32 Last = System.AddPipe(Mid, Sink, 200.0, 30.0);
 
 	const double EnergyBefore = System.GetTotalEnergy();
-	System.Step(Tick);
+	System.Step(FluidTick);
 	TestEqual(TEXT("Both sources run flat out"), System.GetNode(Cold).Flow + System.GetNode(Hot).Flow, 120.0, 1.0e-9);
 	TestTrue(TEXT("Heat has not reached the far pipe after one tick"), System.GetSegment(Last).Temperature < 294.0);
 
@@ -714,7 +714,7 @@ bool FAAFluidHeatTest::RunTest(const FString& Parameters)
 	bool bFrontOrdered = true;
 	for (int32 Step = 0; Step < 12000; ++Step)
 	{
-		System.Step(Tick);
+		System.Step(FluidTick);
 		bFrontOrdered &= System.GetSegment(First).Temperature >= System.GetSegment(Last).Temperature - 1.0e-9;
 	}
 	TestTrue(TEXT("The pipe nearer the sources warms first"), bFrontOrdered);
@@ -738,7 +738,7 @@ bool FAAFluidHeatTest::RunTest(const FString& Parameters)
 	Tanked.AddPipe(Tank, Out, 100.0, 1.0);
 	for (int32 Step = 0; Step < 100; ++Step)  // 10 s at 1 m3/s into a 10 m3 tank: one turnover
 	{
-		Tanked.Step(Tick);
+		Tanked.Step(FluidTick);
 	}
 	const double AfterOneTurnover = Tanked.GetNode(Tank).Temperature;
 	TestTrue(TEXT("After one turnover a mixed tank is about 1 - 1/e of the way (within 2 K of 337.9 K)"), FMath::Abs(AfterOneTurnover - 337.9) <= 2.0);
@@ -771,7 +771,7 @@ bool FAAFluidDeterminismTest::RunTest(const FString& Parameters)
 			{
 				System.SetNodeEnabled(0, true);
 			}
-			System.Step(Tick);
+			System.Step(FluidTick);
 		}
 		return System.ComputeStateHash();
 	};
@@ -1190,7 +1190,7 @@ bool FAAFluidRandomTest::RunTest(const FString& Parameters)
 					System.NumNetworks();  // bring the networks up to date after any change above
 					ComputeReach(System, Reach);
 				}
-				System.Step(Tick);
+				System.Step(FluidTick);
 				if (!bCheck)
 				{
 					continue;

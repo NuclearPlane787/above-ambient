@@ -1,5 +1,5 @@
 #include "AASimProcess.h"
-#include "AASimTestCommon.h"
+#include "AASimProcessTestCommon.h"
 #include "AASimWorld.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
@@ -11,84 +11,6 @@
 namespace
 {
 	using namespace AASimTests;
-
-	FAACellBox PBox(int32 X0, int32 Y0, int32 Z0, int32 X1, int32 Y1, int32 Z1)
-	{
-		return FAACellBox(FIntVector(X0, Y0, Z0), FIntVector(X1, Y1, Z1));
-	}
-
-	/** The data tables, and the data file's materials behind a filler that conducts nothing (material 0). */
-	struct FProcessData
-	{
-		FAAComponentTable Components;
-		FAAItemTable Items;
-		FAABuildingTable Buildings;
-		FAARecipeTable Recipes;
-		FAAMaterialTable Materials;
-		double TimeScale = 1.0;
-		int32 BodyMaterial = -1;
-
-		bool Load(FAutomationTestBase& Test)
-		{
-			FString Error;
-			FAAMaterialTable Data;
-			if (!Components.LoadDefault(Error) || !Items.LoadDefault(Components, Error) || !Buildings.LoadDefault(Error) ||
-				!Recipes.LoadDefault(Components, Items, Buildings, Error) || !Data.LoadDefault(Error))
-			{
-				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
-				return false;
-			}
-			TimeScale = Data.TimeScale;
-			FAAMaterial Insulator;
-			Insulator.Name = TEXT("perfect_insulator");
-			Insulator.Density = 100.0f;
-			Insulator.SpecificHeat = 10.0f;
-			Insulator.Conductivity = 0.0f;
-			Insulator.bIsSolid = true;
-			Materials.Add(Insulator);
-			for (int32 Index = 0; Index < Data.Num(); ++Index)
-			{
-				Materials.Add(Data[Index]);
-			}
-			BodyMaterial = Body(Materials);
-			return BodyMaterial > 0;
-		}
-
-		/** A heat world in which nothing leaves and nothing rises; a machine keeps the temperature it is given. */
-		void InitHeat(FAAHeatWorld& Heat) const
-		{
-			FAAHeatParams Params = TestParams(1.0f);
-			Params.AmbientLossCoefficient = 0.0f;
-			Params.BuoyancyDiffusivity = 0.0f;
-			Heat.Init(Materials, Params);
-		}
-
-		/** A temperature at which a recipe runs: the middle of its window, or 20 C if it has none. */
-		static float WorkingTemperature(const FAARecipe& Recipe)
-		{
-			return Recipe.TMin > 0.0 ? static_cast<float>(0.5 * (Recipe.TMin + Recipe.TMax)) : 293.15f;
-		}
-
-		/**
-		 * Adds a process machine that makes one thing, its body at a given temperature.
-		 * The body is large (heat capacity 3.8 kJ/K per cell), so recipe heat moves it only a little.
-		 */
-		int32 AddMachine(FAAProcessSystem& Processes, FAAHeatWorld& Heat, const TCHAR* RecipeName, const FAACellBox& Box, float Kelvin) const
-		{
-			const int32 Recipe = Recipes.Find(RecipeName);
-			const int32 Index = Recipe >= 0 ? Processes.AddMachine(Heat, Recipes[Recipe].Building, Box, BodyMaterial) : -1;
-			if (Index >= 0 && Processes.SetRecipes(Index, MakeArrayView(&Recipe, 1)))
-			{
-				Heat.SetTemperature(Box, Kelvin);
-			}
-			return Index;
-		}
-	};
-
-	double ComponentMass(const FAAItemTable& Items, const FAALot& Lot, int32 Component)
-	{
-		return Items.MassOf(Lot) * Lot.Composition.GetFraction(Component);
-	}
 }
 
 /**
@@ -242,11 +164,11 @@ bool FAAProcessDataTest::RunTest(const FString& Parameters)
 		FString Error;
 		FAAItemTable BadItems;
 		TestFalse(TEXT("An item with an unknown component is refused"), BadItems.LoadFromJsonString(
-			TEXT("{ \"items\": [ { \"name\": \"x\", \"kind\": \"bulk\", \"bulk_density\": 100, \"composition\": { \"unobtainium\": 1 } } ] }"), D.Components, Error));
+			TEXT("{ \"items\": [ { \"name\": \"x\", \"kind\": \"bulk\", \"bulk_density\": 100, \"specific_heat\": 900, \"composition\": { \"unobtainium\": 1 } } ] }"), D.Components, Error));
 		TestFalse(TEXT("A part without a volume is refused"), BadItems.LoadFromJsonString(
-			TEXT("{ \"items\": [ { \"name\": \"x\", \"kind\": \"part\", \"mass_per_piece\": 1, \"composition\": { \"iron\": 1 } } ] }"), D.Components, Error));
+			TEXT("{ \"items\": [ { \"name\": \"x\", \"kind\": \"part\", \"mass_per_piece\": 1, \"specific_heat\": 900, \"composition\": { \"iron\": 1 } } ] }"), D.Components, Error));
 		TestFalse(TEXT("A bulk item with no density is refused"), BadItems.LoadFromJsonString(
-			TEXT("{ \"items\": [ { \"name\": \"x\", \"kind\": \"bulk\", \"bulk_density\": 0, \"composition\": { \"iron\": 1 } } ] }"), D.Components, Error));
+			TEXT("{ \"items\": [ { \"name\": \"x\", \"kind\": \"bulk\", \"bulk_density\": 0, \"specific_heat\": 900, \"composition\": { \"iron\": 1 } } ] }"), D.Components, Error));
 		FAARecipeTable BadRecipes;
 		TestFalse(TEXT("A recipe for an unknown building is refused"), BadRecipes.LoadFromJsonString(
 			TEXT("{ \"recipes\": [ { \"name\": \"x\", \"building\": \"castle\", \"batch_seconds\": 1, \"inputs\": [ { \"item\": \"clay\", \"amount\": 1 } ], \"outputs\": [ { \"item\": \"brick\", \"amount\": 1, \"rest\": true } ] } ] }"),
@@ -620,8 +542,8 @@ bool FAAProcessLineTest::RunTest(const FString& Parameters)
  * A cold machine runs slower; outside its window a machine stops; and the other reasons a
  * machine waits (no input, output full, frozen).
  *
- * Tolerances: a batch at speed s takes batch time / s within two steps of 1 s (and the little the
- * recipe's own heat warms the press).
+ * Tolerances: a batch is done when the seconds that passed, each counted at the speed the press had
+ * in it, add up to the batch time, within one step of 1 s.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAProcessStatesTest, "AASim.Process.ColdSlowsWindowStops", AASimTests::Flags)
 bool FAAProcessStatesTest::RunTest(const FString& Parameters)
@@ -652,8 +574,10 @@ bool FAAProcessStatesTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("The press takes two bars"), Processes.OfferInput(Machine, Bars), 2.0);
 		}
 		int32 DoneAt[3] = { -1, -1, -1 };
+		double Worked[3] = { 0.0, 0.0, 0.0 };  // seconds x speed until the first batch was done
 		float ColdSpeed = 0.0f;
-		for (int32 Step = 1; Step <= 200; ++Step)
+		const int32 Steps = FMath::CeilToInt32(5.0 * R.BatchSeconds);  // enough for two batches at half speed
+		for (int32 Step = 1; Step <= Steps; ++Step)
 		{
 			Heat.Step(Dt);
 			Processes.Step(Dt, Heat);
@@ -663,9 +587,10 @@ bool FAAProcessStatesTest::RunTest(const FString& Parameters)
 			}
 			for (const int32 Machine : { Warm, Cold, Frozen })
 			{
-				if (DoneAt[Machine] < 0 && Processes.GetMachine(Machine).Batches >= 1)
+				if (DoneAt[Machine] < 0)
 				{
-					DoneAt[Machine] = Step;
+					Worked[Machine] += Dt * Processes.GetMachine(Machine).Speed;
+					DoneAt[Machine] = Processes.GetMachine(Machine).Batches >= 1 ? Step : -1;
 				}
 			}
 		}
@@ -674,8 +599,8 @@ bool FAAProcessStatesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("The cold press runs at about half speed"), ColdSpeed > 0.45f && ColdSpeed < 0.56f);
 		// The heat world steps first, so a machine reads its temperature before its first process step.
 		TestTrue(FString::Printf(TEXT("The warm press takes the batch time (%d s)"), DoneAt[Warm]), FMath::Abs(DoneAt[Warm] - R.BatchSeconds) <= 2.0);
-		TestTrue(FString::Printf(TEXT("The cold press takes batch time / speed (%d s against %.1f s)"), DoneAt[Cold], R.BatchSeconds / ColdSpeed),
-			FMath::Abs(DoneAt[Cold] - R.BatchSeconds / ColdSpeed) <= 3.0);
+		TestTrue(FString::Printf(TEXT("The cold press takes batch time / speed (%d s, which at its speed are %.1f s of work, for a batch of %.0f s)"), DoneAt[Cold], Worked[Cold], R.BatchSeconds),
+			Worked[Cold] >= R.BatchSeconds * (1.0 - 1.0e-6) && Worked[Cold] <= R.BatchSeconds + Dt);
 		TestTrue(TEXT("The cold press is slower than the warm one"), DoneAt[Cold] > DoneAt[Warm] + 10);
 		TestEqual(TEXT("The frozen press makes nothing"), Processes.GetMachine(Frozen).Batches, static_cast<int64>(0));
 		TestEqual(TEXT("...its state says it is stopped"), Processes.GetMachine(Frozen).State, EAAProcessState::Stopped);
@@ -871,6 +796,72 @@ bool FAAProcessSaveTest::RunTest(const FString& Parameters)
 			FAAProcessSystem Cutting;
 			TestFalse(FString::Printf(TEXT("A save cut short by %d bytes is refused"), Cut), Cutting.Serialize(Reader3, World.Heat.NumMachines()));
 		}
+	}
+	return true;
+}
+
+/**
+ * What the machines without a fire give off at full speed, in real watts: crusher 5 kW, press 8 kW
+ * whatever it presses, assembler 2 kW (the lead's decision of 25 December 2026, for table 4 of spec 004).
+ * One batch of each, from goods as warm as the machine. Tolerance: 1e-6 relative.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAProcessWorkingHeatTest, "AASim.Process.WorkingHeat", AASimTests::Flags)
+bool FAAProcessWorkingHeatTest::RunTest(const FString& Parameters)
+{
+	FProcessData D;
+	if (!D.Load(*this))
+	{
+		return false;
+	}
+	struct FCase
+	{
+		const TCHAR* Recipe;
+		const TCHAR* Building;
+		double Watts;
+		FIntVector Size;  // cells, as the machines of the game are
+	};
+	const FCase Cases[] = { { TEXT("crushed_ore"), TEXT("crusher"), 5000.0, FIntVector(2, 3, 2) }, { TEXT("wrought_iron"), TEXT("press"), 8000.0, FIntVector(2, 2, 3) },
+		{ TEXT("iron_plate_and_rod"), TEXT("press"), 8000.0, FIntVector(2, 2, 3) }, { TEXT("copper_wire"), TEXT("press"), 8000.0, FIntVector(2, 2, 3) },
+		{ TEXT("frame"), TEXT("assembler"), 2000.0, FIntVector(3, 3, 2) }, { TEXT("coil"), TEXT("assembler"), 2000.0, FIntVector(3, 3, 2) } };
+	for (const FCase& Case : Cases)
+	{
+		const FAARecipe& R = D.Recipes[D.Recipes.Find(Case.Recipe)];
+		TestEqual(FString::Printf(TEXT("%s is made in the %s"), Case.Recipe, Case.Building), D.Buildings[R.Building].Name, FString(Case.Building));
+		FAASimWorld World;
+		D.InitHeat(World.Heat);
+		World.Processes.Init(D.Components, D.Items, D.Buildings, D.Recipes);
+		const FAACellBox Box(FIntVector(0, 0, 0), Case.Size);
+		const int32 Machine = D.AddMachine(World.Processes, World.Heat, Case.Recipe, Box, 290.0f);
+		if (!TestTrue(FString::Printf(TEXT("%s: the machine is added"), Case.Recipe), Machine >= 0))
+		{
+			return false;
+		}
+		for (const FAARecipeInput& Input : R.Inputs)
+		{
+			FAALot Lot = D.Items.MakeLot(Input.Item, Input.Amount, 290.0);
+			World.Processes.OfferInput(Machine, Lot);
+		}
+		const FAAProcessMachine& M = World.Processes.GetMachine(Machine);
+		const double Start = World.Heat.GetTotalEnergy();
+		int32 Seconds = 0;
+		bool bFullSpeed = true;
+		double Lowest = 1.0e9;
+		double Highest = 0.0;
+		while (M.Batches == 0 && Seconds < 1000)
+		{
+			World.Step(1.0f);
+			++Seconds;
+			bFullSpeed &= M.Speed == 1.0 && (M.State == EAAProcessState::Running || M.Batches == 1);
+			if (M.Batches == 0)
+			{
+				Lowest = FMath::Min(Lowest, M.BodyWatts);
+				Highest = FMath::Max(Highest, M.BodyWatts);
+			}
+		}
+		TestTrue(FString::Printf(TEXT("%s: one batch at full speed takes its %.0f s"), Case.Recipe, R.BatchSeconds), bFullSpeed && Seconds == FMath::RoundToInt32(R.BatchSeconds));
+		TestTrue(FString::Printf(TEXT("%s: %.0f W all the time (%.3f to %.3f)"), Case.Recipe, Case.Watts, Lowest, Highest), FMath::Abs(Lowest - Case.Watts) <= 1.0e-6 * Case.Watts && FMath::Abs(Highest - Case.Watts) <= 1.0e-6 * Case.Watts);
+		const double Mean = (World.Heat.GetTotalEnergy() - Start - M.LotHeatJoules) / R.BatchSeconds;
+		TestTrue(FString::Printf(TEXT("%s: and that is what its cells took over the batch (%.3f W)"), Case.Recipe, Mean), FMath::Abs(Mean - Case.Watts) <= 1.0e-6 * Case.Watts);
 	}
 	return true;
 }

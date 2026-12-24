@@ -106,7 +106,8 @@ public:
 
 	/**
 	 * Writes the whole world (heat cells, machines, fluid networks, exchangers, belts and the lots
-	 * on them) into OutBytes, in a versioned binary format with a checksum.
+	 * on them, process machines, their fires, stores) into OutBytes, in a versioned binary format
+	 * with a checksum.
 	 */
 	bool Save(TArray<uint8>& OutBytes);
 	/**

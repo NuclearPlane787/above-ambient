@@ -96,6 +96,27 @@ namespace AALimits
 	constexpr double MaxBatchAmount = 1.0e9;
 	/** Joules a batch gives or takes (divided by the time scale). */
 	constexpr double MaxBatchJoules = 1.0e15;
+	/** Recipes one machine may have in its list. */
+	constexpr int32 MaxMachineRecipes = 64;
+
+	// ---- Fires (spec 004, A5) ----
+	/** J/kg, divided by the time scale. Heat of a fuel (0: no fire burns it). The most there is, uranium, gives 8e13 before that. */
+	constexpr double MinFuelHeat = 1.0;
+	constexpr double MaxFuelHeat = 1.0e14;
+	/** Watts. The most one fire burns: a gigawatt, as MaxMachineWatts. */
+	constexpr double MaxFireWatts = 1.0e9;
+	/** Kinds of fuel one fire takes. */
+	constexpr int32 MaxFuels = 16;
+	/** Share of a fire's heat that may go up the flue. Below 1, or the fire could never heat anything. */
+	constexpr double MaxFlueShare = 0.99;
+	/** J/K, divided by the time scale. Heat capacity of a hearth (0: none), from a crucible to a blast furnace and more. */
+	constexpr double MinHearthHeatCapacity = 1.0;
+	constexpr double MaxHearthHeatCapacity = 1.0e9;
+	/** W/K. From a hearth to the machine around it. */
+	constexpr double MaxShellConductance = 1.0e6;
+	/** kg. What a machine weighs to the heat solver (0: what its body material says). */
+	constexpr double MinHeatMass = 1.0e-3;
+	constexpr double MaxHeatMass = 1.0e9;
 
 	/** Kinds of wall a world may have (walls on cell faces, spec 003a). */
 	constexpr int32 MaxWallTypes = 64;

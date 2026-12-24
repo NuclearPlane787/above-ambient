@@ -570,6 +570,7 @@ bool FAAHotChargingTest::RunTest(const FString& Parameters)
 		double LotHeat = 0.0;
 		double RecipeHeat = 0.0;
 		double ProductsKelvin = 0.0;
+		double ProductsCapacity = 0.0;  // J/K: mass x specific heat of bars and slag
 	};
 	const auto Press = [&](double BloomKelvin, FRun& Out)
 	{
@@ -594,7 +595,7 @@ bool FAAHotChargingTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("The bloom's heat went into the buffer with it"), Processes.GetMachine(Machine).Inputs[0].Energy, ChargeEnergy);
 		TestEqual(TEXT("...and left the lot in hand"), Charge.Energy, 0.0);
-		for (int32 Step = 0; Step < 60 && Processes.GetMachine(Machine).Batches < 1; ++Step)
+		for (int32 Step = 0; Step < R.BatchSeconds + 10.0 && Processes.GetMachine(Machine).Batches < 1; ++Step)
 		{
 			Heat.Step(1.0f);
 			Processes.Step(1.0f, Heat);
@@ -610,6 +611,10 @@ bool FAAHotChargingTest::RunTest(const FString& Parameters)
 		Out.RecipeHeat = M.HeatJoules;
 		Out.PressRise = Heat.GetMachine(M.HeatMachine).MeanTemperature - 293.15;
 		Out.ProductsKelvin = D.Items.TemperatureOf(M.Outputs[0]);
+		for (const FAALot& Lot : M.Outputs)
+		{
+			Out.ProductsCapacity += D.Items.MassOf(Lot) * D.Items[Lot.Item].SpecificHeat;
+		}
 		// The lots' books: what the bloom brought = what the products hold + what went into the press.
 		TestTrue(FString::Printf(TEXT("Bloom at %.0f K: its heat is in the products or in the press (%.3f = %.3f + %.3f J)"), BloomKelvin, ChargeEnergy, Products, M.LotHeatJoules),
 			FMath::Abs(ChargeEnergy - Products - M.LotHeatJoules - M.EnergyVented) <= 1.0e-9 * ChargeEnergy);
@@ -636,10 +641,14 @@ bool FAAHotChargingTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A bloom at the press's own temperature brings next to nothing (under 5 % of what the hot one brings)"), FMath::Abs(Cold.LotHeat) < 0.05 * Hot.LotHeat);
 	TestTrue(TEXT("A hot bloom brings heat in"), Hot.LotHeat > 0.0);
 	TestTrue(FString::Printf(TEXT("The press ends warmer for it (%.3f against %.3f K)"), Hot.PressRise, Cold.PressRise), Hot.PressRise > Cold.PressRise + 1.0);
-	// By hand: the bloom cools from 1,400 K to the press's final temperature; the press takes that heat.
-	const double HandHeat = BloomItem.MassPerPiece * BloomItem.SpecificHeat * (1400.0 - Hot.ProductsKelvin);
-	TestTrue(FString::Printf(TEXT("The heat brought in is the bloom's mass x specific heat x its cooling, within 3 %% (%.0f against %.0f J)"), Hot.LotHeat, HandHeat),
-		FMath::Abs(Hot.LotHeat - HandHeat) <= 0.03 * HandHeat);
+	// By hand: the bloom cools from 1,400 K to the press's final temperature and the press takes that heat,
+	// less what bars and slag hold more than the bloom would at that temperature (see above).
+	const double BloomCapacity = BloomItem.MassPerPiece * BloomItem.SpecificHeat;
+	const double Cooling = BloomCapacity * (1400.0 - Hot.ProductsKelvin);
+	const double HandHeat = Cooling - (Hot.ProductsCapacity - BloomCapacity) * Hot.ProductsKelvin;
+	TestTrue(FString::Printf(TEXT("The heat brought in is the bloom's mass x specific heat x its cooling, less what the products hold more (%.1f against %.1f J)"), Hot.LotHeat, HandHeat),
+		FMath::Abs(Hot.LotHeat - HandHeat) <= 1.0e-9 * HandHeat);
+	TestTrue(FString::Printf(TEXT("...and that second part is small (%.1f %% of the cooling)"), 100.0 * (Cooling - HandHeat) / Cooling), FMath::Abs(Cooling - HandHeat) < 0.05 * Cooling);
 	TestEqual(TEXT("The recipe's own heat is the same either way"), Hot.RecipeHeat, Cold.RecipeHeat, 1.0e-9 * R.HeatJoules);
 	return true;
 }

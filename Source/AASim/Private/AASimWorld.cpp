@@ -218,7 +218,7 @@ uint64 FAASimWorld::ComputeStateHash() const
 //   4 bytes   "AASW"
 //   uint32    version (SaveVersion)
 //   uint64    length of the body in bytes
-//   body      world counters, heat world, fluid system, exchangers, belts
+//   body      world counters, heat world, fluid system, exchangers, belts, process machines and stores
 //   uint64    FNV-1a hash of the body
 // ---------------------------------------------------------------------------------------------
 

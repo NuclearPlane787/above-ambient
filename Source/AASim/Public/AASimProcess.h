@@ -80,24 +80,25 @@ private:
  *
  * With a hearth (a kiln, a bloomery) the heat goes into the hearth, one temperature inside the
  * machine, and from there through the shell into the machine's cells. Without one (a stove) it goes
- * straight into the cells. All numbers are real ones except the hearth's heat capacity, which is
- * given already divided by the time scale.
+ * straight into the cells. Watts and W/K are real; the heat capacity is divided by the time scale.
  */
 struct FAAFire
 {
-	/** Names of the items it burns, in the order they go: the first one that is there is burnt first. */
+	/** Names of the items it burns (bulk goods with a FuelHeat), in the order they go: the first one that is there is burnt first. */
 	TArray<FString> Fuels;
 	/** The most it burns, W of fuel heat. 0: this building has no fire. */
 	double MostWatts = 0.0;
 	/** Share of the fuel's heat that is lost up the flue at once, from 0 to below 1. */
 	double FlueShare = 0.0;
-	/** J/K of the hearth, already scaled. 0: no hearth. */
+	/** J/K of the hearth, divided by the time scale. 0: no hearth. */
 	double HearthHeatCapacity = 0.0;
 	/** W/K from the hearth through the shell to the machine's cells. */
 	double ShellConductance = 0.0;
 
 	bool Exists() const { return MostWatts > 0.0; }
 	bool HasHearth() const { return Exists() && HearthHeatCapacity > 0.0; }
+	/** Every number within AALimits, each fuel named once; and no half fires: without MostWatts nothing else is given, without a hearth no shell. */
+	bool IsUsable() const;
 };
 
 /** A kind of process building: one entry under "types" in Data/machines.json. */
@@ -117,7 +118,9 @@ struct FAABuildingType
 class AASIM_API FAABuildingTable
 {
 public:
-	bool LoadFromJsonString(const FString& Json, FString& OutError);
+	/** Reads Data/machines.json style text. Heat capacities of hearths in the text are real; they are divided by the time scale. */
+	bool LoadFromJsonString(const FString& Json, FString& OutError, double InTimeScale = 1.0);
+	/** The same from a file, with the time scale of <project>/Data/scale.json. */
 	bool LoadFromFile(const FString& Path, FString& OutError);
 	/** Loads <project>/Data/machines.json. */
 	bool LoadDefault(FString& OutError);
@@ -129,6 +132,8 @@ public:
 
 	/** The "defaults" of the file: what a type that does not say otherwise gets. */
 	FAAMachineThresholds Defaults;
+	/** What the hearths' heat capacities were divided by when the table was loaded (1 if it was built by hand). */
+	double TimeScale = 1.0;
 
 	void Serialize(FArchive& Ar, bool& bOutOk);
 
@@ -223,6 +228,11 @@ public:
 	 * reaction whose two sides differ in mass by more than 1 part in 10,000.
 	 */
 	int32 Add(const FAARecipe& Recipe, int32 NumComponents, int32 NumItems, int32 NumBuildings);
+	/**
+	 * Whether a type of building can work by a recipe. One with a hearth needs a window with both
+	 * ends given: its fire aims at the middle. One with a fire but no hearth (a stove) makes nothing.
+	 */
+	static bool FitsBuilding(const FAARecipe& Recipe, const FAABuildingType& Building);
 	int32 Find(const TCHAR* Name) const;
 	int32 Num() const { return Recipes.Num(); }
 	const FAARecipe& operator[](int32 Index) const { return Recipes[Index]; }
@@ -332,15 +342,16 @@ struct FAAProcessMachine
 	double MassIn = 0.0;        // kg that went into finished batches
 	double MassOut = 0.0;       // kg of goods those made
 	double MassVented = 0.0;    // kg that left them as gas
-	// The heat books, joules. With a hearth:  Fuel + Heat + HearthStart = Shell + Flue + Hearth.
-	// Without one:  Fuel = Shell + Flue, and the recipes' heat goes straight into the cells.
+	// The heat books, joules. With a hearth:  Fuel + Heat + LotHeat + HearthStart = Shell + Flue + Hearth.
+	// A stove:  Fuel = Shell + Flue.  Any other machine: Heat + LotHeat went straight into its cells.
 	double FuelJoules = 0.0;    // heat of the fuel burnt
 	double FlueJoules = 0.0;    // up the flue
 	double ShellJoules = 0.0;   // from the hearth through the shell, or from a stove's fire, into the machine's cells
 	double HeatJoules = 0.0;    // recipe heat given (negative: taken)
-	// Hot charging (003a, stage F): what the lots brought in, less what the products and the vent carry
-	// off at the temperature of the machine's body, goes into the machine's cells when a batch finishes.
-	double LotHeatJoules = 0.0;    // so far, into the cells (negative: cold lots took heat from the machine)
+	// Hot charging (003a, stage F): what the lots brought in, less what the products and the gas carry off.
+	// Those leave at the temperature of the machine's BODY, also out of a hearth: what they had more
+	// or less than that when they came is the hearth's.
+	double LotHeatJoules = 0.0;    // so far, into the hearth or the cells (negative: cold lots took heat)
 	double EnergyVented = 0.0;     // joules the vented gas and the smoke carried off so far, as heat of the goods they came from
 };
 
@@ -417,8 +428,8 @@ public:
 	/**
 	 * Removes a machine, here and in the heat world. Everything that is in it is added to OutGoods:
 	 * the batch in hand, both buffers, the part of a piece that was not whole yet, unburnt fuel. The
-	 * heat of its hearth is gone with it (and booked, see GetHearthJoulesRemoved). False, and nothing
-	 * changes, if there is no such machine.
+	 * heat of its hearth is gone with it (and booked: GetHearthJoulesAdded goes down by it). False,
+	 * and nothing changes, if there is no such machine.
 	 */
 	bool RemoveMachine(FAAHeatWorld& Heat, int32 Machine, TArray<FAALot>& OutGoods);
 	/** Whether an index is in use. */
@@ -438,7 +449,9 @@ public:
 	 * input buffers as far as the new recipes take them and there is room; and what is left after
 	 * that is added to OutGoods, or, if OutGoods is null, stays in the machine among its Outputs
 	 * for TakeOutput. No gram and no joule of the goods is lost.
-	 * False, and nothing changes, if there is no such machine or a recipe is not one of its type.
+	 * The heat a batch that is given up has given or taken so far is not undone.
+	 * False, and nothing changes, if there is no such machine, a recipe is not one of its type or
+	 * comes twice, or there are more than AALimits::MaxMachineRecipes.
 	 */
 	bool SetRecipes(int32 Machine, TConstArrayView<int32> InRecipes, TArray<FAALot>* OutGoods = nullptr);
 
@@ -455,6 +468,9 @@ public:
 	 * and with the batch in hand. False, and nothing changes, if there is no such machine or store.
 	 */
 	bool LinkStore(int32 Machine, int32 Store);
+
+	/** Makes a machine's hearth this hot (or cold) at once, for scenarios and tests; booked like a hearth that was added so. False if it has no hearth or the temperature is not usable. */
+	bool SetHearthKelvin(int32 Machine, double Kelvin);
 
 	/**
 	 * Offers a lot to a machine that has no store. What it burns goes into the firebox first, as much
@@ -534,22 +550,50 @@ public:
 	double GetFuelJoules() const { return TotalFuelJoules; }
 	double GetFlueJoules() const { return TotalFlueJoules; }
 	double GetShellJoules() const { return TotalShellJoules; }
-	/** Joules recipes gave to hearths (negative: took). */
-	double GetHearthRecipeJoules() const { return TotalHearthRecipeJoules; }
+	/** Joules all recipes gave (negative: took), to hearths and to the cells of machines without one. */
+	double GetRecipeJoules() const { return TotalRecipeJoules; }
+	/** Joules batches gave to hearths (negative: took): the recipes' heat, and what the goods brought less what they carried off. */
+	double GetHearthBatchJoules() const { return TotalHearthBatchJoules; }
 	/** Joules in all hearths now. */
 	double GetHearthJoules() const;
 	/** Joules that came with the hearths of machines when they were added, less what went with those that were removed. */
 	double GetHearthJoulesAdded() const { return TotalHearthJoulesAdded; }
-	// Over all machines:  Fuel + HearthRecipe + HearthAdded = Shell + Flue + Hearth.
+	// Over all hearths and stoves:  Fuel + HearthBatch + HearthAdded = Shell + Flue + Hearth.
+	// Over everything, cells, lots and hearths:  what they hold + Flue + EnergyVented - Fuel - Recipe
+	// changes only by what comes in or goes out some other way.
 
 	uint64 ComputeStateHash() const;
 	/** Saves or loads everything, tables included. On a load that fails the system is left empty. NumHeatMachines: so a loaded machine cannot point outside the heat world. */
 	bool Serialize(FArchive& Ar, int32 NumHeatMachines);
 
 private:
-	double InputCapacity(const FAAProcessMachine& Machine, int32 InputIndex) const;
-	double OutputCapacity(const FAAProcessMachine& Machine, int32 OutputIndex) const;
-	bool FinishBatch(FAAProcessMachine& Machine, FAAHeatWorld& Heat);
+	struct FJoules;
+
+	/** What follows from the tables: each building's fuels as items. False if they do not fit together. */
+	bool SetUpTables();
+
+	// Goods. "There" means in the machine's store if it is linked to one, else in its input buffers.
+	double InputCapacity(const FAAProcessMachine& Machine, int32 Item) const;
+	double FireboxRoom(const FAAProcessMachine& Machine, int32 Fuel, double Seconds) const;
+	double Available(const FAAProcessMachine& Machine, int32 Item) const;
+	int32 MissingInput(const FAAProcessMachine& Machine, const FAARecipe& Recipe) const;
+	int32 ChooseRecipe(const FAAProcessMachine& Machine) const;
+	void StartBatch(FAAProcessMachine& Machine);
+	void Keep(FAAProcessMachine& Machine, FAALot& Lot);
+	void GiveBack(FAAProcessMachine& Machine, FAALot& Lot, TArray<FAALot>* OutGoods);
+	void HandOut(FAAProcessMachine& Machine);
+	template <typename FuncType>
+	void ForEachLotInMachines(FuncType&& Func) const;
+
+	// One step of one machine.
+	void StepPlain(FAAProcessMachine& Machine, double Dt, FAAHeatWorld& Heat, FJoules& Joules);
+	void StepStove(FAAProcessMachine& Machine, double Dt, FAAHeatWorld& Heat, FJoules& Joules);
+	void StepHearth(FAAProcessMachine& Machine, double Dt, FAAHeatWorld& Heat, FJoules& Joules);
+	void Work(FAAProcessMachine& Machine, double Seconds, double Kelvin, double BodyKelvin, FJoules& Joules);
+	bool FinishBatch(FAAProcessMachine& Machine, double BodyKelvin, FJoules& Joules);
+	double Burn(FAAProcessMachine& Machine, double Joules);
+
+	bool SerializeMachine(FArchive& Ar, FAAProcessMachine& Machine, int32 NumHeatMachines);
 
 	int32 NumComponents = 0;
 	FAAItemTable Items;
@@ -566,12 +610,15 @@ private:
 	double TotalFuelJoules = 0.0;
 	double TotalFlueJoules = 0.0;
 	double TotalShellJoules = 0.0;
-	double TotalHearthRecipeJoules = 0.0;
+	double TotalRecipeJoules = 0.0;
+	double TotalHearthBatchJoules = 0.0;
 	double TotalHearthJoulesAdded = 0.0;
 	TArray<double> VentedByComponent;
 	TArray<double> SmokeByComponent;
 	TArray<int64> BatchesByRecipe;
 
-	// Worked out from the tables by Init.
+	// Worked out, not saved.
 	TArray<TArray<int32>> FuelsOf;  // per building type: item indices, first choice first
+	int32 FirstFreeMachine = 0;     // no index below these is free
+	int32 FirstFreeStore = 0;
 };

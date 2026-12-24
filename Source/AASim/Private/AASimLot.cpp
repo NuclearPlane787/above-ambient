@@ -620,7 +620,7 @@ bool FAAComponentTable::LoadFromJsonString(const FString& Json, FString& OutErro
 	for (const FAAJsonValue& Entry : List->Items)
 	{
 		FAAComponent Component;
-		if (!Entry.GetString(TEXT("name"), Component.Name) || Component.Name.IsEmpty() || Find(*Component.Name) >= 0)
+		if (!Entry.GetString(TEXT("name"), Component.Name) || !AASim::NameIsUsable(Component.Name) || Find(*Component.Name) >= 0)
 		{
 			OutError = FString::Printf(TEXT("components: entry %d needs a unique name"), Components.Num());
 			Components.Reset();

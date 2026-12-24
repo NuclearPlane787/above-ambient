@@ -63,6 +63,11 @@ namespace AASim
 	AASIM_API bool LoadTimeScale(double& OutTimeScale, FString& OutError);
 	/** The same from text like that file's. */
 	AASIM_API bool ParseTimeScale(const FString& Json, double& OutTimeScale, FString& OutError);
+	/**
+	 * Whether a thing in a table may be called this: 1 to 128 plain characters (space to ~). The data
+	 * uses nothing else, and only such a name is sure to come back from a save as it was.
+	 */
+	bool NameIsUsable(const FString& Name);
 	/** Whether a table may be loaded with this time scale: a number from AALimits::MinTimeScale to MaxTimeScale. */
 	AASIM_API bool TimeScaleIsUsable(double TimeScale);
 	/**

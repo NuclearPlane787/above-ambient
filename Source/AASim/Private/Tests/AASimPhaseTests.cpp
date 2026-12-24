@@ -51,7 +51,7 @@ namespace
 		return Params;
 	}
 
-	bool LoadFluids(FAutomationTestBase& Test, FAAFluidTable& Fluids)
+	bool LoadPhaseFluids(FAutomationTestBase& Test, FAAFluidTable& Fluids)
 	{
 		FString Error;
 		if (!LoadFastFluids(Fluids, Error))
@@ -346,7 +346,7 @@ bool FAAPhasePipeTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
 	FAAFluidTable Fluids;
-	if (!LoadFastMaterials(*this, Materials) || !LoadFluids(*this, Fluids))
+	if (!LoadFastMaterials(*this, Materials) || !LoadPhaseFluids(*this, Fluids))
 	{
 		return false;
 	}
@@ -565,7 +565,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPhaseTankTest, "AASim.Phase.TankBoilsAndVent
 bool FAAPhaseTankTest::RunTest(const FString& Parameters)
 {
 	FAAFluidTable Fluids;
-	if (!LoadFluids(*this, Fluids))
+	if (!LoadPhaseFluids(*this, Fluids))
 	{
 		return false;
 	}
@@ -703,7 +703,7 @@ bool FAAPhaseExchangerTest::RunTest(const FString& Parameters)
 	FAAMaterialTable Materials;
 	FAAMaterialTable Data;
 	FAAFluidTable Fluids;
-	if (!LoadBehindInsulator(*this, Materials, Data) || !LoadFluids(*this, Fluids))
+	if (!LoadBehindInsulator(*this, Materials, Data) || !LoadPhaseFluids(*this, Fluids))
 	{
 		return false;
 	}
