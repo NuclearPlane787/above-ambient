@@ -188,10 +188,6 @@ bool FAAPanelNumbersTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a little is not nothing"), Percent(0.002).ToString(), FString(TEXT("1 %")));
 	TestEqual(TEXT("nothing"), Percent(0.0).ToString(), FString(TEXT("0 %")));
 	TestEqual(TEXT("no number"), Percent(std::numeric_limits<double>::quiet_NaN()).ToString(), FString(TEXT("0 %")));
-	TestEqual(TEXT("a minute and a half"), Duration(90.0).ToString(), FString(TEXT("1:30")));
-	TestEqual(TEXT("rounded up: no 0:00 while it runs"), Duration(0.2).ToString(), FString(TEXT("0:01")));
-	TestEqual(TEXT("hours"), Duration(3900.0).ToString(), FString(TEXT("1 h 05 min")));
-	TestEqual(TEXT("endless"), Duration(std::numeric_limits<double>::infinity()).ToString(), FString(TEXT("0:00")));
 	TestEqual(TEXT("small power"), Kilowatts(0.84).ToString(), FString(TEXT("0.8 kW")));
 	TestEqual(TEXT("power"), Kilowatts(34.4).ToString(), FString(TEXT("34 kW")));
 	TestEqual(TEXT("just under ten"), Kilowatts(9.96).ToString(), FString(TEXT("10 kW")));
@@ -318,6 +314,73 @@ bool FAAPanelLayoutTest::RunTest(const FString& Parameters)
 			// The night's panel is top left, the room top right, the tools at the bottom.
 			TestTrue(What + TEXT(": leaves room above and below"), Area.Min.Y >= 40.0 && Area.Max.Y <= 960.0);
 		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelTimeTest, "AboveAmbient.Panels.OnlyTheClocksTime", AATests::Flags)
+bool FAAPanelTimeTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	AATests::FTestWorld World(false);
+	// "4:00" for four minutes of play, "5 kg a minute": the clock beside it runs 36 times as fast.
+	auto CheckTimes = [this](const FAAHudPainter& Painter, const FString& What)
+	{
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			for (int32 At = 1; At + 2 < Mark.Text.Len(); ++At)
+			{
+				if (Mark.Text[At] == TEXT(':') && FChar::IsDigit(Mark.Text[At - 1]) && FChar::IsDigit(Mark.Text[At + 1]))
+				{
+					TestTrue(What + TEXT(": a time with a colon is one of the clock: ") + Mark.Text, At >= 2 && FChar::IsDigit(Mark.Text[At - 2]) && FChar::IsDigit(Mark.Text[At + 2]));
+				}
+			}
+			TestFalse(What + TEXT(": by the hour, not by the minute: ") + Mark.Text, Mark.Text.Contains(TEXT("a minute")) || Mark.Text.Contains(TEXT("a second")) || Mark.Text.Contains(TEXT("seconds")));
+		}
+	};
+	int32 Left = 0;
+	for (const FString& Name : AAShowView::Names())
+	{
+		for (const FIntPoint& Screen : Screens)
+		{
+			FAAHudPainter Painter(Screen.X, Screen.Y);
+			FMachineScene Machine;
+			FStoreScene Store;
+			TArray<FButton> Buttons;
+			if (AAShowView::MakeStore(*World.Get(), Name, Store))
+			{
+				DrawStore(Painter, Store);
+			}
+			else if (AAShowView::MakeMachine(*World.Get(), Name, Machine))
+			{
+				DrawMachine(Painter, Machine, FVector2D(-1.0, -1.0), Buttons);
+				for (const FChoice& Choice : ChoicesOf(Machine))
+				{
+					FVector2D Where;
+					TestTrue(Name + TEXT(": how long a batch of this takes, in full: ") + Choice.Name.ToString(), Choice.BatchSeconds <= 0.0 || FindText(Painter, ClockSpan(ClockHours(Choice.BatchSeconds)).ToString(), Where));
+				}
+				const FAARecipeView* InHand = Machine.Recipes.FindByPredicate([&Machine](const FAARecipeView& Recipe) { return Recipe.Id == Machine.View.Recipe; });
+				if (InHand && Machine.View.Work == EAAWork::Working && Machine.View.Speed > 0.0)
+				{
+					FVector2D Where;
+					const FString Still = ClockSpan(ClockHours(InHand->BatchSeconds * (1.0 - Machine.View.Progress) / Machine.View.Speed)).ToString() + TEXT(" left");
+					TestTrue(Name + TEXT(": how long this one still takes, in full: ") + Still, FindText(Painter, Still, Where));
+					++Left;
+				}
+			}
+			CheckTimes(Painter, Name);
+		}
+	}
+	TestTrue(FString::Printf(TEXT("Windows with a batch in hand were looked at: %d"), Left), Left >= 20);
+
+	// By hand: the bloomery's batch is 240 s of play, 2 h 24 min of the clock.
+	FMachineScene Bloomery;
+	if (TestTrue(TEXT("A bloomery at work"), AAShowView::MakeMachine(*World.Get(), TEXT("Bloomery"), Bloomery)))
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		TArray<FButton> Buttons;
+		DrawMachine(Painter, Bloomery, FVector2D(-1.0, -1.0), Buttons);
+		TestTrue(TEXT("A bloom in 2 h 24 min"), Shows(Painter, TEXT("2 h 24 min")));
 	}
 	return true;
 }

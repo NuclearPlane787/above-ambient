@@ -77,17 +77,6 @@ FText AAPanels::Percent(double Share)
 	return FText::Format(NSLOCTEXT("AboveAmbient", "Panel_Percent", "{0} %"), FText::AsNumber(Whole));
 }
 
-FText AAPanels::Duration(double Seconds)
-{
-	const double Whole = FMath::Clamp(FMath::IsFinite(Seconds) ? FMath::CeilToDouble(Seconds - 1.0e-6) : 0.0, 0.0, 3.6e6);
-	const int32 Total = static_cast<int32>(Whole);
-	if (Total >= 3600)
-	{
-		return FText::Format(NSLOCTEXT("AboveAmbient", "Panel_HoursMinutes", "{0} h {1} min"), FText::AsNumber(Total / 3600), FText::FromString(FString::Printf(TEXT("%02d"), Total / 60 % 60)));
-	}
-	return FText::FromString(FString::Printf(TEXT("%d:%02d"), Total / 60, Total % 60));
-}
-
 FText AAPanels::Kilowatts(double Kilowatts, bool bSigned)
 {
 	const int32 Digits = FMath::Abs(Kilowatts) < 9.95 ? 1 : 0;

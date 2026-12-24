@@ -27,13 +27,15 @@ namespace AAPanels
 	FText DegreesShortOf(double Celsius, double Limit);
 	/** "79 %". Rounded down, so that 79.9 % is not 80 %, but at least 1 % of anything that moves at all. */
 	FText Percent(double Share);
-	/** "1:30" for a minute and a half, "1 h 05 min" from an hour up. */
-	FText Duration(double Seconds);
 	/** "19 kW", "0.8 kW"; bSigned: "+19 kW". */
 	FText Kilowatts(double Kilowatts, bool bSigned = false);
 	/** "09:42" */
 	FText ClockText(double Hours);
-	/** Hours of the game's clock in which the sim goes on by this many seconds. Every time a window names goes through here or the next one. */
+	/**
+	 * Hours of the game's clock in which the sim goes on by this many seconds. The recipes and the sim count in
+	 * seconds of play, the player reads the clock: every time and every rate in a window goes through here or
+	 * the next one, so that all of them are in the clock's time.
+	 */
 	double ClockHours(double SimSeconds);
 	/** What is used up in a minute of the sim, by the hour of the clock. */
 	double PerClockHour(double PerSimMinute);

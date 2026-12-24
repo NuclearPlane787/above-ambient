@@ -325,14 +325,14 @@ namespace AAMachineWindowParts
 		const double Right = X + Width - 14.0;
 		if (Choice.BatchSeconds > 0.0)
 		{
-			Painter.TextIn(DetailX, TextY + 1.0, Right - 190.0 - DetailX, Choice.Detail, 18.0, FAAHudPainter::Ink());
+			Painter.TextIn(DetailX, TextY + 1.0, Right - 214.0 - DetailX, Choice.Detail, 18.0, FAAHudPainter::Ink());
 			if (Choice.GoodsFor >= 0)
 			{
 				const FText Goods = Choice.GoodsFor > 99 ? NSLOCTEXT("AboveAmbient", "Choice_GoodsMany", "goods for 99+")
 					: FText::Format(NSLOCTEXT("AboveAmbient", "Choice_GoodsFor", "goods for {0}"), FText::AsNumber(Choice.GoodsFor));
-				Painter.TextIn(Right - 56.0, TextY + 2.0, 126.0, Goods, 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+				Painter.TextIn(Right - 104.0, TextY + 2.0, 102.0, Goods, 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
 			}
-			Painter.TextIn(Right, TextY + 1.0, 50.0, Duration(Choice.BatchSeconds), 18.0, FAAHudPainter::Ink(), EAAAlign::Right);
+			Painter.TextIn(Right, TextY + 1.0, 94.0, ClockSpan(ClockHours(Choice.BatchSeconds)), 18.0, FAAHudPainter::Ink(), EAAAlign::Right);
 		}
 		else
 		{
@@ -574,7 +574,7 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 		const double Progress = bInHand ? FMath::Clamp(View.Progress, 0.0, 1.0) : 0.0;
 		Painter.TextIn(Left, LineY, 190.0, bInHand ? Recipe->Name : NSLOCTEXT("AboveAmbient", "Machine_NoBatch", "No batch in hand"), 20.0, bInHand ? FAAHudPainter::Ink() : FAAHudPainter::Dim());
 		const double BarX = Left + 200.0;
-		const double BarW = Inner - 200.0 - 190.0;
+		const double BarW = Inner - 200.0 - 214.0;
 		Painter.Box(BarX, LineY + 5.0, BarW, 16.0, Faint(0.12));
 		Painter.Box(BarX, LineY + 5.0, BarW * Progress, 16.0, View.Work == EAAWork::Working ? State : FAAHudPainter::Dim());
 		if (bInHand)
@@ -582,7 +582,8 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 			Painter.Text(BarX + BarW + 66.0, LineY, Percent(Progress), 20.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
 			if (Speed > 0.0 && Recipe->BatchSeconds > 0.0)
 			{
-				Painter.TextIn(Right, LineY + 1.0, 116.0, FText::Format(NSLOCTEXT("AboveAmbient", "Machine_TimeLeft", "{0} left"), Duration(Recipe->BatchSeconds * (1.0 - Progress) / Speed)), 18.0, FAAHudPainter::Dim(), EAAAlign::Right);
+				Painter.TextIn(Right, LineY + 1.0, 138.0, FText::Format(NSLOCTEXT("AboveAmbient", "Machine_TimeLeft", "{0} left"), ClockSpan(ClockHours(Recipe->BatchSeconds * (1.0 - Progress) / Speed))),
+					18.0, FAAHudPainter::Dim(), EAAAlign::Right);
 			}
 		}
 	}
