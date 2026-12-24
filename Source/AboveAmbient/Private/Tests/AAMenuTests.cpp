@@ -263,6 +263,8 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	Says(TEXT("Nothing"), All, TEXT("No store within 40 m"));
 	Says(TEXT("Nothing"), All, TEXT("no crate left"));
 	SaysNot(TEXT("Nothing"), All, TEXT("missing"));
+	// The whole of it, not cut short: the station's hut was not paid for, and gives nothing back.
+	Says(TEXT("Nothing"), All, TEXT("\nRemove\ngives back what you paid for it\n"));
 
 	Rig.AddStore(FAAGoods({ { TEXT("timber"), 41.0 }, { TEXT("brick"), 6.0 }, { TEXT("iron_rod"), 3.0 }, { TEXT("crushed_hematite"), 500.0 } }));
 	All = Look(TEXT("Poor"));

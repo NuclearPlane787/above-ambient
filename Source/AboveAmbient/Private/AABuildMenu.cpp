@@ -317,7 +317,7 @@ private:
 		const double Y = Tile.Box.Min.Y + 11.0;
 		double X = Left + Painter.KeyCap(Left, Y, Tile.Key.GetDisplayName(false), 19.0) + 14.0;
 		X += Painter.Text(X, Y - 1.0, NSLOCTEXT("AboveAmbient", "Menu_Remove", "Remove"), 20.0, FAAHudPainter::Ink(), EAAAlign::Left, true) + 14.0;
-		Painter.TextIn(X, Y + 2.0, Tile.Box.Max.X - 12.0 - X, NSLOCTEXT("AboveAmbient", "Menu_RemoveUse", "gives back what a piece cost"), 17.0, FAAHudPainter::Dim());
+		Painter.TextIn(X, Y + 2.0, Tile.Box.Max.X - 12.0 - X, NSLOCTEXT("AboveAmbient", "Menu_RemoveUse", "gives back what you paid for it"), 17.0, FAAHudPainter::Dim());
 
 		// Beside it: how the menu works.
 		const double Right = Layout.Panel.Max.X - (Tile.Box.Min.X - Layout.Panel.Min.X);
