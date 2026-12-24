@@ -536,6 +536,50 @@ bool FAAFireFireboxTest::RunTest(const FString& Parameters)
 }
 
 /**
+ * A bloomery burns the charcoal it also needs for its blooms, out of the same store. With just enough
+ * for the bloom a cold one takes a few seconds' worth for its fire, and then waits for charcoal; with the six
+ * or seven kilograms more that it needs to get hot, it makes the bloom.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFireSharedFuelTest, "AASim.Fire.FuelThatIsAlsoGoods", AASimTests::Flags)
+bool FAAFireSharedFuelTest::RunTest(const FString& Parameters)
+{
+	FProcessData D;
+	FAASimWorld World;
+	if (!D.Load(*this))
+	{
+		return false;
+	}
+	const FSteadyRoom Room(D);
+	Room.Init(World, FireRoomKelvin);
+	FAAProcessSystem& P = World.Processes;
+	const int32 Charcoal = D.Items.Find(TEXT("charcoal"));
+	const int32 Recipe = D.Recipes.Find(TEXT("iron_bloom"));
+	const int32 Store = P.AddStore();
+	const auto Put = [&](const TCHAR* Item, double Kilograms)
+	{
+		FAALot Lot = D.Items.MakeLot(D.Items.Find(Item), Kilograms, FireRoomKelvin);
+		P.Put(Store, Lot);
+	};
+	Put(TEXT("crushed_hematite"), 40.0);
+	Put(TEXT("charcoal"), 20.0);
+	const int32 Bloomery = Room.AddMachine(World, TEXT("shaft_furnace"), 6, 6, Store);
+	P.SetRecipes(Bloomery, MakeArrayView(&Recipe, 1));
+	const FAAProcessMachine& M = P.GetMachine(Bloomery);
+	RunFor(World, 60.0);
+	const double Taken = 20.0 - P.Count(Store, Charcoal);
+	TestTrue(FString::Printf(TEXT("With 20 kg it takes %.2f for its fire and waits for charcoal"), Taken), M.State == EAAProcessState::WaitingForInput && M.WaitsFor == Charcoal && Taken > 0.0 && Taken <= 10.0 * 70000.0 / D.Items[Charcoal].FuelHeat + 1.0e-9);
+	TestTrue(TEXT("...with its fire out"), M.FireWatts == 0.0 && M.Batch.Num() == 0 && P.GetBurntKg(Bloomery, Charcoal) < 0.1);
+	Put(TEXT("charcoal"), 5.0);
+	RunFor(World, 300.0);
+	TestTrue(TEXT("With 25 kg it gets warmer, but still not hot"), M.State == EAAProcessState::WaitingForInput && M.WaitsFor == Charcoal && M.Batches == 0 && M.Batch.Num() == 0);
+	Put(TEXT("charcoal"), 7.0);
+	RunFor(World, 400.0);
+	TestTrue(FString::Printf(TEXT("With seven more it makes its bloom (%.2f kg burnt)"), P.GetBurntKg(Bloomery, Charcoal)), M.Batches == 1 && P.Count(Store, D.Items.Find(TEXT("iron_bloom"))) == 1.0);
+	TestEqual(TEXT("Every kilogram of charcoal is burnt, in the bloom, in the firebox or in the store"), P.GetBurntKg(Bloomery, Charcoal) + 20.0 + P.GetFuel(Bloomery, Charcoal) + P.Count(Store, Charcoal), 32.0, 1.0e-9);
+	return true;
+}
+
+/**
  * The books of every fire at every step, over a busy half hour with batches that give and take heat, goods
  * that come hot and cold, fuel that runs out, and steps of many lengths.
  * Tolerance: 1e-9 of the largest number in the books (the spec's), for each machine and for all together.
