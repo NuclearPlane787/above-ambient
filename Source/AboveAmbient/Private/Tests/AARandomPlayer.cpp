@@ -887,10 +887,13 @@ namespace AARandom
 				const bool bPlan = Plan.Has(Cell);
 				const uint8 Solid = bPlan ? Plan.Solid[Plan.At(Cell)] : 0;
 				const bool bRoom = bPlan && Solid == 0 && Part[Plan.At(Cell)] >= 2;
+				// A machine's zone also holds that of the air it stands in.
+				const int32 Air = Zone % UBridge::MachineZones;
+				const bool bRoomZone = Air >= UBridge::FirstRoomZone && Air < UBridge::FirstRoomZone + UBridge::NumRoomZones;
+				const bool bOutdoorZone = Air == UBridge::OutdoorZone || Air == UBridge::OutsideOfWallZone;
 				const bool bRight = Solid == 1 ? Zone == UBridge::FoundationZone
-					: Solid == 2 ? Zone >= UBridge::FirstMachineZone && Zone < UBridge::FirstMachineZone + UBridge::NumMachineZones
-					: bRoom ? Zone >= UBridge::FirstRoomZone && Zone < UBridge::FirstRoomZone + UBridge::NumRoomZones
-					: Zone == UBridge::OutdoorZone || Zone == UBridge::OutsideOfWallZone;
+					: Solid == 2 ? UBridge::IsMachineZone(Zone) && (bRoomZone || bOutdoorZone)
+					: !UBridge::IsMachineZone(Zone) && (bRoom ? bRoomZone : bOutdoorZone);
 				if (!bRight)
 				{
 					return FString::Printf(TEXT("the visor has cell %s in zone %d"), *Text(Cell), Zone);
@@ -912,7 +915,8 @@ namespace AARandom
 						return FString::Printf(TEXT("the visor still shows cell %s at %.4f C across axis %d, and it is %.4f C (zone %d)"), *Text(Cell), Copy.Cells[At][Axis] - Kelvin, Axis, Now[Axis] - Kelvin, Zone);
 					}
 				}
-				if (bSame && Copy.Cells[At].W != Now.W)
+				// Beyond the zone a machine's own temperature, in steps of an eighth of a kelvin.
+				if (bSame && (static_cast<int32>(Copy.Cells[At].W) != Zone || FMath::Abs(Copy.Cells[At].W - Now.W) * UBridge::KelvinPerZone > MostOff + 0.125f))
 				{
 					return FString::Printf(TEXT("the visor still has cell %s in zone %g, and it is in %g"), *Text(Cell), Copy.Cells[At].W, Now.W);
 				}
