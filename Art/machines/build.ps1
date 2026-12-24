@@ -1,7 +1,7 @@
 # Rebuilds every machine from its code: builds, checks, exports. With -Unreal it also brings them into Unreal and builds the map.
 #   build.ps1                                everything in machines/ and drafts/, checked and exported
 #   build.ps1 -Unreal                        and into Unreal: from a clean checkout to the finished map with one command
-#   build.ps1 -Names crusher,belts -Shots front,back,near,cold,night
+#   build.ps1 -Names crusher,belts -Shots front,back,near,night
 #   build.ps1 -Drafts                        only the drafts in drafts/, which never go into Unreal
 # Three Blenders at once at most (make.py makes further ones wait). Time cap: -TimeoutSec for all of it; what is still running then is stopped by its process id.
 # Exit code 0 only if every machine passes. Blender is looked for in $env:AA_BLENDER, then in Program Files.

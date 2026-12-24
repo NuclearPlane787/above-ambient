@@ -10,6 +10,7 @@ All machines are built from Python code in Blender: no downloads, no hand work. 
 | `kit/shared.py` | what machines share: ports, lift, motor, belt drive, flywheel, bearing, door, feet, profiles, bricks, heaps, decks |
 | `kit/heavy.py` | more of them, mostly for larger machines: chute, trough that turns, roller table, fan of rollers, flue, valve, switch post, snail casing, mast, rope wheel, winch, stairs, roof |
 | `kit/motion.py` | the kinds of movement, and what they mean |
+| `kit/ice.py` | the icicles: a second mesh, made for each machine by itself |
 | `kit/style.py` | colours and proportions, in one table. A style changes every machine at once |
 | `kit/check.py` | what a machine must pass |
 | `make.py` | builds one machine or set, checks it, takes its pictures, exports it |
@@ -17,14 +18,15 @@ All machines are built from Python code in Blender: no downloads, no hand work. 
 | `build.ps1` | rebuilds all of them with one command, under a time cap; with `-Unreal` up to the finished map |
 | `group.py` | all machines in one picture, and each as a black outline |
 | `sheet.py` | puts pictures side by side, for reports; needs Pillow |
-| `unreal/` | the way into the game: `import.ps1` (models, material, map), `shot.ps1` (a picture from the running game), `check-bars.ps1` (the test of the way in) |
+| `frost/` | the look of frost: a small picture and the text that puts it on a machine. `unreal/material.py` reads both |
+| `unreal/` | the way into the game: `import.ps1` (models, materials, map), `shot.ps1` (a picture from the running game), `check-bars.ps1` (the test of the way in) |
 
 ## Running it
 Blender 5.2 LTS, from this folder:
 
-    & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --python-exit-code 1 -P make.py -- bloomery front,back,near,cold,night,above,export
+    & "C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b --python-exit-code 1 -P make.py -- bloomery front,back,near,night,above,export
 
-That is: machine, pictures wanted, style (C if left out). `export` alone checks and exports without a picture. Pictures go to `out/`, models to `export/`, those of drafts to `export/drafts/`; none of it is committed. A draft is called `drafts.reactor`. A look from anywhere is `ex/ey/ez/ax/ay/az`: from the eye to the aim, with `h` behind it for hot, `r` for running, `hr` for both; the person is left out there. `front@.3` shows everything that moves at that part of its cycle, contents at that level. `check` only checks. `belts:belt_end` is one piece of a set by itself.
+That is: machine, pictures wanted, style (C if left out). `export` alone checks and exports without a picture. Pictures go to `out/`, models to `export/`, those of drafts to `export/drafts/`; none of it is committed. A draft is called `drafts.reactor`. A look from anywhere is `ex/ey/ez/ax/ay/az`: from the eye to the aim, with `h` behind it for hot, `r` for running, `hr` for both; the person is left out there. `front@.3` shows everything that moves at that part of its cycle, contents at that level. `check` only checks. `belts:belt_end` is one piece of a set by itself. Blender shows no frost and no icicles; for those see "Into Unreal".
 
 What is that spot in the picture, and which line made it? Which parts run through each other? What does each line cost?
 
@@ -81,6 +83,8 @@ def build(k):
 - `k.motor` is a smooth open motor with copper windings, as before 1930. In drafts, which play later, it gets cooling ribs by itself (`k.modern`).
 - The nameplate for pieces that may cost little, like belts: `k.mark(at, wide)`, a third of the triangles of `k.nameplate`.
 
+**Icicles** come by themselves; there is nothing to build. They hang along the lowest edges of faces of the body that look down and outwards (normal z from -.97 to -.30), where the edge is 5 cm or longer, 16 cm of air are below it, the part's `frost` is .6 or more, and somebody outside can see the place. About 9 on a metre, in groups, 3 to 20 cm long, most of them short; 20 triangles each, at most 700 on a machine. Moving parts carry none, and none hangs where one passes. The same machine always gets the same ones. They aren't counted in the triangles of the machine. `heat` keeps no icicle away: give a lining or a fire door its low `frost`. Drafts and items get none.
+
 **Sets.** A file with several pieces that join, as the belts, has `PIECES` (each with `cells`, `build`, its own limit of `triangles`) in place of `CELLS` and `build`, and a `LAYOUT` for the pictures. Pieces join on the edge of a cell without a gap: what runs on ends exactly on the edge, and both sides have the same section there.
 
 **Items.** What travels on a belt is a piece in `items.py`, at most 500 triangles, called `item_` and its id in `Data/items.json`. `item=True` puts the origin in the middle of its foot, so that a belt can carry and turn it, and it needs no port. It lies along the belt (y) and is as large as the simulation says: loose goods are the heap on one metre of a full belt, 20 l; of parts it is one. Heat 1 on an instance is as hot as this thing ever gets.
@@ -92,17 +96,27 @@ def build(k):
 **Collision.** 1 to 8 boxes, `k.collide(low corner, high corner)`, up to 1 m above the cells where a mast or a lift stands there. A person walks along every side with a shoulder on the machine and is never caught: mostly one box over the whole outline up to 1.9 m, and others above it.
 
 ## What `make.py` writes
-One mesh, and one more for each moving part; one material. The `.json` beside it: cells, ports, moving parts with pivot, axis and motion, collision, triangles, all in the game's axes in metres. Vertex colours: red clean, green heat, blue frost, alpha shade. UV 0 is a place in the palette (column = material, row = family); UV 1, where a belt runs, is metres along it and its speed in metres a second at full run.
+One mesh, one more for each moving part, and one for the icicles, `<machine>__ice`; one material for the ice and one for all the rest. The `.json` beside it: cells, `ice`, ports, moving parts with pivot, axis and motion, collision, triangles, all in the game's axes in metres. Vertex colours: red clean, green heat, blue frost, alpha shade. UV 0 is a place in the palette (column = material, row = family); UV 1, where a belt runs, is metres along it and its speed in metres a second at full run. What lies in the mesh of the icicles instead stands at the top of `kit/ice.py`.
 
 ## Into Unreal
     powershell -NoProfile -ExecutionPolicy Bypass -File unreal\import.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File unreal\shot.ps1 -Place bay-crusher -Hour 11 -Out picture.jpg
 
-`import.ps1` brings in everything in `export/`, headless and as often as you like, into `/Game/Machines` (not committed). It fails if a size is more than 1 cm off Blender's, a machine leaves its cells, or a single triangle is lost on the way. The descriptions go along as plain files, `Content/Machines/Json/<name>.json`: the game reads them there.
+`import.ps1` brings in everything in `export/`, headless and as often as you like, into `/Game/Machines` (not committed). It fails if a size is more than 1 cm off Blender's, a machine leaves its cells, or a single triangle is lost on the way. The descriptions go along as plain files, `Content/Machines/Json/<name>.json`: the game reads them there. The map has one of four layouts:
+- `-Layout rows`: each machine five times under signs, at rest, frost 0.35, frost 0.65, frozen, running; then all of them together, five times. Places: `bay-crusher`, `near-crusher` (the frozen one from 2 m), `read-crusher` (the signs from 15 m), `line-frozen` and so on; all of them stand in `unreal/out/places.json`.
+- `-Layout single`, at most 11 `-Names`: each machine alone, 100 m from the next one, at frost 0, 0.35, 0.65 and 1, or at one `-Frost`. Places: `2m-crusher`, `6m-crusher`, `25m-crusher`; with four levels `6m-crusher-0.65`. This is the one for judging frost.
+- `-Layout field`: 200 machines as instanced meshes, for the frame time; with `-Frost 1` all of them frozen, icicles too.
+- `-Layout line`: a working line, port to port.
+
+What they hold:
 - One mesh for the body and one for each moving part, named `<machine>` and `<machine>__<part>`. The body lies on x 0..W, y 0..D; a moving part is placed at its `pivot` from the `.json` and moves about it.
-- One material, `Look/M_Machine`. UV 0 picks a point of the palette: 32 columns for materials, 16 rows for kinds of machine. New colours change two small pictures and no mesh.
+- **Frost** lies on the machine by `Look/M_Machine`, from the frost number alone. A machine without frost doesn't pay for it.
+- **Icicles** are a mesh of their own, `<machine>__ice`, with the material `Look/M_MachineIce`. The `.json` has `"ice": {"mesh": "<machine>__ice", "from": 0.7, "to": 1.0, "icicles": 407, "triangles": 8140}`; a piece with no place for icicles has no `ice` and no such mesh. The game puts it in the place of the body, with the same four numbers, while frost is above `from`. The material does the growing, from the root down, from nothing at `from` to full length at `to`. No collision.
+- One material for all but the ice, `Look/M_Machine`. UV 0 picks a point of the palette: 32 columns for materials, 16 rows for kinds of machine. New colours change two small pictures and no mesh.
 - Four numbers per instance: per-instance custom data 0 to 3 on instanced meshes, custom primitive data 0 to 3 on a mesh of its own. 0 heat and 1 frost, 0 to 1 each. 2 run: 1 at full speed, 0 standing; above 0 its lamps are lit. 3 phase: how many seconds its belts have run already, so that they stop and start without a jump.
 - Vertex colours reach the material as they were in Blender, to 1 part in 255: the glTF importer converts them once and building the mesh converts them back. `M_Machine` has nothing to undo.
 - Nanite must not mix UVs (`lerp_u_vs` off): a number half way between two materials is a third material.
 - Unreal draws no backs of faces. The kit gives sheets without thickness a second side, and `kit/check.py` looks for holes.
 - Dark splinters on round shapes in a still picture are old shadows: Unreal keeps them while the sun stands still, also those it drew from coarse meshes during loading. `shot.ps1` draws them anew (`r.Shadow.Virtual.Cache.ForceInvalidateDirectional 1`). In the game the sun moves, so nothing is needed there.
+- After a change of material the first picture needs `-WarmupFrames 900`. Until the shaders are ready, Unreal draws everything in a dark gray stand-in, and says nothing.
+- How bright frost looks depends on what lies around it: the eye of the game gets used to the brightest things in the picture. Over a dark floor frost burns out to plain white; so `rows` and `single` have a floor nearly as bright as the snow of the valley.

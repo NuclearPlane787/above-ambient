@@ -6,7 +6,7 @@ from . import motion
 from .parts import Kit
 
 SLOTS, CAP = 3, 600                                        # at most 3 of these run at once on this computer, each for at most 10 minutes
-HEAT = {"front": 0.0, "back": 0.0, "near": 1.0, "cold": -1.0, "night": .8}
+HEAT = {"front": 0.0, "back": 0.0, "near": 1.0, "night": .8, "above": 0.0}      # the pictures there are, and how hot the machine is in each
 
 def take_slot():
     """Waits for one of the places, so many agents can work without choking the computer. A place is a lock on a file: the system gives it back when the program ends, however it ends."""
