@@ -63,6 +63,18 @@ namespace AANightWorldTests
 		}
 	}
 
+	/** Where two long texts part, short enough to read; empty if they are the same. */
+	FString FirstDifference(const FString& A, const FString& B)
+	{
+		int32 At = 0;
+		while (At < A.Len() && At < B.Len() && A[At] == B[At])
+		{
+			++At;
+		}
+		return At == A.Len() && At == B.Len() ? FString()
+			: FString::Printf(TEXT("'%s' against '%s'"), *A.Mid(FMath::Max(0, At - 60), 100), *B.Mid(FMath::Max(0, At - 60), 100));
+	}
+
 	/** The part of a saved game that is the night's, as text. */
 	FString NightPartOf(const UAASaveSubsystem& Saves)
 	{
@@ -193,6 +205,63 @@ namespace AANightWorldTests
 		Game.Build->RemovePiece(Press);
 		Game.Heat->AdvanceSim(1.0, true);
 		TestTrue(TEXT("Its strip has an end"), Game.Night->GetTonight()->Strips[0].GoneHours > 17.5);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSpeedTest, "AboveAmbient.Night.World.TheSameAtEveryGameSpeed", AATests::Flags)
+	bool FAANightWorldSpeedTest::RunTest(const FString& /*Parameters*/)
+	{
+		// The first hour of a night in real frames: a press that slows down as the sim's open air gets colder,
+		// and a quarter of an hour without iron. After a thousand steps the book is written down.
+		constexpr int32 Steps = 1000;
+		auto PlayHour = [this](double GameSpeed, float FrameSeconds)
+		{
+			FNightWorld Game;
+			const int32 Press = Game.Place(EAAPieceType::Press, 0, 0);
+			Game.Heat->SetOutdoorAirFollowsAmbient(true);
+			Game.Clock->SetHours(17.45);
+			FAANightBook Book;
+			int32 Seen = 0;
+			FString Written;
+			const FDelegateHandle Handle = Game.Heat->OnSimStepped.AddLambda([&](double)
+			{
+				FAANightSample Sample;
+				Sample.Hours = Game.Clock->GetDay() * 24.0 + Game.Clock->GetHours();
+				Sample.bIron = Sample.Hours < 17.8 || Sample.Hours > 18.05;
+				FAAMachineView View;
+				Game.Heat->GetMachineView(Press, View);
+				FAANightMachineSample& Machine = Sample.Machines.AddDefaulted_GetRef();
+				Machine.PieceId = Press;
+				Machine.bHasWork = true;
+				Machine.bCold = true;
+				Machine.FeltCelsius = View.FeltCelsius;
+				Machine.Speed = FMath::Clamp((Game.Heat->GetCelsiusAt(FVector(1000.0, 1000.0, 125.0)) + 20.0) / 15.0, 0.0, 1.0);
+				Book.Step(Sample);
+				if (++Seen == Steps)
+				{
+					const TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>();
+					Book.Save(*Object);
+					FJsonSerializer::Serialize(Object, TJsonWriterFactory<>::Create(&Written));
+					Written += NightPartOf(*Game.Saves);  // and what the subsystem itself made of it
+				}
+			});
+			Game.Heat->SetPaused(false);
+			Game.Clock->SetGameSpeed(GameSpeed);
+			for (int32 Frame = 0; Frame < 4 * Steps && Seen < Steps; ++Frame)
+			{
+				Game.World.Tick(1, FrameSeconds);
+			}
+			Game.Heat->OnSimStepped.Remove(Handle);
+			const FAANightResult* Tonight = Book.GetTonight();
+			TestTrue(TEXT("An hour of the night went by, with a gap in the iron and a press that got slower"), Tonight && Tonight->SoFarHours > 0.9
+				&& Tonight->Gaps.Num() == 1 && Tonight->Strips[0].LowestSpeed < 0.95 && Tonight->Strips[0].LowestHours > 18.0);
+			return Written;
+		};
+		const FString Normal = PlayHour(1.0, 0.1f);
+		TestFalse(TEXT("There is something to compare"), Normal.IsEmpty());
+		TestEqual(TEXT("Eight times the speed, 20 frames a second"), FirstDifference(PlayHour(8.0, 0.05f), Normal), FString());
+		TestEqual(TEXT("Ten times the speed, 60 frames a second"), FirstDifference(PlayHour(10.0, 1.0f / 60.0f), Normal), FString());
+		TestEqual(TEXT("Normal speed, 25 frames a second"), FirstDifference(PlayHour(1.0, 0.04f), Normal), FString());
 		return true;
 	}
 

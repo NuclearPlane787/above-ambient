@@ -1,0 +1,248 @@
+#include "AATestWorld.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AAGameWindows.h"
+#include "AAHudPainter.h"
+#include "AAHudWindow.h"
+#include "AANightPanel.h"
+#include "AANightScenes.h"
+#include "AANightSubsystem.h"
+#include "AAPlayerController.h"
+
+/**
+ * The notice board and the status panel, drawn with the made-up nights of -AAShowNight by a painter
+ * that has no canvas and writes down what it is asked to draw.
+ */
+namespace AABoardTests
+{
+	using FDrawn = FAAHudPainter::FMark;
+
+	/** What is drawn on a screen of this size. */
+	TArray<FDrawn> DrawBlind(const FIntPoint& Screen, TFunctionRef<void(FAAHudPainter&)> Draw)
+	{
+		FAAHudPainter Painter(static_cast<double>(Screen.X), static_cast<double>(Screen.Y));
+		Draw(Painter);
+		return Painter.GetMarks();
+	}
+
+	const FIntPoint Screens[] = { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3440, 1440 }, { 1280, 1024 } };
+
+	/** What is wrong with a drawing: outside the screen or its panel, too small to read, or one text over another. Empty if nothing is. */
+	FString FaultsOf(const TArray<FDrawn>& Drawn, const FIntPoint& Screen)
+	{
+		const double Wide = 1080.0 * Screen.X / Screen.Y;
+		TArray<FString> Faults;
+		for (int32 Index = 0; Index < Drawn.Num(); ++Index)
+		{
+			const FDrawn& One = Drawn[Index];
+			if (One.Area.Min.X < -0.5 || One.Area.Min.Y < -0.5 || One.Area.Max.X > Wide + 0.5 || One.Area.Max.Y > 1080.5)
+			{
+				Faults.Add(FString::Printf(TEXT("outside the screen: '%s' at %s"), *One.Text, *One.Area.ToString()));
+			}
+			if (One.Text.IsEmpty())
+			{
+				continue;
+			}
+			if (One.TextSize < 15.0)
+			{
+				Faults.Add(FString::Printf(TEXT("too small: '%s' at %.1f"), *One.Text, One.TextSize));
+			}
+			const bool bOnPanel = Drawn.ContainsByPredicate([&One](const FDrawn& Box) { return Box.Text.IsEmpty() && Box.Area.ExpandBy(1.0).IsInside(One.Area); });
+			if (!bOnPanel)
+			{
+				Faults.Add(FString::Printf(TEXT("sticks out of its panel: '%s' at %s"), *One.Text, *One.Area.ToString()));
+			}
+			for (int32 Other = Index + 1; Other < Drawn.Num(); ++Other)
+			{
+				const FBox2D& Second = Drawn[Other].Area;
+				// Lines of text may touch, but not run into each other.
+				const double Across = FMath::Min(One.Area.Max.X, Second.Max.X) - FMath::Max(One.Area.Min.X, Second.Min.X);
+				const double Down = FMath::Min(One.Area.Max.Y, Second.Max.Y) - FMath::Max(One.Area.Min.Y, Second.Min.Y);
+				if (!Drawn[Other].Text.IsEmpty() && Across > 1.0 && Down > 5.0)
+				{
+					Faults.Add(FString::Printf(TEXT("'%s' and '%s' overlap by %.0f x %.0f"), *One.Text, *Drawn[Other].Text, Across, Down));
+				}
+			}
+		}
+		return FString::Join(Faults, TEXT("; "));
+	}
+
+	bool Says(const TArray<FDrawn>& Drawn, const FString& Text)
+	{
+		return Drawn.ContainsByPredicate([&Text](const FDrawn& One) { return One.Text.Contains(Text); });
+	}
+
+	/** A world with a player, and the night of a scene. */
+	struct FBoardWorld
+	{
+		AATests::FTestWorld World{ true };
+		AAAPlayerController* Player = nullptr;
+		UAANightSubsystem* Night = World->GetSubsystem<UAANightSubsystem>();
+
+		explicit FBoardWorld(FAutomationTestBase& Test)
+		{
+			FString Error;
+			Player = Cast<AAAPlayerController>(World.LogInPlayer(Error));
+			Test.TestNotNull(TEXT("A player"), Player);
+		}
+		bool Show(const FString& Name)
+		{
+			AANightScenes::FScene Scene;
+			if (!AANightScenes::Make(Name, Scene))
+			{
+				return false;
+			}
+			for (FAAMessage& Message : Scene.News)
+			{
+				Message.SaidAt = World->GetTimeSeconds();
+			}
+			Night->ShowMadeUp(Scene.Nights, Scene.Orders, Scene.News);
+			return true;
+		}
+	};
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardLayoutTest, "AboveAmbient.Night.Board.EveryNightOnEveryScreen", AATests::Flags)
+	bool FAABoardLayoutTest::RunTest(const FString& /*Parameters*/)
+	{
+		FBoardWorld Game(*this);
+		if (Game.Player == nullptr)
+		{
+			return false;
+		}
+		for (const FString& Name : AANightScenes::Names())
+		{
+			TestTrue(TEXT("The scene can be made"), Game.Show(Name));
+			for (const FIntPoint& Screen : Screens)
+			{
+				const FString Where = FString::Printf(TEXT("%s at %d x %d"), *Name, Screen.X, Screen.Y);
+				const TSharedRef<FAAHudWindow> Board = AAGameWindows::MakeBoardWindow(*Game.Player);
+				TArray<FDrawn> Drawn = DrawBlind(Screen, [&Board](FAAHudPainter& Painter) { Board->Draw(Painter, FVector2D(900.0, 300.0)); });
+				TestEqual(TEXT("Board, ") + Where, FaultsOf(Drawn, Screen), FString());
+				TestTrue(TEXT("It has the order"), Says(Drawn, TEXT("The survey's order")));
+				Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); });
+				TestEqual(TEXT("Status panel, ") + Where, FaultsOf(Drawn, Screen), FString());
+				TestTrue(TEXT("It has the air outside"), Says(Drawn, TEXT("outdoors")));
+			}
+		}
+		TestFalse(TEXT("No scene of another name"), Game.Show(TEXT("nonsense")));
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardClickTest, "AboveAmbient.Night.Board.ClicksChooseANight", AATests::Flags)
+	bool FAABoardClickTest::RunTest(const FString& /*Parameters*/)
+	{
+		FBoardWorld Game(*this);
+		if (Game.Player == nullptr || !Game.Show(TEXT("tonight")))
+		{
+			return false;
+		}
+		const FIntPoint Screen(1920, 1080);
+		TArray<FDrawn> Drawn;
+		FAAWindows& Windows = Game.Player->GetWindows();
+		auto Draw = [&]() { Drawn = DrawBlind(Screen, [&Windows](FAAHudPainter& Painter) { Windows.Draw(Painter); }); };
+		auto DrawStatus = [&]() { Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); }); };
+		auto ClickOn = [&](const FString& Text)
+		{
+			const FDrawn* Found = Drawn.FindByPredicate([&Text](const FDrawn& One) { return One.Text == Text; });
+			if (Found == nullptr)
+			{
+				return false;
+			}
+			Windows.SetCursor(Found->Area.GetCenter());
+			Windows.Click();
+			Draw();
+			return true;
+		};
+		Windows.Open(AAGameWindows::MakeBoardWindow(*Game.Player));
+		Draw();
+		TestTrue(TEXT("It opens with the last night that is over"), Says(Drawn, TEXT("Last night (Night 2)")) && Says(Drawn, TEXT("Not passed")));
+		TestTrue(TEXT("It counts the nights"), Says(Drawn, TEXT("1 of 2 passed")));
+		TestTrue(TEXT("A click on the first night"), ClickOn(TEXT("Night 1")));
+		TestTrue(TEXT("shows that"), Says(Drawn, TEXT("Night 1, from 17:30 to 07:30")) && Says(Drawn, TEXT("Iron for 98 % of the night, and no machine below 80 %.")));
+		TestTrue(TEXT("A click on tonight"), ClickOn(TEXT("Tonight")));
+		TestTrue(TEXT("shows how it stands"), Says(Drawn, TEXT("Under way")) && Says(Drawn, TEXT("It is 01:12: 6 h 18 min to go.")));
+
+		DrawStatus();
+		TestEqual(TEXT("The status panel makes room while the board is open"), Drawn.Num(), 0);
+		Windows.SetCursor(FVector2D(960.0, 1070.0));
+		Windows.Click();
+		TestFalse(TEXT("A click beside it closes it"), Windows.IsOpen());
+		DrawStatus();
+		TestTrue(TEXT("The status panel is back, with tonight's test"), Says(Drawn, TEXT("Slowest: Press")) && Says(Drawn, TEXT("1 of 3")));
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardMessagesTest, "AboveAmbient.Night.Board.MessagesGoAfterAWhile", AATests::Flags)
+	bool FAABoardMessagesTest::RunTest(const FString& /*Parameters*/)
+	{
+		FBoardWorld Game(*this);
+		if (Game.Player == nullptr)
+		{
+			return false;
+		}
+		Game.Night->ShowMadeUp(FAANightBook(), FAAOrderBook(), {});
+		const FIntPoint Screen(1280, 720);
+		TArray<FDrawn> Drawn;
+		auto Draw = [&]() { Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); }); };
+		for (const TCHAR* Word : { TEXT("One"), TEXT("Two"), TEXT("Three"), TEXT("Four") })
+		{
+			Game.Night->Say(FText::FromString(Word));
+		}
+		Draw();
+		TestTrue(TEXT("The last three show"), !Says(Drawn, TEXT("One")) && Says(Drawn, TEXT("Two")) && Says(Drawn, TEXT("Three")) && Says(Drawn, TEXT("Four")));
+		TestTrue(TEXT("Without an order there is no line for one"), !Says(Drawn, TEXT(" of ")));
+		Game.World.Tick(60 * 12, 1.0f / 60.0f);
+		Draw();
+		TestFalse(TEXT("After twelve seconds they are gone"), Says(Drawn, TEXT("Four")));
+		TestEqual(TEXT("But they are kept"), Game.Night->GetMessages().Num(), 4);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardWordsTest, "AboveAmbient.Night.Board.Words", AATests::Flags)
+	bool FAABoardWordsTest::RunTest(const FString& /*Parameters*/)
+	{
+		const FAAHudPainter Painter(1920.0, 1080.0);
+		const FText Text = FText::FromString(TEXT("Press: down to 62 % at 01:50, too cold at -21 \u00B0C, with 600 kg timber"));
+		for (double Wide = 60.0; Wide < 900.0; Wide += 7.0)
+		{
+			TArray<FString> Lines;
+			for (const FText& Line : AANightPanel::BreakLines(Painter, Text, 20.0, Wide))
+			{
+				Lines.Add(Line.ToString());
+				if (Line.ToString().StartsWith(TEXT("%")) || Line.ToString().StartsWith(TEXT("\u00B0C")) || Line.ToString().StartsWith(TEXT("kg")))
+				{
+					AddError(FString::Printf(TEXT("A unit alone at the start of a line, %.0f wide"), Wide));
+				}
+			}
+			TestEqual(TEXT("Nothing is lost"), FString::Join(Lines, TEXT(" ")), Text.ToString());
+		}
+		TestEqual(TEXT("No text, no lines"), AANightPanel::BreakLines(Painter, FText::GetEmpty(), 20.0, 100.0).Num(), 0);
+		TestEqual(TEXT("A number at the very end"), AANightPanel::BreakLines(Painter, FText::FromString(TEXT("Night 3")), 20.0, 500.0).Num(), 1);
+
+		// The three numbers: red only when it can't be made good any more.
+		FAANightResult Night;
+		Night.SoFarHours = 1.0;
+		Night.IronShare = 0.7;
+		TArray<AANightPanel::FScore> Scores = AANightPanel::ScoresOf(Night);
+		TestTrue(TEXT("18 minutes without iron can still pass"), Scores[0].Color == FAAHudPainter::Ink());
+		Night.IronShare = 0.5;
+		TestTrue(TEXT("30 minutes can't"), AANightPanel::ScoresOf(Night)[0].Color == FAAHudPainter::Hot());
+		Night.Frames = 3;
+		Scores = AANightPanel::ScoresOf(Night);
+		TestTrue(TEXT("Three frames are three frames"), Scores[1].Color == FAAHudPainter::Good());
+		TestEqual(TEXT("No machine, no slowest"), Scores[2].Value.ToString(), TEXT("none"));
+
+		FAAOrder Order;
+		TestTrue(TEXT("An order for nothing has no count"), AANightPanel::CountOf(Order).IsEmpty() && AANightPanel::ShareOf(Order) == 0.0);
+		Order.Want = { { TEXT("iron_bloom"), 1.0 } };
+		TestEqual(TEXT("One thing by its name"), AANightPanel::CountOf(Order).ToString(), TEXT("0 of 1 bloom"));
+		Order.Want = { { TEXT("frame"), 10.0 } };
+		Order.Have = { { TEXT("frame"), 6.0 } };
+		TestEqual(TEXT("Several"), AANightPanel::CountOf(Order).ToString(), TEXT("6 of 10"));
+		TestEqual(TEXT("The share"), AANightPanel::ShareOf(Order), 0.6);
+		return true;
+	}
+}
+
+#endif
