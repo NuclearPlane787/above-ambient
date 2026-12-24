@@ -355,10 +355,10 @@ namespace
 			{
 				TookPartInAll += TookPart(Strip) ? 1 : 0;
 			}
-			if (TookPartInAll > Strips.Num())
+			if (const int32 NotShown = TookPartInAll - Strips.Num(); NotShown > 0)
 			{
-				Painter.Text(X + Wide, Y, FText::Format(NSLOCTEXT("AboveAmbient", "Board_NotShown", "{0} faster machines not shown"), FText::AsNumber(TookPartInAll - Strips.Num())),
-					BoardSmall, FAAHudPainter::Dim(), EAAAlign::Right);
+				Painter.Text(X + Wide, Y, NotShown == 1 ? NSLOCTEXT("AboveAmbient", "Board_OneNotShown", "1 faster machine not shown")
+					: FText::Format(NSLOCTEXT("AboveAmbient", "Board_NotShown", "{0} faster machines not shown"), FText::AsNumber(NotShown)), BoardSmall, FAAHudPainter::Dim(), EAAAlign::Right);
 			}
 			else
 			{

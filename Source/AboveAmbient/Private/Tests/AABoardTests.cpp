@@ -422,6 +422,42 @@ namespace AABoardTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardLeftOutTest, "AboveAmbient.Night.Board.CountsTheMachinesItLeavesOut", AATests::Flags)
+	bool FAABoardLeftOutTest::RunTest(const FString& /*Parameters*/)
+	{
+		for (int32 Machines = 11; Machines <= 15; ++Machines)
+		{
+			FBoardWorld Game(*this);
+			for (const double Hours : { 17.499, 17.501, 17.56, 17.62 })
+			{
+				FAANightSample Sample;
+				Sample.Hours = Hours;
+				for (int32 Number = 1; Number <= Machines; ++Number)
+				{
+					FAANightMachineSample& Machine = Sample.Machines.AddDefaulted_GetRef();
+					Machine.PieceId = Number;
+					Machine.Name = FText::FromString(FString::Printf(TEXT("Press %d"), Number));
+					Machine.bHasWork = true;
+				}
+				Game.Night->StepNight(Sample);
+			}
+			const TSharedRef<FAAHudWindow> Board = AAGameWindows::MakeBoardWindow(*Game.Player);
+			const FIntPoint Screen(1920, 1080);
+			const TArray<FDrawn> Drawn = DrawBlind(Screen, [&Board](FAAHudPainter& Painter) { Board->Draw(Painter, FVector2D::ZeroVector); });
+			TestEqual(FString::Printf(TEXT("%d machines"), Machines), FaultsOf(Drawn, Screen), FString());
+			int32 Rows = 0;
+			for (const FDrawn& One : Drawn)
+			{
+				Rows += One.Text.StartsWith(TEXT("Press ")) ? 1 : 0;
+			}
+			const int32 LeftOut = Machines - Rows;
+			TestTrue(FString::Printf(TEXT("%d machines: %d rows, and a word on the rest"), Machines, Rows), Says(Drawn, TEXT("not shown")) == (LeftOut > 0)
+				&& (LeftOut != 1 || Says(Drawn, TEXT("1 faster machine not shown"))) && (LeftOut < 2 || Says(Drawn, FString::Printf(TEXT("%d faster machines not shown"), LeftOut))));
+			TestTrue(TEXT("Twelve have a row"), Rows == FMath::Min(Machines, 12));
+		}
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardMessagesTest, "AboveAmbient.Night.Board.MessagesGoAfterAWhile", AATests::Flags)
 	bool FAABoardMessagesTest::RunTest(const FString& /*Parameters*/)
 	{
