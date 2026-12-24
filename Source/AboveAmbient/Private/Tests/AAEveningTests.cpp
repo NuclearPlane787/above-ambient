@@ -366,13 +366,57 @@ namespace AAEveningTests
 		return true;
 	}
 
+	/** The night's verdict, its iron and frames, and that the board has exactly these lines (the first words of each). */
+	void TestNight(FAutomationTestBase& Test, const FEveningWorld& Game, const FString& Name, bool bPassed, double IronShare, int32 Frames, const TArray<FString>& Lines)
+	{
+		const FAANightResult& Night = Game.Night->GetNights()[0];
+		Test.TestEqual(Name + TEXT(": passed"), Night.bPassed, bPassed);
+		Test.TestEqual(Name + TEXT(": iron, share of the night"), Night.IronShare, IronShare, 0.01);
+		Test.TestEqual(Name + TEXT(": frames"), Night.Frames, Frames);
+		if (Test.TestEqual(Name + TEXT(": lines on the board"), Night.Lines.Num(), Lines.Num()))
+		{
+			for (int32 Index = 0; Index < Lines.Num(); ++Index)
+			{
+				Test.TestTrue(FString::Printf(TEXT("%s: \"%s\" begins with \"%s\""), *Name, *Night.Lines[Index].ToString(), *Lines[Index]), Night.Lines[Index].ToString().StartsWith(Lines[Index]));
+			}
+		}
+	}
+
+	/** Every single thing the spec says of this evening came true. */
+	void TestAsWritten(FAutomationTestBase& Test, const FAAEvening& Evening, const FString& Name)
+	{
+		for (const FAAEvening::FCheck& Check : Evening.Judge())
+		{
+			Test.TestTrue(FString::Printf(TEXT("%s: %s (%s)"), *Name, *Check.Written, *Check.Found), Check.bMet);
+		}
+	}
+
+	/** Between two times of the clock, in hours since the start. */
+	bool IsBetween(double Hours, double From, double To)
+	{
+		return Hours >= From && Hours <= To;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEveningOutdoorsTest, "AboveAmbient.Evenings.One.Outdoors", AATests::Flags)
 	bool FAAEveningOutdoorsTest::RunTest(const FString& /*Parameters*/)
 	{
 		const FAAEveningChoice Choice{ 1 };
 		FEveningWorld Game;
 		FAAEvening Evening(*Game.World.Get(), Choice);
-		return PlayWhole(*this, Game, Evening, Choice);
+		if (!PlayWhole(*this, Game, Evening, Choice))
+		{
+			return false;
+		}
+		TestAsWritten(*this, Evening, NameOf(Choice));
+		// The furnace does not mind the cold. The crusher was done before it was cold; that the sledge brings it ore at 07:30 is not the night's matter.
+		TestNight(*this, Game, NameOf(Choice), false, 1.0, 0, { TEXT("Press: stood still at 04:"), TEXT("Assembler: stood still at 04:"), TEXT("Not one frame") });
+		const FAAEvening::FMachineNight* Press = Evening.FindMachine(EAAPieceType::Press);
+		if (TestNotNull(TEXT("A press"), Press))
+		{
+			TestTrue(TEXT("It feels the outdoors: -20 C at 05:00"), FMath::IsNearlyEqual(Press->Coldest, -20.0, 0.05) && FMath::IsNearlyEqual(Press->ColdestAt, 29.0, 0.1));
+			TestTrue(TEXT("Slow from the first bloom on, before 20:00"), IsBetween(Press->SlowFrom, 19.0, 20.0));
+		}
+		return true;
 	}
 
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEveningHutTest, "AboveAmbient.Evenings.Two.AHutThatPasses", AATests::Flags)
@@ -381,25 +425,91 @@ namespace AAEveningTests
 		const FAAEveningChoice Choice{ 2 };
 		FEveningWorld Game;
 		FAAEvening Evening(*Game.World.Get(), Choice);
-		return PlayWhole(*this, Game, Evening, Choice);
+		if (!PlayWhole(*this, Game, Evening, Choice))
+		{
+			return false;
+		}
+		TestAsWritten(*this, Evening, NameOf(Choice));
+		TestNight(*this, Game, NameOf(Choice), true, 1.0, 4, { TEXT("Iron all night") });
+		for (const FAAEvening::FMachineNight& Machine : Evening.GetMachines())
+		{
+			TestEqual(Machine.Name + TEXT(": always at full speed"), Machine.Slowest, 1.0);
+			TestTrue(FString::Printf(TEXT("%s: far from its limits (%.1f to %.1f C)"), *Machine.Name, Machine.Coldest, Machine.Hottest), Machine.Coldest > -5.0 && Machine.Hottest < 70.0);
+		}
+		return true;
 	}
 
+	/**
+	 * The spec wants the crusher past 90 C soon after midnight and the press before morning. That cannot
+	 * come: at 19:30 the crusher has no ore left, so nothing of it stands still later, and the press slows down
+	 * from 70 C on, gives less heat and so stays below 90. What does come: the night fails by the heat, because of the press.
+	 */
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEveningHotTest, "AboveAmbient.Evenings.Three.TooHot", AATests::Flags)
 	bool FAAEveningHotTest::RunTest(const FString& /*Parameters*/)
 	{
-		const FAAEveningChoice Choice{ 3 };
-		FEveningWorld Game;
-		FAAEvening Evening(*Game.World.Get(), Choice);
-		return PlayWhole(*this, Game, Evening, Choice);
+		{
+			const FAAEveningChoice Choice{ 3 };
+			FEveningWorld Game;
+			FAAEvening Evening(*Game.World.Get(), Choice);
+			if (!PlayWhole(*this, Game, Evening, Choice))
+			{
+				return false;
+			}
+			TestNight(*this, Game, NameOf(Choice), false, 1.0, 3, { TEXT("Press: down to 5") });
+			TestTrue(TEXT("The board names the heat"), Game.Night->GetNights()[0].Lines[0].ToString().Contains(TEXT("too hot")));
+			const FAAEvening::FMachineNight* Press = Evening.FindMachine(EAAPieceType::Press);
+			const FAAEvening::FMachineNight* Crusher = Evening.FindMachine(EAAPieceType::Crusher);
+			if (TestTrue(TEXT("A press and a crusher"), Press && Crusher))
+			{
+				TestTrue(TEXT("The press is below 80 % some time between 22:00 and midnight"), IsBetween(Press->SlowFrom, 22.0, 24.0));
+				TestTrue(TEXT("It is slowest between midnight and 03:00, at 77 to 81 C"), IsBetween(Press->SlowestAt, 24.0, 27.0) && IsBetween(Press->SlowestCelsius, 77.0, 81.0));
+				TestTrue(TEXT("It does not stand still"), Press->StoppedAt < 0.0);
+				TestTrue(TEXT("The crusher is as hot by then, but has nothing to do"), Crusher->Hottest > 77.0 && Crusher->SlowFrom < 0.0);
+			}
+		}
+		{
+			// Without ore and charcoal for the second bloomery the iron ends early in the morning as well.
+			const FAAEveningChoice Choice{ 3, false };
+			FEveningWorld Game;
+			FAAEvening Evening(*Game.World.Get(), Choice);
+			if (PlayWhole(*this, Game, Evening, Choice))
+			{
+				TestNight(*this, Game, NameOf(Choice), false, 0.68, 4, { TEXT("Press: down to 5"), TEXT("No iron from 03:") });
+			}
+		}
+		{
+			// A press between the bloomeries does stand still, long before midnight.
+			const FAAEveningChoice Choice{ 3, true, true };
+			FEveningWorld Game;
+			FAAEvening Evening(*Game.World.Get(), Choice);
+			if (PlayWhole(*this, Game, Evening, Choice))
+			{
+				TestNight(*this, Game, NameOf(Choice), false, 1.0, 0, { TEXT("Press: stood still at 22:"), TEXT("Not one frame") });
+			}
+		}
+		return true;
 	}
 
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEveningDoorTest, "AboveAmbient.Evenings.Four.TheDoorAtFive", AATests::Flags)
 	bool FAAEveningDoorTest::RunTest(const FString& /*Parameters*/)
 	{
-		const FAAEveningChoice Choice{ 4 };
-		FEveningWorld Game;
-		FAAEvening Evening(*Game.World.Get(), Choice);
-		return PlayWhole(*this, Game, Evening, Choice);
+		for (const FAAEveningChoice& Choice : { FAAEveningChoice{ 4 }, FAAEveningChoice{ 4, true, true } })
+		{
+			FEveningWorld Game;
+			FAAEvening Evening(*Game.World.Get(), Choice);
+			if (!PlayWhole(*this, Game, Evening, Choice))
+			{
+				return false;
+			}
+			// The press slow, or standing still between the bloomeries: at work again within seconds, and nothing freezes until morning.
+			TestAsWritten(*this, Evening, NameOf(Choice));
+			const FAAEvening::FMachineNight* Press = Evening.FindMachine(EAAPieceType::Press);
+			TestTrue(TEXT("The press was too hot"), Press && Press->SlowFrom >= 0.0);
+			TestEqual(TEXT("It stood still only between the bloomeries"), Press && Press->StoppedAt >= 0.0, Choice.bPressBetween);
+			TestEqual(TEXT("It ends the night at full speed"), Press ? Press->SpeedNow : 0.0, 1.0);
+			TestFalse(TEXT("The heat of the night stays on the board"), Game.Night->GetNights()[0].bPassed);
+		}
+		return true;
 	}
 
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEveningSavedTest, "AboveAmbient.Evenings.SavedAtElevenEndsTheSame", AATests::Flags)

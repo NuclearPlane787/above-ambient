@@ -83,16 +83,13 @@ public:
 	 * was loaded. Then what lies before the clock's time counts as done.
 	 */
 	FAAEvening(UWorld& InWorld, const FAAEveningChoice& InChoice, bool bGoOn = false);
-	~FAAEvening();
-	FAAEvening(const FAAEvening&) = delete;
-	FAAEvening& operator=(const FAAEvening&) = delete;
 
 	/** Plays on until this time, in hours since the start, as fast as the sim goes. False if anything did not go as planned; see GetTrouble. */
 	bool PlayUntil(double Hours);
 	/** What did not go as planned: a piece that was refused, and why. */
 	const TArray<FString>& GetTrouble() const { return Trouble; }
 
-	/** One machine through the night (17:30 to 07:30), looked at once a second of play. Times are hours since the start, -1 for never. */
+	/** One machine through the night (17:30 to 07:30), looked at after every step of the sim. Times are hours since the start, -1 for never. */
 	struct FMachineNight
 	{
 		int32 PieceId = 0;
@@ -163,7 +160,7 @@ private:
 	/** The id of the piece of this type at this place, or 0. */
 	int32 FindId(const FAAPiece& Piece) const;
 	void Look();
-	void AddRow();
+	void AddRow(double Hours);
 
 	TWeakObjectPtr<UAABuildSubsystem> Build;
 	TWeakObjectPtr<UAAEconomySubsystem> Economy;
@@ -188,9 +185,6 @@ private:
 	double ColdestSinceDoorAt = -1.0;
 	FString ColdestSinceDoorName;
 
-	/** The morning's sledge comes in the step that ends the night: its goods are left out of the last row. */
-	FAAGoods Sledge;
-	FDelegateHandle SledgeHandle;
 	double WallSeconds = 0.0;
 	int32 Steps = 0;
 };

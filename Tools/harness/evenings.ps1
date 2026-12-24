@@ -42,7 +42,10 @@ while (@($runs | Where-Object { $_.Slot -ne -2 }).Count -gt 0) {   # -2: it is o
         if ($null -eq $run.Proc) {
             $slot = Enter-AAEditorSlot
             if ($slot -lt 0) {
-                if ($waited.Elapsed.TotalSeconds -gt 1800) { Stop-AAHarness 'no free slot for an Unreal run after 30 minutes' }
+                if ($waited.Elapsed.TotalSeconds -gt 1800) {
+                    foreach ($other in $runs) { if ($other.Proc -and -not $other.Proc.HasExited) { Stop-AAProcessTree -RootId $other.Proc.Id } }
+                    Stop-AAHarness 'no free slot for an Unreal run after 30 minutes'
+                }
                 continue
             }
             $run.Slot = $slot

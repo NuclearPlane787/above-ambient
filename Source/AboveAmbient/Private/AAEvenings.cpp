@@ -317,15 +317,6 @@ FAAEvening::FAAEvening(UWorld& InWorld, const FAAEveningChoice& InChoice, bool b
 			NextRow += 1.0;
 		}
 	}
-	SledgeHandle = Economy->OnSledge.AddLambda([this](const FAAGoods& Goods) { Sledge = Goods; });
-}
-
-FAAEvening::~FAAEvening()
-{
-	if (UAAEconomySubsystem* From = Economy.Get())
-	{
-		From->OnSledge.Remove(SledgeHandle);
-	}
 }
 
 bool FAAEvening::IsReady() const
@@ -406,6 +397,8 @@ bool FAAEvening::PlayUntil(double Until)
 		return false;
 	}
 	const double StepHours = Heat->GetStepSeconds() * HoursPerSimSecond();
+	// The morning's sledge comes in the step that ends the night, and gives everybody work: the last row is from the step before.
+	const auto TimeOf = [StepHours](double Row) { return Row < Morning - SameHours ? Row : Row - StepHours; };
 	const double Began = FPlatformTime::Seconds();
 	const double WallBefore = WallSeconds;
 	// Every turn takes at least one step, so this many are enough for any evening.
@@ -416,18 +409,17 @@ bool FAAEvening::PlayUntil(double Until)
 		{
 			Do(Plan[NextAct++]);
 		}
-		if (NextRow <= Now() + SameHours)
+		if (TimeOf(NextRow) <= Now() + SameHours)
 		{
-			AddRow();
+			AddRow(NextRow);
 			NextRow += 1.0;
 		}
 		if (Now() >= Until - SameHours)
 		{
 			break;
 		}
-		// On to whatever comes first: a look once a second (every step for two minutes after the door), a row, something to do.
-		const bool bClosely = DoorAt >= 0.0 && AllWellAt < 0.0 && Now() < DoorAt + 120.0 * HoursPerSimSecond();
-		double Next = FMath::Min3(Until, NextRow, Now() + (bClosely ? StepHours : HoursPerSimSecond()));
+		// On to whatever comes first: the end, a row, something to do; and by night no further than the next step.
+		double Next = FMath::Min3(Until, TimeOf(NextRow), FMath::Max(AANight::FromHour, Now() + StepHours));
 		if (NextAct < Plan.Num())
 		{
 			Next = FMath::Min(Next, Plan[NextAct].Hours);
@@ -450,9 +442,9 @@ void FAAEvening::Look()
 {
 	using namespace AAEveningParts;
 	const double Hours = Now();
-	if (Hours < AANight::FromHour - SameHours)
+	if (Hours < AANight::FromHour - SameHours || Hours > Morning - SameHours)
 	{
-		return;  // by day nothing counts
+		return;  // by day nothing counts, and what the sledge brings at 07:30 is not the night's work
 	}
 	const bool bAfterDoor = DoorAt >= 0.0 && Hours > DoorAt + SameHours;
 	for (const FAAPiece& Piece : Build->GetPieces())
@@ -516,10 +508,10 @@ void FAAEvening::Look()
 	}
 }
 
-void FAAEvening::AddRow()
+void FAAEvening::AddRow(double Hours)
 {
 	FRow& Row = Rows.AddDefaulted_GetRef();
-	Row.Hours = Now();
+	Row.Hours = Hours;
 	Row.Outdoors = Clock->GetAmbientCelsius();
 	FAARoomView Room;
 	Row.Room = Heat->GetRoomView(AABuild::GridToWorld(MiddleOf(Choice)), Room) ? Room.Celsius : Row.Outdoors;
@@ -532,8 +524,6 @@ void FAAEvening::AddRow()
 		}
 	}
 	Heat->GetStoreGoods(Economy->GetStationStore(), Row.Goods);
-	Row.Goods.Add(Sledge, -1.0);
-	Sledge = FAAGoods();
 	Row.Frames = Heat->GetMadeSoFar(TEXT("frame"));
 }
 
