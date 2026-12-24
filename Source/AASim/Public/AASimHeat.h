@@ -380,8 +380,8 @@ struct FAAHeatParams
 
 struct FAAHeatStats
 {
-	int32 NumChunks = 0;
-	int32 NumAwake = 0;
+	int32 NumChunks = 0;     // with rooms: blocks of 16 x 16 x 16 cells in which something stands
+	int32 NumAwake = 0;      // chunks. With rooms: parts of the world that pass heat to each other, like a hut with all that is in it
 	int32 NumAsleep = 0;
 	int32 NumMachines = 0;
 	int32 NumTripped = 0;
@@ -492,6 +492,7 @@ public:
 	static int32 GetBytesPerCell();
 	/** Material of a cell; 0 if the cell is in no chunk. */
 	int32 GetMaterial(const FIntVector& Cell) const;
+	/** Whether the cell is in a chunk. With rooms: whether it is simulated (air of a room, foundation or machine). */
 	bool HasChunkAt(const FIntVector& Cell) const;
 	/** Mean temperature over a box. Cells in no chunk count as ambient. */
 	double GetMeanTemperature(const FAACellBox& Box) const;
@@ -722,16 +723,17 @@ public:
 	static constexpr double StabilityMargin = 0.9;
 	/**
 	 * The longest step that needs no substeps, in seconds: StabilityMargin x GetStabilityLimit().
-	 * A longer step is cut into ceil(Dt / this) equal substeps.
+	 * A longer step is cut into ceil(Dt / this) equal substeps. With rooms this and the two numbers below go
+	 * by what stands: the walls and the machines there are, not every material and wall in the tables.
 	 */
 	double GetMaxStableDt() const;
 	/**
 	 * The stability limit of explicit conduction, CellSize^2 / (6 * alpha_max), in seconds: the step
 	 * at which the most diffusive cell, with every neighbour at 0 K, would give away all its energy.
 	 */
-	double GetStabilityLimit() const { return StabilityLimit; }
+	double GetStabilityLimit() const;
 	/** alpha_max: the largest effective diffusivity k_ij / (rho_i c_i) over all pairs of materials, m2/s. */
-	double GetMaxDiffusivity() const { return MaxDiffusivity; }
+	double GetMaxDiffusivity() const;
 
 	// ---- Queries ----
 
@@ -750,7 +752,8 @@ public:
 	 * BodyEnergy (J above 0 K), which is changed. The two approach their common temperature and
 	 * never pass it, whatever UA and Dt are. Returns the joules the cell got (negative: gave), which
 	 * are booked under GetEnergyFromBodies. Nothing happens (0) if the cell is in no chunk or a
-	 * value is unusable.
+	 * value is unusable. With rooms a cell outdoors takes part as well, at the outdoor temperature: what
+	 * a lot gives to it is returned like any other heat, and booked as lost to outdoor air.
 	 */
 	double ExchangeWithCell(const FIntVector& Cell, double BodyHeatCapacity, double& BodyEnergy, double UA, double Dt);
 	double GetEnergyLostToAmbient() const { return EnergyLostToAmbient; }
