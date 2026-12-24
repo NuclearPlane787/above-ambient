@@ -66,8 +66,15 @@ struct FAAMachineModel
 	FSoftObjectPath Body;
 	/** Icicles, for a machine that is frozen hard; not set if the model has none. Stands where the body stands. */
 	FSoftObjectPath Ice;
+	/** They hang above this much frost. Their material lets them grow from here to 1. */
+	double IceAbove = 0.7;
+	/** Where the light of its fire stands: a little before the machine, at its fire door or between two of them. */
+	FVector Fire = FVector::ZeroVector;
+	bool bHasFire = false;
 
 	bool HasIce() const { return Ice.IsValid(); }
+	/** Whether icicles hang at this much frost. */
+	bool ShowsIce(double Frost) const { return HasIce() && Frost > IceAbove; }
 };
 
 /** One mesh of a placed machine and where it stands in the world, in centimetres. */
@@ -81,6 +88,9 @@ struct FAAMachineMesh
  * Turning machines. A quarter turn is a yaw of +90 degrees, as the build tool turns pieces: +X goes to +Y and
  * +Y to -X. The machine keeps its place on the grid: its origin is the lowest corner of the cells it fills
  * once it is turned. A machine of 2 x 3 cells fills 3 x 2 after one turn. Any number of turns may be given.
+ *
+ * Lift is how far above the level of its origin a machine stands, in metres: a foundation's top is a little
+ * higher than the ground.
  */
 namespace AAMachine
 {
@@ -99,7 +109,7 @@ namespace AAMachine
 	ABOVEAMBIENT_API FAAMachinePort TurnPort(const FAAMachinePort& Port, const FIntVector& Cells, uint8 QuarterTurns);
 
 	/** The same turn as a transform for meshes: from the model's own space, in centimetres, to the world. */
-	ABOVEAMBIENT_API FTransform MachineTransform(const FIntVector& Origin, const FIntVector& Cells, uint8 QuarterTurns);
+	ABOVEAMBIENT_API FTransform MachineTransform(const FIntVector& Origin, const FIntVector& Cells, uint8 QuarterTurns, double Lift = 0.0);
 
 	/** Where a moving part stands in the model's own space, in centimetres. See AAMachineMotion::PoseInMachine. */
 	ABOVEAMBIENT_API FTransform PartTransform(const FAAMachinePart& Part, double RunSeconds, double Run, double Level);
@@ -107,13 +117,13 @@ namespace AAMachine
 	ABOVEAMBIENT_API FTransform PartTransformBefore(const FAAMachinePart& Part, double RunSecondsBefore, double RunSeconds);
 
 	/** The collision boxes of a placed machine, in metres on the world's grid. */
-	ABOVEAMBIENT_API void GetBoxes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FBox>& OutBoxes);
+	ABOVEAMBIENT_API void GetBoxes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FBox>& OutBoxes, double Lift = 0.0);
 
 	/** The ports of a placed machine, in metres on the world's grid. */
-	ABOVEAMBIENT_API void GetPorts(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachinePort>& OutPorts);
+	ABOVEAMBIENT_API void GetPorts(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachinePort>& OutPorts, double Lift = 0.0);
 
 	/** Body and parts of a placed machine that stands still, for a preview. No ice. */
-	ABOVEAMBIENT_API void GetMeshes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachineMesh>& OutMeshes);
+	ABOVEAMBIENT_API void GetMeshes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachineMesh>& OutMeshes, double Lift = 0.0);
 }
 
 /**
@@ -128,10 +138,13 @@ namespace AAFrost
 	/** The fastest it may come and go. */
 	constexpr double SecondsToFreeze = 90.0;
 	constexpr double SecondsToThaw = 30.0;
-	/** Icicles hang above this much frost. Their material lets them grow from here to 1. */
-	constexpr double IceAbove = 0.7;
 	constexpr double GlowBeginsCelsius = 450.0;
 	constexpr double GlowFullCelsius = 1200.0;
+	/** A stove has a fire but no hearth whose temperature the sim knows: at full fire it glows like one of this. */
+	constexpr double StoveCelsius = 900.0;
+	/** How long its glow takes to come and to go. */
+	constexpr double SecondsToLight = 10.0;
+	constexpr double SecondsToDieDown = 20.0;
 	/** How long a machine takes to come up to speed and to run down. */
 	constexpr double SecondsToRunUp = 2.0;
 	constexpr double SecondsToRunDown = 3.0;
@@ -140,10 +153,10 @@ namespace AAFrost
 	ABOVEAMBIENT_API double Target(double BodyCelsius);
 	/** The frost after SimSeconds at this body temperature. A very long time gives the target itself. */
 	ABOVEAMBIENT_API double Step(double Frost, double BodyCelsius, double SimSeconds);
-	/** Whether icicles hang at this much frost. */
-	inline bool ShowsIce(double Frost) { return Frost > IceAbove; }
 	/** The heat number, 0 to 1, of a hearth. */
 	ABOVEAMBIENT_API double Glow(double HearthCelsius);
+	/** A stove's fire after SimSeconds on its way to Target, both 0 (out) to 1 (full fire). */
+	ABOVEAMBIENT_API double StepFire(double Fire, double Target, double SimSeconds);
 	/** The run number after Seconds on its way to Target, both 0 (stands) to 1 (full speed). */
 	ABOVEAMBIENT_API double StepRun(double Run, double Target, double Seconds);
 	/** How long a machine has run when it is new, in seconds: another number for each, so that a row of them is out of step. */

@@ -3,6 +3,7 @@
 #include "AboveAmbient.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/HitResult.h"
 #include "Engine/StaticMesh.h"
@@ -33,6 +34,11 @@ namespace
 	constexpr double MachineSpeedStep = 0.02;
 	/** How long an empty store takes to look full. */
 	constexpr double MachineSecondsToFill = 2.0;
+
+	/** How far the light of a fire reaches. PLACEHOLDER number. */
+	constexpr float MachineFireReachCm = 1200.0f;
+	/** The last of the lights fades out over this share of its distance before another fire gets it, so that none jumps. */
+	constexpr double MachineFireFadeShare = 0.2;
 
 	/** An instance of no size draws nothing; the renderer leaves it out before it costs anything. */
 	FTransform EmptyMachineSlot(const FTransform& Where)
@@ -244,7 +250,54 @@ void AAAMachineRenderer::CreateBoxes()
 // Adding, moving, removing
 // ---------------------------------------------------------------------------------------------------
 
-bool AAAMachineRenderer::AddMachine(int32 PieceId, FName ModelName, const FIntVector& Origin, uint8 QuarterTurns)
+void AAAMachineRenderer::ShowMachines(TConstArrayView<FAAPlacedMachine> Placed)
+{
+	// First away with what has gone or has become something else, so that its slots are free again.
+	TMap<int32, FName> Wanted;
+	Wanted.Reserve(Placed.Num());
+	for (const FAAPlacedMachine& One : Placed)
+	{
+		Wanted.Add(One.PieceId, One.Model);
+	}
+	TArray<int32> Gone;
+	for (const TPair<int32, FMachine>& Pair : Machines)
+	{
+		const FName* Model = Wanted.Find(Pair.Key);
+		if (Model == nullptr || *Model != Pair.Value.Set->Model->Name)
+		{
+			Gone.Add(Pair.Key);
+		}
+	}
+	for (const int32 PieceId : Gone)
+	{
+		RemoveMachine(PieceId);
+	}
+
+	for (const FAAPlacedMachine& One : Placed)
+	{
+		const FMachine* Machine = Machines.Find(One.PieceId);
+		if (Machine == nullptr)
+		{
+			AddMachine(One.PieceId, One.Model, One.Origin, One.QuarterTurns, One.Lift);
+		}
+		else if (Machine->Origin != One.Origin || Machine->QuarterTurns != (One.QuarterTurns & 3) || Machine->Lift != One.Lift)
+		{
+			MoveMachine(One.PieceId, One.Origin, One.QuarterTurns, One.Lift);
+		}
+	}
+
+	// A wall may have come or gone before a fire.
+	for (TPair<int32, FMachine>& Pair : Machines)
+	{
+		Pair.Value.FireLightAt.Reset();
+		if (Pair.Value.SentNumbers.Heat > 0.0)
+		{
+			FiresChanged(Pair.Value);
+		}
+	}
+}
+
+bool AAAMachineRenderer::AddMachine(int32 PieceId, FName ModelName, const FIntVector& Origin, uint8 QuarterTurns, double Lift)
 {
 	if (PieceId == 0 || Machines.Contains(PieceId))
 	{
@@ -274,7 +327,7 @@ bool AAAMachineRenderer::AddMachine(int32 PieceId, FName ModelName, const FIntVe
 	Set->Slots[Slot] = PieceId;
 
 	TArray<FBox> ModelBoxes;
-	AAMachine::GetBoxes(*Set->Model, Origin, QuarterTurns, ModelBoxes);
+	AAMachine::GetBoxes(*Set->Model, Origin, QuarterTurns, ModelBoxes, Lift);
 	for (const FBox& Box : ModelBoxes)
 	{
 		Boxes->AddInstance(FTransform(FQuat::Identity, Box.GetCenter() * AAMachine::CellCm, Box.GetSize()));
@@ -285,25 +338,33 @@ bool AAAMachineRenderer::AddMachine(int32 PieceId, FName ModelName, const FIntVe
 	Machine.PieceId = PieceId;
 	Machine.Set = Set;
 	Machine.Slot = Slot;
+	Machine.Origin = Origin;
+	Machine.QuarterTurns = QuarterTurns & 3;
+	Machine.Lift = Lift;
 	Machine.Numbers.Phase = AAFrost::StartRunSeconds(PieceId);
-	Machine.Whole = AAMachine::MachineTransform(Origin, Set->Model->Cells, QuarterTurns);
+	Machine.Whole = AAMachine::MachineTransform(Origin, Set->Model->Cells, QuarterTurns, Lift);
 	PlaceMachine(Machine);
 	SendNumbers(Machine);
 	return true;
 }
 
-bool AAAMachineRenderer::MoveMachine(int32 PieceId, const FIntVector& Origin, uint8 QuarterTurns)
+bool AAAMachineRenderer::MoveMachine(int32 PieceId, const FIntVector& Origin, uint8 QuarterTurns, double Lift)
 {
 	FMachine* Machine = Machines.Find(PieceId);
 	if (Machine == nullptr)
 	{
 		return false;
 	}
-	Machine->Whole = AAMachine::MachineTransform(Origin, Machine->Set->Model->Cells, QuarterTurns);
+	Machine->Origin = Origin;
+	Machine->QuarterTurns = QuarterTurns & 3;
+	Machine->Lift = Lift;
+	Machine->Whole = AAMachine::MachineTransform(Origin, Machine->Set->Model->Cells, QuarterTurns, Lift);
 	PlaceMachine(*Machine);
+	Machine->FireLightAt.Reset();
+	FiresChanged(*Machine);
 
 	TArray<FBox> ModelBoxes;
-	AAMachine::GetBoxes(*Machine->Set->Model, Origin, QuarterTurns, ModelBoxes);
+	AAMachine::GetBoxes(*Machine->Set->Model, Origin, QuarterTurns, ModelBoxes, Lift);
 	int32 Next = 0;
 	for (int32 Index = 0; Index < BoxPieces.Num() && Next < ModelBoxes.Num(); ++Index)
 	{
@@ -356,6 +417,7 @@ bool AAAMachineRenderer::RemoveMachine(int32 PieceId)
 		}
 	}
 
+	FiresChanged(*Machine);
 	Awake.RemoveSwap(PieceId);
 	Machines.Remove(PieceId);
 	return true;
@@ -382,6 +444,7 @@ void AAAMachineRenderer::RemoveAllMachines()
 	BoxPieces.Reset();
 	Awake.Reset();
 	Machines.Reset();
+	UpdateFireLights(FEye());
 	SetActorTickEnabled(false);
 }
 
@@ -399,7 +462,7 @@ void AAAMachineRenderer::PlaceMachine(FMachine& Machine)
 	{
 		Set.Parts[Index].Place(Machine.Slot, AAMachine::PartTransform(Set.Model->Parts[Index], RunSeconds, Machine.Numbers.Run, Machine.Level) * Machine.Whole);
 	}
-	Machine.bIce = AAFrost::ShowsIce(Machine.Numbers.Frost);
+	Machine.bIce = Set.Model->ShowsIce(Machine.Numbers.Frost);
 	if (Set.Ice.IsValid())
 	{
 		Set.Ice.Place(Machine.Slot, Machine.bIce ? Machine.Whole : EmptyMachineSlot(Machine.Whole));
@@ -417,7 +480,8 @@ bool AAAMachineRenderer::StepMachine(int32 PieceId, const FAAMachineState& State
 	{
 		return false;
 	}
-	Machine->Numbers.Heat = AAFrost::Glow(State.HearthCelsius);
+	Machine->Fire = AAFrost::StepFire(Machine->Fire, FMath::Clamp(State.Fire, 0.0, 1.0), SimSeconds);
+	Machine->Numbers.Heat = FMath::Max(AAFrost::Glow(State.HearthCelsius), Machine->Fire * AAFrost::Glow(AAFrost::StoveCelsius));
 	Machine->Numbers.Frost = AAFrost::Step(Machine->Numbers.Frost, State.BodyCelsius, SimSeconds);
 	// A machine that only just turns still turns: its lamps are lit.
 	Machine->RunTarget = State.Speed > 0.0 ? FMath::Clamp(FMath::GridSnap(State.Speed, MachineSpeedStep), MachineSpeedStep, 1.0) : 0.0;
@@ -492,15 +556,136 @@ void AAAMachineRenderer::SendNumbers(FMachine& Machine)
 	{
 		Mesh.Component->SetCustomData(Slot, MakeArrayView(Values, MachineNumberCount));
 	});
+	if (Machine.Numbers.Heat != Machine.SentNumbers.Heat)
+	{
+		FiresChanged(Machine);
+	}
 	Machine.SentNumbers = Machine.Numbers;
 
-	const bool bIce = AAFrost::ShowsIce(Machine.Numbers.Frost);
+	const bool bIce = Machine.Set->Model->ShowsIce(Machine.Numbers.Frost);
 	if (bIce != Machine.bIce)
 	{
 		Machine.bIce = bIce;
 		if (Machine.Set->Ice.IsValid())
 		{
 			Machine.Set->Ice.Place(Slot, bIce ? Machine.Whole : EmptyMachineSlot(Machine.Whole));
+		}
+	}
+}
+
+void AAAMachineRenderer::FiresChanged(const FMachine& Machine)
+{
+	if (Machine.Set->Model->bHasFire)
+	{
+		bFiresChanged = true;
+		SetActorTickEnabled(true);
+	}
+}
+
+FVector AAAMachineRenderer::FindFireLightPlace(const FMachine& Machine) const
+{
+	const FAAMachineModel& Model = *Machine.Set->Model;
+	const FVector Inside(Model.Cells.X * 0.5, Model.Cells.Y * 0.5, Model.Fire.Z);
+	const FVector Before = Machine.Whole.TransformPosition(Model.Fire * AAMachine::CellCm);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AAFireLight), /*bTraceComplex*/ false);
+	Params.AddIgnoredComponent(Boxes.Get());
+	bool bTaken = GetWorld()->LineTraceTestByChannel(Machine.Whole.TransformPosition(Inside * AAMachine::CellCm), Before, ECC_Visibility, Params);
+	for (int32 Index = 0; Index < BoxPieces.Num() && !bTaken; ++Index)
+	{
+		FTransform Box;
+		bTaken = BoxPieces[Index] != Machine.PieceId && Boxes->GetInstanceTransform(Index, Box)
+			&& FBox::BuildAABB(Box.GetLocation(), Box.GetScale3D() * (0.5 * AAMachine::CellCm)).IsInsideOrOn(Before);
+	}
+	// Above it at its front corner: flues, chimneys and lifts stand further back.
+	const FVector Above(Model.Cells.X - 0.25, Model.Cells.Y - 0.25, Model.Cells.Z + 0.15);
+	return bTaken ? Machine.Whole.TransformPosition(Above * AAMachine::CellCm) : Before;
+}
+
+void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
+{
+	// Every fire that glows, the nearest first.
+	struct FFire
+	{
+		double DistanceCm = 0.0;
+		int32 PieceId = 0;
+		double Candela = 0.0;
+		FVector At = FVector::ZeroVector;
+	};
+	TArray<FFire, TInlineAllocator<64>> Fires;
+	for (TPair<int32, FMachine>& Pair : Machines)
+	{
+		FMachine& Machine = Pair.Value;
+		if (Machine.Set->Model->bHasFire && Machine.SentNumbers.Heat > 0.0)
+		{
+			if (!Machine.FireLightAt.IsSet())
+			{
+				Machine.FireLightAt = FindFireLightPlace(Machine);
+			}
+			const FVector At = Machine.FireLightAt.GetValue();
+			Fires.Add({ Eye.bValid ? FVector::Dist(At, Eye.Location) : 0.0, Pair.Key, Machine.SentNumbers.Heat * FullFireCandela, At });
+		}
+	}
+	Fires.Sort([](const FFire& A, const FFire& B) { return A.DistanceCm != B.DistanceCm ? A.DistanceCm < B.DistanceCm : A.PieceId < B.PieceId; });
+	bFiresChanged = false;
+	bFiresShareLights = Fires.Num() > MaxFireLights;
+	if (bFiresShareLights)
+	{
+		// The nearest fire that gets no light says how far they reach. A light about as far off as that is
+		// almost out already, so nobody sees it go from one fire to the other.
+		const double Cut = Fires[MaxFireLights].DistanceCm;
+		Fires.SetNum(MaxFireLights);
+		for (FFire& Fire : Fires)
+		{
+			Fire.Candela *= Eye.bValid ? FMath::Clamp((Cut - Fire.DistanceCm) / FMath::Max(Cut * MachineFireFadeShare, 1.0), 0.0, 1.0) : 1.0;
+		}
+	}
+
+	// A fire keeps its light. Those whose fire has gone are free.
+	for (int32& PieceId : FireLightPieces)
+	{
+		if (PieceId != 0 && !Fires.ContainsByPredicate([PieceId](const FFire& Fire) { return Fire.PieceId == PieceId; }))
+		{
+			PieceId = 0;
+		}
+	}
+	for (const FFire& Fire : Fires)
+	{
+		int32 Index = FireLightPieces.Find(Fire.PieceId);
+		if (Index == INDEX_NONE)
+		{
+			Index = FireLightPieces.Find(0);
+		}
+		if (Index == INDEX_NONE)
+		{
+			UPointLightComponent* New = NewObject<UPointLightComponent>(this);
+			New->SetMobility(EComponentMobility::Movable);
+			New->SetupAttachment(RootComponent);
+			New->IntensityUnits = ELightUnits::Candelas;
+			New->SetLightColor(FLinearColor(1.0f, 0.55f, 0.22f));
+			New->SetAttenuationRadius(MachineFireReachCm);
+			New->SetSourceRadius(12.0f);
+			New->SetCastShadows(true);
+			New->RegisterComponent();
+			FireLights.Add(New);
+			Index = FireLightPieces.Add(0);
+		}
+		FireLightPieces[Index] = Fire.PieceId;
+		UPointLightComponent* Light = FireLights[Index];
+		if (Light->GetComponentLocation() != Fire.At)
+		{
+			Light->SetWorldLocation(Fire.At);
+		}
+		if (FMath::Abs(Light->Intensity - Fire.Candela) > 0.005 * FullFireCandela || Fire.Candela <= 0.0)
+		{
+			Light->SetIntensity(static_cast<float>(Fire.Candela));
+		}
+		Light->SetVisibility(Fire.Candela > 0.0);
+	}
+	for (int32 Index = 0; Index < FireLights.Num(); ++Index)
+	{
+		if (FireLightPieces[Index] == 0)
+		{
+			FireLights[Index]->SetVisibility(false);
 		}
 	}
 }
@@ -625,8 +810,12 @@ void AAAMachineRenderer::Tick(float DeltaSeconds)
 			bStillMoving |= Mesh.Moving.Contains(true);
 		}
 	}
+	if (bFiresChanged || bFiresShareLights)
+	{
+		UpdateFireLights(Eye);
+	}
 	// One more frame after the last part has stopped, to take its speed away.
-	if (Awake.Num() == 0 && !bStillMoving)
+	if (Awake.Num() == 0 && !bStillMoving && !bFiresShareLights)
 	{
 		SetActorTickEnabled(false);
 	}
@@ -676,6 +865,20 @@ bool AAAMachineRenderer::GetDrawnNumbers(int32 PieceId, int32 MeshIndex, float (
 		OutNumbers[Index] = Mesh.Component->PerInstanceSMCustomData[First + Index];
 	}
 	return true;
+}
+
+double AAAMachineRenderer::GetFireLight(int32 PieceId, FVector* OutAt) const
+{
+	const int32 Index = PieceId != 0 ? FireLightPieces.Find(PieceId) : INDEX_NONE;
+	if (Index == INDEX_NONE || !FireLights[Index]->IsVisible())
+	{
+		return 0.0;
+	}
+	if (OutAt != nullptr)
+	{
+		*OutAt = FireLights[Index]->GetComponentLocation();
+	}
+	return FireLights[Index]->Intensity;
 }
 
 int32 AAAMachineRenderer::CountInstances(bool bDrawn) const

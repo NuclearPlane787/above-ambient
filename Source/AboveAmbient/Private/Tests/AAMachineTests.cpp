@@ -35,6 +35,7 @@ namespace AAMachineTests
   {"kind": "wire", "name": "motor", "at": [1.74, 2.66, 1.702], "facing": "+z", "way": "in"},
   {"kind": "hand", "name": "switch", "at": [2.0, 2.77, 1.1], "facing": "+x"}
  ],
+ "ice": {"mesh": "all__ice", "icicles": 51, "triangles": 1020, "from": 0.7, "to": 1.0},
  "moving": [
   {"name": "turn", "mesh": "all__turn", "pivot": [0.245, 1.055, 0.6], "axis": [0, -1.0, 0], "motion": {"kind": "turn", "per_minute": 200}},
   {"name": "swing", "mesh": "all__swing", "pivot": [0.36, 1.205, 0], "axis": [0, 0, 1.0], "motion": {"kind": "swing", "degrees": 30, "per_minute": 4}},
@@ -141,7 +142,10 @@ bool FAAMachineDescriptionsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("cells"), Model.Cells == FIntVector(2, 3, 2));
 	TestTrue(TEXT("size"), Model.Size.Min.Equals(FVector(0.01, 0.02, 0.0)) && Model.Size.Max.Equals(FVector(1.99, 2.98, 2.4)));
 	TestEqual(TEXT("body"), Model.Body.ToString(), FString(TEXT("/Game/Machines/all/all.all")));
-	TestFalse(TEXT("no ice"), Model.HasIce());
+	TestTrue(TEXT("ice"), Model.HasIce() && Model.Ice.ToString() == TEXT("/Game/Machines/all/all__ice.all__ice") && Model.IceAbove == 0.7);
+	TestFalse(TEXT("no icicles at 0.7"), Model.ShowsIce(0.7));
+	TestTrue(TEXT("icicles above it"), Model.ShowsIce(0.7001));
+	TestFalse(TEXT("a switch is no fire door"), Model.bHasFire);
 	TestEqual(TEXT("collision boxes"), Model.Collision.Num(), 2);
 	TestTrue(TEXT("second box"), Model.Collision[1].Min.Equals(FVector(0.1, 0.54, 1.9)) && Model.Collision[1].Max.Equals(FVector(0.83, 1.46, 2.56)));
 	TestEqual(TEXT("ports"), Model.Ports.Num(), 4);
@@ -177,17 +181,18 @@ bool FAAMachineDescriptionsTest::RunTest(const FString& Parameters)
 		int32 Boxes;
 		int32 Parts;
 		int32 Goods;  // ports for goods
+		double Fire;  // how high its fire shines, metres; 0 for none
 	};
 	// From spec 004 and docs/reports/A02-machine-models-2.md.
 	const FExpected Expected[] = {
-		{ TEXT("stove"), FIntVector(1, 1, 1), 2, 1, 1 },
-		{ TEXT("bloomery"), FIntVector(2, 2, 3), 3, 8, 3 },
-		{ TEXT("crusher"), FIntVector(2, 3, 2), 3, 8, 2 },
-		{ TEXT("kiln"), FIntVector(3, 3, 3), 4, 5, 2 },
-		{ TEXT("press"), FIntVector(2, 2, 3), 2, 5, 3 },
-		{ TEXT("assembler"), FIntVector(3, 3, 2), 2, 9, 3 },
-		{ TEXT("bin"), FIntVector(2, 2, 2), 4, 7, 2 },
-		{ TEXT("crate"), FIntVector(1, 1, 1), 1, 4, 0 },
+		{ TEXT("stove"), FIntVector(1, 1, 1), 2, 1, 1, 0.52 },
+		{ TEXT("bloomery"), FIntVector(2, 2, 3), 3, 8, 3, 0.75 },
+		{ TEXT("crusher"), FIntVector(2, 3, 2), 3, 8, 2, 0.0 },
+		{ TEXT("kiln"), FIntVector(3, 3, 3), 4, 5, 2, 0.5 },
+		{ TEXT("press"), FIntVector(2, 2, 3), 2, 5, 3, 0.0 },
+		{ TEXT("assembler"), FIntVector(3, 3, 2), 2, 9, 3, 0.0 },
+		{ TEXT("bin"), FIntVector(2, 2, 2), 4, 7, 2, 0.0 },
+		{ TEXT("crate"), FIntVector(1, 1, 1), 1, 4, 0, 0.0 },
 	};
 	TestEqual(TEXT("models"), FAAMachineModels::Names().Num(), static_cast<int32>(UE_ARRAY_COUNT(Expected)));
 	for (const FExpected& Row : Expected)
@@ -200,6 +205,11 @@ bool FAAMachineDescriptionsTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s: cells"), Row.Name), Real->Cells == Row.Cells);
 		TestEqual(FString::Printf(TEXT("%s: collision boxes"), Row.Name), Real->Collision.Num(), Row.Boxes);
 		TestEqual(FString::Printf(TEXT("%s: moving parts"), Row.Name), Real->Parts.Num(), Row.Parts);
+		TestTrue(FString::Printf(TEXT("%s: its fire"), Row.Name), Real->bHasFire == (Row.Fire > 0.0) && FMath::Abs(Real->Fire.Z - Row.Fire) < 0.01);
+		TestTrue(FString::Printf(TEXT("%s: the light of its fire stands before it"), Row.Name), !Real->bHasFire
+			|| (Real->Fire.Y > Real->Size.Max.Y + 0.3 && Real->Fire.Y < Real->Size.Max.Y + 0.6 && Real->Fire.X > Real->Size.Min.X && Real->Fire.X < Real->Size.Max.X));
+		// Models built before there was ice have none. A crate never has any.
+		TestTrue(FString::Printf(TEXT("%s: icicles above frost 0.7"), Row.Name), !Real->HasIce() || (Real->IceAbove == 0.7 && Real->Name != TEXT("crate")));
 		int32 Goods = 0;
 		const FBox Footprint(FVector::ZeroVector, FVector(Real->Cells) + FVector(0.0, 0.0, 1.0));
 		for (const FAAMachinePort& Port : Real->Ports)
@@ -377,6 +387,9 @@ bool FAAMachineBadDescriptionsTest::RunTest(const FString& Parameters)
 		{ TEXT("\"axis\": [0, 0.930416, -0.366506]"), TEXT("\"axis\": [0, 0, 0]"), TEXT("no length") },
 		{ TEXT("\"rod\": 0.6, \"per_minute\": 72}"), TEXT("\"rod\": 0.1, \"per_minute\": 72}"), TEXT("no longer than its crank") },
 		{ TEXT("\"motion\": {\"kind\": \"run\"}"), TEXT("\"movement\": {}"), TEXT("\"run\" has no \"motion\"") },
+		{ TEXT("\"ice\": {"), TEXT("\"ice\": 5, \"rice\": {"), TEXT("\"ice\" is no object") },
+		{ TEXT("\"mesh\": \"all__ice\", "), TEXT(""), TEXT("\"ice\" has no text \"mesh\"") },
+		{ TEXT("\"from\": 0.7, "), TEXT(""), TEXT("\"ice\" has no number \"from\"") },
 		{ TEXT("[[0, 0, 0], [2, 3, 1.9]]"), TEXT("[[0, 0, 0], [2, 0, 1.9]]"), TEXT("collision box 0 is empty") },
 		{ TEXT("[[0, 0, 0], [2, 3, 1.9]], "), TEXT("[[0, 0, 0]], "), TEXT("collision box 0") },
 		{ TEXT("[[[0, 0, 0], [2, 3, 1.9]], [[0.1, 0.54, 1.9], [0.83, 1.46, 2.56]]]"), TEXT("[]"), TEXT("no collision boxes") },
@@ -560,6 +573,37 @@ bool FAAMachineQuarterTurnsTest::RunTest(const FString& Parameters)
 	const int32 Slide = Model.Parts.IndexOfByPredicate([](const FAAMachinePart& Part) { return Part.Name == TEXT("slide"); });
 	// Its pivot is at (1, 1, 1.13): turned once in a depth of 3, (2, 1, 1.13).
 	TestTrue(TEXT("a part stands at its turned pivot"), Meshes[1 + Slide].Transform.GetLocation().Equals((FVector(Origin) + FVector(2.0, 1.0, 1.13)) * 100.0, 1.0e-6));
+
+	// On a foundation everything stands 5 cm higher, however it is turned.
+	for (uint8 Turns = 0; Turns < 4; ++Turns)
+	{
+		TArray<FBox> Boxes[2];
+		TArray<FAAMachinePort> Ports[2];
+		TArray<FAAMachineMesh> Shapes[2];
+		for (int32 Lifted = 0; Lifted < 2; ++Lifted)
+		{
+			AAMachine::GetBoxes(Model, Origin, Turns, Boxes[Lifted], Lifted * 0.05);
+			AAMachine::GetPorts(Model, Origin, Turns, Ports[Lifted], Lifted * 0.05);
+			AAMachine::GetMeshes(Model, Origin, Turns, Shapes[Lifted], Lifted * 0.05);
+		}
+		bool bRight = true;
+		const FVector Up(0.0, 0.0, 0.05);
+		for (int32 Index = 0; Index < Boxes[0].Num(); ++Index)
+		{
+			bRight &= Boxes[1][Index].Min.Equals(Boxes[0][Index].Min + Up, 1.0e-9) && Boxes[1][Index].Max.Equals(Boxes[0][Index].Max + Up, 1.0e-9);
+		}
+		for (int32 Index = 0; Index < Ports[0].Num(); ++Index)
+		{
+			bRight &= Ports[1][Index].At.Equals(Ports[0][Index].At + Up, 1.0e-9);
+		}
+		for (int32 Index = 0; Index < Shapes[0].Num(); ++Index)
+		{
+			FTransform Should = Shapes[0][Index].Transform;
+			Should.AddToTranslation(Up * 100.0);
+			bRight &= Shapes[1][Index].Transform.Equals(Should, 1.0e-6);
+		}
+		TestTrue(FString::Printf(TEXT("%d quarter turns: lifted by 5 cm"), Turns), bRight);
+	}
 	return true;
 }
 
@@ -716,14 +760,17 @@ bool FAAMachineFrostTest::RunTest(const FString& Parameters)
 		Frost = AAFrost::Step(Frost, Celsius, StepSeconds);
 	}
 	TestEqual(TEXT("frost follows a body that cools slowly"), Frost, 1.0, 1.0e-6);
-	TestFalse(TEXT("no ice at 0.7"), AAFrost::ShowsIce(0.7));
-	TestTrue(TEXT("ice above it"), AAFrost::ShowsIce(0.7001));
 
 	TestEqual(TEXT("no glow in a cold hearth"), AAFrost::Glow(20.0), 0.0);
 	TestEqual(TEXT("none at 450 C"), AAFrost::Glow(450.0), 0.0);
 	TestEqual(TEXT("half at 825 C"), AAFrost::Glow(825.0), 0.5, 1.0e-12);
 	TestEqual(TEXT("all at 1,200 C"), AAFrost::Glow(1200.0), 1.0, 1.0e-12);
 	TestEqual(TEXT("no more at 1,500 C"), AAFrost::Glow(1500.0), 1.0);
+
+	TestEqual(TEXT("a stove's fire comes up"), AAFrost::StepFire(0.0, 1.0, AAFrost::SecondsToLight), 1.0, 1.0e-12);
+	TestEqual(TEXT("half way after half the time"), AAFrost::StepFire(0.0, 1.0, AAFrost::SecondsToLight * 0.5), 0.5, 1.0e-12);
+	TestEqual(TEXT("to a small fire and no further"), AAFrost::StepFire(0.0, 0.3, 1000.0), 0.3, 1.0e-12);
+	TestEqual(TEXT("and dies down"), AAFrost::StepFire(1.0, 0.0, AAFrost::SecondsToDieDown * 0.25), 0.75, 1.0e-12);
 
 	TestEqual(TEXT("up to speed"), AAFrost::StepRun(0.0, 1.0, AAFrost::SecondsToRunUp), 1.0, 1.0e-12);
 	TestTrue(TEXT("not before"), AAFrost::StepRun(0.0, 1.0, AAFrost::SecondsToRunUp * 0.9) < 1.0);
@@ -766,6 +813,8 @@ namespace AAMachineTests
 		Mill.Size = FBox(FVector::ZeroVector, FVector(2.0, 3.0, 2.5));
 		Mill.Body = Shape(TEXT("Cube"));
 		Mill.Ice = Shape(TEXT("Cone"));
+		Mill.bHasFire = true;
+		Mill.Fire = FVector(0.5, 3.2, 0.6);
 		Mill.Collision = { FBox(FVector(0.0, 0.0, 0.0), FVector(2.0, 3.0, 1.9)), FBox(FVector(0.2, 0.3, 1.9), FVector(0.9, 1.2, 2.5)) };
 		FAAMachinePart Wheel;
 		Wheel.Name = TEXT("wheel");
@@ -836,7 +885,36 @@ namespace AAMachineTests
 		uint8 Turns = 0;
 		FAAMachineNumbers Numbers;
 		double Level = 0.0;
+		double Lift = 0.0;
 	};
+
+	/**
+	 * Where a line enters a box, 0 at its start to 1 at its end; false if it misses the box. The engine's
+	 * LineExtentBoxIntersection counts what passes within a millimetre as a hit, the physics does not.
+	 */
+	bool EnterBox(const FBox& Box, const FVector& Start, const FVector& End, double& OutTime)
+	{
+		double In = 0.0;
+		double Out = 1.0;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const double Way = End[Axis] - Start[Axis];
+			if (Way == 0.0)
+			{
+				if (Start[Axis] < Box.Min[Axis] || Start[Axis] > Box.Max[Axis])
+				{
+					return false;
+				}
+				continue;
+			}
+			const double A = (Box.Min[Axis] - Start[Axis]) / Way;
+			const double B = (Box.Max[Axis] - Start[Axis]) / Way;
+			In = FMath::Max(In, FMath::Min(A, B));
+			Out = FMath::Min(Out, FMath::Max(A, B));
+		}
+		OutTime = In;
+		return In <= Out;
+	}
 
 	/** The nearest machine a ray hits, worked out from the descriptions; 0 if none. */
 	int32 PickByHand(const FAAMachineModels& Models, const TMap<int32, FPlaced>& Placed, const FVector& StartCm, const FVector& EndCm, double& OutTime)
@@ -846,13 +924,11 @@ namespace AAMachineTests
 		TArray<FBox> Boxes;
 		for (const TPair<int32, FPlaced>& Pair : Placed)
 		{
-			AAMachine::GetBoxes(*Models.Find(Pair.Value.Model), Pair.Value.Origin, Pair.Value.Turns, Boxes);
+			AAMachine::GetBoxes(*Models.Find(Pair.Value.Model), Pair.Value.Origin, Pair.Value.Turns, Boxes, Pair.Value.Lift);
 			for (const FBox& Box : Boxes)
 			{
-				FVector Location;
-				FVector Normal;
-				float Time = 0.0f;
-				if (FMath::LineExtentBoxIntersection(FBox(Box.Min * 100.0, Box.Max * 100.0), StartCm, EndCm, FVector::ZeroVector, Location, Normal, Time) && Time < OutTime)
+				double Time = 0.0;
+				if (EnterBox(FBox(Box.Min * 100.0, Box.Max * 100.0), StartCm, EndCm, Time) && Time < OutTime)
 				{
 					OutTime = Time;
 					Best = Pair.Key;
@@ -869,7 +945,7 @@ namespace AAMachineTests
 		int32 Boxes = 0;
 		for (const TPair<int32, FPlaced>& Pair : Placed)
 		{
-			Test.TestTrue(TEXT("a machine is added to the fresh renderer"), Fresh->AddMachine(Pair.Key, Pair.Value.Model, Pair.Value.Origin, Pair.Value.Turns));
+			Test.TestTrue(TEXT("a machine is added to the fresh renderer"), Fresh->AddMachine(Pair.Key, Pair.Value.Model, Pair.Value.Origin, Pair.Value.Turns, Pair.Value.Lift));
 			Fresh->SetLevel(Pair.Key, Pair.Value.Level);
 			Fresh->SetNumbers(Pair.Key, Pair.Value.Numbers);
 			Boxes += Models.Find(Pair.Value.Model)->Collision.Num();
@@ -917,6 +993,7 @@ namespace AAMachineTests
 			FPlaced Machine;
 			Machine.Origin = FIntVector(((Id - 1) % 20) * 4 - 40, ((Id - 1) / 20) * 4 - 20, Random.RandRange(0, 1));
 			Machine.Turns = static_cast<uint8>(Random.RandRange(0, 3));
+			Machine.Lift = Random.RandRange(0, 1) * 0.05;  // on the ground or on a foundation
 			return Machine;
 		};
 		auto Numbers = [&Random]()
@@ -934,7 +1011,7 @@ namespace AAMachineTests
 			Machine.Model = Names[Random.RandRange(0, Names.Num() - 1)];
 			Machine.Numbers = Numbers();
 			Machine.Level = Random.FRand();
-			Test.TestTrue(TEXT("added"), Renderer->AddMachine(Id, Machine.Model, Machine.Origin, Machine.Turns));
+			Test.TestTrue(TEXT("added"), Renderer->AddMachine(Id, Machine.Model, Machine.Origin, Machine.Turns, Machine.Lift));
 			Renderer->SetNumbers(Id, Machine.Numbers);
 			Renderer->SetLevel(Id, Machine.Level);
 			Placed.Add(Id, Machine);
@@ -981,7 +1058,8 @@ namespace AAMachineTests
 				const FPlaced Other = Place(Id);
 				Machine->Origin = Other.Origin;
 				Machine->Turns = Other.Turns;
-				Test.TestTrue(TEXT("moved"), Renderer->MoveMachine(Id, Other.Origin, Other.Turns));
+				Machine->Lift = Other.Lift;
+				Test.TestTrue(TEXT("moved"), Renderer->MoveMachine(Id, Other.Origin, Other.Turns, Other.Lift));
 			}
 			else
 			{
@@ -1008,13 +1086,11 @@ namespace AAMachineTests
 			const int32 Is = bHit ? Renderer->GetPieceFromHit(Hit) : 0;
 			Hits += Is != 0 ? 1 : 0;
 			// Two boxes that begin at the same place may be told in either order; the place is what counts then.
-			if (Is != Should && !(bHit && Should != 0 && FMath::Abs(Hit.Time - Time) < 1.0e-4))
+			const bool bSamePlace = bHit && Should != 0 && FMath::Abs(Hit.Time - Time) < 1.0e-4;
+			if (!bSamePlace && (Is != Should || bHit))
 			{
 				++Wrong;
-			}
-			else if (bHit && FMath::Abs(Hit.Time - Time) > 1.0e-3)
-			{
-				++Wrong;
+				Test.AddInfo(FString::Printf(TEXT("a ray from %s to %s hits %d at %.6f and should hit %d at %.6f"), *Start.ToString(), *End.ToString(), Is, Hit.Time, Should, Time));
 			}
 		}
 		Test.TestEqual(TEXT("rays that find another machine than the descriptions say"), Wrong, 0);
@@ -1071,6 +1147,99 @@ bool FAAMachineAddRemoveRealTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	Shuffle(*this, Models, FAAMachineModels::Names(), 2026);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachineShowTest, "AboveAmbient.Machines.ShowChangesOnlyWhatDiffers", AATests::Flags)
+bool FAAMachineShowTest::RunTest(const FString& Parameters)
+{
+	using namespace AAMachineTests;
+	AATests::FTestWorld World(false);
+	FAAMachineModels Models;
+	AddTestModels(Models);
+	AAAMachineRenderer* Renderer = SpawnRenderer(World.Get(), &Models);
+	const FName Names[] = { TEXT("mill"), TEXT("box"), TEXT("saw") };
+
+	// A base that changes from call to call, as pieces do: some go, some come, some are turned or replaced.
+	FRandomStream Random(77);
+	TMap<int32, FPlaced> Placed;
+	TArray<FAAPlacedMachine> List;
+	for (int32 Round = 0; Round < 40; ++Round)
+	{
+		// The look of what stays must stay: remember the frost it has.
+		TMap<int32, double> Kept;
+		for (int32 Id = 1; Id <= 60; ++Id)
+		{
+			FPlaced* Machine = Placed.Find(Id);
+			const float What = Random.FRand();
+			if (Machine == nullptr)
+			{
+				if (What < 0.3f)
+				{
+					FPlaced New;
+					New.Model = Names[Random.RandRange(0, 2)];
+					New.Origin = FIntVector((Id % 10) * 4, (Id / 10) * 4, 0);
+					New.Turns = static_cast<uint8>(Random.RandRange(0, 3));
+					New.Numbers.Phase = AAFrost::StartRunSeconds(Id);
+					Placed.Add(Id, New);
+				}
+			}
+			else if (What < 0.1f)
+			{
+				Placed.Remove(Id);
+			}
+			else if (What < 0.15f)
+			{
+				Machine->Turns = static_cast<uint8>(Random.RandRange(0, 3));
+				Kept.Add(Id, Machine->Numbers.Frost);
+			}
+			else if (What < 0.2f)
+			{
+				// Somebody has laid a foundation under it, or taken it away.
+				Machine->Lift = 0.05 - Machine->Lift;
+				Kept.Add(Id, Machine->Numbers.Frost);
+			}
+			else if (What < 0.25f && Machine->Model != TEXT("box"))
+			{
+				// Another machine under the same id: it starts without frost.
+				Machine->Model = TEXT("box");
+				Machine->Numbers.Frost = 0.0;
+			}
+			else
+			{
+				Kept.Add(Id, Machine->Numbers.Frost);
+			}
+		}
+
+		List.Reset();
+		for (const TPair<int32, FPlaced>& Pair : Placed)
+		{
+			List.Add({ Pair.Key, Pair.Value.Model, Pair.Value.Origin, Pair.Value.Turns, Pair.Value.Lift });
+		}
+		// A piece without a model is left out, not an error.
+		List.Add({ 1000, TEXT("teapot"), FIntVector(100, 0, 0), 0 });
+		Renderer->ShowMachines(List);
+		TestFalse(TEXT("no machine without a model"), Renderer->HasMachine(1000));
+		for (const TPair<int32, double>& Pair : Kept)
+		{
+			FAAMachineNumbers Numbers;
+			TestTrue(TEXT("a machine that stays keeps its frost"), Renderer->GetNumbers(Pair.Key, Numbers) && Numbers.Frost == Pair.Value);
+		}
+		for (TPair<int32, FPlaced>& Pair : Placed)
+		{
+			Pair.Value.Numbers.Frost = Random.FRand();
+			Renderer->SetNumbers(Pair.Key, Pair.Value.Numbers);
+		}
+	}
+	CompareWithFresh(*this, World.Get(), Models, Renderer, Placed);
+
+	// The same list again: nothing is touched, so nothing starts to tick.
+	World.Tick(2);
+	Renderer->ShowMachines(List);
+	TestFalse(TEXT("the same list again changes nothing"), Renderer->IsActorTickEnabled());
+	CompareWithFresh(*this, World.Get(), Models, Renderer, Placed);
+	Renderer->ShowMachines({});
+	TestEqual(TEXT("no list, no machines"), Renderer->GetMachineCount() + Renderer->GetInstanceCount() + Renderer->GetCollisionBoxCount(), 0);
 	return true;
 }
 
@@ -1312,6 +1481,27 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("and the ice is gone"), IceShown(1));
 	TestEqual(TEXT("its hearth glows"), Drawn[0], 0.5f, 1.0e-6f);
 
+	// A stove's fire has no temperature, only a strength. It comes up and dies down, and shines around it.
+	FAAMachineState Stove;
+	Stove.BodyCelsius = 12.0;
+	Stove.Fire = 1.0;
+	Renderer->StepMachine(1, FAAMachineState(), 1000.0);
+	World.Tick(1);
+	TestEqual(TEXT("the fire is out"), Renderer->GetFireLight(1), 0.0);
+	for (int32 Step = 0; Step < 50; ++Step)
+	{
+		Renderer->StepMachine(1, Stove, 0.1);
+		World.Tick(1);
+	}
+	const float FullGlow = static_cast<float>(AAFrost::Glow(AAFrost::StoveCelsius));
+	TestTrue(TEXT("half lit after 5 s"), Renderer->GetDrawnNumbers(1, 0, Drawn) && FMath::Abs(Drawn[0] - 0.5f * FullGlow) < 0.01f);
+	TestEqual(TEXT("its light grows with it"), Renderer->GetFireLight(1), Drawn[0] * AAAMachineRenderer::FullFireCandela, 0.01 * AAAMachineRenderer::FullFireCandela);
+	Renderer->StepMachine(1, Stove, 5.0);
+	World.Tick(1);
+	TestTrue(TEXT("full fire after 10 s"), Renderer->GetDrawnNumbers(1, 0, Drawn) && FMath::Abs(Drawn[0] - FullGlow) < 0.005f);
+	TestEqual(TEXT("as its light"), Renderer->GetFireLight(1), Drawn[0] * AAAMachineRenderer::FullFireCandela, 0.01 * AAAMachineRenderer::FullFireCandela);
+	TestEqual(TEXT("a machine without a fire gives none"), Renderer->GetFireLight(2), 0.0);
+
 	// A game that was loaded: everything is where it belongs at once, without a tick.
 	FAAMachineState Loaded;
 	Loaded.Speed = 1.0;
@@ -1337,6 +1527,133 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("full"), ContentsZ(), 150.0, 1.0e-3);
 	Renderer->SetLevel(1, 0.0);
 	TestEqual(TEXT("empty at once"), ContentsZ(), 70.0, 1.0e-3);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachineFireLightTest, "AboveAmbient.Machines.NearestFiresHaveTheLights", AATests::Flags)
+bool FAAMachineFireLightTest::RunTest(const FString& Parameters)
+{
+	using namespace AAMachineTests;
+	AATests::FTestWorld World;
+	FString Error;
+	APlayerController* Player = World.LogInPlayer(Error, FVector(0.0, 0.0, 100.0));
+	if (!TestTrue(TEXT("a player with a body"), Player != nullptr && Player->GetPawn() != nullptr))
+	{
+		AddError(Error);
+		return false;
+	}
+	FAAMachineModels Models;
+	AddTestModels(Models);
+	AAAMachineRenderer* Renderer = SpawnRenderer(World.Get(), &Models);
+	constexpr int32 Lights = AAAMachineRenderer::MaxFireLights;
+
+	// A row of fires to the east, 5 m apart, none of the machines running. First as many as there are lights.
+	FAAMachineNumbers Burning;
+	Burning.Heat = 0.5;
+	auto CountLights = [&](int32 First, int32 Last)
+	{
+		int32 Count = 0;
+		for (int32 Id = First; Id <= Last; ++Id)
+		{
+			Count += Renderer->GetFireLight(Id) > 0.0 ? 1 : 0;
+		}
+		return Count;
+	};
+	for (int32 Id = 1; Id <= Lights; ++Id)
+	{
+		Renderer->AddMachine(Id, TEXT("mill"), FIntVector(Id * 5, 0, 0), 0);
+		Renderer->SetNumbers(Id, Burning);
+	}
+	World.Tick(2);
+	TestEqual(TEXT("each has its light"), CountLights(1, Lights), Lights);
+	TestEqual(TEXT("the farthest shines as brightly as the nearest"), Renderer->GetFireLight(Lights), Renderer->GetFireLight(1));
+	TestFalse(TEXT("nothing ticks while they burn"), Renderer->IsActorTickEnabled());
+
+	// Twenty fires: the nearest have the lights, and the last of these fades out towards the first without.
+	for (int32 Id = Lights + 1; Id <= 20; ++Id)
+	{
+		Renderer->AddMachine(Id, TEXT("mill"), FIntVector(Id * 5, 0, 0), 0);
+		Renderer->SetNumbers(Id, Burning);
+	}
+	World.Tick(2);
+	TestTrue(TEXT("no more lights than allowed"), CountLights(1, 20) <= Lights && CountLights(1, 20) >= Lights - 1);
+	TestEqual(TEXT("none far away"), CountLights(Lights + 1, 20), 0);
+	TestTrue(TEXT("the last ones fade"), Renderer->GetFireLight(Lights) < Renderer->GetFireLight(1));
+
+	// The player walks along the row. No light jumps: from step to step each changes only a little.
+	double Largest = 0.0;
+	TArray<double> Before;
+	Before.SetNumZeroed(21);
+	for (int32 Id = 1; Id <= 20; ++Id)
+	{
+		Before[Id] = Renderer->GetFireLight(Id);
+	}
+	const double Full = Before[1];
+	for (int32 Step = 0; Step < 1000; ++Step)
+	{
+		Player->GetPawn()->SetActorLocation(FVector(Step * 10.0, -300.0, 100.0));
+		World.Tick(1);
+		for (int32 Id = 1; Id <= 20; ++Id)
+		{
+			const double Now = Renderer->GetFireLight(Id);
+			Largest = FMath::Max(Largest, FMath::Abs(Now - Before[Id]));
+			Before[Id] = Now;
+		}
+		if (CountLights(1, 20) > Lights)
+		{
+			AddError(TEXT("too many lights"));
+			break;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("no light jumps: at most %.0f %% of its strength for a step of 10 cm"), 100.0 * Largest / Full), Largest < 0.1 * Full);
+	TestTrue(TEXT("the fires at the other end have the lights now"), Renderer->GetFireLight(20) == Full && Renderer->GetFireLight(1) == 0.0);
+
+	// A fire goes out, a machine goes away: their lights go too, and the next fires get them.
+	Burning.Heat = 0.0;
+	Renderer->SetNumbers(20, Burning);
+	Renderer->RemoveMachine(19);
+	World.Tick(2);
+	TestTrue(TEXT("no light where no fire is"), Renderer->GetFireLight(20) == 0.0 && Renderer->GetFireLight(19) == 0.0);
+	TestTrue(TEXT("others got them"), CountLights(1, 18) >= Lights - 1);
+
+	// A light stands before its machine. Behind a wall or inside another machine it would be lost: then it stands above.
+	const FAAPlacedMachine Alone[] = { { 7, TEXT("mill"), FIntVector(10, 0, 0), 0 } };
+	const FAAPlacedMachine Crowded[] = { { 7, TEXT("mill"), FIntVector(10, 0, 0), 0 }, { 8, TEXT("box"), FIntVector(10, 3, 0), 0 } };
+	Renderer->ShowMachines(Alone);
+	Burning.Heat = 0.5;
+	Renderer->SetNumbers(7, Burning);
+	World.Tick(2);
+	FVector At = FVector::ZeroVector;
+	Renderer->GetFireLight(7, &At);
+	const FVector Before7(1050.0, 320.0, 60.0);
+	const FBox Above7(FVector(1000.0, 0.0, 200.0), FVector(1200.0, 300.0, 300.0));
+	TestTrue(TEXT("the light stands before the machine"), At.Equals(Before7, 0.01));
+	AStaticMeshActor* Wall = World.Get()->SpawnActor<AStaticMeshActor>(FVector(1100.0, 310.0, 150.0), FRotator::ZeroRotator);
+	Wall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	Wall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Wall->SetActorScale3D(FVector(6.0, 0.1, 3.0));
+	Renderer->ShowMachines(Alone);
+	World.Tick(2);
+	Renderer->GetFireLight(7, &At);
+	TestTrue(TEXT("a wall is there: above the machine"), Above7.IsInside(At));
+	Wall->Destroy();
+	Renderer->ShowMachines(Alone);
+	World.Tick(2);
+	Renderer->GetFireLight(7, &At);
+	TestTrue(TEXT("the wall is gone: before it again"), At.Equals(Before7, 0.01));
+	Renderer->ShowMachines(Crowded);
+	World.Tick(2);
+	Renderer->GetFireLight(7, &At);
+	TestTrue(TEXT("another machine is there: above it"), Above7.IsInside(At));
+	Renderer->ShowMachines(Alone);
+	World.Tick(2);
+	Renderer->GetFireLight(7, &At);
+	TestTrue(TEXT("and gone again"), At.Equals(Before7, 0.01));
+
+	Renderer->RemoveAllMachines();
+	TestEqual(TEXT("no lights without machines"), CountLights(1, 20), 0);
+	World.Tick(2);
+	TestFalse(TEXT("and nothing ticks"), Renderer->IsActorTickEnabled());
 	return true;
 }
 

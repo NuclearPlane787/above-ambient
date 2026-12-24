@@ -8,8 +8,22 @@
 #include "AAMachineRenderer.generated.h"
 
 class UInstancedStaticMeshComponent;
+class UPointLightComponent;
 class UStaticMesh;
 struct FHitResult;
+
+/** Which machine stands where. */
+struct FAAPlacedMachine
+{
+	int32 PieceId = 0;
+	/** The model's name: "stove", "bin" for a store, and so on. */
+	FName Model;
+	/** The lowest corner of the cells it fills once it is turned. */
+	FIntVector Origin = FIntVector::ZeroValue;
+	uint8 QuarterTurns = 0;
+	/** How far above the level of Origin it stands, metres: a foundation's top is a little higher than the ground. */
+	double Lift = 0.0;
+};
 
 /** What the sim says about one machine. The renderer makes its look from it. */
 struct FAAMachineState
@@ -20,6 +34,8 @@ struct FAAMachineState
 	double BodyCelsius = 0.0;
 	/** Temperature of its hearth. From 450 C on it glows. Leave it for machines without one. */
 	double HearthCelsius = 0.0;
+	/** A stove has a fire but no hearth of a known temperature: the share of its full fire it burns at, 0 to 1. */
+	double Fire = 0.0;
 	/** How full it is, 0 to 1. Only stores and crates show it. */
 	double Level = 0.0;
 };
@@ -49,6 +65,9 @@ struct FAAMachineNumbers
  *
  * Collision is a component of its own that is never drawn, with one box for each box of the descriptions.
  *
+ * A fire lights up what is around it, as brightly as its hearth glows. Lights that cast shadows are dear, so
+ * only the nearest few fires have one; the others are far off and show their glowing coals.
+ *
  * It knows no pieces: the build subsystem or a scenario says what stands where, by piece id.
  */
 UCLASS(NotPlaceable)
@@ -66,13 +85,19 @@ public:
 	static constexpr double SettledSeconds = 3600.0;
 
 	/**
+	 * Draws exactly these machines: puts up, moves and takes away what differs from what is drawn, and leaves
+	 * every other machine as it is, frost and all. A machine without a model is left out: ask HasMachine.
+	 */
+	void ShowMachines(TConstArrayView<FAAPlacedMachine> Placed);
+
+	/**
 	 * Puts a machine into the world: cold, without frost, standing still and empty. Origin is the lowest corner
 	 * of the cells it fills once it is turned. False, and nothing is drawn, if there is no such model or the id
 	 * is 0 or taken.
 	 */
-	bool AddMachine(int32 PieceId, FName ModelName, const FIntVector& Origin, uint8 QuarterTurns);
+	bool AddMachine(int32 PieceId, FName ModelName, const FIntVector& Origin, uint8 QuarterTurns, double Lift = 0.0);
 	/** Moves and turns a machine that is there. */
-	bool MoveMachine(int32 PieceId, const FIntVector& Origin, uint8 QuarterTurns);
+	bool MoveMachine(int32 PieceId, const FIntVector& Origin, uint8 QuarterTurns, double Lift = 0.0);
 	bool RemoveMachine(int32 PieceId);
 	void RemoveAllMachines();
 	bool HasMachine(int32 PieceId) const { return Machines.Contains(PieceId); }
@@ -90,6 +115,11 @@ public:
 	bool GetNumbers(int32 PieceId, FAAMachineNumbers& OutNumbers) const;
 	/** How full a store or crate is, 0 to 1, at once. */
 	bool SetLevel(int32 PieceId, double Level);
+
+	/** Fires that light up their surroundings at the same time, at most. */
+	static constexpr int32 MaxFireLights = 8;
+	/** The light of a hearth at full heat, candela. PLACEHOLDER number. */
+	static constexpr double FullFireCandela = 7.0;
 
 	/** The piece whose collision box a trace or a sweep has hit; 0 if it hit something else. */
 	int32 GetPieceFromHit(const FHitResult& Hit) const;
@@ -110,6 +140,8 @@ public:
 	/** Instances of no size: empty slots, and ice that does not show. */
 	int32 GetEmptyInstanceCount() const { return CountInstances(false); }
 	int32 GetCollisionBoxCount() const { return BoxPieces.Num(); }
+	/** The strength, in candela, of the light that a machine's fire gives right now, 0 if it has none, and where that stands. */
+	double GetFireLight(int32 PieceId, FVector* OutAt = nullptr) const;
 	/** Parts moved by the last tick, and the time ticks take on the game thread. */
 	int32 GetMovedPartCount() const { return MovedParts; }
 	double GetMeanTickMs() const { return Ticks > 0 ? TickMsSum / Ticks : 0.0; }
@@ -171,6 +203,9 @@ private:
 		int32 PieceId = 0;
 		FModelSet* Set = nullptr;
 		int32 Slot = INDEX_NONE;
+		FIntVector Origin = FIntVector::ZeroValue;
+		uint8 QuarterTurns = 0;
+		double Lift = 0.0;
 		FTransform Whole;                         // from the model's space to the world, centimetres
 		FVector Middle = FVector::ZeroVector;     // of its size, in the world
 		double RadiusCm = 0.0;
@@ -180,6 +215,8 @@ private:
 		double RunTarget = 0.0;
 		double Level = 0.0;
 		double LevelTarget = 0.0;
+		double Fire = 0.0;                        // of a stove, on its way to what the sim says
+		TOptional<FVector> FireLightAt;           // not set: to be found out again
 		bool bIce = false;
 		bool bAwake = false;
 	};
@@ -203,6 +240,12 @@ private:
 	void Wake(FMachine& Machine);
 	/** One frame of one machine; false if it has nothing more to do. */
 	bool TickMachine(FMachine& Machine, double DeltaSeconds, double WorldSeconds, const FEye& Eye);
+	/** A fire has changed or moved: its light follows with the next tick. */
+	void FiresChanged(const FMachine& Machine);
+	/** Where the light of a fire stands: before the machine, or above it if a wall or another machine is there. */
+	FVector FindFireLightPlace(const FMachine& Machine) const;
+	/** Gives the lights to the nearest fires. */
+	void UpdateFireLights(const FEye& Eye);
 	FEye FindEye() const;
 	int32 CountInstances(bool bDrawn) const;
 
@@ -220,6 +263,14 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInstancedStaticMeshComponent>> MeshComponents;
+
+	/** The lights of the fires, and the machine each stands at now; 0 for one that is out. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPointLightComponent>> FireLights;
+	TArray<int32> FireLightPieces;
+	bool bFiresChanged = false;
+	/** There are more fires than lights, so it depends on where the player is which of them have one. */
+	bool bFiresShareLights = false;
 
 	/** Models that could not be used, so that each is reported once. */
 	TSet<FName> BrokenModels;

@@ -79,7 +79,7 @@ FAAMachinePort AAMachine::TurnPort(const FAAMachinePort& Port, const FIntVector&
 	return Turned;
 }
 
-FTransform AAMachine::MachineTransform(const FIntVector& Origin, const FIntVector& Cells, uint8 QuarterTurns)
+FTransform AAMachine::MachineTransform(const FIntVector& Origin, const FIntVector& Cells, uint8 QuarterTurns, double Lift)
 {
 	// The quarter turns written out, so that a turned machine stands on the grid to the last digit.
 	static const FQuat Turns[4] = {
@@ -88,7 +88,7 @@ FTransform AAMachine::MachineTransform(const FIntVector& Origin, const FIntVecto
 		FQuat(0.0, 0.0, 1.0, 0.0),
 		FQuat(0.0, 0.0, UE_DOUBLE_HALF_SQRT_2, -UE_DOUBLE_HALF_SQRT_2),
 	};
-	return FTransform(Turns[QuarterTurns & 3], (FVector(Origin) + TurnPoint(FVector::ZeroVector, Cells, QuarterTurns)) * CellCm);
+	return FTransform(Turns[QuarterTurns & 3], (FVector(Origin) + TurnPoint(FVector(0.0, 0.0, Lift), Cells, QuarterTurns)) * CellCm);
 }
 
 FTransform AAMachine::PartTransform(const FAAMachinePart& Part, double RunSeconds, double Run, double Level)
@@ -104,28 +104,28 @@ FTransform AAMachine::PartTransformBefore(const FAAMachinePart& Part, double Run
 	return FTransform(Move.GetRotation(), (Part.Pivot + Move.GetTranslation()) * CellCm);
 }
 
-void AAMachine::GetBoxes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FBox>& OutBoxes)
+void AAMachine::GetBoxes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FBox>& OutBoxes, double Lift)
 {
 	OutBoxes.Reset(Model.Collision.Num());
 	for (const FBox& Box : Model.Collision)
 	{
-		OutBoxes.Add(TurnBox(Box, Model.Cells, QuarterTurns).ShiftBy(FVector(Origin)));
+		OutBoxes.Add(TurnBox(Box, Model.Cells, QuarterTurns).ShiftBy(FVector(Origin) + FVector(0.0, 0.0, Lift)));
 	}
 }
 
-void AAMachine::GetPorts(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachinePort>& OutPorts)
+void AAMachine::GetPorts(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachinePort>& OutPorts, double Lift)
 {
 	OutPorts.Reset(Model.Ports.Num());
 	for (const FAAMachinePort& Port : Model.Ports)
 	{
 		FAAMachinePort& Turned = OutPorts.Add_GetRef(TurnPort(Port, Model.Cells, QuarterTurns));
-		Turned.At += FVector(Origin);
+		Turned.At += FVector(Origin) + FVector(0.0, 0.0, Lift);
 	}
 }
 
-void AAMachine::GetMeshes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachineMesh>& OutMeshes)
+void AAMachine::GetMeshes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FAAMachineMesh>& OutMeshes, double Lift)
 {
-	const FTransform Whole = MachineTransform(Origin, Model.Cells, QuarterTurns);
+	const FTransform Whole = MachineTransform(Origin, Model.Cells, QuarterTurns, Lift);
 	OutMeshes.Reset(1 + Model.Parts.Num());
 	OutMeshes.Add({ Model.Body, Whole });
 	for (const FAAMachinePart& Part : Model.Parts)
@@ -152,6 +152,11 @@ double AAFrost::Step(double Frost, double BodyCelsius, double SimSeconds)
 double AAFrost::Glow(double HearthCelsius)
 {
 	return FMath::Clamp((HearthCelsius - GlowBeginsCelsius) / (GlowFullCelsius - GlowBeginsCelsius), 0.0, 1.0);
+}
+
+double AAFrost::StepFire(double Fire, double Target, double SimSeconds)
+{
+	return Fire + FMath::Clamp(Target - Fire, -SimSeconds / SecondsToDieDown, SimSeconds / SecondsToLight);
 }
 
 double AAFrost::StepRun(double Run, double Target, double Seconds)
@@ -356,6 +361,31 @@ namespace
 		}
 	}
 
+	/** Finds out where a machine's fire shines out, from its ports. */
+	void FindMachineFire(FAAMachineModel& Model)
+	{
+		// The doors a fire shines through, by the names that Art/machines gives them.
+		static const TCHAR* const Doors[] = { TEXT("door"), TEXT("hearth"), TEXT("left fire mouth"), TEXT("right fire mouth") };
+		// So far before the machine that nothing of it stands in the light, and its front is lit and not burnt out.
+		constexpr double Before = 0.45;
+		int32 Count = 0;
+		for (const FAAMachinePort& Port : Model.Ports)
+		{
+			for (const TCHAR* Door : Doors)
+			{
+				if (Port.Kind == EAAMachinePortKind::Hand && Port.Name == Door)
+				{
+					const FVector Way(Port.Facing);
+					const double Front = (Way | Model.Size.GetCenter()) + (Way.GetAbs() | Model.Size.GetExtent());
+					Model.Fire += Port.At + Way * (Front + Before - (Way | Port.At));
+					++Count;
+				}
+			}
+		}
+		Model.bHasFire = Count > 0;
+		Model.Fire /= FMath::Max(Count, 1);
+	}
+
 	bool ReadMachineModel(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, FName Name, FAAMachineModel& Out)
 	{
 		const FString Whole(TEXT("the description"));
@@ -454,6 +484,23 @@ namespace
 				return false;
 			}
 		}
+		FindMachineFire(Out);
+
+		// Icicles are a mesh of their own. A crate has none.
+		const TSharedPtr<FJsonObject>* Ice = nullptr;
+		if (Object.HasField(TEXT("ice")))
+		{
+			const FString Where(TEXT("\"ice\""));
+			FString Mesh;
+			if (!Object.TryGetObjectField(TEXT("ice"), Ice) || !Ice->IsValid())
+			{
+				return Reader.Fail(FString::Printf(TEXT("%s is no object"), *Where));
+			}
+			if (!Reader.Text(**Ice, TEXT("mesh"), Where, Mesh) || !MachineMeshPath(Reader, Name, Mesh, Out.Ice) || !Reader.Number(**Ice, TEXT("from"), Where, Out.IceAbove))
+			{
+				return false;
+			}
+		}
 
 		const TArray<TSharedPtr<FJsonValue>>* Parts = nullptr;
 		if (!Reader.List(Object, TEXT("moving"), Whole, Parts))
@@ -521,24 +568,22 @@ bool FAAMachineModels::Parse(FName Name, const FString& Text, bool bMeshesMustEx
 	}
 
 	// The meshes: a model without one of them would come out in pieces.
-	if (!MachineMeshExists(OutModel.Body))
-	{
-		OutError = FString::Printf(TEXT("its mesh %s is missing"), *OutModel.Body.GetLongPackageName());
-		return false;
-	}
+	TArray<FSoftObjectPath> Meshes = { OutModel.Body };
 	for (const FAAMachinePart& Part : OutModel.Parts)
 	{
-		if (!MachineMeshExists(Part.Mesh))
+		Meshes.Add(Part.Mesh);
+	}
+	if (OutModel.HasIce())
+	{
+		Meshes.Add(OutModel.Ice);
+	}
+	for (const FSoftObjectPath& Mesh : Meshes)
+	{
+		if (!MachineMeshExists(Mesh))
 		{
-			OutError = FString::Printf(TEXT("its mesh %s is missing"), *Part.Mesh.GetLongPackageName());
+			OutError = FString::Printf(TEXT("its mesh %s is missing"), *Mesh.GetLongPackageName());
 			return false;
 		}
-	}
-	// Icicles are a mesh like the others, <name>__ice. Older models have none, and that is no fault.
-	FSoftObjectPath Ice;
-	if (MachineMeshPath(Reader, Name, Name.ToString() + TEXT("__ice"), Ice) && MachineMeshExists(Ice))
-	{
-		OutModel.Ice = Ice;
 	}
 	return true;
 }
