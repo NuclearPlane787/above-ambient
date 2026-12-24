@@ -339,6 +339,62 @@ bool FAAProofOrderTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAProofSwapTest, "AboveAmbient.Proof.AWallSwappedKeepsTheAirInside", AATests::Flags)
+bool FAAProofSwapTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AABridgeProof;
+	// What is taken away and put in its place between two steps of the sim is one change: no hole, no draught.
+	// Whoever swaps a wall for one with a vent on a cold night must not lose the warm air by it.
+	FGame Game(0.0);
+	if (!TestTrue(TEXT("The bridge is ready"), Game.Heat->IsReady()))
+	{
+		return false;
+	}
+	FAAPieceYard::PlaceWorkshop(*Game.Build, FIntVector::ZeroValue);
+	Game.Heat->AdvanceSim(600.0, false);
+	const FIntVector Middle(4, 6, 1);
+	const double Outdoors = Game.Heat->GetAmbientCelsius();
+	auto At = [&Game](EAAPieceType Type, const FIntVector& Origin)
+	{
+		const FAAPiece* Found = Game.Build->GetPieces().FindByPredicate([&](const FAAPiece& Piece) { return Piece.Type == Type && Piece.Origin == Origin; });
+		return Found ? Found->Id : 0;
+	};
+	struct FSwap
+	{
+		EAAPieceType Old;
+		EAAPieceType New;
+		FIntVector Origin;
+		uint8 Rotation;
+	};
+	const FSwap Swaps[] = {
+		{ EAAPieceType::Wall, EAAPieceType::WallVent, FIntVector(8, 4, 0), 0 },
+		{ EAAPieceType::WallVent, EAAPieceType::BrickWall, FIntVector(8, 4, 0), 0 },
+		{ EAAPieceType::DoorWall, EAAPieceType::Wall, FIntVector(0, 4, 0), 2 },
+		{ EAAPieceType::Wall, EAAPieceType::DoorWall, FIntVector(0, 4, 0), 2 },
+		{ EAAPieceType::Roof, EAAPieceType::RoofVent, FIntVector(0, 0, AABuild::WallHeight), 0 },
+	};
+	for (const FSwap& Swap : Swaps)
+	{
+		const FString What = FString::Printf(TEXT("%s for %s"), AABuild::TypeId(Swap.New), AABuild::TypeId(Swap.Old));
+		const double Before = Game.Room(Middle).Celsius;
+		TestTrue(FString::Printf(TEXT("%s: %.2f C before, %.2f outdoors"), *What, Before, Outdoors), Before > Outdoors + 25.0);
+		TestTrue(What + TEXT(": taken away"), Game.Build->RemovePiece(At(Swap.Old, Swap.Origin)));
+		TestTrue(What + TEXT(": put in its place"), Game.Build->PlacePiece(FAAPiece(Swap.New, Swap.Origin, Swap.Rotation)) != 0);
+		Game.Heat->AdvanceSim(0.1, false);
+		const FAARoomView Room = Game.Room(Middle);
+		TestTrue(FString::Printf(TEXT("%s: %.2f C a step later"), *What, Room.Celsius), Room.Kind == FAARoomView::EKind::Room && FMath::Abs(Room.Celsius - Before) < 0.2);
+	}
+
+	// With a step in between it is a hole of 4 x 4 m, and the warm air is gone.
+	Game.Build->RemovePiece(At(EAAPieceType::BrickWall, FIntVector(8, 4, 0)));
+	Game.Heat->AdvanceSim(0.1, false);
+	Game.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(8, 4, 0), 0));
+	Game.Heat->AdvanceSim(0.1, false);
+	const double After = Game.Room(Middle).Celsius;
+	TestTrue(FString::Printf(TEXT("With a step in between: %.2f C"), After), After < Outdoors + 5.0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAProofBooksTest, "AboveAmbient.Proof.NothingIsLostInAnHourOfBuilding", AATests::Flags)
 bool FAAProofBooksTest::RunTest(const FString& /*Parameters*/)
 {

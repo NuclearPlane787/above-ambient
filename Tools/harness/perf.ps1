@@ -50,7 +50,7 @@ $perf = Get-Content -Raw $json | ConvertFrom-Json
 $off = $perf.visor_off
 $on  = $perf.visor_on
 Write-Host ''
-Write-Host "Scene: $($perf.width)x$($perf.height), $($perf.pieces) placed pieces, $($perf.sim_machines) machines in the sim, $($perf.machine_models) machine models, $($perf.sim_chunks_awake) of $($perf.sim_chunks) sim chunks awake"
+Write-Host "Scene: $($perf.width)x$($perf.height), $($perf.pieces) placed pieces, $($perf.sim_machines) machines in the sim, $($perf.machine_models) machine models, $($perf.sim_chunks) blocks of 16 m simulated, $($perf.sim_chunks_awake) parts of the base awake"
 Write-Host ('{0,-28} {1,10} {2,10}' -f '', 'visor off', 'visor on')
 Write-Host ('{0,-28} {1,10:N2} {2,10:N2}' -f 'frame ms, mean', $off.frame_ms_mean, $on.frame_ms_mean)
 Write-Host ('{0,-28} {1,10:N2} {2,10:N2}' -f 'frame ms, median', $off.frame_ms_p50, $on.frame_ms_p50)
