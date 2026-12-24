@@ -461,12 +461,15 @@ FText AANight::FirstBeginsText()
 	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_FirstBegins", "The night's test has begun. It goes on until {0}: {1}."), ClockText(ToHour), AskedInShort());
 }
 
+FText AANight::VerdictInShort(const FAANightResult& Night)
+{
+	return FText::Format(Night.bPassed ? NSLOCTEXT("AboveAmbient", "Night_Passed", "Night {0} passed.") : NSLOCTEXT("AboveAmbient", "Night_Failed", "Night {0} not passed."),
+		FText::AsNumber(Night.Day));
+}
+
 FText AANight::VerdictText(const FAANightResult& Night, bool bFirstToPass)
 {
-	const FText Verdict = FText::Format(Night.bPassed
-		? NSLOCTEXT("AboveAmbient", "Night_SaidPassed", "Night {0} passed. {1}")
-		: NSLOCTEXT("AboveAmbient", "Night_SaidFailed", "Night {0} not passed. {1}"),
-		FText::AsNumber(Night.Day), Night.Lines.Num() > 0 ? Night.Lines[0] : FText::GetEmpty());
+	const FText Verdict = FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), VerdictInShort(Night), Night.Lines.Num() > 0 ? Night.Lines[0] : FText::GetEmpty());
 	return Night.bPassed && bFirstToPass
 		? FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Verdict, NSLOCTEXT("AboveAmbient", "Night_EraPassed", "That was the test of Era 1. The nights go on."))
 		: Verdict;

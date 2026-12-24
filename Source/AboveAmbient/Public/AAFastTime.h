@@ -28,7 +28,8 @@ private:
 
 /**
  * F, held: time runs up to 8 times as fast (spec 004, B5). It rises within a second and falls at once.
- * It lets go by itself when a machine stops (FAARunWatch), and F must then be let go and pressed again.
+ * It lets go by itself when a machine stops (FAARunWatch), when the night's test begins, when an order is over
+ * and when the night's verdict comes (UAANightSubsystem::CountMoments). F must then be let go and pressed again.
  */
 UCLASS()
 class ABOVEAMBIENT_API UAAFastTimeComponent : public UActorComponent
@@ -62,6 +63,8 @@ public:
 private:
 	void Begin();
 	void End();
+	/** Lets go although the key is down, and says why. */
+	void LetGo(const FText& Why);
 	void GatherMachines(TArray<FAAMachineView>& Out) const;
 	/** The time the sim has really run, in its own seconds; that of the clock if there is no sim. */
 	double GetSimSeconds() const;
@@ -77,6 +80,7 @@ private:
 	double SampleSeconds = 0.0;
 	double SampleSim = 0.0;
 	FAARunWatch Watch;
+	uint32 SeenMoments = 0;    // of the night subsystem's, when it began
 	FText StopText;
 	TFunction<void(TArray<FAAMachineView>&)> MachineSource;
 };

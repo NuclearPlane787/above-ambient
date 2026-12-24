@@ -229,9 +229,13 @@ void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 	const bool bPassedBefore = State.Nights.CountPassed() > 0;
 	const bool bFirst = State.Nights.CountJudged() == 0;
 	const FAANightBook::EEvent Event = State.Nights.Step(Sample);
-	if (Event == FAANightBook::EEvent::Began && bFirst)
+	if (Event == FAANightBook::EEvent::Began)
 	{
-		SayAt(Sample.Hours, AANight::FirstBeginsText());
+		if (bFirst)
+		{
+			SayAt(Sample.Hours, AANight::FirstBeginsText());
+		}
+		MarkMoment(FText::Format(NSLOCTEXT("AboveAmbient", "Moment_Begins", "{0}: the night's test has begun."), AANight::ClockText(AANight::FromHour)));
 	}
 	if (Event == FAANightBook::EEvent::Lost)
 	{
@@ -240,6 +244,7 @@ void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 	if (Event == FAANightBook::EEvent::Ended)
 	{
 		SayAt(Sample.Hours, AANight::VerdictText(GetNights().Last(), !bPassedBefore));
+		MarkMoment(FText::Format(NSLOCTEXT("AboveAmbient", "Moment_Verdict", "{0}: {1}"), AANight::ClockText(AANight::ToHour), AANight::VerdictInShort(GetNights().Last())));
 	}
 }
 
@@ -275,7 +280,17 @@ void UAANightSubsystem::StepOrders(double Hours, TFunctionRef<double(FName)> Mad
 		}
 		SayAt(Hours, News.Text);
 		SayAt(Hours, News.Besides);
+		if (!News.Ended.IsEmpty())
+		{
+			MarkMoment(News.Ended);
+		}
 	}
+}
+
+void UAANightSubsystem::MarkMoment(const FText& What)
+{
+	++Moments;
+	LastMoment = What;
 }
 
 bool UAANightSubsystem::TakeFromStores(const FAAGoods& Goods)

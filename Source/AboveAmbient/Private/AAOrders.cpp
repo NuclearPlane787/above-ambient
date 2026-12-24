@@ -163,6 +163,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	if (bAll && (Plan.bStays || Take(Plan.Want)))
 	{
 		Answer = Plan.Answer;
+		OutNews.Ended = FText::Format(NSLOCTEXT("AboveAmbient", "Order_Done", "Order done: {0}."), Plan.Title.ToLower());
 		OutNews.Goods = Plan.Goods;
 		OutNews.Crates = Plan.Crates;
 	}
@@ -173,6 +174,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 		Answer = FText::Format(NSLOCTEXT("AboveAmbient", "Order_Missed", "The survey party has left. {0} of {1} {2} were ready."),
 			FText::AsNumber(FMath::FloorToInt32(Order.Have.Count(First.Item) + AAGoods::Tolerance)), FText::AsNumber(FMath::RoundToInt32(First.Quantity)),
 			AAGoods::ItemName(First.Item, /*bMany*/ true));
+		OutNews.Ended = Answer;
 	}
 	else
 	{

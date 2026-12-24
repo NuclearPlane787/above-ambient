@@ -2,6 +2,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AANightSubsystem.h"
 #include "AAPanels.h"
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
@@ -164,6 +165,8 @@ void UAAFastTimeComponent::Begin()
 	TArray<FAAMachineView> Machines;
 	GatherMachines(Machines);
 	Watch.Begin(Machines, [World](EAAPieceType Type) -> const TArray<FAARecipeView>& { return AAPanels::RecipesOf(*World, Type); });
+	const UAANightSubsystem* Night = World->GetSubsystem<UAANightSubsystem>();
+	SeenMoments = Night ? Night->CountMoments() : 0;
 }
 
 void UAAFastTimeComponent::End()
@@ -178,6 +181,16 @@ void UAAFastTimeComponent::End()
 	if (Clock && FMath::IsNearlyEqual(Clock->GetGameSpeed(), SetSpeed, 1.0e-6))
 	{
 		Clock->SetGameSpeed(BaseSpeed);
+	}
+}
+
+void UAAFastTimeComponent::LetGo(const FText& Why)
+{
+	End();
+	StopText = Why;
+	if (AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwner()))
+	{
+		Controller->SetNotice(StopText.ToString());
 	}
 }
 
@@ -217,22 +230,22 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	const TArray<int32> Stopped = Watch.Look(Machines, [World](EAAPieceType Type) -> const TArray<FAARecipeView>& { return AAPanels::RecipesOf(*World, Type); });
 	if (Stopped.Num() > 0)
 	{
-		End();
 		const FAAMachineView& First = Machines[Stopped[0]];
 		FText Name = AAPanels::MachineName(*World, First.PieceId);
 		if (Name.IsEmpty())
 		{
 			Name = AABuild::DisplayName(First.Type);
 		}
-		StopText = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Name, AAPanels::WorkLine(First));
-		if (Stopped.Num() > 1)
-		{
-			StopText = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_StoppedMore", "{0} And {1} more."), StopText, FText::AsNumber(Stopped.Num() - 1));
-		}
-		if (AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwner()))
-		{
-			Controller->SetNotice(StopText.ToString());
-		}
+		const FText Why = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Name, AAPanels::WorkLine(First));
+		LetGo(Stopped.Num() == 1 ? Why : FText::Format(NSLOCTEXT("AboveAmbient", "Fast_StoppedMore", "{0} And {1} more."), Why, FText::AsNumber(Stopped.Num() - 1)));
+		return;
+	}
+
+	// Has something come that nobody should run past?
+	const UAANightSubsystem* Night = World->GetSubsystem<UAANightSubsystem>();
+	if (Night && Night->CountMoments() != SeenMoments)
+	{
+		LetGo(Night->GetLastMoment());
 		return;
 	}
 

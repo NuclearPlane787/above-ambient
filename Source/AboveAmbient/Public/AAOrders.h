@@ -23,6 +23,7 @@ struct FAAOrderNews
 {
 	FText Text;
 	FText Besides;                                 // said right after it, as a message of its own; mostly empty
+	FText Ended;                                   // if an order is over with this, done or missed: that, in a few words
 	FAAGoods Goods;                                // for the station's store
 	TArray<TPair<EAAPieceType, int32>> Crates;     // machines in crates
 };

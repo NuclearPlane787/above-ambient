@@ -12,6 +12,7 @@
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AANightPanel.h"
+#include "AANightSubsystem.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -887,6 +888,83 @@ bool FAAFastTimeStopsTest::RunTest(const FString& Parameters)
 	Stage.World.Tick(30);
 	TestEqual(TEXT("switched off, nothing chosen, taken away: goes on"), Stage.Speed(), 8.0);
 	Stage.KeyUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeMomentsTest, "AboveAmbient.FastTime.LetsGoAtTheMomentsThatCount", AATests::Flags)
+bool FAAFastTimeMomentsTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	const AATests::FSimBudget Budget(1000.0f);  // no step is lost to a busy PC
+	FFastStage Stage;
+	UAANightSubsystem* Night = Stage.BeginFast(*this) ? Stage.World->GetSubsystem<UAANightSubsystem>() : nullptr;
+	if (!TestNotNull(TEXT("the night"), Night))
+	{
+		return false;
+	}
+	// Frames of a twentieth of a second with F held, until it lets go or so much of the clock has gone by. The hours that went by.
+	auto Run = [&Stage](double MostHours)
+	{
+		const double From = Stage.Clock->GetDay() * 24.0 + Stage.Clock->GetHours();
+		double Gone = 0.0;
+		for (int32 Frame = 0; Frame < 20000 && Stage.Fast->IsFast() && Gone < MostHours; ++Frame)
+		{
+			Stage.World.Tick(1, 0.05f);
+			Gone = Stage.Clock->GetDay() * 24.0 + Stage.Clock->GetHours() - From;
+		}
+		return Gone;
+	};
+	auto LetsGo = [this, &Stage](const TCHAR* What, const TCHAR* Why)
+	{
+		TestTrue(FString::Printf(TEXT("%s: normal at once"), What), !Stage.Fast->IsFast() && Stage.Speed() == 1.0);
+		TestEqual(FString::Printf(TEXT("%s: says why"), What), Stage.Fast->GetStopText().ToString(), FString(Why));
+		TestEqual(FString::Printf(TEXT("%s: also on the screen"), What), Stage.Player->GetNotice(), FString(Why));
+		Stage.World.Tick(60);
+		TestTrue(FString::Printf(TEXT("%s: the key must come up first"), What), !Stage.Fast->IsFast() && Stage.Speed() == 1.0);
+		Stage.KeyUp();
+		TestTrue(FString::Printf(TEXT("%s: let go, no reason any more"), What), Stage.Fast->GetStopText().IsEmpty());
+		Stage.KeyDown();
+		TestTrue(FString::Printf(TEXT("%s: pressed again, it runs"), What), Stage.Fast->IsFast());
+	};
+
+	// The survey's first words are no such moment: the game has only begun.
+	Stage.Clock->SetHours(17.2);
+	Stage.World.Tick(20);
+	TestTrue(TEXT("Something has been said"), Night->GetMessages().Num() > 0);
+	Stage.KeyDown();
+	Run(1.0);
+	TestNearlyEqual(TEXT("The test begins at 17:30: the clock stands there"), Stage.Clock->GetHours(), 17.5, 0.01);
+	LetsGo(TEXT("The test begins"), TEXT("17:30: the night's test has begun."));
+
+	// A bloom. The next order says so itself.
+	TestTrue(TEXT("Some of the night goes by"), Run(0.2) >= 0.2 && Stage.Fast->IsFast());
+	auto Made = [](FName Item) { return Item == TEXT("iron_bloom") ? 1.0 : 0.0; };
+	Night->StepOrders(Stage.Clock->GetHours(), Made);
+	Stage.World.Tick(1);
+	LetsGo(TEXT("The first iron"), TEXT("Order done: the first iron."));
+
+	// The message that this night can't be passed any more comes meanwhile; time runs on until the verdict.
+	const int32 Said = Night->GetMessages().Num();
+	Run(20.0);
+	TestEqual(TEXT("The verdict comes at 07:30 of the next day: the clock stands there"), Stage.Clock->GetDay() * 24.0 + Stage.Clock->GetHours(), 24.0 + 7.5, 0.01);
+	TestTrue(TEXT("The night was lost, and its verdict is there"), Night->GetNights().Num() == 1 && Night->GetMessages().Num() >= Said + 2);
+	LetsGo(TEXT("The verdict"), TEXT("07:30: Night 1 not passed."));
+
+	// By day nothing holds it up. The second evening's test begins as well, though the survey says nothing about it any more.
+	Run(20.0);
+	TestEqual(TEXT("17:30 of the second day"), Stage.Clock->GetDay() * 24.0 + Stage.Clock->GetHours(), 24.0 + 17.5, 0.01);
+	LetsGo(TEXT("The second test"), TEXT("17:30: the night's test has begun."));
+	Stage.KeyUp();
+
+	// Without the key the next verdict comes and nobody is told why time runs as it does.
+	const uint32 Before = Night->CountMoments();
+	Stage.Clock->SetGameSpeed(8.0);
+	for (int32 Frame = 0; Frame < 20000 && Night->GetNights().Num() < 2; ++Frame)
+	{
+		Stage.World.Tick(1, 0.05f);
+	}
+	TestTrue(TEXT("The second verdict is a moment, too"), Night->GetNights().Num() == 2 && Night->CountMoments() == Before + 1);
+	TestTrue(TEXT("No word without the key"), Stage.Player->GetNotice().IsEmpty() && Stage.Fast->GetStopText().IsEmpty() && Stage.Speed() == 8.0);
 	return true;
 }
 

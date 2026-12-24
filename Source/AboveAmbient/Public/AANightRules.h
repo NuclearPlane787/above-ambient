@@ -233,7 +233,9 @@ namespace AANight
 	ABOVEAMBIENT_API TArray<FText> WhatWentWrong(const FAANightResult& Tonight);
 	/** What is said when the test can't be passed any more: which demand, why, when, and that the night goes on. */
 	ABOVEAMBIENT_API FText LostText(const FAANightResult& Tonight);
-	/** What is said in the morning: "Night 2 passed. ...", with the first thing that went wrong. */
+	/** "Night 2 passed." */
+	ABOVEAMBIENT_API FText VerdictInShort(const FAANightResult& Night);
+	/** What is said in the morning: the same, with the first thing that went wrong. */
 	ABOVEAMBIENT_API FText VerdictText(const FAANightResult& Night, bool bFirstToPass);
 
 	/** What the test sees of a machine. The name is left to the caller. */

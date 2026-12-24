@@ -57,6 +57,14 @@ public:
 	double GetNewsSeconds() const;
 	void SetNewsShown(bool bShown);
 
+	/**
+	 * How many moments have come that nobody should run past: the night's test has begun, an order is over, the
+	 * night's verdict is there. Fast time lets go at each (AAFastTime.cpp). Only to compare: it is not saved.
+	 */
+	uint32 CountMoments() const { return Moments; }
+	/** What the last of them was, in a few words. */
+	const FText& GetLastMoment() const { return LastMoment; }
+
 	/** "Press", or "Press 2" if there are several. A machine keeps its number for as long as it stands. */
 	FText GetMachineName(int32 PieceId);
 
@@ -83,6 +91,7 @@ private:
 	static bool ReadState(const FJsonObject& Saved, FState& Out, FString& OutError);
 
 	void SayAt(double Hours, const FText& Text);
+	void MarkMoment(const FText& What);
 	void HandleStep(double DtSeconds);
 	void HandleSledge(const FAAGoods& Goods);
 	/** Lists machines and stores anew if a piece has come or gone. */
@@ -96,6 +105,8 @@ private:
 
 	FState State;
 	bool bMadeUp = false;
+	uint32 Moments = 0;
+	FText LastMoment;
 	double NewsHiddenSince = -1.0;  // the world's time; -1 while messages have their place on the screen
 	double NewsHiddenSeconds = 0.0; // before that
 
