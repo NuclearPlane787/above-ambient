@@ -173,13 +173,19 @@ namespace
 			return Lines;
 		}
 
+		/** What was taken down before it had any work took no part in the night: its row would only make one ask why it is there. */
+		static bool TookPart(const FAANightStrip& Strip) { return Strip.bWorked || Strip.GoneHours < 0.0; }
+
 		/** All strips, or, if there are too many, those that went lowest; in the order the machines came. */
 		static TArray<const FAANightStrip*> StripsToShow(const FAANightResult& Shown)
 		{
 			TArray<const FAANightStrip*> Strips;
 			for (const FAANightStrip& Strip : Shown.Strips)
 			{
-				Strips.Add(&Strip);
+				if (TookPart(Strip))
+				{
+					Strips.Add(&Strip);
+				}
 			}
 			const double Room = BoardTallest - 2.0 * BoardPad - VerdictTallest - OrdersTall - 2.0 * BoardGap - StripsHead - StripsFoot;
 			const int32 Most = FMath::Max(1, FMath::FloorToInt32(Room / RowLowest) - 1);
@@ -338,9 +344,14 @@ namespace
 				Painter.Box(At, Y + 5.0, 13.0, 13.0, Key.Key);
 				At += 21.0 + Painter.Text(At + 21.0, Y, Key.Value, BoardSmall, FAAHudPainter::Dim()) + 28.0;
 			}
-			if (Shown.Strips.Num() > Strips.Num())
+			int32 TookPartInAll = 0;
+			for (const FAANightStrip& Strip : Shown.Strips)
 			{
-				Painter.Text(X + Wide, Y, FText::Format(NSLOCTEXT("AboveAmbient", "Board_NotShown", "{0} faster machines not shown"), FText::AsNumber(Shown.Strips.Num() - Strips.Num())),
+				TookPartInAll += TookPart(Strip) ? 1 : 0;
+			}
+			if (TookPartInAll > Strips.Num())
+			{
+				Painter.Text(X + Wide, Y, FText::Format(NSLOCTEXT("AboveAmbient", "Board_NotShown", "{0} faster machines not shown"), FText::AsNumber(TookPartInAll - Strips.Num())),
 					BoardSmall, FAAHudPainter::Dim(), EAAAlign::Right);
 			}
 			else
@@ -460,23 +471,57 @@ namespace
 			const FText Lowest = Strip.LowestSpeed >= 1.0 ? AANight::PercentText(1.0)
 				: FText::Format(NSLOCTEXT("AboveAmbient", "Board_LowestAt", "{0} at {1}"), AANight::PercentText(Strip.LowestSpeed), AANight::ClockText(Strip.LowestHours));
 			Painter.Text(X + Wide, TextY, Lowest, Size, bLow ? BoardSpeedColor(Strip.LowestSpeed, !Strip.bCold) : FAAHudPainter::Dim(), EAAAlign::Right);
-			if (Strip.LowestSpeed >= 1.0)
-			{
-				return;
-			}
+
 			// Its lowest point, with what it felt there.
-			const double LowX = XOf(AANight::HoursIntoNight(Strip.LowestHours));
-			Painter.Box(LowX - 1.0, Y + 1.0, 2.0, RowTall - 2.0, FAAHudPainter::Ink());
-			if (RowTall >= 23.0)
+			double FeltX = XOf(0.0);
+			double FeltEnd = FeltX;
+			if (Strip.LowestSpeed < 1.0)
 			{
-				const FText Felt = AANight::CelsiusText(Strip.LowestCelsius);
-				const double FeltWide = Painter.Measure(Felt, BoardSmall).X + 10.0;
-				// Right of the mark, or left of it where the night (or what there was of it so far) ends.
-				const bool bRight = LowX + 6.0 + FeltWide <= XOf(Shown.SoFarHours) || LowX - 4.0 - FeltWide < XOf(0.0);
-				const double FeltX = bRight ? LowX + 4.0 : LowX - 4.0 - FeltWide;
-				Painter.Box(FeltX, Y + (RowTall - 20.0) * 0.5, FeltWide, 20.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.75f));
-				Painter.Text(FeltX + 5.0, Y + (RowTall - BoardSmall * 1.25) * 0.5, Felt, BoardSmall, FAAHudPainter::Ink());
+				const double LowX = XOf(AANight::HoursIntoNight(Strip.LowestHours));
+				Painter.Box(LowX - 1.0, Y + 1.0, 2.0, RowTall - 2.0, FAAHudPainter::Ink());
+				if (RowTall >= 23.0)
+				{
+					const FText Felt = AANight::CelsiusText(Strip.LowestCelsius);
+					const double FeltWide = StripLabelWide(Painter, Felt);
+					// Right of the mark, or left of it where the night (or what there was of it so far) ends.
+					const bool bRight = LowX + 6.0 + FeltWide <= XOf(Shown.SoFarHours) || LowX - 4.0 - FeltWide < XOf(0.0);
+					FeltX = bRight ? LowX + 4.0 : LowX - 4.0 - FeltWide;
+					FeltEnd = FeltX + FeltWide;
+					StripLabel(Painter, FeltX, Y, RowTall, Felt);
+				}
 			}
+
+			// Behind its end when it was taken down: there may be a new one of the same name in the next row.
+			if (Strip.GoneHours >= 0.0)
+			{
+				const FText Gone = FText::Format(NSLOCTEXT("AboveAmbient", "Board_TakenDown", "taken down at {0}"), AANight::ClockText(Strip.GoneHours));
+				const double GoneWide = StripLabelWide(Painter, Gone);
+				const double EndX = XOf(AANight::HoursIntoNight(Strip.GoneHours));
+				const double NowX = XOf(Shown.SoFarHours);
+				double GoneX = FMath::Max(EndX, FeltEnd) + 4.0;
+				if (!Shown.bOver && NowX + 2.0 > GoneX && NowX < GoneX + GoneWide)
+				{
+					GoneX = NowX + 6.0;  // the line that says how late it is would go through it
+				}
+				if (GoneX + GoneWide > XOf(AANight::LengthHours))
+				{
+					// Towards morning there is no room behind it: then on the strip, beside what it felt at its lowest.
+					GoneX = EndX - 4.0 - GoneWide;
+					if (GoneX < FeltEnd + 4.0 && GoneX + GoneWide > FeltX - 4.0)
+					{
+						GoneX = FeltX - 4.0 - GoneWide;
+					}
+				}
+				StripLabel(Painter, GoneX, Y, RowTall, Gone);
+			}
+		}
+
+		/** A few words on a strip, or beside it: on a dark ground of their own, so that they can be read over any colour. */
+		static double StripLabelWide(const FAAHudPainter& Painter, const FText& Text) { return Painter.Measure(Text, BoardSmall).X + 10.0; }
+		static void StripLabel(FAAHudPainter& Painter, double X, double RowY, double RowTall, const FText& Text)
+		{
+			Painter.Box(X, RowY + (RowTall - 20.0) * 0.5, StripLabelWide(Painter, Text), 20.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.75f));
+			Painter.Text(X + 5.0, RowY + (RowTall - BoardSmall * 1.25) * 0.5, Text, BoardSmall, FAAHudPainter::Ink());
 		}
 
 		void DrawOrder(FAAHudPainter& Painter, const UAANightSubsystem& Source, double X, double Y, double Wide) const

@@ -237,6 +237,81 @@ namespace AABoardTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardTakenDownTest, "AboveAmbient.Night.Board.SaysWhenAMachineWasTakenDown", AATests::Flags)
+	bool FAABoardTakenDownTest::RunTest(const FString& /*Parameters*/)
+	{
+		FBoardWorld Game(*this);
+		if (Game.Player == nullptr || !Game.Show(TEXT("moved")))
+		{
+			return false;
+		}
+		const TSharedRef<FAAHudWindow> Board = AAGameWindows::MakeBoardWindow(*Game.Player);
+		TArray<FDrawn> Drawn;
+		auto Draw = [&](const FIntPoint& Screen) { Drawn = DrawBlind(Screen, [&Board](FAAHudPainter& Painter) { Board->Draw(Painter, FVector2D::ZeroVector); }); };
+		auto AllThatSay = [&Drawn](const FString& Text) { return Drawn.FilterByPredicate([&Text](const FDrawn& One) { return One.Text == Text; }); };
+		for (const FIntPoint& Screen : Screens)
+		{
+			Draw(Screen);
+			const TArray<FDrawn> Rows = AllThatSay(TEXT("Press"));
+			const TArray<FDrawn> Gone = AllThatSay(TEXT("taken down at 17:59"));
+			if (TestTrue(TEXT("Two rows for the press, and a word on one of them"), Rows.Num() == 2 && Gone.Num() == 1))
+			{
+				TestTrue(TEXT("It is the first one that was taken down"), FMath::Abs(Rows[0].Area.GetCenter().Y - Gone[0].Area.GetCenter().Y) < 2.0 && Rows[1].Area.Min.Y > Gone[0].Area.Max.Y);
+			}
+			TestTrue(TEXT("What had no work before it was taken down has no row, and isn't counted as faster"), !Says(Drawn, TEXT("Kiln 2")) && Says(Drawn, TEXT("Kiln")) && !Says(Drawn, TEXT("not shown")));
+		}
+
+		// Whenever it is taken down, and wherever its lowest point lies: the word finds room, also on a night under way.
+		for (const double GoneAt : { 17.61, 18.4, 26.0, 30.9, 31.45 })
+		{
+			for (const double LowAt : { 17.56, 24.0, 30.7, 31.4 })
+			{
+				for (const double Until : { GoneAt + 0.06, GoneAt + 1.0, 31.6 })
+				{
+					FBoardWorld Other(*this);
+					for (double Hours = 17.499; Hours <= Until; Hours += 0.05)
+					{
+						FAANightSample Sample;
+						Sample.Hours = Hours;
+						Sample.bIron = true;
+						if (Hours <= GoneAt)
+						{
+							FAANightMachineSample& Press = Sample.Machines.AddDefaulted_GetRef();
+							Press.PieceId = 5;
+							Press.Name = FText::FromString(TEXT("Press"));
+							Press.bHasWork = true;
+							Press.Speed = FMath::Abs(Hours - LowAt) < 0.06 ? 0.4 : 0.9;
+							Press.FeltCelsius = -12.0;
+							Press.bCold = true;
+						}
+						Other.Night->StepNight(Sample);
+					}
+					const TSharedRef<FAAHudWindow> Again = AAGameWindows::MakeBoardWindow(*Other.Player);
+					for (const FIntPoint& Screen : Screens)
+					{
+						const FString Where = FString::Printf(TEXT("gone at %.2f, lowest at %.2f, seen at %.2f, %d x %d"), GoneAt, LowAt, Until, Screen.X, Screen.Y);
+						Drawn = DrawBlind(Screen, [&Again](FAAHudPainter& Painter) { Again->Draw(Painter, FVector2D::ZeroVector); });
+						TestEqual(Where, FaultsOf(Drawn, Screen), FString());
+						const FDrawn* Gone = Drawn.FindByPredicate([](const FDrawn& One) { return One.Text.StartsWith(TEXT("taken down at ")); });
+						const FDrawn* Name = Drawn.FindByPredicate([](const FDrawn& One) { return One.Text == TEXT("Press"); });
+						const FDrawn* Low = Drawn.FindByPredicate([](const FDrawn& One) { return One.Text.StartsWith(TEXT("40 % at ")); });
+						if (TestTrue(Where + TEXT(": it says so"), Gone != nullptr && Name != nullptr))
+						{
+							TestTrue(Where + TEXT(": beside the strip, not over the names or the numbers"), Gone->Area.Min.X >= Name->Area.Min.X + 140.0 && (Low == nullptr || Gone->Area.Max.X < Low->Area.Min.X));
+							for (const FDrawn& Line : Drawn)
+							{
+								// The line of the time now, two units wide and as tall as all strips.
+								TestFalse(Where + TEXT(": the line of the time goes through it"), Line.Text.IsEmpty() && FMath::IsNearlyEqual(Line.Area.GetSize().X, 2.0, 0.01) && Line.Area.GetSize().Y > 60.0
+									&& Line.Area.Max.X > Gone->Area.Min.X && Line.Area.Min.X < Gone->Area.Max.X && Line.Area.Max.Y > Gone->Area.Min.Y && Line.Area.Min.Y < Gone->Area.Max.Y);
+							}
+						}
+					}
+				}
+			}
+		}
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardMessagesTest, "AboveAmbient.Night.Board.MessagesGoAfterAWhile", AATests::Flags)
 	bool FAABoardMessagesTest::RunTest(const FString& /*Parameters*/)
 	{

@@ -118,6 +118,28 @@ namespace
 		Shop.AddMachine(TEXT("Assembler"), 24.0 + Shop.Outdoors(), 0.95, 1.55);
 	}
 
+	/** The warm hut, but the press was set up outside first and carried in at 17:59, and a second kiln went back into its crate unused. */
+	void PlayMoved(FMadeUpWorkshop& Shop)
+	{
+		PlayWarmHut(Shop);
+		FAANightMachineSample& Press = Shop.Now.Machines[4];
+		if (Shop.IsBetween(12.0, 17.99))
+		{
+			Press.Speed = 0.66;
+			Press.bHasWork = true;
+			Press.FeltCelsius = Shop.Outdoors();
+			Shop.AddFire(TEXT("Kiln 2"), false);
+		}
+		else if (Shop.IsBetween(17.99, 18.05))
+		{
+			Shop.Now.Machines.RemoveAt(4);
+		}
+		else
+		{
+			Press.PieceId = 20;
+		}
+	}
+
 	/** Everything under the open sky. */
 	void PlayOutdoors(FMadeUpWorkshop& Shop)
 	{
@@ -151,7 +173,7 @@ namespace
 
 const TArray<FString>& AANightScenes::Names()
 {
-	static const TArray<FString> All = { TEXT("first"), TEXT("underway"), TEXT("late"), TEXT("passed"), TEXT("cold"), TEXT("hot"), TEXT("tonight"), TEXT("many") };
+	static const TArray<FString> All = { TEXT("first"), TEXT("underway"), TEXT("late"), TEXT("passed"), TEXT("cold"), TEXT("hot"), TEXT("moved"), TEXT("tonight"), TEXT("many") };
 	return All;
 }
 
@@ -190,6 +212,10 @@ bool AANightScenes::Make(const FString& Name, FScene& Out)
 	{
 		Shop.PlayUntil(Morning, &PlayWarmHut);
 		Shop.PlayUntil(Morning + 24.0, &PlayHotHut);
+	}
+	else if (Name == TEXT("moved"))
+	{
+		Shop.PlayUntil(Morning, &PlayMoved);
 	}
 	else if (Name == TEXT("tonight"))
 	{

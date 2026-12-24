@@ -17,6 +17,7 @@ class UWorld;
  *   passed    a night in a closed hut that passed
  *   cold      everything outdoors: slow, then stopped by the cold, and no charcoal for a while
  *   hot       a small hut with two bloomeries: stopped by the heat
+ *   moved     the closed hut; the press stood outside first, was taken down at 17:59 and set up again at 18:03
  *   tonight   the same time of the third night
  *   many      twenty machines, nine nights, every order behind us
  *
