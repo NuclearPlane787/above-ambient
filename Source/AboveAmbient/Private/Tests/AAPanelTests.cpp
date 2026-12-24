@@ -1183,18 +1183,14 @@ bool FAAHudKeysTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("and hides it"), !Hud->ShowsDeveloperBox() && !Shows(DrawHud(Stage), TEXT("ms/tick")));
 
 	// Fast time as it is: the speed that is asked for while it rises, and nothing once it is over.
-	// The real speed is measured against the wall clock, and this PC may be busy with other runs: one good try will do.
-	bool bRising = false;
-	for (int32 Try = 0; Try < 5 && !bRising; ++Try)
-	{
-		Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Pressed, 1.0f));
-		Stage.World.Tick(30);
-		Painter = DrawHud(Stage);
-		bRising = !Shows(Painter, TEXT("of ")) && (Shows(Painter, TEXT("4x")) || Shows(Painter, TEXT("5x")));
-		Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.0f));
-		Stage.World.Tick(2);
-	}
-	TestTrue(TEXT("rising: no word of a limit yet"), bRising);
+	// A busy PC makes no difference: the frames here have a fixed length, and nothing is measured while the speed rises.
+	Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Pressed, 1.0f));
+	Stage.World.Tick(30);
+	Painter = DrawHud(Stage);
+	TestTrue(TEXT("rising"), Shows(Painter, TEXT("4x")) || Shows(Painter, TEXT("5x")));
+	TestFalse(TEXT("no word of a limit yet"), Shows(Painter, TEXT("PC's limit")));  // "of" alone also stands in an order: "0 of 10 plates"
+	Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.0f));
+	Stage.World.Tick(2);
 	Painter = DrawHud(Stage);
 	TestFalse(TEXT("over"), Shows(Painter, TEXT("4x")) || Shows(Painter, TEXT("5x")));
 	return true;
