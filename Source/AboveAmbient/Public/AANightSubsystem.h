@@ -17,7 +17,7 @@ struct FAAMessage
 {
 	FText Text;
 	double Hours = 0.0;    // the clock then, since the start (see AANightRules.h)
-	double SaidAt = -1.0;  // the world's time in seconds, for the screen; -1 if it was said before this game was loaded
+	double SaidAt = -1.0;  // in the time of UAANightSubsystem::GetNewsSeconds; -1 if it was said before this game was loaded
 };
 
 /**
@@ -50,6 +50,12 @@ public:
 	const TArray<FAAMessage>& GetNews() const { return State.News; }
 	/** Says something in the survey's name: some seconds on the screen, and on the board. */
 	void Say(const FText& Text);
+	/**
+	 * The time that counts for messages on the screen: the world's time in seconds, but it stands still
+	 * while the screen has no place for them, as under the build menu. So none runs out unseen.
+	 */
+	double GetNewsSeconds() const;
+	void SetNewsShown(bool bShown);
 
 	/** "Press", or "Press 2" if there are several. A machine keeps its number for as long as it stands. */
 	FText GetMachineName(int32 PieceId);
@@ -90,6 +96,8 @@ private:
 
 	FState State;
 	bool bMadeUp = false;
+	double NewsHiddenSince = -1.0;  // the world's time; -1 while messages have their place on the screen
+	double NewsHiddenSeconds = 0.0; // before that
 
 	struct FMachine
 	{

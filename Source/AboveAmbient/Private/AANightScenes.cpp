@@ -220,7 +220,7 @@ void AANightScenes::Apply(UWorld* World)
 	// The last one as if it had just been said, so that the status panel shows it.
 	if (Scene.News.Num() > 0)
 	{
-		Scene.News.Last().SaidAt = World->GetTimeSeconds();
+		Scene.News.Last().SaidAt = Night->GetNewsSeconds();
 	}
 	Night->ShowMadeUp(Scene.Nights, Scene.Orders, Scene.News);
 	float Asked = 0.0f;

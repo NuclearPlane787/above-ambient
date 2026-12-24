@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AAGameWindows.h"
+#include "AAHUD.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AANightPanel.h"
@@ -100,7 +101,7 @@ namespace AABoardTests
 			}
 			for (FAAMessage& Message : Scene.News)
 			{
-				Message.SaidAt = World->GetTimeSeconds();
+				Message.SaidAt = Night->GetNewsSeconds();
 			}
 			Night->ShowMadeUp(Scene.Nights, Scene.Orders, Scene.News);
 			return true;
@@ -236,6 +237,33 @@ namespace AABoardTests
 		Draw();
 		TestFalse(TEXT("After twelve seconds they are gone"), Says(Drawn, TEXT("Four")));
 		TestEqual(TEXT("But they are kept"), Game.Night->GetMessages().Num(), 4);
+
+		// The build menu lies over them: their time stands still, for one said before and for one said meanwhile.
+		AAAHUD* Hud = Cast<AAAHUD>(Game.Player->GetHUD());
+		if (!TestNotNull(TEXT("The HUD"), Hud))
+		{
+			return false;
+		}
+		auto DrawScreen = [&]() { Drawn = DrawBlind(Screen, [Hud](FAAHudPainter& Painter) { Hud->DrawAll(Painter); }); };
+		Game.Night->Say(FText::FromString(TEXT("Before the menu")));
+		Game.World.Tick(60 * 5, 1.0f / 60.0f);
+		DrawScreen();
+		TestTrue(TEXT("It shows"), Says(Drawn, TEXT("Before the menu")));
+		Game.Player->GetWindows().Open(AAGameWindows::MakeBuildMenu(*Game.Player));
+		DrawScreen();
+		TestFalse(TEXT("Not beside the build menu"), Says(Drawn, TEXT("Before the menu")));
+		Game.Night->Say(FText::FromString(TEXT("During the menu")));
+		Game.World.Tick(60 * 30, 1.0f / 60.0f);
+		DrawScreen();
+		Game.Player->GetWindows().Close();
+		DrawScreen();
+		TestTrue(TEXT("Half a minute later both are there"), Says(Drawn, TEXT("Before the menu")) && Says(Drawn, TEXT("During the menu")));
+		Game.World.Tick(60 * 6, 1.0f / 60.0f);
+		DrawScreen();
+		TestTrue(TEXT("The first one has had its time"), !Says(Drawn, TEXT("Before the menu")) && Says(Drawn, TEXT("During the menu")));
+		Game.World.Tick(60 * 6, 1.0f / 60.0f);
+		DrawScreen();
+		TestFalse(TEXT("And then the second"), Says(Drawn, TEXT("During the menu")));
 		return true;
 	}
 

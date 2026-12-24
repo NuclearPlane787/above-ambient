@@ -311,6 +311,26 @@ void UAANightSubsystem::Say(const FText& Text)
 	SayAt(GetHoursSinceStart(), Text);
 }
 
+double UAANightSubsystem::GetNewsSeconds() const
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	return (NewsHiddenSince >= 0.0 ? NewsHiddenSince : Now) - NewsHiddenSeconds;
+}
+
+void UAANightSubsystem::SetNewsShown(bool bShown)
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	if (bShown && NewsHiddenSince >= 0.0)
+	{
+		NewsHiddenSeconds += Now - NewsHiddenSince;
+		NewsHiddenSince = -1.0;
+	}
+	else if (!bShown && NewsHiddenSince < 0.0)
+	{
+		NewsHiddenSince = Now;
+	}
+}
+
 void UAANightSubsystem::SayAt(double Hours, const FText& Text)
 {
 	if (Text.IsEmpty())
@@ -320,7 +340,7 @@ void UAANightSubsystem::SayAt(double Hours, const FText& Text)
 	FAAMessage& Message = State.News.AddDefaulted_GetRef();
 	Message.Text = Text;
 	Message.Hours = Hours;
-	Message.SaidAt = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
+	Message.SaidAt = GetNewsSeconds();
 	if (State.News.Num() > MessagesKept)
 	{
 		State.News.RemoveAt(0);

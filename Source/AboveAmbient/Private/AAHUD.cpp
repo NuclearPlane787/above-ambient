@@ -9,6 +9,7 @@
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AAMachineModels.h"
+#include "AANightSubsystem.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -356,6 +357,10 @@ void AAAHUD::DrawAll(FAAHudPainter& Painter)
 	DrawVisorGhost(Painter, *Controller);
 	// The build menu reaches into the corners: the panels there would stick out from under it, cut in half.
 	const bool bCorners = !Controller->GetWindows().IsOpen(TEXT("Build"));
+	if (UAANightSubsystem* Night = GetWorld()->GetSubsystem<UAANightSubsystem>())
+	{
+		Night->SetNewsShown(bCorners);  // what the survey says waits until it can be seen
+	}
 	if (bCorners)
 	{
 		AAGameWindows::DrawRoomPanel(*Controller, Painter);

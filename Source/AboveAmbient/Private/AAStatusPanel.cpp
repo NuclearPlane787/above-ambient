@@ -108,7 +108,7 @@ void AAGameWindows::DrawStatusPanel(AAAPlayerController& Player, FAAHudPainter& 
 
 	// What the survey said in the last seconds, the latest at the bottom.
 	const TArray<FAAMessage>& News = Night->GetNews();
-	const double Now = World->GetTimeSeconds();
+	const double Now = Night->GetNewsSeconds();
 	Y += 8.0;
 	for (int32 Index = FMath::Max(0, News.Num() - StatusMessages); Index < News.Num(); ++Index)
 	{
