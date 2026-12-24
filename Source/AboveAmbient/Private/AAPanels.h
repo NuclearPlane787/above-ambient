@@ -129,12 +129,34 @@ namespace AAPanels
 	TSharedRef<FAAHudWindow> MakeWindow(const FStoreScene& Scene);
 
 	/** Asks the game for a scene. False if the piece is gone or is no machine (no store). */
-	bool GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out);
+	bool GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out, bool bWithForecast = true);
 	/** What HotSeconds is for a scene of which the rest is known: -1 also when the fuel is gone before the hearth is hot. */
 	double SecondsUntilHot(const UWorld& World, const FMachineScene& Scene);
 	bool GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out);
 	/** "Press", or "Press 2" for the second one that was placed. Asks the game. */
 	FText MachineName(const UWorld& World, int32 PieceId);
+
+	/**
+	 * A machine's scene for a window that stays open: anew in every picture, but for how long the fuel lasts. That plays on
+	 * every fire of the store for up to ten days, and the more of them were lit at different times, the more there is
+	 * to play: 2 ms for two dozen. It is worked out four times a second, and at once when a piece, what the machine
+	 * does or what it was told has changed. In between the hour at which the fuel is gone stands still.
+	 */
+	class FMachineWatch
+	{
+	public:
+		static constexpr double SecondsBetween = 0.25;
+		/** As GatherMachine. NowSeconds is real time. */
+		bool Look(const UWorld& World, int32 PieceId, double NowSeconds, FMachineScene& Out);
+		int32 GetTimesForetold() const { return TimesForetold; }
+
+	private:
+		FMachineScene Then;               // when it was worked out last
+		double ThenSeconds = 0.0;
+		double ThenSim = 0.0;
+		uint32 ThenRevision = 0;
+		int32 TimesForetold = 0;
+	};
 	/** Every recipe of a kind of machine, what its fire is like and what it bears. They ask the bridge once and remember. */
 	const TArray<FAARecipeView>& RecipesOf(const UWorld& World, EAAPieceType Type);
 	const FAAFireView& FireOf(const UWorld& World, EAAPieceType Type);

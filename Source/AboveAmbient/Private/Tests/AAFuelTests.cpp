@@ -423,6 +423,76 @@ bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWindowWatchTest, "AboveAmbient.Panels.TheForecastIsNotWorkedOutInEveryPicture", AATests::Flags)
+bool FAAWindowWatchTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	// Seven fires, lit one after the other. The window of the last one stays open for a minute of play, at normal speed and at eight times
+	// that, and in every picture it is held against the whole truth. Meanwhile its hearth gets hot, and more goods come.
+	FEvening Evening(17.0, { { TEXT("charcoal"), 400.0 }, { TEXT("crushed_hematite"), 900.0 }, { TEXT("timber"), 300.0 }, { TEXT("clay"), 300.0 } });
+	const UWorld& World = *Evening.Rig.World.Get();
+	UAAHeatBridgeSubsystem* Heat = Evening.Rig.Heat;
+	int32 Id = 0;
+	for (int32 Number = 0; Number < 7; ++Number)
+	{
+		const EAAPieceType Types[] = { EAAPieceType::Bloomery, EAAPieceType::Stove, EAAPieceType::Kiln };
+		Id = Evening.Rig.Place(Types[Number % 3], 5 * Number, 10);
+		Heat->SetRecipes(Id, Number % 3 == 2 ? TArray<FName>{ TEXT("bricks") } : AAPanels::OwnHabit(Types[Number % 3]));
+		Heat->SetMachineOn(Id, true);
+		Heat->AdvanceSim(3.7, true);
+	}
+	AAPanels::FMachineWatch Watch;
+	AAPanels::FMachineScene Shown;
+	AAPanels::FMachineScene Truth;
+	auto Picture = [&](double Seconds)
+	{
+		const bool bThere = Watch.Look(World, Id, Seconds, Shown) && AAPanels::GatherMachine(World, Id, Truth);
+		return bThere && Shown.View.Work == Truth.View.Work && Shown.Lasts.Fuel == Truth.Lasts.Fuel && Shown.Lasts.Fires == Truth.Lasts.Fires && Shown.Lasts.bLonger == Truth.Lasts.bLonger
+			&& (Shown.HotSeconds < 0.0) == (Truth.HotSeconds < 0.0) && FMath::Abs(Shown.HotSeconds - Truth.HotSeconds) < 0.5;
+	};
+	double Seconds = 100.0;
+	double Farthest = 0.0;
+	int32 Changes = 1;
+	int32 Hot = 0;
+	int32 Wrong = 0;
+	EAAWork Work = EAAWork::Off;
+	for (const int32 Speed : { 1, 8 })
+	{
+		const int32 Before = Watch.GetTimesForetold();
+		Changes = 1;
+		for (int32 Frame = 0; Frame < 1800; ++Frame, Seconds += 1.0 / 60.0)
+		{
+			// Ten steps of the sim in a second, or eighty.
+			if (Frame % 6 == 0)
+			{
+				Heat->AdvanceSim(0.1 * Speed, true);
+			}
+			Wrong += Picture(Seconds) ? 0 : 1;
+			Farthest = FMath::Max(Farthest, FMath::Abs(Shown.Lasts.Seconds - Truth.Lasts.Seconds));
+			Changes += Shown.View.Work != Work ? 1 : 0;
+			Work = Shown.View.Work;
+			Hot += Shown.HotSeconds >= 0.0 ? 1 : 0;
+		}
+		const int32 Times = Watch.GetTimesForetold() - Before;
+		TestTrue(FString::Printf(TEXT("At speed %d it was worked out %d times in 30 s and 1800 pictures"), Speed, Times), Times >= 100 && Times <= 120 + 4 * Changes);
+	}
+	TestEqual(TEXT("Pictures that said something else"), Wrong, 0);
+	TestTrue(FString::Printf(TEXT("The end of the fuel was off by at most %.2f s of the sim"), Farthest), Farthest < 5.0);
+	TestTrue(FString::Printf(TEXT("It heated up in %d pictures and then worked"), Hot), Hot > 300 && Work == EAAWork::Working);
+
+	// What is done in the window shows in the next picture, however soon that is.
+	Heat->SetMachineOn(Id, false);
+	TestTrue(TEXT("Switched off: no word on its fuel"), Picture(Seconds) && Shown.Lasts.Fuel.IsNone());
+	Heat->SetMachineOn(Id, true);
+	TestTrue(TEXT("And on again"), Picture(Seconds) && !Shown.Lasts.Fuel.IsNone());
+	const int32 Fires = Shown.Lasts.Fires;
+	Evening.Rig.Build->RemovePiece(Evening.Rig.Find(EAAPieceType::Bloomery));
+	TestTrue(TEXT("One fire less is seen at once"), Picture(Seconds) && Shown.Lasts.Fires == Fires - 1);
+	Evening.Rig.Build->RemovePiece(Id);
+	TestFalse(TEXT("And that it is gone itself"), Watch.Look(World, Id, Seconds, Shown));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAShortGoodsTest, "AboveAmbient.Panels.WhatFallsShortNeverReadsAsEnough", AATests::Flags)
 bool FAAShortGoodsTest::RunTest(const FString& /*Parameters*/)
 {

@@ -821,7 +821,7 @@ const FAALimitsView& AAPanels::LimitsOf(const UWorld& World, EAAPieceType Type)
 	return AAMachineWindowParts::KindOf(World, Type).Limits;
 }
 
-bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out)
+bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out, bool bWithForecast)
 {
 	const UAABuildSubsystem* Build = World.GetSubsystem<UAABuildSubsystem>();
 	const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>();
@@ -850,7 +850,7 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 	Out.StoreMetres = FVector2D::Distance(Middle(*Piece), Middle(*Store));
 
 	// How long the fuel lasts depends on every fire that burns from the same store.
-	if (AAFuel::IsLit(Out.View))
+	if (bWithForecast && AAFuel::IsLit(Out.View))
 	{
 		TArray<AAFuel::FFire, TInlineAllocator<8>> Fires;
 		Fires.Add({ Out.View, &FireOf(World, Piece->Type), Out.Recipes });
@@ -865,6 +865,36 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 		Out.Lasts = AAFuel::Forecast(Out.Store, Fires, 0);
 		Out.HotSeconds = SecondsUntilHot(World, Out);
 	}
+	return true;
+}
+
+bool AAPanels::FMachineWatch::Look(const UWorld& World, int32 PieceId, double NowSeconds, FMachineScene& Out)
+{
+	const UAABuildSubsystem* Build = World.GetSubsystem<UAABuildSubsystem>();
+	const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>();
+	if (!GatherMachine(World, PieceId, Out, /*bWithForecast*/ false))
+	{
+		return false;
+	}
+	const double Sim = static_cast<double>(Heat->GetStepCount()) * Heat->GetStepSeconds();
+	const FAAMachineView& Now = Out.View;
+	const FAAMachineView& Before = Then.View;
+	const bool bSame = TimesForetold > 0 && Before.PieceId == PieceId && ThenRevision == Build->GetRevision() && Now.Work == Before.Work && Now.bOn == Before.bOn
+		&& Now.Recipe == Before.Recipe && Now.Recipes == Before.Recipes && Now.StorePieceId == Before.StorePieceId && Sim >= ThenSim;
+	if (bSame && NowSeconds >= ThenSeconds && NowSeconds - ThenSeconds < SecondsBetween)
+	{
+		const double Passed = Sim - ThenSim;
+		Out.Lasts = Then.Lasts;
+		Out.Lasts.Seconds = Then.Lasts.bLonger ? Then.Lasts.Seconds : FMath::Max(0.0, Then.Lasts.Seconds - Passed);
+		Out.HotSeconds = Then.HotSeconds < 0.0 ? -1.0 : FMath::Max(0.0, Then.HotSeconds - Passed);
+		return true;
+	}
+	GatherMachine(World, PieceId, Out);
+	++TimesForetold;
+	Then = Out;
+	ThenSeconds = NowSeconds;
+	ThenSim = Sim;
+	ThenRevision = Build->GetRevision();
 	return true;
 }
 
@@ -999,7 +1029,7 @@ namespace AAMachineWindowParts
 		{
 			if (const UWorld* World = GetWorld())
 			{
-				GatherMachine(*World, PieceId, Scene);
+				Watch.Look(*World, PieceId, World->GetRealTimeSeconds(), Scene);
 			}
 		}
 
@@ -1029,6 +1059,7 @@ namespace AAMachineWindowParts
 		}
 
 		FMachineScene Scene;
+		FMachineWatch Watch;
 		TArray<FButton> Buttons;
 	};
 
