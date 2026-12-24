@@ -108,7 +108,7 @@ namespace AABuildMenuParts
 		case EAAPieceType::RoofVent: return NSLOCTEXT("AboveAmbient", "Menu_RoofVentUse", "2 x 1 m, opens with E");
 		case EAAPieceType::Stove: return NSLOCTEXT("AboveAmbient", "Menu_StoveUse", "burns fuel, gives heat");
 		case EAAPieceType::Bloomery: return NSLOCTEXT("AboveAmbient", "Menu_BloomeryUse", "smelts ore into iron");
-		case EAAPieceType::Kiln: return NSLOCTEXT("AboveAmbient", "Menu_KilnUse", "makes charcoal, bricks and quicklime");
+		case EAAPieceType::Kiln: return NSLOCTEXT("AboveAmbient", "Menu_KilnUse", "makes charcoal, bricks, quicklime and soft copper");
 		case EAAPieceType::Crusher: return NSLOCTEXT("AboveAmbient", "Menu_CrusherUse", "breaks ore");
 		case EAAPieceType::Press: return NSLOCTEXT("AboveAmbient", "Menu_PressUse", "makes bars, plates, rods and wire");
 		case EAAPieceType::Assembler: return NSLOCTEXT("AboveAmbient", "Menu_AssemblerUse", "makes frames and coils");
