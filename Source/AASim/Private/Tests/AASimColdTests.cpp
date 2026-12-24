@@ -323,7 +323,7 @@ bool FAAColdHysteresisTest::RunTest(const FString& Parameters)
 		}
 
 		// A save that says a machine without a cold band is frozen is refused: the state byte of the
-		// only machine is the 41st byte of its 85-byte record, which is the last thing in the save.
+		// only machine is the 41st byte of its 90-byte record, which is the last thing in the save.
 		FAAHeatWorld Plain;
 		Plain.Init(Materials, ClosedWorld());
 		Plain.EnsureChunks(Block);
@@ -333,7 +333,7 @@ bool FAAColdHysteresisTest::RunTest(const FString& Parameters)
 			FMemoryWriter Writer(PlainBytes);
 			Plain.Serialize(Writer);
 		}
-		const int32 StateAt = PlainBytes.Num() - 85 + 40;
+		const int32 StateAt = PlainBytes.Num() - 90 + 40;
 		if (TestEqual(TEXT("The state byte is where the test thinks it is (running = 0)"), static_cast<int32>(PlainBytes[StateAt]), 0))
 		{
 			PlainBytes[StateAt] = static_cast<uint8>(EAAMachineState::Frozen);

@@ -13,6 +13,10 @@ public class AASim : ModuleRules
 		// float semantics on MSVC, which lets the compiler reorder them, so ask for precise here.
 		FPSemantics = FPSemanticsMode.Precise;
 
+		// The source files have helpers of the same names, each in a namespace of its own. Without this
+		// the engine would compile several files as one as soon as the module has 32 of them.
+		bUseUnity = false;
+
 		PublicDependencyModuleNames.AddRange(new string[] { "Core" });
 	}
 }

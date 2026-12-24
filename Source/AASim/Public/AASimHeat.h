@@ -716,7 +716,7 @@ public:
 	 * The longest step that needs no substeps, in seconds: StabilityMargin x GetStabilityLimit().
 	 * A longer step is cut into ceil(Dt / this) equal substeps.
 	 */
-	double GetMaxStableDt() const { return MaxStableDt; }
+	double GetMaxStableDt() const;
 	/**
 	 * The stability limit of explicit conduction, CellSize^2 / (6 * alpha_max), in seconds: the step
 	 * at which the most diffusive cell, with every neighbour at 0 K, would give away all its energy.
@@ -819,7 +819,7 @@ private:
 	void StepChunk(FChunk& Chunk, bool bMeasureDelta) const;
 	void ApplySources(float Dt);
 	void UpdateMachines();
-	void RespondToTemperature(FAAMachine& Machine, float Mean);
+	bool RespondToTemperature(FAAMachine& Machine, float Mean);  // true if its state or its speed changed
 	void UpdateSleeping();
 
 	template <typename FuncType>
@@ -834,6 +834,7 @@ private:
 	TArray<TUniquePtr<FChunk>> Chunks;
 	TMap<FIntVector, int32> ChunkMap;
 	TArray<FAAMachine> Machines;
+	int32 FreeMachines = 0;    // places in it whose machine was removed
 	TUniquePtr<FRooms> Rooms;  // only in a world with rooms; Chunks and ChunkMap are empty then
 	FAAWallTable WallTypes;
 
