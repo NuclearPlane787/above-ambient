@@ -16,6 +16,17 @@ enum class EAAPieceChange : uint8
 	DoorToggled,
 };
 
+/** The surface one sees along a ray, in world centimetres. */
+struct FAASight
+{
+	FVector Point = FVector::ZeroVector;
+	/** Out of the surface. A machine's surface faces every way. */
+	FVector Normal = FVector::UpVector;
+	double DistanceCm = 0.0;
+	/** The machine or store it belongs to, if that is drawn by a model; 0 for the land and every other piece. */
+	int32 MachineId = 0;
+};
+
 DECLARE_MULTICAST_DELEGATE_TwoParams(FAAOnPieceChanged, const FAAPiece& /*Piece*/, EAAPieceChange /*Change*/);
 
 /**
@@ -72,15 +83,29 @@ public:
 	const FAAPiece* FindPiece(int32 Id) const;
 	int32 CountPieces(EAAPieceType Type) const;
 
+	// ---- What one looks at. The crosshair, E, the tools and the visor all ask here, and all by the same rule: what the
+	// ---- eye sees counts. Of a machine that is the model's own triangles, not the boxes that stop a player.
+
+	/** The surface that is seen along a ray, of the land or of a piece as it is drawn. False if there is none within MaxCm. */
+	bool See(const FVector& RayStart, const FVector& RayDirection, double MaxCm, FAASight& Out, const AActor* Ignored = nullptr) const;
+
 	/**
-	 * The piece one points at: the first whose gray-box shape the ray hits. Machines, stores and the board
-	 * are a little smaller than their cells. Pointing past the edge of one of them, but through its cells,
-	 * still means it, unless one sees another of them there, a door or a vent. Start and direction are in
-	 * world centimetres. Returns the piece id, or 0. OutDistance (optional) is in centimetres.
-	 * With bDoorwaysCount an open doorway counts as part of its wall, so a door can be found by
-	 * pointing through it.
+	 * The piece one sees there: the first along the ray, if the land doesn't hide it. Where one sees none, a
+	 * machine through whose open middle one looks. Of a machine that is drawn as gray boxes its cells count too,
+	 * also where one sees a bare wall or a floor behind them. Returns the piece id, or 0. OutDistance
+	 * (optional) is in centimetres.
 	 */
-	int32 PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance = nullptr, bool bDoorwaysCount = false) const;
+	int32 PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance = nullptr) const;
+
+	/**
+	 * What E would use there: a machine, a store, the board, or a wall or roof with a door or vent; 0 for none.
+	 * First comes what one sees under the crosshair, of a wall only its door or vent. Where that is a bare wall,
+	 * a floor, the land or nothing, what the crosshair is in or at counts: an open door or vent (but not the
+	 * doorway one stands in), a machine's open middle, what is at most FrameMetres beside a door or vent, and
+	 * a machine that is only a hand's breadth beside the crosshair.
+	 */
+	int32 PickForUse(const FVector& RayStart, const FVector& RayDirection, double MaxDistance) const;
+	static constexpr double FrameMetres = 0.3;
 
 	/**
 	 * The field station: a small hut with the store in its middle and the notice board in the corner to
@@ -137,6 +162,29 @@ public:
 	AAAMachineRenderer* GetMachineRenderer() const { return MachineRenderer; }
 
 private:
+	/** What a ray meets, each with its distance in metres. */
+	struct FMeeting
+	{
+		/** What is seen: the first surface. A thing is what E can use: a machine, a store, the board, the leaf of a door. */
+		int32 SeenId = 0;
+		double SeenT = 0.0;
+		bool bThing = false;
+		/** The cells of a machine that is drawn as gray boxes. */
+		int32 CellsId = 0;
+		double CellsT = 0.0;
+		/** The machines drawn by models through whose cells it goes; the seen one is not among them. */
+		TArray<TPair<double, int32>, TInlineAllocator<8>> Through;
+		/** The hole of a door or vent. */
+		int32 HoleId = 0;
+		double HoleT = 0.0;
+		/** The wall around a door or vent. */
+		int32 FrameId = 0;
+		double FrameT = 0.0;
+	};
+	FMeeting Meet(const FVector& RayStart, const FVector& Direction, double MaxDistance) const;
+	/** The first machine through whose open middle the ray goes, before what is seen; 0 if there is none. */
+	int32 FindAround(const FVector& RayStart, const FVector& Direction, const FMeeting& Met, double& OutT) const;
+
 	void RefreshVisuals();
 	/** After each step of the sim: what it says about each machine becomes its frost, glow, speed and filling. */
 	void StepMachineLooks(double SimSeconds);

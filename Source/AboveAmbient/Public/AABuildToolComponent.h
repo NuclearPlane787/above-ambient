@@ -10,7 +10,7 @@ class UAABuildSubsystem;
 class UMaterialInstanceDynamic;
 class UStaticMesh;
 class UStaticMeshComponent;
-struct FHitResult;
+struct FAASight;
 
 /**
  * The player's build tool. It lives on the player controller and holds no pieces: placed pieces are
@@ -133,9 +133,10 @@ public:
 	 *  - A roof goes over the foundation that is aimed at, at the top of the walls around it.
 	 *  - A machine or store stands with its middle under the crosshair, or right against the wall or
 	 *    machine that is aimed at.
+	 * HitId is the piece that was hit, if that is known already.
 	 */
 	static bool ComputePlacement(EAAPieceType Type, uint8 Rotation, const FVector& HitPointCm, const FVector& HitNormal,
-		const UAABuildSubsystem* Build, FAAPiece& OutPiece);
+		const UAABuildSubsystem* Build, FAAPiece& OutPiece, int32 HitId = 0);
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -143,10 +144,10 @@ public:
 private:
 	/** The player's view ray; false if there is no pawn. */
 	bool GetViewRay(FVector& OutStart, FVector& OutDirection) const;
-	/** What the ray hits within reach. */
-	bool TraceAim(const FVector& Start, const FVector& Direction, FHitResult& OutHit) const;
+	/** What one sees along the ray within reach; of a machine, the side of its cells that one looks at. */
+	bool TraceAim(const FVector& Start, const FVector& Direction, FAASight& OutSight) const;
 	/** ComputePlacement for a ray, which also finds places where there is nothing to hit yet: walls and roofs in the air. */
-	bool FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FHitResult* Hit, FAAPiece& OutPiece) const;
+	bool FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FAASight* Hit, FAAPiece& OutPiece) const;
 	/** Whether the candidate can be placed and paid, and if not, why. Promised as for UAAEconomySubsystem::PlanPayment. */
 	void JudgeCandidate(const TMap<int32, FAAGoods>* Promised = nullptr);
 	/** Builds the candidate. */

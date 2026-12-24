@@ -6,6 +6,7 @@
 #include "AASaveSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Engine/HitResult.h"
 #include "Engine/World.h"
 
 namespace
@@ -296,23 +297,64 @@ namespace
 	}
 }
 
-int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance, bool bDoorwaysCount) const
+bool UAABuildSubsystem::See(const FVector& RayStart, const FVector& RayDirection, double MaxCm, FAASight& Out, const AActor* Ignored) const
 {
+	const UWorld* World = GetWorld();
 	const FVector Direction = RayDirection.GetSafeNormal();
-	if (Direction.IsNearlyZero() || MaxDistance <= 0.0)
+	if (World == nullptr || Direction.IsNearlyZero() || MaxCm <= 0.0)
 	{
-		return 0;
+		return false;
+	}
+	// The land and the walls are what they are drawn as. The machines' boxes only stand in the way.
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(AASee), /*bTraceComplex*/ false, Ignored);
+	const bool bTriangles = MachineRenderer && MachineRenderer->HasAllTriangles();
+	if (bTriangles)
+	{
+		Params.AddIgnoredComponent(MachineRenderer->GetBoxes());
+	}
+	FHitResult Hit;
+	bool bSeen = World->LineTraceSingleByChannel(Hit, RayStart, RayStart + Direction * MaxCm, ECC_Visibility, Params);
+	Out = FAASight();
+	Out.DistanceCm = MaxCm;
+	if (bSeen)
+	{
+		Out.Point = Hit.ImpactPoint;
+		Out.Normal = Hit.ImpactNormal;
+		Out.DistanceCm = Hit.Distance;
+		Out.MachineId = MachineRenderer ? MachineRenderer->GetPieceFromHit(Hit) : 0;
+	}
+	FAAMachineSeen Machine;
+	if (bTriangles && MachineRenderer->LookAt(RayStart, Direction, Out.DistanceCm, Machine))
+	{
+		bSeen = true;
+		Out.Point = RayStart + Direction * Machine.DistanceCm;
+		Out.Normal = Machine.Normal;
+		Out.DistanceCm = Machine.DistanceCm;
+		Out.MachineId = Machine.PieceId;
+	}
+	return bSeen;
+}
+
+UAABuildSubsystem::FMeeting UAABuildSubsystem::Meet(const FVector& RayStart, const FVector& Direction, double MaxDistance) const
+{
+	// The land hides what is behind it. (So do the walls, which are looked at below once more: by which piece they are.)
+	FAASight Sight;
+	if (See(RayStart, Direction, MaxDistance, Sight))
+	{
+		constexpr double Near = 2.0;
+		MaxDistance = FMath::Min(MaxDistance, Sight.DistanceCm + Near);
 	}
 	const FVector Start = AABuild::WorldToGrid(RayStart);
-	const double MaxMetres = MaxDistance / AABuild::CellCm;
-
-	// What one sees, by the shapes.
-	int32 SeenId = 0;
-	double SeenT = MaxMetres;
-	bool bSeenIsThing = false;  // a machine, a store, the board, a door or a vent: not a bare wall, roof or floor
-	// And the first machine, store or board through whose cells the ray goes.
-	int32 CellsId = 0;
-	double CellsT = MaxMetres;
+	const double Far = MaxDistance / AABuild::CellCm;
+	FMeeting Met;
+	Met.SeenT = Met.CellsT = Met.HoleT = Met.FrameT = Far;
+	// Of the machines, what is drawn: found already.
+	if (Sight.MachineId != 0 && MachineRenderer->HasTriangles(Sight.MachineId))
+	{
+		Met.SeenId = Sight.MachineId;
+		Met.SeenT = Sight.DistanceCm / AABuild::CellCm;
+		Met.bThing = true;
+	}
 
 	TArray<FAAPiecePart> Parts;
 	for (const FAAPiece& Piece : Pieces)
@@ -322,41 +364,151 @@ int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDi
 		const FVector CellsMin(Cells.Min);
 		const FVector CellsMax(Cells.Max);
 		double T = 0.0;
-		if (!FindRayInBox(Start, Direction, CellsMin - FVector(AABuild::ShapeReach), CellsMax + FVector(AABuild::ShapeReach), SeenT, T))
+		if (!FindRayInBox(Start, Direction, CellsMin - FVector(AABuild::ShapeReach), CellsMax + FVector(AABuild::ShapeReach), Met.SeenT, T))
 		{
 			continue;
 		}
+		if (MachineRenderer && MachineRenderer->HasTriangles(Piece.Id))
+		{
+			if (Piece.Id != Sight.MachineId && FindRayInBox(Start, Direction, CellsMin, CellsMax, Far, T) && T > 0.0)
+			{
+				Met.Through.Emplace(T, Piece.Id);
+			}
+			continue;
+		}
+		FVector Min;
+		FVector Max;
 
 		const bool bHasCells = AABuild::MachineCells(Piece.Type) != FIntVector::ZeroValue;
 		AABuild::GetParts(Piece, Parts);
-		FAAPiecePart Opening;
-		Opening.Look = EAAPartLook::Door;
-		if ((bDoorwaysCount && AABuild::GetOpeningHole(Piece, Opening.Min, Opening.Max)) || AABuild::GetGap(Piece, Opening.Min, Opening.Max))
+		if (AABuild::GetGap(Piece, Min, Max))
 		{
-			Parts.Add(Opening);
+			FAAPiecePart& Gap = Parts.AddDefaulted_GetRef();
+			Gap.Min = Min;
+			Gap.Max = Max;
 		}
 		for (const FAAPiecePart& Part : Parts)
 		{
-			if (FindRayInBox(Start, Direction, Part.Min, Part.Max, SeenT, T) && T < SeenT)
+			if (FindRayInBox(Start, Direction, Part.Min, Part.Max, Met.SeenT, T) && T < Met.SeenT)
 			{
-				SeenT = T;
-				SeenId = Piece.Id;
-				bSeenIsThing = bHasCells || Part.Look == EAAPartLook::Door;
+				Met.SeenT = T;
+				Met.SeenId = Piece.Id;
+				Met.bThing = bHasCells || Part.Look == EAAPartLook::Door;
 			}
 		}
 		// Not from within its cells, as somebody stands who reads the board: it would be wherever he looks.
-		if (bHasCells && FindRayInBox(Start, Direction, CellsMin, CellsMax, CellsT, T) && T > 0.0 && T < CellsT)
+		if (bHasCells && FindRayInBox(Start, Direction, CellsMin, CellsMax, Met.CellsT, T) && T > 0.0 && T < Met.CellsT)
 		{
-			CellsT = T;
-			CellsId = Piece.Id;
+			Met.CellsT = T;
+			Met.CellsId = Piece.Id;
+		}
+		if (AABuild::GetOpeningHole(Piece, Min, Max))
+		{
+			// Who stands in a doorway looks through it at everything.
+			constexpr double StandsInIt = 0.5;
+			FVector Around(FrameMetres);
+			Around[AABuild::GetFaces(Piece).Axis] = 0.0;
+			if (FindRayInBox(Start, Direction, Min, Max, Far, T))
+			{
+				if (T > StandsInIt && T < Met.HoleT)
+				{
+					Met.HoleT = T;
+					Met.HoleId = Piece.Id;
+				}
+			}
+			else if (FindRayInBox(Start, Direction, Min - Around, Max + Around, Met.FrameT, T) && T > 0.0 && T < Met.FrameT)
+			{
+				Met.FrameT = T;
+				Met.FrameId = Piece.Id;
+			}
 		}
 	}
+	return Met;
+}
 
-	const bool bByCells = CellsId != 0 && CellsT < SeenT && !bSeenIsThing;
-	const int32 Id = bByCells ? CellsId : SeenId;
+int32 UAABuildSubsystem::FindAround(const FVector& RayStart, const FVector& Direction, const FMeeting& Met, double& OutT) const
+{
+	TArray<TPair<double, int32>, TInlineAllocator<8>> Through = Met.Through;
+	Through.Sort([](const TPair<double, int32>& A, const TPair<double, int32>& B) { return A.Key != B.Key ? A.Key < B.Key : A.Value < B.Value; });
+	for (const TPair<double, int32>& One : Through)
+	{
+		if (One.Key < Met.SeenT && MachineRenderer->IsAround(One.Value, RayStart, Direction, Met.SeenT * AABuild::CellCm))
+		{
+			OutT = One.Key;
+			return One.Value;
+		}
+	}
+	return 0;
+}
+
+int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance) const
+{
+	const FVector Direction = RayDirection.GetSafeNormal();
+	if (Direction.IsNearlyZero() || MaxDistance <= 0.0)
+	{
+		return 0;
+	}
+	const FMeeting Met = Meet(RayStart, Direction, MaxDistance);
+	int32 Id = Met.SeenId;
+	double T = Met.SeenT;
+	if (Met.CellsId != 0 && Met.CellsT < Met.SeenT && !Met.bThing)
+	{
+		Id = Met.CellsId;
+		T = Met.CellsT;
+	}
+	else if (Id == 0)
+	{
+		Id = FindAround(RayStart, Direction, Met, T);
+	}
 	if (Id != 0 && OutDistance)
 	{
-		*OutDistance = (bByCells ? CellsT : SeenT) * AABuild::CellCm;
+		*OutDistance = T * AABuild::CellCm;
+	}
+	return Id;
+}
+
+int32 UAABuildSubsystem::PickForUse(const FVector& RayStart, const FVector& RayDirection, double MaxDistance) const
+{
+	const FVector Direction = RayDirection.GetSafeNormal();
+	if (Direction.IsNearlyZero() || MaxDistance <= 0.0)
+	{
+		return 0;
+	}
+	const FMeeting Met = Meet(RayStart, Direction, MaxDistance);
+	if (Met.bThing)
+	{
+		return Met.SeenId;
+	}
+	double AroundT = Met.SeenT;
+	const int32 AroundId = FindAround(RayStart, Direction, Met, AroundT);
+	if (Met.HoleId != 0 && Met.HoleT < AroundT)
+	{
+		return Met.HoleId;
+	}
+	if (AroundId != 0)
+	{
+		return AroundId;
+	}
+	// Beside the crosshair: whatever comes first, but nothing behind what one sees.
+	constexpr double Surface = 0.02;
+	double Nearest = Met.SeenT + Surface;
+	int32 Id = 0;
+	if (Met.CellsId != 0 && Met.CellsT < Nearest)
+	{
+		Nearest = Met.CellsT;
+		Id = Met.CellsId;
+	}
+	if (Met.FrameId != 0 && Met.FrameT < Nearest)
+	{
+		Nearest = Met.FrameT;
+		Id = Met.FrameId;
+	}
+	// Not as far as the surface itself: a machine may stand right behind the wall one looks at.
+	constexpr double HandCm = 15.0;
+	FAAMachineSeen Beside;
+	if (MachineRenderer && MachineRenderer->LookAt(RayStart, Direction, Nearest * AABuild::CellCm - HandCm, Beside, HandCm))
+	{
+		Id = Beside.PieceId;
 	}
 	return Id;
 }

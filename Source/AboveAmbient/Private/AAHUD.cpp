@@ -244,12 +244,12 @@ bool AAAHUD::GetCrosshairCelsius(double& OutCelsius) const
 	FVector Start;
 	FVector Direction;
 	Player->GetAim(Start, Direction);
-	FHitResult Hit;
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(AACrosshair), false, Player);
-	if (World->LineTraceSingleByChannel(Hit, Start, Start + Direction * 50000.0, ECC_Visibility, Params))
+	const UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	FAASight Sight;
+	if (Build && Build->See(Start, Direction, 50000.0, Sight, Player))
 	{
 		// The surface under the crosshair, read the way the visor colours it.
-		OutCelsius = Heat->GetSurfaceCelsius(Hit.ImpactPoint, Hit.ImpactNormal);
+		OutCelsius = Heat->GetSurfaceCelsius(Sight.Point, Sight.Normal);
 	}
 	else
 	{

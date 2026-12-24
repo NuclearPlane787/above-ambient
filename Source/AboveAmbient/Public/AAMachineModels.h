@@ -59,7 +59,7 @@ struct FAAMachineModel
 	FIntVector Cells = FIntVector(1, 1, 1);
 	/** The space its meshes take up as modelled. A lift or a flue may stand a little above the cells. */
 	FBox Size = FBox(ForceInit);
-	/** What stops a player and a look. */
+	/** What stops a player. */
 	TArray<FBox> Collision;
 	TArray<FAAMachinePort> Ports;
 	TArray<FAAMachinePart> Parts;
@@ -74,6 +74,20 @@ struct FAAMachineModel
 	bool bHasFire = false;
 
 	bool HasIce() const { return Ice.IsValid(); }
+	/** All its meshes: the body, the moving parts, the ice. */
+	TArray<FSoftObjectPath> GetMeshPaths() const
+	{
+		TArray<FSoftObjectPath> Paths = { Body };
+		for (const FAAMachinePart& Part : Parts)
+		{
+			Paths.Add(Part.Mesh);
+		}
+		if (HasIce())
+		{
+			Paths.Add(Ice);
+		}
+		return Paths;
+	}
 	/** Whether icicles hang at this much frost. */
 	bool ShowsIce(double Frost) const { return HasIce() && Frost > IceAbove; }
 };

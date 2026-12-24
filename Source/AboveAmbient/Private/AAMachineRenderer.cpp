@@ -2,6 +2,7 @@
 
 #include "AboveAmbient.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Chaos/TriangleMeshImplicitObject.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SpotLightComponent.h"
@@ -10,6 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
+#include "PhysicsEngine/BodySetup.h"
 
 namespace
 {
@@ -34,6 +36,11 @@ namespace
 	constexpr double MachineSpeedStep = 0.02;
 	/** How long an empty store takes to look full. */
 	constexpr double MachineSecondsToFill = 2.0;
+
+	/** How far a moving part may reach out of the space that its model takes up at rest. */
+	constexpr double MachineMovesOutCm = 100.0;
+	/** Looking for what is only near the ray begins this far from the eye: not at what one stands beside. */
+	constexpr double MachineBesideEyeCm = 30.0;
 
 	/** How far the light of a fire reaches. PLACEHOLDER number. */
 	constexpr float MachineFireReachCm = 1200.0f;
@@ -160,6 +167,7 @@ bool AAAMachineRenderer::CreateMeshSet(FMeshSet& Mesh, const FSoftObjectPath& Pa
 	Component->SetGenerateOverlapEvents(false);
 	Component->SetCanEverAffectNavigation(false);
 	Component->SetupAttachment(RootComponent);
+	Mesh.bTriangles = PrepareTriangles(*StaticMesh);
 
 	if (Part != nullptr)
 	{
@@ -225,7 +233,33 @@ AAAMachineRenderer::FModelSet* AAAMachineRenderer::GetOrCreateSet(FName ModelNam
 		});
 		return nullptr;
 	}
+	Set->bTriangles = true;
+	Set->ForEachMesh([&Set](const FMeshSet& Mesh) { Set->bTriangles &= Mesh.bTriangles; });
+	if (!Set->bTriangles)
+	{
+		UE_LOG(LogAboveAmbient, Warning, TEXT("AAMachines: \"%s\" has no triangles to look at (in a packaged game: package.ps1 prepares them), so the crosshair goes by its boxes"), *ModelName.ToString());
+	}
 	return Sets.Add_GetRef(MoveTemp(Set)).Get();
+}
+
+bool AAAMachineRenderer::PrepareTriangles(UStaticMesh& Mesh)
+{
+	UBodySetup* Body = Mesh.GetBodySetup();
+	if (Body == nullptr)
+	{
+		return false;
+	}
+#if WITH_EDITOR
+	// The import gives the meshes their boxes and says that nothing else is needed. Changed here, the triangles
+	// are made on the spot, or come from the cache of an earlier run. The asset is not marked as changed.
+	if (Body->CollisionTraceFlag == CTF_UseSimpleAsComplex)
+	{
+		Body->CollisionTraceFlag = CTF_UseDefault;
+		Body->InvalidatePhysicsData();
+	}
+#endif
+	Body->CreatePhysicsMeshes();
+	return Body->TriMeshGeometries.Num() > 0;
 }
 
 void AAAMachineRenderer::CreateBoxes()
@@ -699,6 +733,118 @@ void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 int32 AAAMachineRenderer::GetPieceFromHit(const FHitResult& Hit) const
 {
 	return Boxes != nullptr && Hit.GetComponent() == Boxes && BoxPieces.IsValidIndex(Hit.Item) ? BoxPieces[Hit.Item] : 0;
+}
+
+const UPrimitiveComponent* AAAMachineRenderer::GetBoxes() const
+{
+	return Boxes;
+}
+
+bool AAAMachineRenderer::HasTriangles(int32 PieceId) const
+{
+	const FMachine* Machine = Machines.Find(PieceId);
+	return Machine != nullptr && Machine->Set->bTriangles;
+}
+
+bool AAAMachineRenderer::HasAllTriangles() const
+{
+	return !Sets.ContainsByPredicate([](const TUniquePtr<FModelSet>& Set) { return !Set->bTriangles && !Set->Slots.IsEmpty(); });
+}
+
+bool AAAMachineRenderer::LookAtMachine(const FMachine& Machine, const FVector& Start, const FVector& Along, double WidenCm, double& InOutNearest, FVector& OutNormal)
+{
+	// This runs in every frame, and nearly every machine is nowhere near the ray.
+	const FVector To = Machine.Middle - Start;
+	const double Ahead = To | Along;
+	const double Radius = Machine.RadiusCm + MachineMovesOutCm + WidenCm;
+	if (!Machine.Set->bTriangles || Ahead < -Radius || Ahead > InOutNearest + Radius || (To - Along * Ahead).SizeSquared() > FMath::Square(Radius))
+	{
+		return false;
+	}
+	bool bFound = false;
+	Machine.Set->ForEachMesh([&](const FMeshSet& Mesh)
+	{
+		const FTransform& Where = Mesh.Now[Machine.Slot];
+		if (Where.GetScale3D().IsNearlyZero() || InOutNearest <= 0.0)
+		{
+			return;  // ice that does not show
+		}
+		// The ray in the mesh's own space, where its triangles lie.
+		const double Length = InOutNearest;
+		const FVector LocalStart = Where.InverseTransformPosition(Start);
+		const FVector LocalWay = Where.InverseTransformPosition(Start + Along * Length) - LocalStart;
+		const double LocalLength = LocalWay.Size();
+		if (LocalLength < UE_KINDA_SMALL_NUMBER)
+		{
+			return;
+		}
+		for (const Chaos::FTriangleMeshImplicitObjectPtr& Triangles : Mesh.Component->GetStaticMesh()->GetBodySetup()->TriMeshGeometries)
+		{
+			Chaos::FReal Time = 0.0;
+			Chaos::FVec3 Position;
+			Chaos::FVec3 Normal = Chaos::FVec3::UpVector;
+			int32 Face = INDEX_NONE;
+			// A widened ray that touches something where it begins says nothing about where it goes.
+			if (Triangles->Raycast(LocalStart, LocalWay / LocalLength, LocalLength, WidenCm, Time, Position, Normal, Face) && (WidenCm <= 0.0 || Time > 0.0))
+			{
+				if (const double Distance = Length * Time / LocalLength; Distance < InOutNearest)
+				{
+					InOutNearest = Distance;
+					OutNormal = Where.TransformVectorNoScale(Normal);
+					OutNormal *= (OutNormal | Along) > 0.0 ? -1.0 : 1.0;
+					bFound = true;
+				}
+			}
+		}
+	});
+	return bFound;
+}
+
+bool AAAMachineRenderer::LookAt(const FVector& Start, const FVector& Direction, double MaxCm, FAAMachineSeen& Out, double WidenCm) const
+{
+	const FVector Along = Direction.GetSafeNormal();
+	const double Skipped = WidenCm > 0.0 ? MachineBesideEyeCm : 0.0;
+	double Nearest = MaxCm - Skipped;
+	bool bFound = false;
+	for (const TPair<int32, FMachine>& Pair : Machines)
+	{
+		if (Nearest > 0.0 && !Along.IsZero() && LookAtMachine(Pair.Value, Start + Along * Skipped, Along, WidenCm, Nearest, Out.Normal))
+		{
+			bFound = true;
+			Out.PieceId = Pair.Key;
+			Out.DistanceCm = Nearest + Skipped;
+		}
+	}
+	return bFound;
+}
+
+bool AAAMachineRenderer::IsAround(int32 PieceId, const FVector& Start, const FVector& Direction, double MaxCm) const
+{
+	// Rays side by side, each as wide as the step to the next.
+	constexpr double StepCm = 15.0;
+	constexpr int32 Steps = 8;
+	const FMachine* Machine = Machines.Find(PieceId);
+	const FVector Along = Direction.GetSafeNormal();
+	const FVector Right = (Along ^ FVector::UpVector).GetSafeNormal();
+	if (Machine == nullptr || Right.IsZero())
+	{
+		return false;
+	}
+	for (const double Side : { StepCm, -StepCm })
+	{
+		bool bFound = false;
+		for (int32 Step = 1; Step <= Steps && !bFound; ++Step)
+		{
+			double Nearest = MaxCm;
+			FVector Normal;
+			bFound = LookAtMachine(*Machine, Start + Right * (Side * Step), Along, StepCm, Nearest, Normal);
+		}
+		if (!bFound)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 // ---------------------------------------------------------------------------------------------------

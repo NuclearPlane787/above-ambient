@@ -7,6 +7,10 @@ public class AboveAmbient : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "EngineSettings", "RHI", "RenderCore", "Json", "Slate", "SlateCore", "AASim" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "EngineSettings", "RHI", "RenderCore", "PhysicsCore", "Chaos", "Json", "Slate", "SlateCore", "AASim" });
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.Add("MeshDescription");  // a test reads the machines' meshes as they were modelled
+		}
 	}
 }

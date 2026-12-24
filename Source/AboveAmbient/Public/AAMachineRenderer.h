@@ -9,6 +9,7 @@
 #include "AAMachineRenderer.generated.h"
 
 class UInstancedStaticMeshComponent;
+class UPrimitiveComponent;
 class USpotLightComponent;
 class UStaticMesh;
 struct FHitResult;
@@ -24,6 +25,15 @@ struct FAAPlacedMachine
 	uint8 QuarterTurns = 0;
 	/** How far above the level of Origin it stands, metres: a foundation's top is a little higher than the ground. */
 	double Lift = 0.0;
+};
+
+/** What of the machines a ray meets first. */
+struct FAAMachineSeen
+{
+	int32 PieceId = 0;
+	double DistanceCm = 0.0;
+	/** Out of the surface, towards the eye. */
+	FVector Normal = FVector::UpVector;
 };
 
 /** The four numbers each mesh of a machine carries for the material, in its order. See Art/machines/README.md. */
@@ -49,7 +59,8 @@ struct FAAMachineNumbers
  * The actor ticks only while a machine runs or changes its look. Then it moves the parts of the machines that
  * run, near enough to see it and in view, in one batch for each component. Everything else costs nothing.
  *
- * Collision is a component of its own that is never drawn, with one box for each box of the descriptions.
+ * Collision is a component of its own that is never drawn, with one box for each box of the descriptions. It
+ * stops a player. What one looks at goes by the triangles that are drawn: LookAt.
  *
  * A fire lights up what is around it, as brightly as its hearth glows. Lights that cast shadows are dear, so
  * only the nearest few fires have one; the others are far off and show their glowing coals.
@@ -110,6 +121,26 @@ public:
 
 	/** The piece whose collision box a trace or a sweep has hit; 0 if it hit something else. */
 	int32 GetPieceFromHit(const FHitResult& Hit) const;
+	/** The boxes that stop a player, which are no part of the picture: for a trace that must not see them. Null before the first machine. */
+	const UPrimitiveComponent* GetBoxes() const;
+
+	/**
+	 * The first machine that a ray meets, by the triangles that are drawn: moving parts where they are now, and
+	 * ice if it shows. World centimetres. With WidenCm also one that only comes that near to the ray (to at least
+	 * half of it: the engine is not exact there), but nothing right beside the eye.
+	 */
+	bool LookAt(const FVector& Start, const FVector& Direction, double MaxCm, FAAMachineSeen& Out, double WidenCm = 0.0) const;
+	/**
+	 * Whether a ray that meets none of a machine's triangles goes through its open middle: between the legs of a
+	 * store or the columns of a press. That is so if the machine is seen to the left of it and to the right.
+	 */
+	bool IsAround(int32 PieceId, const FVector& Start, const FVector& Direction, double MaxCm) const;
+	/** Whether LookAt can find a machine. If its model came without triangles, one has to go by its boxes. */
+	bool HasTriangles(int32 PieceId) const;
+	/** The same for all machines that stand there. */
+	bool HasAllTriangles() const;
+	/** Makes sure that a mesh has its triangles for looking at. In a packaged game they have to be cooked in. False if there are none. */
+	static bool PrepareTriangles(UStaticMesh& Mesh);
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -149,6 +180,7 @@ private:
 		double SeenFromCm = 0.0;
 		/** Instances carry where they stood in the frame before, so that what moves is sharp and not smeared. */
 		bool bVelocity = false;
+		bool bTriangles = false;
 
 		bool IsValid() const { return Component != nullptr; }
 		/** Puts an instance somewhere at once. */
@@ -168,6 +200,8 @@ private:
 		FMeshSet Ice;            // not valid if the model has none
 		/** The piece in each slot, 0 for an empty one. */
 		TArray<int32> Slots;
+		/** All its meshes have their triangles. */
+		bool bTriangles = false;
 
 		template <typename FuncType>
 		void ForEachMesh(FuncType&& Func)
@@ -216,6 +250,9 @@ private:
 		FVector Forward = FVector::ForwardVector;
 		double CosHalfAngle = -1.0;
 	};
+
+	/** LookAt for one machine, no farther than InOutNearest. True if it is there; InOutNearest is then how far. */
+	static bool LookAtMachine(const FMachine& Machine, const FVector& Start, const FVector& Along, double WidenCm, double& InOutNearest, FVector& OutNormal);
 
 	FModelSet* GetOrCreateSet(FName ModelName);
 	bool CreateMeshSet(FMeshSet& Mesh, const FSoftObjectPath& Path, FName ModelName, const FAAMachinePart* Part);

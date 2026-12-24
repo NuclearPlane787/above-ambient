@@ -391,10 +391,8 @@ const FAAPiece* AAAPlayerController::PickForUse() const
 	FVector Start;
 	FVector Direction;
 	Avatar->GetAim(Start, Direction);
-	const int32 Id = Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5, nullptr, /*bDoorwaysCount*/ true);
-	const FAAPiece* Piece = Id != 0 ? Build->FindPiece(Id) : nullptr;
-	const bool bUse = Piece && (AABuild::IsMachine(Piece->Type) || Piece->Type == EAAPieceType::Store || Piece->Type == EAAPieceType::Board || AABuild::HasOpening(Piece->Type));
-	return bUse ? Piece : nullptr;
+	const int32 Id = Build->PickForUse(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5);
+	return Id != 0 ? Build->FindPiece(Id) : nullptr;
 }
 
 bool AAAPlayerController::Interact()

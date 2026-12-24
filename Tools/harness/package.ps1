@@ -5,7 +5,7 @@
 #                              something looks stale)
 #   package.ps1 -SkipCheck     does not run the game: it is put in place unchecked
 # What it does: builds Content/Machines if it is empty (Art/machines/build.ps1 -Unreal), builds the editor and
-# the game, cooks and stages a Development Win64 game into Saved\PackageNext with the engine's own BuildCookRun,
+# the game, prepares the machines' meshes for the crosshair (prepare-machines.ps1), cooks and stages a Development Win64 game into Saved\PackageNext with the engine's own BuildCookRun,
 # puts it in the place of the one before, and checks it there: input-check.ps1 (the keys, the picture, the log, and
 # whether every asset and plain file of the project is in it) and window-check.ps1 (its window, and Alt+F4). If
 # that fails, the one before comes back and the new one stays in Saved\PackageNext\Windows for a look. It is
@@ -111,6 +111,8 @@ if ($newer.Count -gt 0) {
 $build = Join-Path $AAHarnessDir 'build.ps1'
 Invoke-AAStep 'Building the editor' $build
 Invoke-AAStep 'Building the game' $build @('-Target', 'Game')
+# The import leaves out the triangles that the crosshair goes by; the cooker takes what the meshes say.
+Invoke-AAStep 'Preparing the machines' (Join-Path $AAHarnessDir 'prepare-machines.ps1') @() '^MACHINES READY'
 
 # ---- 3. Cook and stage ----
 $uat = Join-Path (Get-AAEngineRoot) 'Engine\Build\BatchFiles\RunUAT.bat'

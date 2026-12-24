@@ -1,6 +1,9 @@
 #include "AAContentProbe.h"
 
+#include "AAMachineModels.h"
+#include "AAMachineRenderer.h"
 #include "AboveAmbient.h"
+#include "Engine/StaticMesh.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -63,6 +66,21 @@ void FAAContentProbe::RunIfRequested()
 		{
 			++Missing;
 			UE_LOG(LogAboveAmbient, Error, TEXT("AAContent: MISSING %s"), *Line);
+		}
+	}
+	// The meshes of the machines are there, but are they cooked with the triangles that the crosshair goes by?
+	for (const FName Name : FAAMachineModels::Names())
+	{
+		const FAAMachineModel* Model = FAAMachineModels::Get().Find(Name);
+		for (const FSoftObjectPath& Path : Model ? Model->GetMeshPaths() : TArray<FSoftObjectPath>())
+		{
+			++Checked;
+			UStaticMesh* Mesh = Cast<UStaticMesh>(Path.TryLoad());
+			if (Mesh == nullptr || !AAAMachineRenderer::PrepareTriangles(*Mesh))
+			{
+				++Missing;
+				UE_LOG(LogAboveAmbient, Error, TEXT("AAContent: MISSING the triangles of %s (Tools/harness/prepare-machines.ps1 puts them in)"), *Path.ToString());
+			}
 		}
 	}
 	UE_LOG(LogAboveAmbient, Display, TEXT("AAContent: looked for %d things in %.1f s, not there: %d"),

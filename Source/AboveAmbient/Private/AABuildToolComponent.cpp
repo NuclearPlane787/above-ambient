@@ -151,6 +151,33 @@ namespace AAPlacing
 		return Foundation.Origin.Z + AABuild::WallHeight;
 	}
 
+	/** The side of a machine's cells through which a ray comes to it. Its surface itself looks every way. */
+	FVector SideLookedAt(const FAAPiece& Machine, const FVector& From, const FVector& Along)
+	{
+		const FAAGridBox Cells = AABuild::GetCells(Machine);
+		const FBox Box(FVector(Cells.Min), FVector(Cells.Max) + FVector(0.0, 0.0, ModelOverhead));
+		// The last of the near sides that it passes. From inside, that is the one at his back: then where he looks counts.
+		int32 Axis = 2;
+		double Last = 0.0;
+		for (int32 Each = 0; Each < 3; ++Each)
+		{
+			const double Way = Along[Each];
+			const double T = FMath::Abs(Way) < 1.0e-9 ? -1.0 : ((Way > 0.0 ? Box.Min : Box.Max)[Each] - From[Each]) / Way;
+			if (T > Last)
+			{
+				Last = T;
+				Axis = Each;
+			}
+		}
+		if (Last <= 0.0)
+		{
+			Axis = FMath::Abs(Along.X) >= FMath::Abs(Along.Y) ? 0 : 1;
+		}
+		FVector Side = FVector::ZeroVector;
+		Side[Axis] = Along[Axis] > 0.0 ? -1.0 : 1.0;
+		return Side;
+	}
+
 	/** The placed piece whose surface is at a point, or null. */
 	const FAAPiece* PieceAt(const FPieces& Pieces, const FVector& Surface)
 	{
@@ -635,7 +662,7 @@ void UAABuildToolComponent::ClearAim()
 // ---------------------------------------------------------------------------------------------
 
 bool UAABuildToolComponent::ComputePlacement(EAAPieceType Type, uint8 InRotation, const FVector& HitPointCm, const FVector& HitNormal,
-	const UAABuildSubsystem* Build, FAAPiece& OutPiece)
+	const UAABuildSubsystem* Build, FAAPiece& OutPiece, int32 HitId)
 {
 	using namespace AAPlacing;
 	const FVector Normal = HitNormal.GetSafeNormal();
@@ -648,7 +675,7 @@ bool UAABuildToolComponent::ComputePlacement(EAAPieceType Type, uint8 InRotation
 	const bool bOnTop = Normal.Z > TopNormal;
 	static const FPieces NoPieces;
 	const FPieces& Pieces = Build ? Build->GetPieces() : NoPieces;
-	const FAAPiece* Under = PieceAt(Pieces, AABuild::WorldToGrid(HitPointCm));
+	const FAAPiece* Under = Build && HitId != 0 ? Build->FindPiece(HitId) : PieceAt(Pieces, AABuild::WorldToGrid(HitPointCm));
 	const int32 Level = LevelAt(Pieces, Under, P, Normal);
 
 	// Foundations and roofs have no direction.
@@ -686,32 +713,40 @@ bool UAABuildToolComponent::GetViewRay(FVector& OutStart, FVector& OutDirection)
 	return false;
 }
 
-bool UAABuildToolComponent::TraceAim(const FVector& Start, const FVector& Direction, FHitResult& OutHit) const
+bool UAABuildToolComponent::TraceAim(const FVector& Start, const FVector& Direction, FAASight& OutSight) const
 {
+	const UAABuildSubsystem* Build = GetWorld()->GetSubsystem<UAABuildSubsystem>();
 	const AController* Controller = Cast<AController>(GetOwner());
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(AABuildAim), false, Controller ? Controller->GetPawn<AActor>() : nullptr);
-	return GetWorld()->LineTraceSingleByChannel(OutHit, Start, Start + Direction.GetSafeNormal() * UAAGameSettings::Get().ReachDistance, ECC_Visibility, Params);
+	if (!Build->See(Start, Direction, UAAGameSettings::Get().ReachDistance, OutSight, Controller ? Controller->GetPawn<AActor>() : nullptr))
+	{
+		return false;
+	}
+	if (const FAAPiece* Machine = OutSight.MachineId != 0 ? Build->FindPiece(OutSight.MachineId) : nullptr)
+	{
+		OutSight.Normal = AAPlacing::SideLookedAt(*Machine, AABuild::WorldToGrid(Start), Direction.GetSafeNormal());
+	}
+	return true;
 }
 
-bool UAABuildToolComponent::FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FHitResult* Hit, FAAPiece& OutPiece) const
+bool UAABuildToolComponent::FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FAASight* Hit, FAAPiece& OutPiece) const
 {
 	const UAABuildSubsystem* Build = GetWorld()->GetSubsystem<UAABuildSubsystem>();
 	const TArray<FAAPiece>& Pieces = Build->GetPieces();
-	const FAAPiece* Under = Hit ? AAPlacing::PieceAt(Pieces, AABuild::WorldToGrid(Hit->ImpactPoint)) : nullptr;
+	const FAAPiece* Under = Hit == nullptr ? nullptr : Hit->MachineId != 0 ? Build->FindPiece(Hit->MachineId) : AAPlacing::PieceAt(Pieces, AABuild::WorldToGrid(Hit->Point));
 	const bool bAtFloor = Under && Under->Type == EAAPieceType::Foundation;
 	if (!bAtFloor)
 	{
 		// Not at a floor but over or past it: a wall or a roof goes where the view passes its place.
 		const FVector From = AABuild::WorldToGrid(Start);
 		const FVector Along = Direction.GetSafeNormal();
-		const double Until = (Hit ? Hit->Distance : UAAGameSettings::Get().ReachDistance) / AABuild::CellCm;
+		const double Until = (Hit ? Hit->DistanceCm : UAAGameSettings::Get().ReachDistance) / AABuild::CellCm;
 		if ((AABuild::IsWall(Type) && AAPlacing::FindEdgeOnTheWay(Pieces, Type, From, Along, Until, OutPiece))
 			|| (AABuild::IsRoof(Type) && AAPlacing::FindRoofOnTheWay(Pieces, Type, From, Along, Until, OutPiece)))
 		{
 			return true;
 		}
 	}
-	return Hit && ComputePlacement(Type, InRotation, Hit->ImpactPoint, Hit->ImpactNormal, Build, OutPiece);
+	return Hit && ComputePlacement(Type, InRotation, Hit->Point, Hit->Normal, Build, OutPiece, Hit->MachineId);
 }
 
 bool UAABuildToolComponent::OverlapsPlayer(const FAAPiece& Piece) const
@@ -779,8 +814,8 @@ void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direc
 		return;
 	}
 
-	FHitResult Hit;
-	const FHitResult* Found = TraceAim(Start, Direction, Hit) ? &Hit : nullptr;
+	FAASight Sight;
+	const FAASight* Found = TraceAim(Start, Direction, Sight) ? &Sight : nullptr;
 	bHasCandidate = FindPlacement(Selected, Rotation, Start, Direction, Found, Candidate);
 	if (!bHasCandidate)
 	{
@@ -868,9 +903,9 @@ bool UAABuildToolComponent::FindRowOffset(const FVector& Start, const FVector& D
 	if (AABuild::IsRoof(RowFirst.Type))
 	{
 		// Where a roof would go now, if that is at the same height and in the same squares.
-		FHitResult Hit;
+		FAASight Sight;
 		FAAPiece Aimed;
-		if (!FindPlacement(RowFirst.Type, 0, Start, Direction, TraceAim(Start, Direction, Hit) ? &Hit : nullptr, Aimed))
+		if (!FindPlacement(RowFirst.Type, 0, Start, Direction, TraceAim(Start, Direction, Sight) ? &Sight : nullptr, Aimed))
 		{
 			return false;
 		}
@@ -962,7 +997,7 @@ bool UAABuildToolComponent::Interact(const FVector& Start, const FVector& Direct
 	{
 		return false;
 	}
-	const int32 Id = Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5, nullptr, /*bDoorwaysCount*/ true);
+	const int32 Id = Build->PickForUse(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5);
 	const FAAPiece* Piece = Id != 0 ? Build->FindPiece(Id) : nullptr;
 	if (Piece == nullptr || !AABuild::HasOpening(Piece->Type))
 	{
