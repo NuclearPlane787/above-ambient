@@ -46,3 +46,13 @@ The lead's answers to the questions of A01 and A02 (24 December 2026). All of th
 - Later, with their eras: ports for ducts, busbars and fuel; space that must stay clear; how an engine reaches its test stand; wagons whose trucks swivel, which needs moving parts that carry other moving parts.
 - The game ships with a frame-rate limit switched on. It removes the slow frames A02 found.
 - The machines' Unreal assets (about 40 MB) are built from `Art/machines/` with `build.ps1 -Unreal` and stay out of Git for now.
+
+For spec 004 (24 December 2026).
+
+- Heat runs on the game clock: conductivities and walls are real, only heat capacity is divided by 36 (a day is 40 real minutes). The x100 and x0.01 of spec 003a were the lead's mistake.
+- Machines respond to the air around them, not to their own body. Furnaces have a hearth with a temperature of its own, and burn fuel.
+- A room is what walls, floor and roof close in on every side. Doors and vents exchange air with outdoors. Everything else is outdoors, at the clock's temperature.
+- Frost: an even, thin layer that lets the paint through, white on tops, edges and bolts, icicles from the lower edges. No noise patches. It has to read as frozen from far away.
+- Machines don't wear or rust. How a machine looks tells its temperature and whether it runs, nothing else.
+- Until spec 005 brings belts, machines draw from the nearest store within 40 m. Prices, orders and the night's test are the mockup's.
+- World, from the mockup: climate by region (start valley -12 C on average, basin +12, coast +6, glacier edge -22, high plateau -8); rail reaches a railhead and a ropeway takes the last climb; 35 degrees is the slope of the ground itself; cold sinks have a size.
