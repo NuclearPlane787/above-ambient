@@ -55,6 +55,12 @@ namespace AAFuelParts
 		return AirCelsius + (HearthCelsius - AirCelsius) * Fire.ShellKilowattsPerKelvin / (Fire.ShellKilowattsPerKelvin + Skin);
 	}
 
+	/** Kilowatts of fire that hold a hearth at a temperature, with a machine's body and a batch's heat as they are. */
+	double KilowattsToHold(const FAAFireView& Fire, double HearthCelsius, double BodyCelsius, double BatchKilowatts)
+	{
+		return FMath::Clamp((Fire.ShellKilowattsPerKelvin * (HearthCelsius - BodyCelsius) - BatchKilowatts) / (1.0 - Fire.FlueShare), 0.0, Fire.MostKilowatts);
+	}
+
 	/** One fire that is played on. */
 	struct FRun
 	{
@@ -64,6 +70,7 @@ namespace AAFuelParts
 		double Left = 0.0;                       // seconds the batch in hand still takes
 		double Hearth = 0.0;
 		TArray<double, TInlineAllocator<4>> Box; // kg of each of its fuels that it has taken out of the store and not burnt yet
+		FAAGoods Made;                           // what its batches have put into the store
 		bool bOut = false;                       // it found too little: from then on it takes nothing
 
 		// What it does until the next change.
@@ -110,6 +117,7 @@ namespace AAFuelParts
 					for (const FAAGoodsLine& Line : InHand->Out.Lines)
 					{
 						Store.Add(Line.Item, Line.Quantity);  // the charcoal of a kiln goes to the others
+						Made.Add(Line.Item, Line.Quantity);
 					}
 					InHand = nullptr;
 				}
@@ -159,7 +167,7 @@ namespace AAFuelParts
 				}
 				else
 				{
-					Kilowatts = FMath::Clamp((Shell * (Aim - BodyAround(Aim)) - Given) / Fired, 0.0, Kilowatts);
+					Kilowatts = KilowattsToHold(Fire(), Aim, BodyAround(Aim), Given);
 					Towards = Aim;
 				}
 				if (InHand && bWorks)
@@ -265,6 +273,19 @@ AAFuel::FForecast AAFuel::Forecast(const FAAGoods& InStore, TConstArrayView<FFir
 			Result.Fires += Counts.Last() ? 1 : 0;
 		}
 	}
+	// If more of the fuel was taken by now than lay there at the start, some of it was what the kilns have made.
+	auto Told = [&]()
+	{
+		double Made = 0.0;
+		int32 Makers = 0;
+		for (const FRun& Run : Runs)
+		{
+			Made += Run.Made.Count(Result.Fuel);
+			Makers += Run.Made.Count(Result.Fuel) > 0.0 ? 1 : 0;
+		}
+		Result.Makers = Store.Count(Result.Fuel) < Made - AAGoods::Tolerance ? Makers : 0;
+		return Result;
+	};
 
 	for (int32 Change = 0; Change < MostChanges && Result.Seconds < MostSeconds; ++Change)
 	{
@@ -277,13 +298,13 @@ AAFuel::FForecast AAFuel::Forecast(const FAAGoods& InStore, TConstArrayView<FFir
 			// Out, or with another fuel from now on: either way this one is gone.
 			if (Counts[Index] && (!bGoesOn || (Run.Burns != INDEX_NONE && Run.Fire().Fuels[Run.Burns].Item != Result.Fuel)))
 			{
-				return Result;
+				return Told();
 			}
 			bAny |= !Run.bOut;
 		}
 		if (!bAny)
 		{
-			return Result;
+			return Told();
 		}
 
 		// How long until something changes: a hearth, a batch, or a fuel that is gone.
@@ -329,7 +350,17 @@ AAFuel::FForecast AAFuel::Forecast(const FAAGoods& InStore, TConstArrayView<FFir
 		Result.Seconds += Step;
 	}
 	Result.bLonger = true;
-	return Result;
+	return Told();
+}
+
+AAFuel::FHeld AAFuel::HeldFor(const FAAFireView& Fire, const FAAMachineView& View, const FAARecipeView& Recipe)
+{
+	FHeld Held;
+	Held.Celsius = (Recipe.LowCelsius + Recipe.HighCelsius) * 0.5;
+	const double Body = FMath::Max(View.BodyCelsius, AAFuelParts::BodyRound(View.Type, Fire, Held.Celsius, View.FeltCelsius));
+	Held.Kilowatts = AAFuelParts::KilowattsToHold(Fire, Held.Celsius, Body, Recipe.HeatKilowatts);
+	Held.Seconds = FMath::Max(0.0, SecondsToHeat(Fire, Held.Celsius, View.HearthCelsius, View.BodyCelsius));
+	return Held;
 }
 
 double AAFuel::SecondsToHeat(const FAAFireView& Fire, double WindowLowCelsius, double HearthCelsius, double BodyCelsius)

@@ -322,6 +322,16 @@ FText AAPanels::LastsText(const AAFuel::FForecast& Forecast, double NowHours)
 	const FText Fuel = Forecast.Fires > 2 ? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForAll", "{0} for all {1} fires"), Name, FText::AsNumber(Forecast.Fires))
 		: Forecast.Fires == 2 ? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForBoth", "{0} for both fires"), Name) : Name;
 	const double Hours = ClockHours(Forecast.Seconds);
+	if (Forecast.Makers > 0)
+	{
+		// The store alone would not do for that long: beside its number and what the fires burn, the time alone reads like a fault.
+		AAFuel::FForecast Bare = Forecast;
+		Bare.Makers = 0;
+		FString Lasts = LastsText(Bare, NowHours).ToString();
+		Lasts.RemoveFromEnd(TEXT("."));
+		return FText::Format(Forecast.Makers == 1 ? NSLOCTEXT("AboveAmbient", "Fuel_WithKiln", "{0}, with what the kiln makes.")
+			: NSLOCTEXT("AboveAmbient", "Fuel_WithKilns", "{0}, with what the kilns make."), FText::FromString(Lasts));
+	}
 	if (Forecast.bLonger)
 	{
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsLonger", "{0} lasts more than {1}."), Fuel, ClockSpan(Hours));

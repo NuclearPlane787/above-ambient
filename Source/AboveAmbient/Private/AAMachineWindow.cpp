@@ -181,14 +181,24 @@ namespace AAMachineWindowParts
 		const FName Fuel = Scene.Lasts.Fuel;
 		const FAARecipeView* InHand = View.Work == EAAWork::Working ? FindRecipe(Scene.Recipes, View.Recipe) : nullptr;
 		const double Burnt = PerClockHour(View.FuelKgPerMinute);
-		if (View.Type == EAAPieceType::Bloomery && InHand && InHand->In.Count(Fuel) > 0.0)
+		// The charcoal that a bloom takes is what heats the hearth, not something beside it.
+		const bool bBloom = View.Type == EAAPieceType::Bloomery;
+		const double Batch = bBloom && InHand && !Fuel.IsNone() ? InHand->In.Count(Fuel) : 0.0;
+		const double BatchHour = Batch > 0.0 ? Batch / ClockHours(InHand->BatchSeconds) : 0.0;
+		// Full fire, until the hearth is where it is held: the rate alone would read as if it burned so all night. Every
+		// batch comes in cold and pulls the hearth down a little, for a second or two: that is not worth a word.
+		constexpr double WorthAWord = 3.0;
+		if (Burnt > 0.05 && !Fuel.IsNone() && Scene.Held.Seconds > WorthAWord && (Batch > 0.0 || !bBloom))
 		{
-			// The charcoal that a bloom takes is what heats the hearth, not something beside it. Only while the hearth
-			// is still short of where it is held does the fire burn more.
-			return Burnt > 0.05
-				? FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsBoth", "Burns {0} an hour besides the batch's own."), AAGoods::AmountText(Fuel, Burnt))
-				: FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsBatch", "Burns the batch's {0}, {1} an hour."), AAGoods::AmountText(Fuel, InHand->In.Count(Fuel)),
-					QuantityText(Fuel, InHand->In.Count(Fuel) / ClockHours(InHand->BatchSeconds)));
+			const FText Now = AAGoods::AmountText(Fuel, BatchHour + Burnt);
+			const double Then = BatchHour + (View.FireKilowatts > 0.0 ? Burnt * Scene.Held.Kilowatts / View.FireKilowatts : 0.0);
+			return Then > 0.05
+				? FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsUntilThen", "Burns {0} an hour until {1}, then {2}."), Now, Degrees(Scene.Held.Celsius), QuantityText(Fuel, Then))
+				: FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsUntil", "Burns {0} an hour until {1}."), Now, Degrees(Scene.Held.Celsius));
+		}
+		if (Batch > 0.0)
+		{
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Fire_BurnsBatch", "Burns the batch's {0}, {1} an hour."), AAGoods::AmountText(Fuel, Batch), QuantityText(Fuel, BatchHour));
 		}
 		if (Burnt > 0.0 && !Fuel.IsNone())
 		{
@@ -251,6 +261,12 @@ namespace AAMachineWindowParts
 
 	constexpr double GoodsRowHeight = 28.0;
 
+	/** How high the line that says how long the fuel lasts is: two lines if it is much too long for its column. */
+	double LastsHeight(const FAAHudPainter& Painter, double Width, const FText& Lasts)
+	{
+		return Lasts.IsEmpty() ? 0.0 : Painter.Measure(Lasts, 18.0).X <= Width * 1.06 ? 34.0 : 34.0 + FAAHudPainter::LineHeight(18.0);
+	}
+
 	/** The store a machine works from: what a batch takes, and what is there. */
 	void DrawGoods(FAAHudPainter& Painter, double X, double Y, double Width, const FMachineScene& Scene, const TArray<FGoodsRow>& Rows)
 	{
@@ -281,7 +297,13 @@ namespace AAMachineWindowParts
 			Painter.TextIn(X + Width, Top, Width * 0.24, Row.Has, 18.0, Color, EAAAlign::Right, Row.bLacks);
 			Top += GoodsRowHeight;
 		}
-		Painter.TextIn(X, Top + 6.0, Width, LastsText(Scene.Lasts, Scene.ClockHours), 18.0, FAAHudPainter::Ink());
+		const FText Lasts = LastsText(Scene.Lasts, Scene.ClockHours);
+		if (LastsHeight(Painter, Width, Lasts) > 34.0)
+		{
+			Painter.Paragraph(X, Top + 6.0, Width, Lasts, 18.0, FAAHudPainter::Ink());
+			return;
+		}
+		Painter.TextIn(X, Top + 6.0, Width, Lasts, 18.0, FAAHudPainter::Ink());
 	}
 
 	/** The switch in the top right corner of the window. */
@@ -551,11 +573,13 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	constexpr double HeadHeight = 98.0;
 	const double StateHeight = bStove ? 52.0 : 92.0;
 	const double LeftHeight = bStove ? 114.0 : bFire ? 210.0 : 160.0;
-	const double RightHeight = 30.0 + GoodsRowHeight * Rows.Num() + (Scene.Lasts.Fuel.IsNone() ? 0.0 : 34.0);
+	constexpr double FootHeight = 38.0;
+	constexpr double Between = 44.0;  // the two columns in the middle
+	const double W = FMath::Min(WindowWidth, Painter.Width() - 40.0);
+	const double ColumnW = (W - 2.0 * Pad - Between) * 0.5;
+	const double RightHeight = 30.0 + GoodsRowHeight * Rows.Num() + LastsHeight(Painter, ColumnW, LastsText(Scene.Lasts, Scene.ClockHours));
 	const double MiddleHeight = FMath::Max(LeftHeight, RightHeight) + 24.0;
 	const double ChoicesHeight = Choices.Num() > 0 ? 36.0 + ChoiceStep * Choices.Num() + 12.0 : 0.0;
-	constexpr double FootHeight = 38.0;
-	const double W = FMath::Min(WindowWidth, Painter.Width() - 40.0);
 	const double H = HeadHeight + StateHeight + MiddleHeight + ChoicesHeight + FootHeight;
 	const double X = (Painter.Width() - W) * 0.5;
 	double Y = FMath::Max(60.0, 510.0 - H * 0.5);
@@ -607,8 +631,7 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	// ---- Left: the temperature that counts. Right: its store ----
 	Painter.Box(Left, Y, Inner, 1.0, Faint(0.16));
 	const double MiddleY = Y + 12.0;
-	const double ColumnW = (Inner - 44.0) * 0.5;
-	const double SecondX = Left + ColumnW + 44.0;
+	const double SecondX = Left + ColumnW + Between;
 	if (bFire)
 	{
 		double LineY = MiddleY;
@@ -623,7 +646,7 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 			Heading(Painter, Left, LineY, ColumnW, NSLOCTEXT("AboveAmbient", "Machine_Fire", "Fire"));
 			LineY += 30.0;
 		}
-		Painter.TextIn(Left, LineY, ColumnW, BurnsText(Scene), 18.0, FAAHudPainter::Ink());
+		Painter.TextIn(Left, LineY, ColumnW + Between * 0.5, BurnsText(Scene), 18.0, FAAHudPainter::Ink());
 		Painter.TextIn(Left, LineY + 27.0, ColumnW, HeatText(View), 18.0, FAAHudPainter::Ink());
 		Painter.TextIn(Left, LineY + 56.0, ColumnW, FText::Format(NSLOCTEXT("AboveAmbient", "Machine_FeelsFire", "The air round it: {0}. No cold and no heat stops it."), Degrees(View.FeltCelsius)), 16.0, FAAHudPainter::Dim());
 	}
@@ -835,6 +858,7 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 	Out.View.Type = Piece->Type;
 	Out.Name = MachineName(World, PieceId);
 	Out.Recipes = RecipesOf(World, Piece->Type);
+	Out.Held = HeldIn(World, Out);
 	if (const UAATimeOfDaySubsystem* Clock = World.GetSubsystem<UAATimeOfDaySubsystem>())
 	{
 		Out.ClockHours = Clock->GetHours();
@@ -907,6 +931,12 @@ double AAPanels::SecondsUntilHot(const UWorld& World, const FMachineScene& Scene
 	}
 	const double Seconds = AAFuel::SecondsToHeat(FireOf(World, View.Type), View.WindowLowCelsius, View.HearthCelsius, View.BodyCelsius);
 	return !Scene.Lasts.Fuel.IsNone() && (Scene.Lasts.bLonger || Scene.Lasts.Seconds >= Seconds) ? Seconds : -1.0;
+}
+
+AAFuel::FHeld AAPanels::HeldIn(const UWorld& World, const FMachineScene& Scene)
+{
+	const FAARecipeView* Recipe = AAMachineWindowParts::ShownRecipe(Scene);
+	return Recipe && Scene.View.bHasHearth ? AAFuel::HeldFor(FireOf(World, Scene.View.Type), Scene.View, *Recipe) : AAFuel::FHeld();
 }
 
 bool AAPanels::GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out)

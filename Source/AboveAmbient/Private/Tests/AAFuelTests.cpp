@@ -150,6 +150,13 @@ bool FAAFuelForecastTest::RunTest(const FString& /*Parameters*/)
 	TestTrue(TEXT("its fuel is the timber it takes"), Lasts.Fuel == TEXT("timber") && Lasts.Fires == 1);
 	TestEqual(TEXT("500 kg: this batch and five more"), Lasts.Seconds, 90.0 + 5.0 * 120.0, 0.5);
 	TestEqual(TEXT("the bloomery: 45 kg and six times 25: nine batches more"), Forecast(Charcoal, Fires, 1).Seconds, 120.0 + 9.0 * 240.0, 0.5);
+	TestTrue(TEXT("the timber is all from the store, the charcoal is not"), Lasts.Makers == 0 && Forecast(Charcoal, Fires, 1).Makers == 1);
+	// What a kiln makes is named only if it is needed: not if the charcoal is gone before the first of it is there, nor beside a mountain.
+	const TArray<FFire> Late = { Hearth(EAAPieceType::Kiln, TEXT("charcoal"), 500.0, 0.0), Bloomery(1300.0, 0.6) };
+	TestTrue(TEXT("5 kg: the bloomery finds too little before the kiln's batch is done"), Forecast({ { TEXT("timber"), 500.0 }, { TEXT("charcoal"), 5.0 } }, Late, 1).Makers == 0);
+	const FForecast Mountain = Forecast({ { TEXT("timber"), 100.0 }, { TEXT("charcoal"), 1.0e5 } }, Late, 1);
+	TestTrue(TEXT("a mountain of charcoal"), Mountain.bLonger && Mountain.Makers == 0);
+	TestTrue(TEXT("two kilns"), Forecast(Charcoal, MakeArrayView({ Bloomery(1300.0, 0.5), Late[0], Late[0] }), 0).Makers == 2);
 
 	// Bricks: held at 1,050 C, with 0.7 of the fire in the hearth. The kiln itself has 50 C: 1,000 K x 16.7 W/K + 2.8 kW
 	// are 19.5 kW, so 27.8 from the fire.
@@ -201,6 +208,20 @@ bool FAAFuelForecastTest::RunTest(const FString& /*Parameters*/)
 	TestEqual(TEXT("more than two"), Text(TEXT("coal"), 3, 20.0, 12.0), FString(TEXT("Coal for all 3 fires lasts 12 min, until 12:12.")));
 	TestEqual(TEXT("days"), Text(TEXT("timber"), 1, 6000.0, 12.0), FString(TEXT("Timber lasts 2.5 days.")));
 	TestEqual(TEXT("farther than anybody looks"), Text(TEXT("timber"), 1, MostSeconds, 12.0, true), FString(TEXT("Timber lasts more than 10.0 days.")));
+	// 123 kg in the store, 8.3 kg an hour, and "1.2 days" beside them: the kiln's charcoal is in it, and it says so.
+	auto With = [](int32 Makers, double Seconds, bool bLonger = false)
+	{
+		FForecast Made;
+		Made.Fuel = TEXT("charcoal");
+		Made.Fires = 1;
+		Made.Seconds = Seconds;
+		Made.bLonger = bLonger;
+		Made.Makers = Makers;
+		return AAPanels::LastsText(Made, 17.4).ToString();
+	};
+	TestEqual(TEXT("with a kiln's"), With(1, 2900.0), FString(TEXT("Charcoal lasts 1.2 days, with what the kiln makes.")));
+	TestEqual(TEXT("and until when"), With(1, 1680.0), FString(TEXT("Charcoal lasts 17 h, until 10:12, with what the kiln makes.")));
+	TestEqual(TEXT("with that of several"), With(3, MostSeconds, true), FString(TEXT("Charcoal lasts more than 10.0 days, with what the kilns make.")));
 
 	// With the clock on the screen it adds up to the minute: now, how long, until when.
 	auto MinutesOf = [](const FString& Clock) { return FCString::Atoi(*Clock.Left(2)) * 60 + FCString::Atoi(*Clock.Right(2)); };
@@ -400,6 +421,8 @@ bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
 		Evening.Rig.Heat->SetRecipes(Asked[0].PieceId, { TEXT("charcoal") });
 		const double Timber = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 30.0, [](const FAAMachineView& View) { return View.Work == EAAWork::WaitingForGoods; });
 		Asked[0].Check(*this, TEXT("timber for a kiln that makes charcoal"), Timber);
+		AAPanels::FMachineScene Scene;
+		TestTrue(TEXT("its window says that the kiln's charcoal is in it no more: the kiln waits"), AAPanels::GatherMachine(*Evening.Rig.World.Get(), Asked[1].PieceId, Scene) && Scene.Lasts.Makers == 0);
 		const double Charcoal = Evening.RunUntilItStops(Asked[1].PieceId, Asked, 18.0, WaitsForCharcoal);
 		Asked[1].Check(*this, TEXT("charcoal for a bloomery beside it"), Charcoal);
 	}
@@ -420,6 +443,74 @@ bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
 		Asked[0].Check(*this, TEXT("two bloomeries, by the first"), Gone, Lit + 0.02);
 		Asked[1].Check(*this, TEXT("and by the second"), Gone, Lit + 0.02);
 	}
+	return true;
+}
+
+namespace AAFuelTests
+{
+	/** Every text in a machine's window, line by line. */
+	TArray<FString> Written(const AAPanels::FMachineScene& Scene)
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		TArray<AAPanels::FButton> Buttons;
+		AAPanels::DrawMachine(Painter, Scene, FVector2D::ZeroVector, Buttons);
+		TArray<FString> Lines;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			Lines.Add(Mark.Text);
+		}
+		return Lines;
+	}
+	/** What its window says of the fire. */
+	FString BurnsLine(const AAPanels::FMachineScene& Scene)
+	{
+		const TArray<FString> Lines = Written(Scene);
+		const FString* Line = Lines.FindByPredicate([](const FString& Text) { return Text.StartsWith(TEXT("Burns ")) || Text == TEXT("The batch keeps itself hot.") || Text == TEXT("The fire is out."); });
+		return Line ? *Line : FString();
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABurnsUntilTest, "AboveAmbient.Panels.TheFireSaysUntilWhenItBurnsMore", AATests::Flags)
+bool FAABurnsUntilTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	const FAAGoods Plenty = { { TEXT("timber"), 900.0 }, { TEXT("charcoal"), 150.0 }, { TEXT("crushed_hematite"), 400.0 }, { TEXT("clay"), 300.0 } };
+	/** All that a machine's window says of its fire over some hours of the sim, one after the other. */
+	auto Lines = [&](EAAPieceType Type, FName Makes, double Seconds, AAPanels::FMachineScene& OutLast)
+	{
+		FEvening Evening(16.68, Plenty);
+		const int32 Id = Evening.Rig.Place(Type, 0, 0);
+		Evening.Rig.Heat->SetRecipes(Id, { Makes });
+		TArray<FString> Said;
+		for (double Passed = 0.0; Passed < Seconds; Passed += 0.1)
+		{
+			Evening.Rig.Heat->AdvanceSim(0.1, true);
+			if (AAPanels::GatherMachine(*Evening.Rig.World.Get(), Id, OutLast) && (Said.Num() == 0 || Said.Last() != BurnsLine(OutLast)))
+			{
+				Said.Add(BurnsLine(OutLast));
+			}
+		}
+		return Said;
+	};
+
+	// "Burns 8.4 kg charcoal an hour besides the batch's own" was read as twice the charcoal for the whole night. And the first
+	// batch is not the only one: the next ones come in cold, and don't bring the words back.
+	AAPanels::FMachineScene Scene;
+	const TArray<FString> Bloomery = Lines(EAAPieceType::Bloomery, TEXT("iron_bloom"), 600.0, Scene);
+	const TArray<FString> Expected = { TEXT("Burns 8.4 kg charcoal an hour."), TEXT("Burns 17 kg charcoal an hour until 1,300 °C, then 8.3 kg."), TEXT("Burns the batch's 20 kg charcoal, 8.3 kg an hour.") };
+	TestEqual(TEXT("A bloomery over two batches"), FString::Join(Bloomery, TEXT(" | ")), FString::Join(Expected, TEXT(" | ")));
+	TestEqual(TEXT("It is held where the words say"), Scene.View.HearthCelsius, Scene.Held.Celsius, 20.0);
+
+	// A kiln that makes charcoal burns timber only to get hot.
+	const TArray<FString> Charcoal = Lines(EAAPieceType::Kiln, TEXT("charcoal"), 200.0, Scene);
+	TestTrue(TEXT("Charcoal: ") + FString::Join(Charcoal, TEXT(" | ")), Charcoal.Num() > 1 && Charcoal[0] == TEXT("Burns 12 kg timber an hour until 500 °C.") && Charcoal.Last() == TEXT("The batch keeps itself hot."));
+
+	// One that fires bricks goes on burning, but less: the number after "then" is what it burns in the end.
+	const TArray<FString> Bricks = Lines(EAAPieceType::Kiln, TEXT("bricks"), 900.0, Scene);
+	FString Then;
+	TestTrue(TEXT("Bricks: ") + Bricks[0], Bricks[0].StartsWith(TEXT("Burns 12 kg timber an hour until 1,050 °C, then ")) && Bricks[0].Split(TEXT("then "), nullptr, &Then));
+	const double Really = FCString::Atod(*Bricks.Last().RightChop(FString(TEXT("Burns ")).Len()));
+	TestTrue(FString::Printf(TEXT("It said %s, and it is '%s'"), *Then, *Bricks.Last()), Bricks.Last().EndsWith(TEXT(" kg timber an hour.")) && Really > 4.0 && FMath::Abs(FCString::Atod(*Then) / Really - 1.0) < 0.05);
 	return true;
 }
 
@@ -447,7 +538,7 @@ bool FAAWindowWatchTest::RunTest(const FString& /*Parameters*/)
 	auto Picture = [&](double Seconds)
 	{
 		const bool bThere = Watch.Look(World, Id, Seconds, Shown) && AAPanels::GatherMachine(World, Id, Truth);
-		return bThere && Shown.View.Work == Truth.View.Work && Shown.Lasts.Fuel == Truth.Lasts.Fuel && Shown.Lasts.Fires == Truth.Lasts.Fires && Shown.Lasts.bLonger == Truth.Lasts.bLonger
+		return bThere && Shown.View.Work == Truth.View.Work && Shown.Lasts.Fuel == Truth.Lasts.Fuel && Shown.Lasts.Fires == Truth.Lasts.Fires && Shown.Lasts.bLonger == Truth.Lasts.bLonger && Shown.Held.Celsius == Truth.Held.Celsius
 			&& (Shown.HotSeconds < 0.0) == (Truth.HotSeconds < 0.0) && FMath::Abs(Shown.HotSeconds - Truth.HotSeconds) < 0.5;
 	};
 	double Seconds = 100.0;

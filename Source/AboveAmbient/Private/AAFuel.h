@@ -31,6 +31,7 @@ namespace AAFuel
 		int32 Fires = 0;           // how many go through this fuel now, the one that was asked about included
 		double Seconds = 0.0;      // at normal speed, until the first of them finds too little of it in the store
 		bool bLonger = false;      // it is more than that: nobody looks farther ahead than MostSeconds
+		int32 Makers = 0;          // the kilns that make some of it until then, if it lasts longer for that; else 0
 	};
 	/** Ten days of the clock. */
 	constexpr double MostSeconds = 24000.0;
@@ -42,6 +43,15 @@ namespace AAFuel
 
 	/** For the fire at place Which of the list. Fires that are not lit count for nothing. */
 	FForecast Forecast(const FAAGoods& Store, TConstArrayView<FFire> Fires, int32 Which);
+
+	/** Where a hearth is held for a recipe, and what that takes. */
+	struct FHeld
+	{
+		double Celsius = 0.0;
+		double Kilowatts = 0.0;    // of fire, with what goes up the flue, while it works on a batch there
+		double Seconds = 0.0;      // at full fire until it is there; 0 if it is
+	};
+	FHeld HeldFor(const FAAFireView& Fire, const FAAMachineView& View, const FAARecipeView& Recipe);
 
 	/** Seconds at normal speed until a hearth at full fire has reached the window of a recipe: 0 if it has. -1 if it never will. */
 	double SecondsToHeat(const FAAFireView& Fire, double WindowLowCelsius, double HearthCelsius, double BodyCelsius);

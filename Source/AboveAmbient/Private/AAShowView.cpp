@@ -71,8 +71,8 @@ namespace AAShowViewParts
 		View.FireKilowatts = Room + Flue;
 	}
 
-	/** Fills the store, and works out how long the fuel in it lasts, for this fire and so many stoves. */
-	void Stock(const UWorld& World, FMachineScene& Scene, const FAAGoods& Goods, int32 Stoves = 0)
+	/** Fills the store, and works out how long the fuel in it lasts, for this fire and so many stoves, and a kiln that makes charcoal. */
+	void Stock(const UWorld& World, FMachineScene& Scene, const FAAGoods& Goods, int32 Stoves = 0, bool bKiln = false)
 	{
 		Scene.Store = Goods;
 		for (const FName Fuel : FuelsOf(Scene.View.Type))
@@ -89,8 +89,22 @@ namespace AAShowViewParts
 			Fire.View.bBurnsFuel = true;
 			Fire.Kind = &FireOf(World, EAAPieceType::Stove);
 		}
+		if (bKiln)
+		{
+			AAFuel::FFire& Fire = Fires.AddDefaulted_GetRef();
+			Fire.View.Type = EAAPieceType::Kiln;
+			Fire.View.Work = EAAWork::Working;
+			Fire.View.bBurnsFuel = Fire.View.bHasHearth = true;
+			Fire.View.HearthCelsius = 500.0;
+			Fire.View.Recipe = TEXT("charcoal");
+			Fire.View.Recipes = { TEXT("charcoal") };
+			Fire.View.Progress = 0.3;
+			Fire.Kind = &FireOf(World, EAAPieceType::Kiln);
+			Fire.Recipes = RecipesOf(World, EAAPieceType::Kiln);
+		}
 		Scene.Lasts = AAFuel::Forecast(Goods, Fires, 0);
 		Scene.HotSeconds = SecondsUntilHot(World, Scene);
+		Scene.Held = HeldIn(World, Scene);
 	}
 
 	/** The goods of an evening's base. */
@@ -182,6 +196,17 @@ namespace AAShowViewParts
 				Stock(World, Scene, Evening());
 				return Scene;
 			} },
+			{ TEXT("BloomeryFirst"), [](const UWorld& World)
+			{
+				// The first bloom is in it, and the hearth not yet as hot as it will be.
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::Working, -4.0);
+				Fire(Scene, 1180.0, 1100.0, 1500.0, 5.04, 17.0, 0.0);
+				Take(Scene, TEXT("iron_bloom"), 0.02);
+				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 21.0 } };
+				Scene.View.BatchesDone = 0;
+				Stock(World, Scene, Evening(), 0, /*bKiln*/ true);
+				return Scene;
+			} },
 			{ TEXT("BloomeryWaits"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::WaitingForGoods, 3.0);
@@ -215,6 +240,15 @@ namespace AAShowViewParts
 				Take(Scene, TEXT("bricks"), 0.73);
 				Scene.View.Inside = { { TEXT("clay"), 30.0 } };
 				Stock(World, Scene, Evening(), 2);
+				return Scene;
+			} },
+			{ TEXT("KilnHeats"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::HeatingUp, -9.0);
+				Scene.View.Recipes = { TEXT("bricks") };
+				Fire(Scene, 420.0, 900.0, 1200.0, 7.2, 6.8, 15.0);
+				Scene.View.FireKilowatts = 50.0;
+				Stock(World, Scene, Evening());
 				return Scene;
 			} },
 			{ TEXT("KilnCools"), [](const UWorld& World)

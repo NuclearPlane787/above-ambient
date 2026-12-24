@@ -67,7 +67,7 @@ namespace AAPanels
 	/** What a machine is set to make when it is placed (CONTRACT, decision 8), first choice first. Empty for a kiln: that waits to be told. */
 	const TArray<FName>& OwnHabit(EAAPieceType Type);
 
-	/** "Charcoal lasts 17 h, until 10:12.", "Timber for both fires lasts 2.5 days." Empty if the fire uses none. */
+	/** "Charcoal lasts 17 h, until 10:12.", "Timber for both fires lasts 2.5 days.", "Charcoal lasts 1.2 days, with what the kiln makes." Empty if the fire uses none. */
 	FText LastsText(const AAFuel::FForecast& Forecast, double NowHours);
 
 	// ---- Windows (AAMachineWindow.cpp) ----
@@ -82,6 +82,7 @@ namespace AAPanels
 		double StoreMetres = 0.0;
 		AAFuel::FForecast Lasts;          // how long its fuel lasts for all the fires that use it
 		double HotSeconds = -1.0;         // while its hearth heats up: until it is hot, at normal speed; else -1
+		AAFuel::FHeld Held;               // where its hearth is held for what it makes
 		double ClockHours = 0.0;
 	};
 
@@ -132,6 +133,8 @@ namespace AAPanels
 	bool GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out, bool bWithForecast = true);
 	/** What HotSeconds is for a scene of which the rest is known: -1 also when the fuel is gone before the hearth is hot. */
 	double SecondsUntilHot(const UWorld& World, const FMachineScene& Scene);
+	/** What Held is for a scene of which the rest is known. */
+	AAFuel::FHeld HeldIn(const UWorld& World, const FMachineScene& Scene);
 	bool GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out);
 	/** "Press", or "Press 2" for the second one that was placed. Asks the game. */
 	FText MachineName(const UWorld& World, int32 PieceId);
