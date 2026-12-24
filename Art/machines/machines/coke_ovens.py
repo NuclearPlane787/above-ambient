@@ -173,10 +173,12 @@ def build(k):
     for y in (.024, .374): k.rod((tail + .05, y, zb), (tail + .16, y, zb), .008, "steel", n=6, bevel=0); k.bolt((tail + .135, y, zb), X, .013)      # screws that keep the belt tight
     with k.moves("motor_wheel", (.36, .412, .235), -Y, motion.turn(2 * n)): k.pulley((.36, .412, .235), -Y, .05, .048); k.rod((.36, .44, .235), (.36, .385, .235), .017, "steel", n=10, bevel=0)
     k.motor((.36, .64, .235), -Y, .11, .28, .075, .145); k.box((.30, .30, .09), "cast_iron", at=(.36, .665, 0), bevel=.012); k.belt_drive((.96, .412, zb), .10, (.36, .412, .235), .05, -Y, .040, turns=n)
-    p = .25; lumps = [(x, y, k.dice("size", x, y).uniform(.060, .092)) for x, y in ((.02, .13), (.05, .22), (.09, .29), (.13, .15), (.17, .245), (.195, .16))]      # the same few lumps every quarter of a metre, so that they go on without a jump
-    with k.moves("coke_on_belt", (4.6, yb, .76), -X, motion.loop(p, 96)):
-        for i in range(15):
-            with k.place((1.10 + p * i, 0, 0)): [lump(k, (x, y, zb + r + .009 + q * .24), q, tone=.5) for x, y, q in lumps]
+    # coke along both sides of the belt comes again every .25 m, that on its middle every .20 m: so far the guards at both ends hide it while it starts anew. Both run at the same speed, and together they look the same only after a whole metre. No lump stands out
+    for name, p, times, lanes, high in (("coke_on_belt", .25, 15, ((.122, 0), (.278, .5)), 0), ("coke_between", .20, 19, ((.200, .25),), .012)):
+        luck = k.dice(name).uniform; lumps = [(p * (i + e + .5) / 3 + luck(-.011, .011), y + luck(-.013, .013), luck(.062, .080), Matrix.Rotation(luck(0, math.tau), 3, "Z") @ Matrix.Rotation(luck(-.35, .35), 3, "X")) for y, e in lanes for i in range(3)]
+        with k.moves(name, (4.6, yb, .76), -X, motion.loop(p, round(24 / p)), mates=("coke_on_belt", "coke_between")):
+            for i in range(times):
+                with k.place((1.10 + p * i, 0, 0)): [lump(k, (x, y, zb + r + .011 + q * .24 + high), q, tone=.5, turn=m) for x, y, q, m in lumps if 1.10 + p * i + x < 4.83]      # the last ones stay inside the guard at the tail
     for xs, name in (([(1.078, .912), (.985, .925), (.90, .900), (.850, .830)], "head"), ([(tail + .13, .765), (tail + .13, .885), (tail + .07, .915), (tail - .15, .915)], "tail")):      # sheet guards over both ends
         k.extrude([(-x, z) for x, z in xs] + [(-x + (-.010 if x < .95 else .010 if x > 4.8 else 0), z - .010) for x, z in xs[::-1]], (0, .034, 0), (0, .364, 0), "paint", up=Z, edge=0)
         for y in (.047, .351): P = [(x, z - .004) for x, z in xs] + ([(.850, .765), (1.078, .765)] if name == "head" else [(tail - .15, .765)]); k.extrude([(-x, z) for x, z in P], (0, y - .005, 0), (0, y + .005, 0), "paint", up=Z, edge=0); k.bolts((P[0][0] - .04, y, .84), (P[0][0] - .16, y, .84), 2, (0, -1 if y < .2 else 1, 0), .010) if name == "head" else None
