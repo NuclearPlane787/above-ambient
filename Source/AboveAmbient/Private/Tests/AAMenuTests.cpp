@@ -407,7 +407,7 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	Says(TEXT("Poor"), All, TEXT("21 bricks"));
 	TArray<FString> Lines;
 	All.ParseIntoArrayLines(Lines);
-	const FString* Title = Lines.FindByPredicate([](const FString& Line) { return Line.StartsWith(TEXT("Nearest store")); });
+	const FString* Title = Lines.FindByPredicate([](const FString& Line) { return Line.StartsWith(TEXT("Store, ")); });
 	TestTrue(TEXT("Poor: nothing is built from ore, so the title leaves it out"), Title && Title->Contains(TEXT("41 kg timber, 6 bricks, 3 rods")) && !Title->Contains(TEXT("crushed")));
 
 	FAAGoods Rich;
@@ -445,6 +445,51 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	// The window outlives neither its player nor a store that goes while it is open.
 	Rig.Build->RemovePiece(Rig.StoreId);
 	Says(TEXT("The store is gone"), Look(TEXT("The store is gone")), TEXT("No store within 40 m"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuStoreTest, "AboveAmbient.Menu.NamesTheStoreThatHasSomethingToBuildWith", AATests::Flags)
+bool FAAMenuStoreTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	Rig.Tap(EKeys::B);
+	auto Title = [&Rig]()
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		Rig.Controller->GetWindows().Draw(Painter);
+		TArray<FString> Lines;
+		Written(Painter).ParseIntoArrayLines(Lines);
+		return Lines.Num() > 1 && Lines[0] == TEXT("Build") ? Lines[1] : FString();
+	};
+	TestEqual(TEXT("no store"), Title(), TEXT("No store within 40 m"));
+
+	// The old store 11 m away pays for what is built; a new one stands beside the player, and is empty.
+	Rig.AddStore(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 24.0 } }));
+	const FString Old = Title();
+	TestTrue(TEXT("the one store: ") + Old, Old.StartsWith(TEXT("Store, ")) && Old.EndsWith(TEXT(" m away: 1,000 kg timber, 24 rods")));
+	const int32 New = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(3, 0, 0)));
+	TestTrue(TEXT("the new one is nearer"), New != 0 && Rig.Economy->FindStore(FVector::ZeroVector) == New);
+	TestEqual(TEXT("with an empty one beside the player"), Title(), Old);
+	Rig.Heat->PutGoods(New, FAAGoods({ { TEXT("crushed_hematite"), 300.0 } }));
+	TestEqual(TEXT("with ore in it: nothing is built from ore"), Title(), Old);
+	TestTrue(TEXT("a wall is paid for all the same"), Rig.Economy->PlanPayment(EAAPieceType::Wall, FVector::ZeroVector).StoreId == Rig.StoreId);
+
+	// As soon as the new one has something it is the nearest that does.
+	Rig.Heat->PutGoods(New, FAAGoods({ { TEXT("brick"), 7.0 } }));
+	const FString Bricks = Title();
+	TestTrue(TEXT("with bricks in it: ") + Bricks, Bricks.StartsWith(TEXT("Store, ")) && Bricks.EndsWith(TEXT(" m away: 7 bricks")));
+
+	// None has anything.
+	Rig.Build->RemovePiece(Rig.StoreId);
+	Rig.Build->RemovePiece(New);
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(3, 0, 0)));
+	TestEqual(TEXT("one that is empty"), Title(), TEXT("Nothing to build with in the store"));
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(8, 0, 0)));
+	TestEqual(TEXT("two that are"), Title(), TEXT("Nothing to build with in the stores"));
 	return true;
 }
 

@@ -264,7 +264,7 @@ private:
 
 	const UAAEconomySubsystem* GetEconomy() const { return Player->GetWorld()->GetSubsystem<UAAEconomySubsystem>(); }
 
-	/** The name of the window, and what the nearest store has to build with. */
+	/** The name of the window, and what there is to build with: in the nearest store that has any of it. */
 	void DrawTitle(FAAHudPainter& Painter) const
 	{
 		const double Left = Layout.Headings[0].At.X;
@@ -276,19 +276,24 @@ private:
 		const UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
 		const UAABuildSubsystem* Pieces = World->GetSubsystem<UAABuildSubsystem>();
 		const FVector Here = PlayerPlace(*Player);
-		const int32 StoreId = GetEconomy()->FindStore(Here);
-		const FAAPiece* Store = StoreId != 0 ? Pieces->FindPiece(StoreId) : nullptr;
-		FText Text = NSLOCTEXT("AboveAmbient", "Pay_NoStore", "No store within 40 m");
-		if (Store)
+		const TArray<int32> Stores = GetEconomy()->StoresNear(Here);
+		FText Text = Stores.Num() == 0 ? NSLOCTEXT("AboveAmbient", "Pay_NoStore", "No store within 40 m")
+			: Stores.Num() == 1 ? NSLOCTEXT("AboveAmbient", "Menu_StoreEmpty", "Nothing to build with in the store")
+			: NSLOCTEXT("AboveAmbient", "Menu_StoresEmpty", "Nothing to build with in the stores");
+		for (const int32 StoreId : Stores)
 		{
 			FAAGoods Goods;
 			Heat->GetStoreGoods(StoreId, Goods);
 			Goods = BuildingGoods(Goods).Whole();
-			const int32 Metres = FMath::RoundToInt32(FVector::Dist2D(UAAEconomySubsystem::FootprintMiddle(*Store), Here));
-			Text = FText::Format(NSLOCTEXT("AboveAmbient", "Menu_Store", "Nearest store, {0} m away: {1}"), Metres,
-				Goods.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Menu_StoreEmpty", "nothing to build with") : Goods.ToText());
+			const FAAPiece* Store = Pieces->FindPiece(StoreId);
+			if (Store && !Goods.IsEmpty())
+			{
+				const int32 Metres = FMath::RoundToInt32(FVector::Dist2D(UAAEconomySubsystem::FootprintMiddle(*Store), Here));
+				Text = FText::Format(NSLOCTEXT("AboveAmbient", "Menu_Store", "Store, {0} m away: {1}"), Metres, Goods.ToText());
+				break;
+			}
 		}
-		Painter.TextIn(Right, Top + 10.0, Right - Left - Wide - 40.0, Text, 20.0, Store ? FAAHudPainter::Ink() : FAAHudPainter::Hot(), EAAAlign::Right);
+		Painter.TextIn(Right, Top + 10.0, Right - Left - Wide - 40.0, Text, 20.0, Stores.Num() > 0 ? FAAHudPainter::Ink() : FAAHudPainter::Hot(), EAAAlign::Right);
 	}
 
 	void DrawPiece(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile) const

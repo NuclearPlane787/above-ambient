@@ -88,6 +88,8 @@ public:
 	static FVector FootprintMiddle(const FAAPiece& Piece);
 	/** The piece id of the nearest store within reach of a place (grid metres), or 0. */
 	int32 FindStore(const FVector& GridMetres) const;
+	/** The stores within reach of a place, nearest first. */
+	TArray<int32> StoresNear(const FVector& GridMetres, int32 ExceptId = 0) const;
 	/** The store of the field station, to which the sledge comes and which can't be removed; 0 if there is none. */
 	int32 GetStationStore() const;
 
@@ -124,8 +126,6 @@ public:
 	FAAOnSledge OnSledge;
 
 private:
-	/** The stores within reach of a place, nearest first. */
-	TArray<int32> StoresNear(const FVector& GridMetres, int32 ExceptId = 0) const;
 	/** Finds the store that pays the plan's price, or says what is missing. */
 	void FindPayer(FAAPayment& Plan, const FVector& GridMetres, const TMap<int32, FAAGoods>* Promised) const;
 	/** What lies inside a machine and must come back when it is removed. */
