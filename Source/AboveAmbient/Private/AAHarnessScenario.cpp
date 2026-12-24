@@ -8,6 +8,7 @@
 #include "AAMachineScenario.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
+#include "AAShowView.h"
 #include "AAThermalVisorComponent.h"
 #include "AboveAmbient.h"
 #include "Engine/World.h"
@@ -20,8 +21,8 @@ namespace
 	const TCHAR* ScenarioSwitches[] = {
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
-		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="),
-		TEXT("AAMachineRow="), TEXT("AAMachines="),
+		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
+		TEXT("AAShowView="),
 	};
 
 	bool ReadInt(const TCHAR* Switch, int32& OutValue)
@@ -177,6 +178,7 @@ void FAAHarnessScenario::Apply(UWorld* World)
 			UE_LOG(LogAboveAmbient, Warning, TEXT("AAScenario: -AAWindow=%s opened nothing"), *Window);
 		}
 	}
+	AAShowView::ApplySwitch(Controller);
 	FString CursorText;
 	if (Controller && FParse::Value(FCommandLine::Get(), TEXT("AACursor="), CursorText, false))
 	{

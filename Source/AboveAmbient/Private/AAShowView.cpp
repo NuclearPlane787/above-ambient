@@ -1,0 +1,407 @@
+#include "AAShowView.h"
+
+#include "AAHudWindow.h"
+#include "AAPlayerController.h"
+#include "AboveAmbient.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace AAShowViewParts
+{
+	using namespace AAPanels;
+
+	/** A machine at this temperature, set to what it does by habit, with the limits of Data/machines.json. */
+	FMachineScene Machine(const UWorld& World, EAAPieceType Type, EAAWork Work, double Felt)
+	{
+		FMachineScene Scene;
+		Scene.Name = AABuild::DisplayName(Type);
+		Scene.Recipes = RecipesOf(World, Type);
+		Scene.StoreMetres = 12.0;
+		Scene.ClockHours = 23.4;
+		FAAMachineView& View = Scene.View;
+		View.PieceId = 1;
+		View.Type = Type;
+		View.Work = Work;
+		View.Recipes = OwnHabit(Type);
+		View.FeltCelsius = Felt;
+		View.BodyCelsius = Felt + 3.0;
+		View.StorePieceId = Work == EAAWork::NoStore ? 0 : 2;
+		View.bOn = Work != EAAWork::Off;
+		View.BatchesDone = 38;
+		View.bHasLimits = FuelsOf(Type).Num() == 0;
+		if (View.bHasLimits)
+		{
+			View.SlowColdCelsius = -5.0;
+			View.StopColdCelsius = -20.0;
+			View.RestartColdCelsius = -15.0;
+			View.SlowHotCelsius = 70.0;
+			View.StopHotCelsius = 90.0;
+			View.RestartHotCelsius = 50.0;
+			View.Speed = FMath::Clamp((Felt + 20.0) / 15.0, 0.0, 1.0) * FMath::Clamp((90.0 - Felt) / 20.0, 0.0, 1.0);
+		}
+		return Scene;
+	}
+
+	/** Puts a batch into the machine's hands. */
+	void Take(FMachineScene& Scene, FName Recipe, double Progress)
+	{
+		Scene.View.Recipe = Recipe;
+		Scene.View.Progress = Progress;
+		Scene.View.bHasWork = true;
+	}
+
+	/** Lights the fire: hearth and window in degrees, fuel in kg a minute. */
+	void Fire(FMachineScene& Scene, double Hearth, double Low, double High, double FuelKgPerMinute, double Room, double Flue)
+	{
+		FAAMachineView& View = Scene.View;
+		View.bBurnsFuel = true;
+		View.bHasHearth = View.Type != EAAPieceType::Stove;
+		View.HearthCelsius = Hearth;
+		View.WindowLowCelsius = Low;
+		View.WindowHighCelsius = High;
+		View.FuelKgPerMinute = FuelKgPerMinute;
+		View.RoomKilowatts = Room;
+		View.FlueKilowatts = Flue;
+		View.FireKilowatts = Room + Flue;
+	}
+
+	/** Fills the store, and works out how long the fuel in it lasts. */
+	void Stock(FMachineScene& Scene, const FAAGoods& Goods)
+	{
+		Scene.Store = Goods;
+		for (const FName Fuel : FuelsOf(Scene.View.Type))
+		{
+			Scene.View.Fuel.Add(Fuel, Goods.Count(Fuel));
+		}
+		const FFuelUse Use = FuelUseOf(Scene.View, Scene.Recipes);
+		Scene.FuelMinutes = FuelLastsMinutes(Goods, MakeArrayView(&Use, 1), 0);
+	}
+
+	/** The goods of an evening's base. */
+	FAAGoods Evening()
+	{
+		return { { TEXT("timber"), 640.0 }, { TEXT("charcoal"), 85.0 }, { TEXT("hematite_ore"), 1240.0 }, { TEXT("crushed_hematite"), 150.0 },
+			{ TEXT("clay"), 220.0 }, { TEXT("limestone"), 90.0 }, { TEXT("slag"), 310.5 }, { TEXT("iron_bloom"), 3.0 }, { TEXT("wrought_iron_bar"), 7.0 },
+			{ TEXT("soft_copper"), 4.0 }, { TEXT("brick"), 27.0 }, { TEXT("iron_plate"), 12.0 }, { TEXT("iron_rod"), 46.0 }, { TEXT("copper_wire"), 9.0 } };
+	}
+
+	using FMachineMaker = TFunction<FMachineScene(const UWorld&)>;
+
+	const TArray<TPair<FString, FMachineMaker>>& Machines()
+	{
+		static const TArray<TPair<FString, FMachineMaker>> All = {
+			{ TEXT("Press"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Press, EAAWork::Working, 12.4);
+				Take(Scene, TEXT("iron_plate_and_rod"), 0.62);
+				Scene.View.RoomKilowatts = 0.5;
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("PressSlow"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Press, EAAWork::Working, -14.0);
+				Take(Scene, TEXT("wrought_iron"), 0.35);
+				Scene.View.Recipes = { TEXT("wrought_iron") };
+				Scene.View.RoomKilowatts = 0.3;
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("PressCold"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Press, EAAWork::TooCold, -21.3);
+				Scene.Name = FText::FromString(TEXT("Press 2"));
+				Take(Scene, TEXT("copper_wire"), 0.8);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("AssemblerWarm"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Assembler, EAAWork::Working, 78.0);
+				Take(Scene, TEXT("frame"), 0.08);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("AssemblerHot"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Assembler, EAAWork::TooHot, 92.0);
+				Take(Scene, TEXT("coil"), 0.5);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("AssemblerWaits"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Assembler, EAAWork::WaitingForGoods, 4.0);
+				Scene.View.Missing = { { TEXT("iron_plate"), 1.0 }, { TEXT("iron_rod"), 4.0 } };
+				Stock(Scene, { { TEXT("iron_plate"), 1.0 } });
+				return Scene;
+			} },
+			{ TEXT("CrusherOff"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Crusher, EAAWork::Off, -32.0);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("CrusherNoStore"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Crusher, EAAWork::NoStore, -3.0);
+				Scene.View.BatchesDone = 0;
+				return Scene;
+			} },
+			{ TEXT("Bloomery"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::Working, 24.0);
+				Fire(Scene, 1238.0, 1100.0, 1500.0, 0.0, 12.0, 34.0);
+				Take(Scene, TEXT("iron_bloom"), 0.41);
+				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("BloomeryHeats"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::HeatingUp, -11.0);
+				Fire(Scene, 640.0, 1100.0, 1500.0, 2.4, 9.0, 21.0);
+				Scene.View.BatchesDone = 0;
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("BloomeryWaits"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::WaitingForGoods, 3.0);
+				Fire(Scene, 410.0, 1100.0, 1500.0, 0.0, 3.0, 0.0);
+				Scene.View.Missing = { { TEXT("crushed_hematite"), 4.0 } };
+				Scene.View.Inside = { { TEXT("charcoal"), 3.2 } };
+				Stock(Scene, { { TEXT("crushed_hematite"), 36.0 }, { TEXT("charcoal"), 60.0 } });
+				return Scene;
+			} },
+			{ TEXT("BloomeryNoCharcoal"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::NoFuel, -18.0);
+				Fire(Scene, 96.0, 1100.0, 1500.0, 0.0, 0.7, 0.0);
+				Stock(Scene, { { TEXT("crushed_hematite"), 80.0 }, { TEXT("timber"), 300.0 } });
+				return Scene;
+			} },
+			{ TEXT("KilnNew"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::NoRecipe, -26.0);
+				Fire(Scene, -26.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+				Scene.View.BatchesDone = 0;
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("Kiln"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::Working, 31.0);
+				Scene.View.Recipes = { TEXT("bricks") };
+				Fire(Scene, 1010.0, 900.0, 1200.0, 6.5, 11.0, 32.0);
+				Take(Scene, TEXT("bricks"), 0.73);
+				Scene.View.Inside = { { TEXT("clay"), 30.0 } };
+				Stock(Scene, Evening());
+				Scene.FuelUsers = 3;
+				Scene.FuelMinutes *= 0.4;
+				return Scene;
+			} },
+			{ TEXT("KilnCools"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::HeatingUp, 18.0);
+				Scene.View.Recipes = { TEXT("charcoal") };
+				Fire(Scene, 1010.0, 300.0, 700.0, 0.0, 14.0, 0.0);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("KilnNoFuel"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::NoFuel, -9.0);
+				Scene.View.Recipes = { TEXT("quicklime") };
+				Fire(Scene, 210.0, 900.0, 1200.0, 0.0, 2.0, 0.0);
+				Stock(Scene, { { TEXT("limestone"), 400.0 } });
+				return Scene;
+			} },
+			{ TEXT("Stove"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Stove, EAAWork::Working, 21.0);
+				Fire(Scene, 0.0, 0.0, 0.0, 1.6, 10.0, 0.0);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+			{ TEXT("StoveNoFuel"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Stove, EAAWork::NoFuel, 6.0);
+				Fire(Scene, 0.0, 0.0, 0.0, 0.0, 0.4, 0.0);
+				Stock(Scene, { { TEXT("clay"), 100.0 } });
+				return Scene;
+			} },
+			{ TEXT("StoveOff"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Stove, EAAWork::Off, -2.0);
+				Fire(Scene, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+				Stock(Scene, Evening());
+				return Scene;
+			} },
+		};
+		return All;
+	}
+
+	const TArray<FString>& Stores()
+	{
+		static const TArray<FString> All = { TEXT("Store"), TEXT("StoreEmpty"), TEXT("StoreFull") };
+		return All;
+	}
+
+	const TArray<FString>& Rooms()
+	{
+		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("Outdoors"), TEXT("UnderRoof") };
+		return All;
+	}
+}
+
+const TArray<FString>& AAShowView::Names()
+{
+	static const TArray<FString> All = []()
+	{
+		TArray<FString> Result;
+		for (const TPair<FString, AAShowViewParts::FMachineMaker>& Machine : AAShowViewParts::Machines())
+		{
+			Result.Add(Machine.Key);
+		}
+		Result.Append(AAShowViewParts::Stores());
+		Result.Append(AAShowViewParts::Rooms());
+		return Result;
+	}();
+	return All;
+}
+
+bool AAShowView::MakeMachine(const UWorld& World, const FString& Name, AAPanels::FMachineScene& Out)
+{
+	for (const TPair<FString, AAShowViewParts::FMachineMaker>& Machine : AAShowViewParts::Machines())
+	{
+		if (Machine.Key == Name)
+		{
+			Out = Machine.Value(World);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool AAShowView::MakeStore(const UWorld& World, const FString& Name, AAPanels::FStoreScene& Out)
+{
+	if (!AAShowViewParts::Stores().Contains(Name))
+	{
+		return false;
+	}
+	Out = AAPanels::FStoreScene();
+	Out.Name = AABuild::DisplayName(EAAPieceType::Store);
+	if (Name == TEXT("StoreEmpty"))
+	{
+		return true;
+	}
+	Out.Goods = AAShowViewParts::Evening();
+	for (const TCHAR* User : { TEXT("Bloomery"), TEXT("KilnNoFuel"), TEXT("Press"), TEXT("PressCold"), TEXT("Stove") })
+	{
+		AAPanels::FMachineScene Machine;
+		MakeMachine(World, User, Machine);
+		Out.Users.Add({ Machine.Name, Machine.View });
+	}
+	if (Name == TEXT("StoreFull"))
+	{
+		// Everything there is, in quantities that take room, and more machines than there are lines.
+		Out.Goods = FAAGoods();
+		for (const FName Item : AAGoods::AllItems())
+		{
+			Out.Goods.Add(Item, AAGoods::IsPieces(Item) ? 12345.0 : 1234567.0);
+		}
+		for (int32 More = 2; More < 12; ++More)
+		{
+			AAPanels::FMachineScene Machine;
+			MakeMachine(World, TEXT("AssemblerWaits"), Machine);
+			Out.Users.Add({ FText::Format(FText::FromString(TEXT("{0} {1}")), Machine.Name, FText::AsNumber(More)), Machine.View });
+		}
+	}
+	return true;
+}
+
+bool AAShowView::MakeRoom(const FString& Name, const FIntVector& Cell, FAARoomView& Out)
+{
+	auto Set = [&Out](FAARoomView::EKind Kind, double Celsius, double Air = 0.0, double Machines = 0.0, double Walls = 0.0, double Floor = 0.0, double Openings = 0.0, int32 Count = 0, int32 Open = 0)
+	{
+		Out = FAARoomView();
+		Out.Kind = Kind;
+		Out.Celsius = Celsius;
+		Out.AirCubicMetres = Air;
+		Out.FromMachines = Machines;
+		Out.ThroughWalls = Walls;
+		Out.ThroughFloor = Floor;
+		Out.ThroughOpenings = Openings;
+		Out.Openings = Count;
+		Out.OpeningsOpen = Open;
+		return true;
+	};
+	if (Name == TEXT("Room"))
+	{
+		return Set(FAARoomView::EKind::Room, 21.4, 128.0, 12.4, -6.1, -1.2, -3.0, 2, 1);
+	}
+	if (Name == TEXT("RoomCold"))
+	{
+		return Set(FAARoomView::EKind::Room, -12.6, 64.0, 0.0, -0.8, 0.3);
+	}
+	if (Name == TEXT("RoomHall"))
+	{
+		return Set(FAARoomView::EKind::Room, 38.0, 12288.0, 1240.0, -212.0, -38.5, -986.0, 14, 11);
+	}
+	if (Name == TEXT("Outdoors"))
+	{
+		return Set(FAARoomView::EKind::Outdoors, -37.2);
+	}
+	if (Name == TEXT("UnderRoof"))
+	{
+		// Three cells ahead, two to the right, and out between the last two.
+		Set(FAARoomView::EKind::UnderRoof, -11.0);
+		for (const FIntVector& Step : { FIntVector(0, 0, 0), FIntVector(1, 0, 0), FIntVector(2, 0, 0), FIntVector(3, 0, 0), FIntVector(3, 1, 0), FIntVector(3, 2, 0), FIntVector(3, 3, 0) })
+		{
+			Out.WayOut.Add(Cell + Step);
+		}
+		Out.Gap = FVector(Cell) + FVector(3.5, 3.0, 0.5);
+		return true;
+	}
+	return false;
+}
+
+bool AAShowView::Show(AAAPlayerController& Player, const FString& Name)
+{
+	const UWorld* World = Player.GetWorld();
+	if (World == nullptr)
+	{
+		return false;
+	}
+	AAPanels::FMachineScene Machine;
+	if (MakeMachine(*World, Name, Machine))
+	{
+		Player.GetWindows().Open(AAPanels::MakeWindow(Machine));
+		return true;
+	}
+	AAPanels::FStoreScene Store;
+	if (MakeStore(*World, Name, Store))
+	{
+		Player.GetWindows().Open(AAPanels::MakeWindow(Store));
+		return true;
+	}
+	FAARoomView Room;
+	if (MakeRoom(Name, AABuild::WorldToCell(Player.GetPawn() ? Player.GetPawn()->GetActorLocation() : FVector::ZeroVector), Room))
+	{
+		AAPanels::RoomWatchOf(Player).Pretend(Room);
+		return true;
+	}
+	return false;
+}
+
+void AAShowView::ApplySwitch(AAAPlayerController* Player)
+{
+	FString Name;
+	if (Player && FParse::Value(FCommandLine::Get(), TEXT("AAShowView="), Name) && !Show(*Player, Name))
+	{
+		UE_LOG(LogAboveAmbient, Warning, TEXT("AAScenario: no view named %s for -AAShowView; there are %s"), *Name, *FString::Join(Names(), TEXT(", ")));
+	}
+}

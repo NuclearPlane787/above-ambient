@@ -1,0 +1,175 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AAGameViews.h"
+#include "AAGoods.h"
+
+class AAAPlayerController;
+class FAAHudPainter;
+class FAAHudWindow;
+class UWorld;
+
+/**
+ * What the panels say and how they are drawn, from plain views (AAGameViews.h): nothing here asks the
+ * game or the sim, except where a function says so. So the same code draws the running game, the
+ * made-up states of -AAShowView (AAShowView.cpp) and those of the tests.
+ *
+ * Texts say what is, with its numbers, and never what to do about it.
+ */
+namespace AAPanels
+{
+	// ---- Words and numbers (AAPanels.cpp) ----
+
+	/** "-14 °C", "1,150 °C". Whole degrees, never "-0". */
+	FText Degrees(double Celsius);
+	/** The same for a temperature that has not reached a limit: with a digit more where whole degrees would say it had. */
+	FText DegreesShortOf(double Celsius, double Limit);
+	/** "79 %". Rounded down, so that 79.9 % is not 80 %, but at least 1 % of anything that moves at all. */
+	FText Percent(double Share);
+	/** "1:30" for a minute and a half, "1 h 05 min" from an hour up. */
+	FText Duration(double Seconds);
+	/** "19 kW", "0.8 kW"; bSigned: "+19 kW". */
+	FText Kilowatts(double Kilowatts, bool bSigned = false);
+	/** "09:42" */
+	FText ClockText(double Hours);
+
+	/** Which way a machine that works is held back by the air it feels. */
+	enum class EHeldBack : uint8 { No, Cold, Heat };
+	EHeldBack HeldBack(const FAAMachineView& View);
+
+	/** What a machine does, or why it is slow or stands still, in one line with its number: "Too cold: -14 °C. Stops at -20 °C." */
+	FText WorkLine(const FAAMachineView& View);
+	/** The colour that goes with it. */
+	FLinearColor WorkColor(const FAAMachineView& View);
+	/** What a kind of machine is for, in a few words. */
+	FText Purpose(EAAPieceType Type);
+
+	/** What a kind of machine can burn, first choice first. None for a machine without a fire. */
+	const TArray<FName>& FuelsOf(EAAPieceType Type);
+	/** What a machine is set to make when it is placed (CONTRACT, decision 8), first choice first. Empty for a kiln: that waits to be told. */
+	const TArray<FName>& OwnHabit(EAAPieceType Type);
+
+	/** What one machine takes of the fuel in its store, by the minute at normal speed. */
+	struct FFuelUse
+	{
+		TArray<FName> Burns;            // first choice first
+		double FireMegajoules = 0.0;    // for its fire, a minute, from whatever it burns
+		FName Takes;                    // a fuel that its recipe takes as goods (charcoal in a bloomery)
+		double TakesKg = 0.0;           // a minute
+		bool IsNothing() const { return FireMegajoules <= 0.0 && TakesKg <= 0.0; }
+	};
+	FFuelUse FuelUseOf(const FAAMachineView& View, const TArray<FAARecipeView>& Recipes);
+	/**
+	 * Minutes at normal speed until user Which finds no fuel in the store any more, if all users go on
+	 * as they do now. -1 if that never happens: it uses none.
+	 */
+	double FuelLastsMinutes(const FAAGoods& Store, TArrayView<const FFuelUse> Users, int32 Which);
+	/** "Fuel lasts 30 min, until 09:42.", "Fuel for all 3 fires lasts 2.5 days." Empty for a negative number of minutes. */
+	FText LastsText(double Minutes, double NowHours, int32 Fires = 1);
+
+	// ---- Windows (AAMachineWindow.cpp) ----
+
+	/** Everything the window of a machine shows. */
+	struct FMachineScene
+	{
+		FText Name;
+		FAAMachineView View;
+		TArray<FAARecipeView> Recipes;    // all it can make
+		FAAGoods Store;                   // what lies in its store
+		double StoreMetres = 0.0;
+		double FuelMinutes = -1.0;        // how long the fuel lasts; -1: none is being used
+		int32 FuelUsers = 1;              // machines that burn from this store now, this one included
+		double ClockHours = 0.0;
+	};
+
+	/** Everything the window of a store shows. */
+	struct FStoreScene
+	{
+		FText Name;
+		FAAGoods Goods;
+		struct FUser { FText Name; FAAMachineView View; };
+		TArray<FUser> Users;
+	};
+
+	/** A place in a window that does something when it is clicked. */
+	struct FButton
+	{
+		FBox2D Area = FBox2D(ForceInit);
+		int32 Action = 0;
+	};
+	/** Actions of a machine's window: a row of the list from 0 up, or the switch. */
+	constexpr int32 SwitchAction = 100;
+
+	/** The rows a player can choose from: a machine with habits has "by itself" first, then each recipe. */
+	struct FChoice
+	{
+		FText Name;
+		FText Detail;                     // goods in and out, or what it does by itself
+		TArray<FName> Recipes;            // what choosing it hands to SetRecipes
+		double BatchSeconds = 0.0;        // 0: the row is not one recipe
+		int32 GoodsFor = -1;              // batches the store has goods for; -1: not one recipe, or no store
+		bool bChosen = false;
+	};
+	TArray<FChoice> ChoicesOf(const FMachineScene& Scene);
+
+	/** Draw a window in the middle of the screen. They return the area it covers and add its buttons. */
+	FBox2D DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene, const FVector2D& Cursor, TArray<FButton>& OutButtons);
+	FBox2D DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene);
+	/** A plain picture of what a machine does, in a square of this size. */
+	void DrawSign(FAAHudPainter& Painter, EAAPieceType Type, double X, double Y, double Size);
+
+	/** A window that shows a made-up scene, for pictures and tests. Its buttons and keys change the scene. */
+	TSharedRef<FAAHudWindow> MakeWindow(const FMachineScene& Scene);
+	TSharedRef<FAAHudWindow> MakeWindow(const FStoreScene& Scene);
+
+	/** Asks the game for a scene. False if the piece is gone or is no machine (no store). */
+	bool GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out);
+	bool GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out);
+	/** "Press", or "Press 2" for the second one that was placed. Asks the game. */
+	FText MachineName(const UWorld& World, int32 PieceId);
+	/** Every recipe of a kind of machine. Asks the bridge once and remembers. */
+	const TArray<FAARecipeView>& RecipesOf(const UWorld& World, EAAPieceType Type);
+
+	// ---- The room (AARoomPanel.cpp) ----
+
+	/** The panel in the top right corner. Returns the area it covers. */
+	FBox2D DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres);
+	/** The gap of a place under a roof that is not closed in: its outline, and a dotted way there. Seen through walls. */
+	void DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const FVector& EyeCm, const FRotator& Looking);
+
+	/**
+	 * The room round the player, asked for four times a second and at once when a piece has changed: looking
+	 * for the way out takes the bridge longer than the rest.
+	 */
+	class FRoomWatch
+	{
+	public:
+		static constexpr double SecondsBetween = 0.25;
+		/** Null while the bridge has nothing to say. */
+		const FAARoomView* Look(const UWorld& World, const FVector& WorldCm, double NowSeconds);
+		/** Shows this from now on, whatever the bridge says: for pictures. */
+		void Pretend(const FAARoomView& View) { Seen = View; bPretend = true; bKnown = true; }
+		int32 GetTimesAsked() const { return TimesAsked; }
+
+	private:
+		FAARoomView Seen;
+		bool bKnown = false;
+		bool bPretend = false;
+		double LastSeconds = 0.0;
+		uint32 LastRevision = 0;
+		int32 TimesAsked = 0;
+	};
+	/** The watch that belongs to this player. */
+	FRoomWatch& RoomWatchOf(const AAAPlayerController& Player);
+
+	// ---- The rest of the HUD (AAHUD.cpp) ----
+
+	/** One key and what it does. */
+	struct FKeyLine
+	{
+		TArray<FText> Keys;
+		FText Does;
+	};
+	/** Every key of the game, for the list that H shows. */
+	const TArray<FKeyLine>& AllKeys();
+}

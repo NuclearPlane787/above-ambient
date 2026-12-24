@@ -1,8 +1,334 @@
 #include "AAGameWindows.h"
-#include "AAHudPainter.h"
-#include "AAPlayerController.h"
 
-// STUB (lead, spec 004): draws nothing. The feature's agent replaces this file.
-void AAGameWindows::DrawRoomPanel(AAAPlayerController& /*Player*/, FAAHudPainter& /*Painter*/)
+#include "AABuildSubsystem.h"
+#include "AAHeatBridgeSubsystem.h"
+#include "AAHudPainter.h"
+#include "AAPanels.h"
+#include "AAPlayerController.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+
+// The room round the player, top right: how warm it is and what brings and takes the heat. Under a roof
+// that is not closed in, the gap is marked in the world.
+
+namespace AARoomPanelParts
 {
+	using namespace AAPanels;
+
+	/** A full bar, kW: a round number no smaller than the largest flow, so that the bars do not breathe with every watt. */
+	double FullBar(double Largest)
+	{
+		for (double Decade = 1.0; Decade < 1.0e9; Decade *= 10.0)
+		{
+			for (const double Head : { 2.0, 3.0, 5.0, 7.0, 10.0, 14.0 })
+			{
+				if (Head * Decade >= Largest)
+				{
+					return Head * Decade;
+				}
+			}
+		}
+		return Largest;
+	}
+
+	/** The part of a line that lies on the screen. False if none of it does. */
+	bool ClipToScreen(const FAAHudPainter& Painter, FVector2D& A, FVector2D& B)
+	{
+		double From = 0.0;
+		double To = 1.0;
+		const FVector2D Step = B - A;
+		const double Moves[] = { -Step.X, Step.X, -Step.Y, Step.Y };
+		const double Room[] = { A.X, Painter.Width() - A.X, A.Y, Painter.Height() - A.Y };
+		for (int32 Side = 0; Side < 4; ++Side)
+		{
+			if (FMath::IsNearlyZero(Moves[Side]))
+			{
+				if (Room[Side] < 0.0)
+				{
+					return false;
+				}
+				continue;
+			}
+			const double At = Room[Side] / Moves[Side];
+			(Moves[Side] < 0.0 ? From : To) = Moves[Side] < 0.0 ? FMath::Max(From, At) : FMath::Min(To, At);
+		}
+		if (From > To)
+		{
+			return false;
+		}
+		const FVector2D Start = A;
+		A = Start + Step * From;
+		B = Start + Step * To;
+		return true;
+	}
+
+	/** A line in the world (grid metres), dark under light. What lies behind the camera or off the screen is cut away. */
+	void WorldLine(FAAHudPainter& Painter, FVector From, FVector To, double Thickness, const FLinearColor& Color)
+	{
+		FVector2D A;
+		FVector2D B;
+		const bool bFrom = Painter.Project(AABuild::GridToWorld(From), A);
+		const bool bTo = Painter.Project(AABuild::GridToWorld(To), B);
+		if (!bFrom && !bTo)
+		{
+			return;
+		}
+		if (bFrom != bTo)
+		{
+			// One end is behind the camera: bring it to just in front.
+			FVector Front = bFrom ? From : To;
+			FVector Behind = bFrom ? To : From;
+			for (int32 Step = 0; Step < 10; ++Step)
+			{
+				const FVector Middle = (Front + Behind) * 0.5;
+				FVector2D Unused;
+				(Painter.Project(AABuild::GridToWorld(Middle), Unused) ? Front : Behind) = Middle;
+			}
+			Painter.Project(AABuild::GridToWorld(Front), bFrom ? B : A);
+		}
+		if (ClipToScreen(Painter, A, B))
+		{
+			Painter.Line(A, B, Thickness + 3.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
+			Painter.Line(A, B, Thickness, Color);
+		}
+	}
+
+	FVector MiddleOf(const FIntVector& Cell) { return FVector(Cell) + FVector(0.5); }
+
+	/** The two cells of the way between which the gap lies, by where their shared face is. INDEX_NONE if none is near. */
+	int32 GapStep(const FAARoomView& View)
+	{
+		int32 Best = INDEX_NONE;
+		double Nearest = 0.6;
+		for (int32 Index = 0; Index + 1 < View.WayOut.Num(); ++Index)
+		{
+			const double Distance = FVector::Distance((MiddleOf(View.WayOut[Index]) + MiddleOf(View.WayOut[Index + 1])) * 0.5, View.Gap);
+			if (Distance < Nearest)
+			{
+				Nearest = Distance;
+				Best = Index;
+			}
+		}
+		return Best;
+	}
+}
+
+FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres)
+{
+	using namespace AARoomPanelParts;
+	const bool bRoom = View.Kind == FAARoomView::EKind::Room;
+	constexpr double W = 404.0;
+	constexpr double RowHeight = 27.0;
+	struct FFlow { FText Name; double Kilowatts; };
+	TArray<FFlow> Flows;
+	if (bRoom)
+	{
+		Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Machines", "Machines"), View.FromMachines });
+		Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Walls", "Walls and roof"), View.ThroughWalls });
+		Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Floor", "Floor"), View.ThroughFloor });
+		if (View.Openings > 0)
+		{
+			Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Openings", "Doors and vents"), View.ThroughOpenings });
+		}
+	}
+	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + (View.Openings > 0 ? 24.0 : 0.0) + 8.0 : 0.0);
+	const double X = Painter.Width() - 24.0 - W;
+	constexpr double Y = 20.0;
+	Painter.Box(X, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
+
+	// The temperature, big; what this place is beside it.
+	const double Left = X + 18.0;
+	const double Right = X + W - 18.0;
+	const double Wide = Painter.Text(Left, Y + 7.0, Degrees(View.Celsius), 44.0, FAAHudPainter::Ink(), EAAAlign::Left, true);
+	const double Beside = Right - Left - Wide - 20.0;
+	if (bRoom)
+	{
+		Painter.TextIn(Right, Y + 12.0, Beside, NSLOCTEXT("AboveAmbient", "Room_Room", "Room"), 20.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
+		FNumberFormattingOptions Whole;
+		Whole.MaximumFractionalDigits = 0;
+		Painter.TextIn(Right, Y + 39.0, Beside, FText::Format(NSLOCTEXT("AboveAmbient", "Room_Volume", "{0} m³ of air"), FText::AsNumber(View.AirCubicMetres, &Whole)), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+	}
+	else if (View.Kind == FAARoomView::EKind::UnderRoof)
+	{
+		Painter.TextIn(Right, Y + 12.0, Beside, NSLOCTEXT("AboveAmbient", "Room_NotClosed", "Not closed in"), 20.0, FAAHudPainter::Accent(), EAAAlign::Right, true);
+		if (View.WayOut.Num() > 0)
+		{
+			Painter.TextIn(Right, Y + 39.0, Beside, FText::Format(NSLOCTEXT("AboveAmbient", "Room_GapAway", "gap {0} m away"), FText::AsNumber(FMath::Max(1, FMath::RoundToInt32(GapMetres)))), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+		}
+	}
+	else
+	{
+		Painter.TextIn(Right, Y + 24.0, Beside, NSLOCTEXT("AboveAmbient", "Room_Outdoors", "Outdoors"), 20.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
+	}
+	if (!bRoom)
+	{
+		return FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H));
+	}
+
+	// What brings heat (to the right, warm) and what takes it (to the left, cold).
+	double Largest = 0.0;
+	for (const FFlow& Flow : Flows)
+	{
+		Largest = FMath::Max(Largest, FMath::Abs(Flow.Kilowatts));
+	}
+	const double Full = FullBar(FMath::IsFinite(Largest) ? Largest : 0.0);
+	const double Middle = X + 232.0;
+	constexpr double HalfBar = 80.0;
+	double Top = Y + 78.0;
+	Painter.Box(X + 18.0, Top - 6.0, W - 36.0, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.16));
+	Painter.Box(Middle - 0.5, Top + 2.0, 1.0, RowHeight * Flows.Num() - 4.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.45));
+	for (const FFlow& Flow : Flows)
+	{
+		Painter.TextIn(Left, Top + 2.0, 126.0, Flow.Name, 17.0, FAAHudPainter::Ink());
+		const double Length = HalfBar * FMath::Clamp(FMath::Abs(Flow.Kilowatts) / Full, 0.0, 1.0);
+		if (Length >= 0.5)
+		{
+			const bool bIn = Flow.Kilowatts > 0.0;
+			Painter.Box(bIn ? Middle + 1.0 : Middle - 1.0 - Length, Top + 6.0, Length, 13.0, bIn ? FAAHudPainter::Hot() : FAAHudPainter::Cold());
+		}
+		Painter.TextIn(Right, Top + 2.0, 78.0, AAPanels::Kilowatts(Flow.Kilowatts, /*bSigned*/ true), 17.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
+		Top += RowHeight;
+	}
+	if (View.Openings > 0)
+	{
+		Painter.TextIn(Left, Top + 1.0, W - 36.0, FText::Format(NSLOCTEXT("AboveAmbient", "Room_OpeningsOpen", "{0} of {1} open"), FText::AsNumber(View.OpeningsOpen), FText::AsNumber(View.Openings)),
+			16.0, View.OpeningsOpen > 0 ? FAAHudPainter::Accent() : FAAHudPainter::Dim());
+	}
+	return FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H));
+}
+
+void AAPanels::DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const FVector& EyeCm, const FRotator& Looking)
+{
+	using namespace AARoomPanelParts;
+	if (View.Kind != FAARoomView::EKind::UnderRoof || View.WayOut.Num() == 0)
+	{
+		return;
+	}
+	const FLinearColor Color = FAAHudPainter::Accent();
+	const FVector Eye = AABuild::WorldToGrid(EyeCm);
+
+	// The way: dots half a metre apart, from the player's cell to the gap. None right before the eye.
+	const int32 Step = GapStep(View);
+	TArray<FVector> Way;
+	for (int32 Index = 0; Index < View.WayOut.Num() && (Step == INDEX_NONE || Index <= Step); ++Index)
+	{
+		Way.Add(MiddleOf(View.WayOut[Index]));
+	}
+	Way.Add(View.Gap);
+	double Ahead = 0.0;  // along the way, to the next dot
+	int32 Dots = 0;
+	for (int32 Index = 0; Index + 1 < Way.Num() && Dots < 400; ++Index)
+	{
+		const double Length = FVector::Distance(Way[Index], Way[Index + 1]);
+		for (; Ahead < Length && Dots < 400; Ahead += 0.5, ++Dots)
+		{
+			const FVector At = FMath::Lerp(Way[Index], Way[Index + 1], Ahead / Length);
+			const double Distance = FVector::Distance(At, Eye);
+			FVector2D Screen;
+			if (Distance < 1.2 || !Painter.Project(AABuild::GridToWorld(At), Screen))
+			{
+				continue;
+			}
+			// Smaller with distance, but always to be seen.
+			const double Size = FMath::Clamp(26.0 / Distance, 4.0, 11.0);
+			if (Screen.X > Size && Screen.Y > Size && Screen.X < Painter.Width() - Size && Screen.Y < Painter.Height() - Size)
+			{
+				Painter.Box(Screen.X - Size * 0.5 - 1.5, Screen.Y - Size * 0.5 - 1.5, Size + 3.0, Size + 3.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.5f));
+				Painter.Box(Screen.X - Size * 0.5, Screen.Y - Size * 0.5, Size, Size, Color);
+			}
+		}
+		Ahead -= Length;
+	}
+
+	// The gap: the open face between the last cell under the roof and the first outside, 1 m square.
+	FVector Through(1.0, 0.0, 0.0);
+	if (Step != INDEX_NONE)
+	{
+		Through = FVector(View.WayOut[Step + 1] - View.WayOut[Step]);
+	}
+	const FVector Side = FMath::Abs(Through.Z) > 0.5 ? FVector(1.0, 0.0, 0.0) : FVector(Through.Y, Through.X, 0.0).GetAbs();
+	const FVector Up = FMath::Abs(Through.Z) > 0.5 ? FVector(0.0, 1.0, 0.0) : FVector(0.0, 0.0, 1.0);
+	const FVector Corners[] = { View.Gap - (Side + Up) * 0.5, View.Gap + (Side - Up) * 0.5, View.Gap + (Side + Up) * 0.5, View.Gap + (Up - Side) * 0.5 };
+	for (int32 Corner = 0; Corner < 4; ++Corner)
+	{
+		WorldLine(Painter, Corners[Corner], Corners[(Corner + 1) % 4], 3.0, Color);
+	}
+
+	// Out of sight: a pointer near the middle of the screen shows which way to turn.
+	FVector2D Seen;
+	const bool bAhead = Painter.Project(AABuild::GridToWorld(View.Gap), Seen);
+	if (!bAhead || Seen.X < 0.0 || Seen.Y < 0.0 || Seen.X > Painter.Width() || Seen.Y > Painter.Height())
+	{
+		const FVector Local = Looking.UnrotateVector(View.Gap - Eye);  // forward, right, up
+		FVector2D Towards(Local.Y, -Local.Z);
+		if (!bAhead && FMath::Abs(Towards.X) < 0.05)
+		{
+			Towards.X = 1.0;  // right behind: turn either way
+		}
+		if (Towards.Normalize())
+		{
+			const FVector2D Across(-Towards.Y, Towards.X);
+			const FVector2D Tip = FVector2D(Painter.Width() * 0.5, 540.0) + Towards * 150.0;
+			auto Pointer = [&](double Grow, const FLinearColor& With)
+			{
+				Painter.Triangle(Tip + Towards * Grow * 1.6, Tip - Towards * (24.0 + Grow) + Across * (13.0 + Grow * 1.4), Tip - Towards * (24.0 + Grow) - Across * (13.0 + Grow * 1.4), With);
+			};
+			Pointer(3.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
+			Pointer(0.0, Color);
+		}
+	}
+}
+
+const FAARoomView* AAPanels::FRoomWatch::Look(const UWorld& World, const FVector& WorldCm, double NowSeconds)
+{
+	if (bPretend)
+	{
+		return &Seen;
+	}
+	const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>();
+	const UAABuildSubsystem* Build = World.GetSubsystem<UAABuildSubsystem>();
+	const uint32 Revision = Build ? Build->GetRevision() : 0;
+	const bool bDue = TimesAsked == 0 || NowSeconds - LastSeconds >= SecondsBetween || NowSeconds < LastSeconds || Revision != LastRevision;
+	if (Heat && bDue)
+	{
+		++TimesAsked;
+		LastSeconds = NowSeconds;
+		LastRevision = Revision;
+		bKnown = Heat->GetRoomView(WorldCm, Seen, /*bWithWayOut*/ true);
+	}
+	return Heat && bKnown ? &Seen : nullptr;
+}
+
+AAPanels::FRoomWatch& AAPanels::RoomWatchOf(const AAAPlayerController& Player)
+{
+	// There is one player at a time. A new one (another map, another test) starts anew.
+	static TWeakObjectPtr<const AAAPlayerController> Owner;
+	static FRoomWatch Watch;
+	if (Owner.Get() != &Player)
+	{
+		Owner = &Player;
+		Watch = FRoomWatch();
+	}
+	return Watch;
+}
+
+void AAGameWindows::DrawRoomPanel(AAAPlayerController& Player, FAAHudPainter& Painter)
+{
+	const UWorld* World = Player.GetWorld();
+	const APawn* Pawn = Player.GetPawn();
+	if (World == nullptr || Pawn == nullptr)
+	{
+		return;
+	}
+	// From the middle of the body: the way out then runs below the eyes and is seen from above.
+	const FAARoomView* View = AAPanels::RoomWatchOf(Player).Look(*World, Pawn->GetActorLocation(), World->GetRealTimeSeconds());
+	if (View == nullptr)
+	{
+		return;
+	}
+	FVector Eye;
+	FRotator Looking;
+	Player.GetPlayerViewPoint(Eye, Looking);
+	AAPanels::DrawWayOut(Painter, *View, Eye, Looking);
+	AAPanels::DrawRoom(Painter, *View, FVector::Distance(AABuild::GridToWorld(View->Gap), Pawn->GetActorLocation()) / AABuild::CellCm);
 }
