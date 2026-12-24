@@ -368,6 +368,7 @@ bool FAAToolRoofHeightTest::RunTest(const FString& Parameters)
 		}
 	};
 	const FVector OnFloor(1.0, 1.5, 0.05);
+	const double Half = AABuild::GetHalfThickness(EAAPieceType::Wall);  // a wall reaches that far on both sides of the cells' faces
 	FAAPiece None;
 	TestFalse(TEXT("On bare ground there is no place for a roof"), Aim(EAAPieceType::Roof, 0, FVector(30.0, 30.0, 0.0), Up, Build, None));
 
@@ -378,14 +379,14 @@ bool FAAToolRoofHeightTest::RunTest(const FString& Parameters)
 	Place(EAAPieceType::DoorWall, 0, 0, 0, 2);
 	Place(EAAPieceType::WallVent, 0, 0, 0, 3);
 	RoofAt(TEXT("Looking at the floor inside"), OnFloor, Up, FIntVector(0, 0, 4));
-	RoofAt(TEXT("Looking at a wall from inside"), FVector(3.8, 2.0, 1.0), FVector(-1.0, 0.0, 0.0), FIntVector(0, 0, 4));
-	RoofAt(TEXT("Looking at a wall from outside"), FVector(4.0, 2.0, 3.0), FVector(1.0, 0.0, 0.0), FIntVector(0, 0, 4));
-	RoofAt(TEXT("Looking at a wall's top"), FVector(3.9, 2.0, 4.0), Up, FIntVector(0, 0, 4));
+	RoofAt(TEXT("Looking at a wall from inside"), FVector(4.0 - Half, 2.0, 1.0), FVector(-1.0, 0.0, 0.0), FIntVector(0, 0, 4));
+	RoofAt(TEXT("Looking at a wall from outside"), FVector(4.0 + Half, 2.0, 3.0), FVector(1.0, 0.0, 0.0), FIntVector(0, 0, 4));
+	RoofAt(TEXT("Looking at a wall's top"), FVector(4.0 - Half * 0.5, 2.0, 4.0), Up, FIntVector(0, 0, 4));
 
 	// One edge higher than the others does not lift the roof; two against two: the lower.
 	Place(EAAPieceType::Wall, 4, 0, 4, 0);
 	RoofAt(TEXT("One wall of two storeys"), OnFloor, Up, FIntVector(0, 0, 4));
-	RoofAt(TEXT("but aimed at its top: there"), FVector(3.9, 2.0, 8.0), Up, FIntVector(0, 0, 8));
+	RoofAt(TEXT("but aimed at its top: there"), FVector(4.0 - Half * 0.5, 2.0, 8.0), Up, FIntVector(0, 0, 8));
 	Place(EAAPieceType::Wall, 0, 0, 4, 2);
 	RoofAt(TEXT("Two of two storeys"), OnFloor, Up, FIntVector(0, 0, 4));
 	Place(EAAPieceType::Wall, 0, 4, 4, 1);
@@ -409,7 +410,7 @@ bool FAAToolRoofHeightTest::RunTest(const FString& Parameters)
 
 	// A wall in the open carries a roof behind it.
 	Place(EAAPieceType::Wall, 20, 20, 0, 0);
-	RoofAt(TEXT("On a wall in the open"), FVector(19.9, 22.0, 4.0), Up, FIntVector(16, 20, 4));
+	RoofAt(TEXT("On a wall in the open"), FVector(20.0 - Half * 0.5, 22.0, 4.0), Up, FIntVector(16, 20, 4));
 	return true;
 }
 
@@ -427,6 +428,7 @@ bool FAAToolAgainstThingsTest::RunTest(const FString& Parameters)
 		Place(EAAPieceType::Wall, Edge == 0 ? 4 : 0, Edge == 1 ? 4 : 0, Edge);
 	}
 	Place(EAAPieceType::Crusher, 20, 20, 1);
+	const double Half = AABuild::GetHalfThickness(EAAPieceType::Wall);
 	const FAAGridBox Crusher = AABuild::GetCells(Build->GetPieces().Last());
 	TestTrue(TEXT("The crusher is turned"), Crusher.Max == FIntVector(23, 22, 2));
 
@@ -443,13 +445,13 @@ bool FAAToolAgainstThingsTest::RunTest(const FString& Parameters)
 				const double Along = UAAEconomySubsystem::FootprintMiddle(Piece)[1 - Axis] - At[1 - Axis];
 				TestTrue(FString::Printf(TEXT("%s: %s stands right against it"), Where, *ToText(Piece)), bPlaced && bTouches && Piece.Origin.Z == 0 && Piece.Rotation == Rotation && FMath::Abs(Along) <= 0.501);
 			};
-			// The walls are 0.2 m thick, from their plane inwards.
-			Against(TEXT("East wall, inside"), FVector(3.8, 1.7, 2.6), FVector(-1.0, 0.0, 0.0), 0, false, 4);
-			Against(TEXT("East wall, outside"), FVector(4.0, 1.7, 0.4), FVector(1.0, 0.0, 0.0), 0, true, 4);
-			Against(TEXT("West wall, inside"), FVector(0.2, 1.7, 1.0), FVector(1.0, 0.0, 0.0), 0, true, 0);
-			Against(TEXT("West wall, outside"), FVector(0.0, 1.7, 1.0), FVector(-1.0, 0.0, 0.0), 0, false, 0);
-			Against(TEXT("North wall, inside"), FVector(1.7, 3.8, 1.0), FVector(0.0, -1.0, 0.0), 1, false, 4);
-			Against(TEXT("South wall, outside"), FVector(1.7, 0.0, 3.9), FVector(0.0, -1.0, 0.0), 1, false, 0);
+			// A wall reaches as far inwards as outwards from the faces it stands on.
+			Against(TEXT("East wall, inside"), FVector(4.0 - Half, 1.7, 2.6), FVector(-1.0, 0.0, 0.0), 0, false, 4);
+			Against(TEXT("East wall, outside"), FVector(4.0 + Half, 1.7, 0.4), FVector(1.0, 0.0, 0.0), 0, true, 4);
+			Against(TEXT("West wall, inside"), FVector(Half, 1.7, 1.0), FVector(1.0, 0.0, 0.0), 0, true, 0);
+			Against(TEXT("West wall, outside"), FVector(-Half, 1.7, 1.0), FVector(-1.0, 0.0, 0.0), 0, false, 0);
+			Against(TEXT("North wall, inside"), FVector(1.7, 4.0 - Half, 1.0), FVector(0.0, -1.0, 0.0), 1, false, 4);
+			Against(TEXT("South wall, outside"), FVector(1.7, -Half, 3.9), FVector(0.0, -1.0, 0.0), 1, false, 0);
 			// A machine: at the side of its cells, also where its model stands back from them a little.
 			Against(TEXT("Crusher, high x"), FVector(23.0, 21.2, 1.0), FVector(1.0, 0.0, 0.0), 0, true, 23);
 			Against(TEXT("Crusher, low x"), FVector(20.15, 21.2, 1.0), FVector(-1.0, 0.0, 0.0), 0, false, 20);
@@ -461,9 +463,9 @@ bool FAAToolAgainstThingsTest::RunTest(const FString& Parameters)
 	// A wall aimed at the side of a wall in the open means the wall itself; on top of it, the next one up.
 	Place(EAAPieceType::Wall, -20, 10, 0);
 	FAAPiece Piece;
-	Aim(EAAPieceType::BrickWall, 1, FVector(-20.0, 12.0, 2.0), FVector(1.0, 0.0, 0.0), Build, Piece);
+	Aim(EAAPieceType::BrickWall, 1, FVector(-20.0 + Half, 12.0, 2.0), FVector(1.0, 0.0, 0.0), Build, Piece);
 	TestEqual(TEXT("At its side"), ToText(Piece), ToText(FAAPiece(EAAPieceType::BrickWall, FIntVector(-20, 10, 0))));
-	Aim(EAAPieceType::WallVent, 1, FVector(-20.1, 12.0, 4.0), Up, Build, Piece);
+	Aim(EAAPieceType::WallVent, 1, FVector(-20.0 - Half * 0.5, 12.0, 4.0), Up, Build, Piece);
 	TestEqual(TEXT("On its top"), ToText(Piece), ToText(FAAPiece(EAAPieceType::WallVent, FIntVector(-20, 10, 4))));
 	// Walls in the open keep the direction that R gave them.
 	for (uint8 Rotation = 0; Rotation < 4; ++Rotation)

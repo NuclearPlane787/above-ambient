@@ -1065,8 +1065,16 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		{
 			continue;
 		}
-		const FAAGridBox Cells = AABuild::GetCells(*Piece);
-		Stage.LookAt((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		// The board is a thin sheet of planks at the back of its cells: aim at what stands there, not at the middle of the cells.
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(*Piece, Parts);
+		FBox Body(ForceInit);
+		for (const FAAPiecePart& Part : Parts)
+		{
+			Body += FBox(Part.Min, Part.Max);
+		}
+		const FVector Middle = Body.GetCenter();
+		Stage.LookAt(Middle);
 		TestEqual(TEXT("the hint names it"), Hint(), FString(Thing.Name));
 		TestTrue(TEXT("beside the crosshair"), Shows(DrawHud(Stage), Thing.Name));
 		Stage.Press(EKeys::E);
@@ -1077,7 +1085,7 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		// From too far away neither the hint nor the key does anything.
 		const FVector Here = Stage.Avatar->GetActorLocation();
 		Stage.Avatar->SetActorLocation(Here - FVector(1500.0, 0.0, 0.0));
-		Stage.LookAt((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		Stage.LookAt(Middle);
 		TestEqual(TEXT("out of reach"), Hint(), FString());
 		TestFalse(TEXT("nor does E reach it"), Stage.Player->Interact());
 		Stage.Avatar->SetActorLocation(Here);
