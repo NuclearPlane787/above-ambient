@@ -780,6 +780,30 @@ bool FAAToolReasonsTest::RunTest(const FString& Parameters)
 	Rig.Click();
 	TestEqual(TEXT("Built"), Rig.Build->CountPieces(EAAPieceType::Bloomery), 1);
 	TestEqual(TEXT("The crate is empty"), Rig.Economy->GetCrates(EAAPieceType::Bloomery), 0);
+	TestTrue(TEXT("and so is the hand: nothing covers the new bloomery"), Tool->IsAway() && Tool->GetVisibleGhostParts() == 0);
+
+	// As long as there is something for another one, it stays in the hand.
+	Rig.Economy->AddCrates(EAAPieceType::Stove, 2);
+	Tool->SelectPiece(EAAPieceType::Stove);
+	Rig.LookAt(3.0, -2.0, 0.0);
+	Rig.Click();
+	TestTrue(TEXT("The second stove is in the hand"), Tool->GetSelected() == EAAPieceType::Stove);
+	Rig.LookAt(-3.0, -2.0, 0.0);
+	Rig.Click();
+	TestEqual(TEXT("Two stoves stand"), Rig.Build->CountPieces(EAAPieceType::Stove), 2);
+	TestTrue(TEXT("and the hand is empty"), Tool->IsAway());
+	TArray<int32> Stoves;
+	for (const FAAPiece& Piece : Rig.Build->GetPieces())
+	{
+		if (Piece.Type == EAAPieceType::Stove)
+		{
+			Stoves.Add(Piece.Id);
+		}
+	}
+	for (const int32 Id : Stoves)
+	{
+		Rig.Build->RemovePiece(Id);
+	}
 
 	// What stands in the way comes before what is missing.
 	Tool->SelectPiece(EAAPieceType::Crusher);

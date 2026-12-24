@@ -806,6 +806,13 @@ bool UAABuildToolComponent::PrimaryAction()
 		bRow = true;
 		RowFirst = Candidate;
 		bRowOnFoundation = Selected != EAAPieceType::Foundation && AAPlacing::HasFoundation(Build->GetPieces(), Candidate);
+		return true;
+	}
+	// Nothing left for another one: an empty hand shows what was just placed, a red ghost would cover it.
+	const UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
+	if (Economy && !Economy->PlanPayment(Selected, UAAEconomySubsystem::FootprintMiddle(Candidate)).bPossible)
+	{
+		PutAway();
 	}
 	return true;
 }
