@@ -80,6 +80,12 @@ double AAAEnvironment::MoonStrengthAt(double Hours)
 	return 1.0 - FMath::SmoothStep(-1.0, 2.0, UAATimeOfDaySubsystem::SunElevationAt(Hours));
 }
 
+double AAAEnvironment::SkyStrengthAt(double Hours)
+{
+	// Up when the evening glow is gone, so that the picture only ever gets darker until then.
+	return FMath::Lerp(1.0, NightSky, FMath::SmoothStep(2.0, 8.0, -UAATimeOfDaySubsystem::SunElevationAt(Hours)));
+}
+
 void AAAEnvironment::ApplyHour(double Hours)
 {
 	AppliedHours = Hours;
@@ -94,6 +100,7 @@ void AAAEnvironment::ApplyHour(double Hours)
 	const float MoonStrength = static_cast<float>(MoonStrengthAt(Hours));
 	Moon->SetIntensity(MoonLux * MoonStrength);
 	Moon->SetCastShadows(MoonStrength > 0.001f);
+	SkyLight->SetIntensity(static_cast<float>(SkyStrengthAt(Hours)));
 }
 
 void AAAEnvironment::OnConstruction(const FTransform& Transform)

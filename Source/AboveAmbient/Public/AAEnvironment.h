@@ -38,6 +38,10 @@ public:
 	/** Sun and moon strength at an hour, 0 to 1. */
 	static double SunStrengthAt(double Hours);
 	static double MoonStrengthAt(double Hours);
+	/** How much more light the sky gives than its colour would: 1 by day, NightSky at night. */
+	static double SkyStrengthAt(double Hours);
+	USkyLightComponent* GetSkyLight() const { return SkyLight; }
+	static constexpr double NightSky = 4.0;  // PLACEHOLDER: with 1, a hut's side in the moon's shadow is black, and its door can't be found
 
 private:
 	/**

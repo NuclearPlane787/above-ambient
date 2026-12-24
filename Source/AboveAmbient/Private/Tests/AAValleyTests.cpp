@@ -11,6 +11,7 @@
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Components/DirectionalLightComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
@@ -151,6 +152,10 @@ bool FAAValleyDayAndNightLightsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("At midnight the moon gives some light, so the night is playable"), Moon > 0.01f);
 	TestTrue(TEXT("The moon is far dimmer than the sun"), Moon < NoonSun * 0.1f);
 	TestTrue(TEXT("The moon light points down"), Environment->GetMoon()->GetForwardVector().Z < -0.4);
+	TestEqual(TEXT("At midnight the sky lights what the moon does not"), Environment->GetSkyLight()->Intensity, static_cast<float>(AAAEnvironment::NightSky));
+	LightsAt(16.5, Sun, Moon);
+	TestEqual(TEXT("By day it is as bright as it looks"), Environment->GetSkyLight()->Intensity, 1.0f);
+	LightsAt(0.0, Sun, Moon);
 
 	// Between day and night it is never darker than at night. In the shadow of the mountains only the sky's
 	// share of the sunlight is left, about a tenth.
