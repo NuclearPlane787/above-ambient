@@ -26,6 +26,8 @@
 #
 # Time: an action takes the seconds it says, a tap a tenth of a second, a movement of the mouse up to half a
 # second; after it the game goes on until the player stands (at most 1.5 s). Then the whole world stands still.
+# If the game lets go of fast time by itself while its key is held, the action ends there, and the line with it:
+# the picture shows what the game says.
 #
 # Several games can run side by side, each with a -Session of its own. A session has its folder,
 # Tools/harness/out/hands/<session>: the pictures 001.png, 002.png and so on, the log (game.log), all actions
@@ -78,7 +80,11 @@ $gameLog   = Join-Path $folder 'game.log'
 function Set-AAWholeFile {
     param([string]$Path, [string]$Text)
     [System.IO.File]::WriteAllText("$Path.tmp", $Text, (New-Object System.Text.UTF8Encoding($false)))
-    Move-Item -Force "$Path.tmp" $Path
+    # A virus scanner may hold a new file for a moment.
+    for ($attempt = 1; ; $attempt++) {
+        try { Move-Item -Force "$Path.tmp" $Path -ErrorAction Stop; return } catch { if ($attempt -ge 20) { throw } }
+        Start-Sleep -Milliseconds 50
+    }
 }
 
 # Reads a file that another process may be writing.

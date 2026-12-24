@@ -5,6 +5,8 @@
 #include "AAHands.h"
 #include "AAPlayerController.h"
 #include "InputMappingContext.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 namespace
 {
@@ -152,6 +154,40 @@ bool FAAHandsReachTest::RunTest(const FString& Parameters)
 		++Keys;
 	}
 	TestTrue(TEXT("the game has keys"), Keys > 10);
+	return true;
+}
+
+/** Whoever plays with the hands knows only the help of hands.ps1. It must tell the truth about the game. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHandsHelpTest, "AboveAmbient.Hands.HelpOfTheScriptIsTrue", AATests::Flags)
+bool FAAHandsHelpTest::RunTest(const FString& Parameters)
+{
+	FString Script;
+	if (!TestTrue(TEXT("hands.ps1 can be read"), FFileHelper::LoadFileToString(Script, *FPaths::Combine(FPaths::ProjectDir(), TEXT("Tools/harness/hands.ps1")))))
+	{
+		return false;
+	}
+	// One line of words, so that it does not matter where the help breaks its lines.
+	auto Flat = [](const FString& Text)
+	{
+		TArray<FString> Words;
+		Text.Replace(TEXT("\n#"), TEXT(" ")).ParseIntoArrayWS(Words);
+		return FString::Join(Words, TEXT(" "));
+	};
+	const FString Help = Flat(Script.Replace(TEXT("\r"), TEXT("")));
+	auto Says = [this, &Help](const FString& Words)
+	{
+		TestTrue(FString::Printf(TEXT("The help of hands.ps1 says: %s"), *Words), Help.Contains(Words));
+	};
+	Says(FString::Printf(TEXT("%.0f counts turn the view by 90 degrees"), FAAHands::GetCountsPerQuarterTurn()));
+	Says(FString::Printf(TEXT("by %.1f pixels of a picture 720 high for 100 counts"), 100.0 * FAAHands::GetCursorUnitsPerCount() * 720.0 / 1080.0));
+	// The actions, as the game itself lists them when it refuses a line.
+	TArray<FString> Lines;
+	FAAHands::GetHelp().ParseIntoArrayLines(Lines);
+	TestTrue(TEXT("the game lists its actions"), Lines.Num() > 8);
+	for (int32 Index = 1; Index < Lines.Num(); ++Index)
+	{
+		Says(Flat(Lines[Index]));
+	}
 	return true;
 }
 

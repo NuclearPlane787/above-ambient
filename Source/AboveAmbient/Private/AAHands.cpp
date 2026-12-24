@@ -1,8 +1,10 @@
 #include "AAHands.h"
 
+#include "AAFastTime.h"
 #include "AAGameSettings.h"
 #include "AAHarnessScenario.h"
 #include "AAHudWindow.h"
+#include "AAPlayerController.h"
 #include "AboveAmbient.h"
 #include "AssetCompilingManager.h"
 #include "Camera/PlayerCameraManager.h"
@@ -311,6 +313,8 @@ namespace AAHandsParts
 			Settling,
 			/** The picture is on its way. */
 			Picturing,
+			/** Keys that had to stay down for the picture have come up, and the world goes on until the player stands. */
+			LettingGo,
 			/** Nothing goes on at all until the next line comes. */
 			Waiting,
 			Leaving,
@@ -372,14 +376,20 @@ namespace AAHandsParts
 			}
 
 			case EPhase::Acting:
-				GoOn(*View);
+				GoOn(*View, *World);
 				break;
 
 			case EPhase::Resting:
+			case EPhase::LettingGo:
 				Fingers.Hold(StepSeconds);
 				if (Frames >= 2 && (Fingers.GetDown().Num() > 0 || Frames >= MaxRestSteps || IsAtRest(*World)))
 				{
 					World->SetShouldTick(false);
+					if (Phase == EPhase::LettingGo)
+					{
+						AnswerAction(*World);
+						break;
+					}
 					Enter(EPhase::Settling);
 				}
 				break;
@@ -402,6 +412,14 @@ namespace AAHandsParts
 				{
 					UGameViewportClient::OnScreenshotCaptured().Remove(CapturedHandle);
 					CapturedHandle.Reset();
+					if (KeysAfterPicture.Num() > 0)
+					{
+						Fingers.Release(KeysAfterPicture);
+						KeysAfterPicture.Reset();
+						World->SetShouldTick(true);
+						Enter(EPhase::LettingGo);
+						break;
+					}
 					AnswerAction(*World);
 				}
 				break;
@@ -431,10 +449,13 @@ namespace AAHandsParts
 			while (true)
 			{
 				const FString LinePath = FPaths::Combine(Folder, FString::Printf(TEXT("do-%d.txt"), LineCount + 1));
-				if (IFileManager::Get().FileExists(*LinePath))
+				FString Text;
+				// In the moment the file gets its name it is there, but whoever gave it still holds it. Then it is read
+				// at the next look: taken for an empty line it would be refused.
+				if (IFileManager::Get().FileExists(*LinePath) && FFileHelper::LoadFileToString(Text, *LinePath) && !Text.IsEmpty())
 				{
 					++LineCount;
-					if (BeginLine(World, LinePath))
+					if (BeginLine(World, Text))
 					{
 						return;
 					}
@@ -463,12 +484,10 @@ namespace AAHandsParts
 			return IFileManager::Get().FileExists(*FPaths::Combine(Folder, TEXT("stop.txt")));
 		}
 
-		/** Reads a line and starts on its first action. False if it can't be read: the answer says why. */
-		bool BeginLine(UWorld& World, const FString& LinePath)
+		/** Starts on the first action of a line. False if the line is refused: the answer says why. */
+		bool BeginLine(UWorld& World, const FString& Text)
 		{
 			AnswerPath = FPaths::Combine(Folder, FString::Printf(TEXT("answer-%d.txt"), LineCount));
-			FString Text;
-			FFileHelper::LoadFileToString(Text, *LinePath);
 			// The first line of the file is the script's: how many seconds of the PC's time all of it may take.
 			FString Cap;
 			FString Line;
@@ -493,8 +512,17 @@ namespace AAHandsParts
 
 		void Answer(const FString& Line) const
 		{
-			FFileHelper::SaveStringToFile(Line + TEXT("\n"), *AnswerPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
-				&IFileManager::Get(), FILEWRITE_Append | FILEWRITE_AllowRead);
+			// Another program may hold the file for a moment, a virus scanner for one, and the script waits for every line.
+			for (int32 Try = 0; Try < 50; ++Try)
+			{
+				if (FFileHelper::SaveStringToFile(Line + TEXT("\n"), *AnswerPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
+					&IFileManager::Get(), FILEWRITE_Append | FILEWRITE_AllowRead))
+				{
+					return;
+				}
+				FPlatformProcess::Sleep(0.02f);
+			}
+			UE_LOG(LogAboveAmbient, Warning, TEXT("AAHands: can't write to %s: %s"), *AnswerPath, *Line);
 		}
 
 		// ---- Actions ----
@@ -507,6 +535,8 @@ namespace AAHandsParts
 			ActionSteps = FMath::RoundToInt32(Action.Seconds * FAAHands::StepsPerSecond);
 			MouseSteps.Reset();
 			CutAfterSeconds = -1.0;
+			CutWhy.Reset();
+			bHadLetGo = HasTimeLetGo(World);
 			if (Action.Kind == EKind::Picture)
 			{
 				Enter(EPhase::Settling);
@@ -541,12 +571,26 @@ namespace AAHandsParts
 			}
 		}
 
+		/**
+		 * True from the moment the game lets go of fast time by itself, because of something the player should see,
+		 * until the key comes up. For that long it says what it was.
+		 */
+		static bool HasTimeLetGo(const UWorld& World)
+		{
+			const AAAPlayerController* Controller = Cast<AAAPlayerController>(World.GetFirstPlayerController());
+			const UAAFastTimeComponent* Fast = Controller ? Controller->GetFastTime() : nullptr;
+			return Fast && !Fast->GetStopText().IsEmpty();
+		}
+
 		/** One step of the world has gone by since the last call. */
-		void GoOn(UGameViewportClient& View)
+		void GoOn(UGameViewportClient& View, const UWorld& World)
 		{
 			using EKind = FAAHandsAction::EKind;
 			const FAAHandsAction& Action = Actions[ActionIndex];
-			if (Frames < ActionSteps && Now() - LineStarted <= LineSeconds && !((Frames & 31) == 0 && IsToldToStop()))
+			// A person looks up then. Whoever sees only the picture at the end of the action would learn of it a
+			// minute later, or never: what the game says is gone as soon as the key is.
+			const bool bLetGo = !bHadLetGo && HasTimeLetGo(World);
+			if (Frames < ActionSteps && !bLetGo && Now() - LineStarted <= LineSeconds && !((Frames & 31) == 0 && IsToldToStop()))
 			{
 				Fingers.Hold(StepSeconds);
 				if (Action.Kind == EKind::Mouse)
@@ -566,10 +610,19 @@ namespace AAHandsParts
 			if (Frames < ActionSteps)
 			{
 				CutAfterSeconds = static_cast<double>(Frames) / FAAHands::StepsPerSecond;
+				CutWhy = bLetGo ? FString(TEXT("the game has let go of fast time by itself; the picture shows what it says"))
+					: FString::Printf(TEXT("the time of this line, %.0f s, is over"), LineSeconds);
 			}
 			if (Action.Kind == EKind::Keys)
 			{
-				Fingers.Release(Action.Keys);
+				if (bLetGo)
+				{
+					KeysAfterPicture = Action.Keys;
+				}
+				else
+				{
+					Fingers.Release(Action.Keys);
+				}
 			}
 			Enter(EPhase::Resting);
 		}
@@ -583,7 +636,7 @@ namespace AAHandsParts
 			FString Line = FString::Printf(TEXT("%03d  %s"), PictureCount, bStart ? TEXT("start") : *Actions[ActionIndex].Text);
 			if (CutAfterSeconds >= 0.0)
 			{
-				Line += FString::Printf(TEXT("  (only %.1f s of it: the time of this line, %.0f s, is over)"), CutAfterSeconds, LineSeconds);
+				Line += FString::Printf(TEXT("  (only %.1f s of it: %s)"), CutAfterSeconds, *CutWhy);
 			}
 			if (Fingers.GetDown().Num() > 0)
 			{
@@ -604,7 +657,9 @@ namespace AAHandsParts
 			}
 			++ActionIndex;
 			const bool bTimeOver = Now() - LineStarted > LineSeconds;
-			if (ActionIndex < Actions.Num() && !bTimeOver)
+			// What comes after a cut action was thought up for a game in which nothing has happened: it is left undone.
+			const bool bCut = CutAfterSeconds >= 0.0 || bTimeOver;
+			if (ActionIndex < Actions.Num() && !bCut)
 			{
 				BeginAction(World);
 				return;
@@ -616,9 +671,9 @@ namespace AAHandsParts
 				{
 					Left += (Left.IsEmpty() ? TEXT("") : TEXT("; ")) + Actions[ActionIndex].Text;
 				}
-				Answer(TEXT("Not done, the time of this line is over: ") + Left);
+				Answer(TEXT("Not done any more: ") + Left + (bTimeOver ? TEXT("  (the time of this line is over)") : TEXT("")));
 			}
-			Answer(CutAfterSeconds >= 0.0 || bTimeOver ? TEXT("#cut") : TEXT("#done"));
+			Answer(bCut ? TEXT("#cut") : TEXT("#done"));
 			Enter(EPhase::Waiting);
 		}
 
@@ -709,8 +764,13 @@ namespace AAHandsParts
 		int32 ActionIndex = 0;
 		int32 ActionSteps = 0;
 		TArray<FIntPoint> MouseSteps;
-		/** Seconds of the action that were done when its time was over; below 0 if it was done to the end. */
+		/** Seconds of the action that were done when it was cut short, and why; below 0 if it was done to the end. */
 		double CutAfterSeconds = -1.0;
+		FString CutWhy;
+		/** The game had let go of fast time before the action began. */
+		bool bHadLetGo = false;
+		/** Keys of the action that stay down until its picture is taken. */
+		TArray<FKey> KeysAfterPicture;
 
 		FAAFingers Fingers;
 	};
