@@ -118,5 +118,5 @@ What they hold:
 - Nanite must not mix UVs (`lerp_u_vs` off): a number half way between two materials is a third material.
 - Unreal draws no backs of faces. The kit gives sheets without thickness a second side, and `kit/check.py` looks for holes.
 - Dark splinters on round shapes in a still picture are old shadows: Unreal keeps them while the sun stands still, also those it drew from coarse meshes during loading. `shot.ps1` draws them anew (`r.Shadow.Virtual.Cache.ForceInvalidateDirectional 1`). In the game the sun moves, so nothing is needed there.
-- After a change of material the first picture needs `-WarmupFrames 900`. Until the shaders are ready, Unreal draws everything in a dark gray stand-in, and says nothing.
+- After a change of material take a picture to throw away first, with `-WarmupFrames 1500`, and look at it. Until the shaders are ready, Unreal draws everything in a plain gray-brown stand-in, and says nothing. 1500 frames have been too few at times: then take it again.
 - How bright frost looks depends on what lies around it: the eye of the game gets used to the brightest things in the picture. Over a dark floor frost burns out to plain white; so `rows` and `single` have a floor nearly as bright as the snow of the valley.
