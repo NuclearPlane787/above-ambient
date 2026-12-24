@@ -5,6 +5,7 @@
 #include "AAGameSettings.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AANightSubsystem.h"
+#include "AASaveSubsystem.h"
 #include "AATimeOfDaySubsystem.h"
 #include "AboveAmbient.h"
 #include "Containers/Ticker.h"
@@ -710,6 +711,14 @@ void FAAEvening::ApplySwitch(UWorld* World)
 	Until = FMath::Clamp(Until < 12.0 ? Until + 24.0 : Until, Arrival, Morning);
 	FAAEvening Evening(*World, Choice);
 	const bool bWell = Evening.PlayUntil(Until);
+	// All those hours passed within one frame, so everything the survey said stood on the screen at once. Saved and
+	// loaded here, the game is the same to the last digit, and what was said before a load is no longer news.
+	UAASaveSubsystem* Saves = World->GetSubsystem<UAASaveSubsystem>();
+	FString Error;
+	if (Saves == nullptr || !Saves->LoadFromString(Saves->SaveToString(), Error))
+	{
+		UE_LOG(LogAboveAmbient, Warning, TEXT("AAScenario: evening %d could not be loaded again: %s"), Choice.Number, *Error);
+	}
 	UE_LOG(LogAboveAmbient, Display, TEXT("AAScenario: played evening %d until %s in %.1f s%s"), Choice.Number, *ClockOf(Until), Evening.WallSeconds,
 		bWell ? TEXT("") : *(TEXT("; ") + FString::Join(Evening.GetTrouble(), TEXT("; "))));
 }
