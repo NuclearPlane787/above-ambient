@@ -939,7 +939,7 @@ namespace AANightRuleTests
 		if (TestEqual(TEXT("And at once what the night asks for"), Trade.Besides.Num(), 1))
 		{
 			TestEqual(TEXT("in one breath"), Trade.Besides[0],
-				TEXT("Tonight from 17:30 to 07:30 the survey tests the workshop: iron without a break, 3 frames, no working machine below 80 % speed. The notice board in the hut, beside the door, keeps count."));
+				TEXT("Tonight from 17:30 to 07:30 the survey tests the workshop: iron without a break, 3 frames, no working machine below 80 % speed. The notice board in the hut, on the right as you come in, keeps count."));
 		}
 		Trade.Step();
 		TestEqual(TEXT("Said once"), Trade.Said.Num(), 1);

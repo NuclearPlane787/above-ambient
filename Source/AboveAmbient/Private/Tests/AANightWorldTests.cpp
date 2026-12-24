@@ -159,6 +159,24 @@ namespace AANightWorldTests
 		TestEqual(TEXT("At 17:30 a third"), Game.Night->GetMessages().Num(), 3);
 		TestTrue(TEXT("The test has begun, with what it asks"), Said(2).StartsWith(TEXT("The night's test has begun.")) && NamesTheRules(Said(2)));
 
+		// "On the right as you come in", held against the station as it stands. Seen from above, right of (x, y) is (-y, x).
+		TestTrue(TEXT("and where that hangs"), Said(1).Contains(TEXT("on the right as you come in")));
+		FNightWorld Station;
+		Station.Build->PlaceFieldStation(FIntVector::ZeroValue);
+		auto Find = [&Station](EAAPieceType Type) { return Station.Build->GetPieces().FindByPredicate([Type](const FAAPiece& Piece) { return Piece.Type == Type; }); };
+		const FAAPiece* Door = Find(EAAPieceType::DoorWall);
+		const FAAPiece* Floor = Find(EAAPieceType::Foundation);
+		const FAAPiece* Board = Station.Build->FindPiece(Station.Build->GetStationBoard());
+		FVector Low = FVector::ZeroVector;
+		FVector High = FVector::ZeroVector;
+		if (TestTrue(TEXT("The station has a door, a floor and a board"), Door && Floor && Board && AABuild::GetOpeningHole(*Door, Low, High)))
+		{
+			const FVector Threshold = (Low + High) * 0.5;
+			const FVector In = (AABuild::GetFootprintMiddle(*Floor) - Threshold).GetSafeNormal2D();
+			const FVector ToBoard = (AABuild::GetFootprintMiddle(*Board) - Threshold).GetSafeNormal2D();
+			TestTrue(TEXT("The board is on the right for who comes in"), ToBoard.X * -In.Y + ToBoard.Y * In.X > 0.7);
+		}
+
 		const TArray<FText> Asked = AANight::WhatIsAsked();
 		TestTrue(TEXT("The board's words have the same numbers"), Asked.Num() == 4
 			&& Asked[0].ToString().Contains(TEXT("from 17:30 to 07:30")) && Asked[1].ToString().Contains(TEXT("at least 97 % of the time"))

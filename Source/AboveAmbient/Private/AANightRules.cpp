@@ -455,7 +455,7 @@ TArray<FText> AANight::WhatIsAsked()
 
 FText AANight::AnnouncementText()
 {
-	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_Announced", "Tonight from {0} to {1} the survey tests the workshop: {2}. The notice board in the hut, beside the door, keeps count."),
+	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_Announced", "Tonight from {0} to {1} the survey tests the workshop: {2}. The notice board in the hut, on the right as you come in, keeps count."),
 		ClockText(FromHour), ClockText(ToHour), AskedInShort());
 }
 
