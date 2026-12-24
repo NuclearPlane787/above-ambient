@@ -128,6 +128,11 @@ namespace AASimTests
 	{
 		return Table.LoadFromJsonString(DataText(TEXT("items.json")), Components, OutError, FastTimeScale);
 	}
+	/** The building types with hearths that hold as much less heat, to go with LoadFastRecipes. */
+	inline bool LoadFastBuildings(FAABuildingTable& Table, FString& OutError)
+	{
+		return Table.LoadFromJsonString(DataText(TEXT("machines.json")), OutError, FastTimeScale);
+	}
 	inline bool LoadFastRecipes(FAARecipeTable& Table, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError)
 	{
 		return Table.LoadFromJsonString(DataText(TEXT("recipes.json")), Components, Items, Buildings, OutError, FastTimeScale);

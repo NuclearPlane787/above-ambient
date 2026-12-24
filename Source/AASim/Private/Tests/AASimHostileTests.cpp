@@ -1665,9 +1665,10 @@ bool FAAHostileSaveFieldSweepTest::RunTest(const FString& Parameters)
 namespace
 {
 	/**
-	 * A small world with what spec 003a added in it: walls, a machine with a cold band, a block of ice
-	 * part melted, a process machine with lots in its buffers and the item, building and recipe
-	 * tables, a belt of a tier with a path and hot lots on it, a water pipe frozen by a radiator, a
+	 * A small world with what specs 003a and 004 added in it: walls, a machine with a cold band, a block
+	 * of ice part melted, a process machine with lots in its buffers and the item, building and recipe
+	 * tables, a store with a bloomery that works from it and a stove, the free places of a machine and a store that
+	 * were removed, a belt of a tier with a path and hot lots on it, a water pipe frozen by a radiator, a
 	 * heat-traced pipe, a tank that has boiled and one part frozen. All of it in one heat chunk.
 	 */
 	struct FHostileFirstHour
@@ -1685,6 +1686,9 @@ namespace
 		FAACellBox Ice;
 		int32 ColdMachine = -1;
 		int32 Crusher = -1;
+		int32 Bloomery = -1;
+		int32 Stove = -1;
+		int32 Store = -1;
 		int32 WaterSink = -1;
 		int32 Exposed = -1;
 		int32 Traced = -1;
@@ -1702,13 +1706,39 @@ namespace
 		{
 			FString Error;
 			if (!LoadFastMaterials(Materials, Error) || !LoadFastWalls(Walls, Error) || !LoadFastFluids(Fluids, Error) || !Components.LoadDefault(Error) ||
-				!LoadFastItems(Items, Components, Error) || !Buildings.LoadDefault(Error) || !LoadFastRecipes(Recipes, Components, Items, Buildings, Error) ||
+				!LoadFastItems(Items, Components, Error) || !LoadFastBuildings(Buildings, Error) || !LoadFastRecipes(Recipes, Components, Items, Buildings, Error) ||
 				!Tiers.LoadDefault(Error) || !Thresholds.LoadDefault(Error))
 			{
 				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
 				return false;
 			}
 			return true;
+		}
+
+		/** A bloomery and a stove that work from a store, and the places of a press and of another store that are gone. */
+		bool BuildWorkshop(FAASimWorld& World)
+		{
+			FAAProcessSystem& P = World.Processes;
+			TArray<FAALot> Back;
+			const int32 Gone = P.AddStore();
+			Store = P.AddStore();
+			const int32 Press = P.AddMachine(World.Heat, Buildings.Find(TEXT("press")), HostileBox(8, 4, 1, 10, 6, 4), Body(Materials));
+			Bloomery = P.AddMachine(World.Heat, Buildings.Find(TEXT("shaft_furnace")), HostileBox(4, 8, 1, 6, 10, 4), Body(Materials));
+			Stove = P.AddMachine(World.Heat, Buildings.Find(TEXT("stove")), HostileBox(8, 6, 1, 9, 7, 2), Body(Materials));
+			const int32 Smelting = Recipes.Find(TEXT("iron_bloom"));
+			bool bOk = Press >= 0 && P.RemoveMachine(World.Heat, Press, Back) && P.RemoveStore(Gone, Back) && Back.Num() == 0 && Smelting >= 0;
+			bOk = bOk && P.LinkStore(Bloomery, Store) && P.LinkStore(Stove, Store) && P.SetRecipes(Bloomery, MakeArrayView(&Smelting, 1)) && P.SetHearthKelvin(Bloomery, 1573.15);
+			for (int32 Input = 0; bOk && Input < Recipes[Smelting].Inputs.Num(); ++Input)
+			{
+				FAALot Goods = Items.MakeLot(Recipes[Smelting].Inputs[Input].Item, 10.0 * Recipes[Smelting].Inputs[Input].Amount);
+				bOk = P.Put(Store, Goods) > 0.0;
+			}
+			for (const TCHAR* Fuel : { TEXT("timber"), TEXT("charcoal"), TEXT("coal") })
+			{
+				FAALot Goods = Items.MakeLot(Items.Find(Fuel), 100.0);
+				bOk = bOk && P.Put(Store, Goods) > 0.0;
+			}
+			return bOk;
 		}
 
 		bool Build(FAutomationTestBase& Test, FAASimWorld& World)
@@ -1730,6 +1760,7 @@ namespace
 			Crusher = Crushing >= 0 ? World.Processes.AddMachine(Heat, Recipes[Crushing].Building, CrusherBox, Body(Materials)) : -1;
 			World.Processes.SetRecipes(Crusher, MakeArrayView(&Crushing, 1));
 			Heat.SetTemperature(CrusherBox, 293.15f);
+			const bool bWorkshop = BuildWorkshop(World);
 
 			FAAFluidSystem& F = World.Fluids;
 			F.Init(Fluids);
@@ -1768,7 +1799,7 @@ namespace
 			const bool bPath = Belts.SetBeltPath(Belt, FIntVector(3, 13, 2), FIntVector(10, 13, 2));
 			Bloom = Items.Find(TEXT("iron_bloom"));
 			Ore = Items.MakeLot(Items.Find(TEXT("hematite_ore")), 400.0);
-			return Test.TestTrue(TEXT("The first-hour world is built"), bWalls && bTables && bComponents && bTrace && bPath && ColdMachine >= 0 && Crusher >= 0 &&
+			return Test.TestTrue(TEXT("The first-hour world is built"), bWalls && bTables && bWorkshop && bComponents && bTrace && bPath && ColdMachine >= 0 && Crusher >= 0 &&
 				Exposed >= 0 && Traced >= 0 && Boiler >= 0 && Slush >= 0 && OilPipe >= 0 && Belt >= 0 && Bloom >= 0);
 		}
 
@@ -1822,13 +1853,17 @@ bool FAAHostileSaveFieldSweepFirstHourTest::RunTest(const FString& Parameters)
 	}
 	// The world has in it what the sweep is meant to cover.
 	const FAAProcessMachine& Made = Source.Processes.GetMachine(S.Crusher);
-	AddInfo(FString::Printf(TEXT("first-hour world after 40 s: %lld wall faces; ice %.0f %% melted; cold machine state %d speed %.2f; crusher %lld batches, progress %.2f; exposed pipe %.0f %% frozen at %.2f K; traced pipe %.2f K; %.4f m3 boiled off; slush tank %.0f %% frozen; belt holds %.1f, lots on it carry heat"),
+	const FAAProcessMachine& Bloomery = Source.Processes.GetMachine(S.Bloomery);
+	const FAAProcessMachine& Stove = Source.Processes.GetMachine(S.Stove);
+	AddInfo(FString::Printf(TEXT("first-hour world after 40 s: %lld wall faces; ice %.0f %% melted; cold machine state %d speed %.2f; crusher %lld batches, progress %.2f; bloomery state %d at %.0f K, progress %.2f; stove %.1f kW; exposed pipe %.0f %% frozen at %.2f K; traced pipe %.2f K; %.4f m3 boiled off; slush tank %.0f %% frozen; belt holds %.1f, lots on it carry heat"),
 		Heat.NumWallFaces(), 100.0 * Heat.GetMeltedFraction(FIntVector(12, 12, 1)), static_cast<int32>(Heat.GetMachine(S.ColdMachine).State), Heat.GetMachine(S.ColdMachine).Speed,
-		Made.Batches, Made.Progress, 100.0 * F.GetSegment(S.Exposed).Frozen, F.GetSegment(S.Exposed).Temperature, F.GetSegment(S.Traced).Temperature,
+		Made.Batches, Made.Progress, static_cast<int32>(Bloomery.State), Source.Processes.GetHearthKelvin(S.Bloomery), Bloomery.Progress, Stove.FireWatts / 1000.0, 100.0 * F.GetSegment(S.Exposed).Frozen, F.GetSegment(S.Exposed).Temperature, F.GetSegment(S.Traced).Temperature,
 		F.GetVolumeVented(), 100.0 * F.GetNode(S.Slush).Frozen, Belts.GetQuantityHeld()));
 	TestTrue(TEXT("It has walls, ice part melted and a pipe part frozen"), Heat.NumWallFaces() > 0 && Heat.GetMeltedFraction(FIntVector(12, 12, 1)) > 0.0 &&
 		Heat.GetMeltedFraction(FIntVector(12, 12, 1)) < 1.0 && F.GetSegment(S.Exposed).Frozen > 0.0);
 	TestTrue(TEXT("It has a process machine at work with lots in its buffers"), (Made.Batches > 0 || Made.Progress > 0.0) && Source.Processes.GetMassInBuffers() > 0.0);
+	TestTrue(TEXT("It has a bloomery with a batch in hand, a stove that burns, a store with goods, and free places"), Bloomery.Batch.Num() == 2 && Bloomery.Progress > 0.0 && Bloomery.State == EAAProcessState::Running &&
+		Stove.FireWatts > 0.0 && Stove.Firebox.Num() > 0 && Source.Processes.GetMassInStores() > 100.0 && !Source.Processes.IsMachine(1) && Source.Processes.IsMachine(3) && !Source.Processes.IsStore(0));
 	TestTrue(TEXT("It has steam vented, heat traced, a tank part frozen and lots on a belt"), F.GetVolumeVented() > 0.0 && F.GetEnergyTraced() > 0.0 &&
 		F.GetNode(S.Slush).Frozen > 0.0 && F.GetNode(S.Slush).Frozen < 1.0 && Belts.GetQuantityHeld() > 0.0);
 
@@ -1901,7 +1936,7 @@ bool FAAHostileSaveFieldSweepFirstHourTest::RunTest(const FString& Parameters)
 }
 
 /**
- * Bad inputs to the calls spec 003a added, at random, on the first-hour world while it runs.
+ * Bad inputs to the calls specs 003a and 004 added, at random, on the first-hour world while it runs.
  *
  * Each seed builds the world and runs it for 60 ticks. Before every step, four calls picked at
  * random are made with arguments picked at random from a list of the worst there are: NaN,
@@ -1981,7 +2016,11 @@ bool FAAHostileFirstHourBadInputsTest::RunTest(const FString& Parameters)
 		{
 			for (int32 Call = 0; Call < 4 && bSeedOk; ++Call)
 			{
-				LastCall = Random.RandRange(0, 21);
+				LastCall = Random.RandRange(0, 28);
+				FAAProcessSystem& P = World.Processes;
+				const auto Machine = [&]() { return Random.RandRange(0, 2) == 0 ? I() : Random.RandRange(0, P.NumMachines() - 1); };
+				const auto Store = [&]() { return Random.RandRange(0, 2) == 0 ? I() : Random.RandRange(0, P.NumStores() - 1); };
+				TArray<FAALot> Back;
 				double Answer = 0.0;   // what the call returned, where it returns a number: must be finite
 				bool bTook = false;    // the call said it did something
 				switch (LastCall)
@@ -2086,7 +2125,27 @@ bool FAAHostileFirstHourBadInputsTest::RunTest(const FString& Parameters)
 					Answer = (bWasValid && !AALots::IsValid(L, S.Components.Num())) ? HostileNaN : 0.0;  // a valid lot stays one
 					break;
 				}
+				case 21: { FAALot L = Lot(); Answer = P.Put(Store(), L); bTook = Answer > 0.0; break; }
+				case 22: Back.Add(P.Take(Store(), Random.RandRange(0, 1) == 0 ? I() : Random.RandRange(0, S.Items.Num() - 1), D())); bTook = Back.Last().Quantity > 0.0; break;
+				case 23: bTook = P.LinkStore(Machine(), Store()); break;
+				case 24:
+				{
+					TArray<int32> List;
+					for (int32 Num = Random.RandRange(0, 3); Num > 0; --Num)
+					{
+						List.Add(Random.RandRange(0, 2) == 0 ? I() : Random.RandRange(0, S.Recipes.Num() - 1));
+					}
+					bTook = P.SetRecipes(Machine(), List, Random.RandRange(0, 1) == 0 ? &Back : nullptr);
+					break;
+				}
+				case 25: bTook = P.SetMachineOn(World.Heat, Machine(), Random.RandRange(0, 1) == 0); break;
+				case 26: bTook = P.SetHearthKelvin(Machine(), D()); break;
+				case 27: bTook = Random.RandRange(0, 3) == 0 && (Random.RandRange(0, 1) == 0 ? P.RemoveMachine(World.Heat, Machine(), Back) : P.RemoveStore(Store(), Back)); break;
 				default: { FAALot Taken; World.Belts.PopOutput(Random.RandRange(0, 1) == 0 ? S.BeltOut : I(), Taken); break; }
+				}
+				for (const FAALot& L : Back)
+				{
+					Answer = AALots::IsValid(L, S.Components.Num()) ? Answer : HostileNaN;  // whatever comes back is a valid lot
 				}
 				if (bTook)
 				{

@@ -38,7 +38,7 @@
       "reactions": [ { "extent": 0.95, "from": { "calcite": 100.086 }, "to": { "lime": 56.077, "carbon_dioxide": 44.009 } } ],
       "outputs": [ { "item": "quicklime", "amount": 29.0, "rest": true } ],
       "vent": { "takes": { "carbon_dioxide": 1.0 } },
-      "about": "Takes heat: the kiln has to be kept hot from outside (fuel is not simulated yet)." },
+      "about": "Takes more heat than any other firing: the kiln burns half as much again as for bricks." },
 
     { "name": "crushed_ore", "building": "crusher",
       "inputs": [ { "item": "hematite_ore", "amount": 50.0 } ],

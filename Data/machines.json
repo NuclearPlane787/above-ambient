@@ -1,10 +1,14 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER machine data (spec 003a, stages D and E). Real game content comes later from Shane. 'defaults' are the temperatures a machine responds to when nothing more specific is given. Hot side: above t_warn it slows linearly, at t_trip it trips, and it restarts below t_reset. Cold side: below t_cold it slows linearly, at t_freeze it stops, and it restarts only above t_freeze + freeze_reset_margin. Speed = hot factor x cold factor, from 0 to 1. The temperature is that of the air that touches the machine (spec 004, A4). 'types' are the kinds of process building a recipe can name. A type may give any of the six temperatures (the rest come from 'defaults'; t_cold 0 means no cold band). 'buffer_batches' is how many batches each input and output buffer holds. 'heat_mass_kg' is the part of the machine that warms and cools with the room, as steel of 490 J/(kg K).",
+  "about": "PLACEHOLDER machine data (spec 003a, stages D and E). Real game content comes later from Shane. 'defaults' are the temperatures a machine responds to when nothing more specific is given. Hot side: above t_warn it slows linearly, at t_trip it trips, and it restarts below t_reset. Cold side: below t_cold it slows linearly, at t_freeze it stops, and it restarts only above t_freeze + freeze_reset_margin. Speed = hot factor x cold factor, from 0 to 1. The temperature is that of the air that touches the machine (spec 004, A4). 'types' are the kinds of process building a recipe can name. A type may give any of the six temperatures (the rest come from 'defaults'; t_cold 0 means no cold band). With 'temperature_limits' false neither heat nor cold ever slows or stops it. 'buffer_batches' is how many batches each input and output buffer holds; only a machine without a store uses them. 'heat_mass_kg' is the part of the machine that warms and cools with the room, as steel of 490 J/(kg K). 'fire' (spec 004, A5): the building burns 'fuels' (items with a fuel_heat, first choice first), at most 'most_watts' of heat, of which 'flue_share' is lost up the flue at once. With 'hearth_heat_capacity' it has a hearth, one temperature inside it that recipe windows go by; the hearth loses heat through 'shell_conductance' to the machine's own cells and from there to the room. Without a hearth (a stove) the fire heats the machine's own cells.",
   "units": {
     "t_warn": "K", "t_trip": "K", "t_reset": "K", "t_cold": "K", "t_freeze": "K",
     "freeze_reset_margin": "K (a difference)",
     "heat_mass_kg": "kg",
+    "most_watts": "W: real watts, what the fuel gives, before the flue",
+    "flue_share": "0..1",
+    "hearth_heat_capacity": "J/K, before the time scale: 36,000 counts as 1,000 on the game's clock",
+    "shell_conductance": "W/K, hearth to machine",
     "buffer_batches": "batches"
   },
   "defaults": {
@@ -17,12 +21,17 @@
     "about": "70 C, 90 C and 50 C on the hot side (as in the spec 002 benchmarks); -5 C, -20 C and a restart above -15 C on the cold side."
   },
   "types": [
-    { "name": "kiln",          "t_warn": 1573.15, "t_trip": 1773.15, "t_reset": 1473.15, "t_cold": 0.0, "t_freeze": 0.0, "freeze_reset_margin": 0.0,
-      "heat_mass_kg": 1000.0, "buffer_batches": 4, "about": "Built to be hot; does not mind the cold." },
+    { "name": "kiln",          "temperature_limits": false, "heat_mass_kg": 1000.0, "buffer_batches": 4,
+      "fire": { "fuels": ["timber", "charcoal", "coal"], "most_watts": 50000.0, "flue_share": 0.3, "hearth_heat_capacity": 36000.0, "shell_conductance": 16.7 },
+      "about": "Built to be hot; does not mind the cold." },
     { "name": "crusher",       "heat_mass_kg": 1200.0, "buffer_batches": 4 },
-    { "name": "shaft_furnace", "t_warn": 1873.15, "t_trip": 2073.15, "t_reset": 1773.15, "t_cold": 0.0, "t_freeze": 0.0, "freeze_reset_margin": 0.0,
-      "heat_mass_kg": 600.0, "buffer_batches": 4, "about": "A bloomery. Built to be hot; does not mind the cold." },
+    { "name": "shaft_furnace", "temperature_limits": false, "heat_mass_kg": 600.0, "buffer_batches": 4,
+      "fire": { "fuels": ["charcoal"], "most_watts": 70000.0, "flue_share": 0.0, "hearth_heat_capacity": 144000.0, "shell_conductance": 15.6 },
+      "about": "A bloomery. Built to be hot; does not mind the cold." },
     { "name": "press",         "heat_mass_kg": 1600.0, "buffer_batches": 4 },
-    { "name": "assembler",     "heat_mass_kg": 600.0, "buffer_batches": 4 }
+    { "name": "assembler",     "heat_mass_kg": 600.0, "buffer_batches": 4 },
+    { "name": "stove",         "temperature_limits": false, "heat_mass_kg": 100.0,
+      "fire": { "fuels": ["timber", "charcoal", "coal"], "most_watts": 10000.0, "flue_share": 0.0 },
+      "about": "Makes nothing but heat: it burns while it is switched on and has fuel." }
   ]
 }

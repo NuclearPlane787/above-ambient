@@ -3,13 +3,14 @@
   "about": "PLACEHOLDER items for Era 1 (spec 003a, stage E). Which items the game has, their names and every number come later from Shane; ore names may change. An item is 'bulk' (a lot's quantity is in kg; bulk_density is kg per m3 of loose pile, which is what a belt carries) or a 'part' (quantity in pieces; mass and volume per piece). 'composition' is what a fresh lot of the item is made of, by mass, in components of components.json; a lot that comes out of a recipe has the composition the recipe gave it. Densities, masses and specific heats are real-world values or plain guesses; the loader divides specific heats by the time scale in scale.json (a lot carries its temperature as energy). The masses of iron goods are such that a batch gives whole pieces (spec 004, A6): 1 bloom of 18 kg makes 2 bars and slag, 1 bar 1 plate and 5 rods, 2 plates and 4 rods a frame, 3 wires and a plate a coil. Add new items at the end: lots refer to them by position.",
   "units": {
     "specific_heat": "J/(kg K), before the time scale",
+    "fuel_heat": "J/kg, before the time scale: what burning it gives (only what a fire can burn has it)",
     "bulk_density": "kg/m3",
     "mass_per_piece": "kg",
     "volume_per_piece": "m3"
   },
   "items": [
-    { "name": "timber",           "kind": "bulk", "bulk_density": 450.0,  "specific_heat": 1700.0, "composition": { "wood": 0.79, "water": 0.20, "trace": 0.01 } },
-    { "name": "charcoal",         "kind": "bulk", "bulk_density": 250.0,  "specific_heat": 1000.0, "composition": { "carbon": 0.96, "trace": 0.04 } },
+    { "name": "timber",           "kind": "bulk", "bulk_density": 450.0,  "specific_heat": 1700.0, "fuel_heat": 15.0e6, "composition": { "wood": 0.79, "water": 0.20, "trace": 0.01 } },
+    { "name": "charcoal",         "kind": "bulk", "bulk_density": 250.0,  "specific_heat": 1000.0, "fuel_heat": 30.0e6, "composition": { "carbon": 0.96, "trace": 0.04 } },
     { "name": "clay",             "kind": "bulk", "bulk_density": 1600.0, "specific_heat": 900.0, "composition": { "kaolinite": 0.60, "quartz": 0.25, "water": 0.15 } },
     { "name": "brick",            "kind": "part", "mass_per_piece": 2.5,  "volume_per_piece": 0.0015,  "specific_heat": 840.0, "composition": { "fired_clay": 0.67, "quartz": 0.33 } },
     { "name": "limestone",        "kind": "bulk", "bulk_density": 1500.0, "specific_heat": 910.0, "composition": { "calcite": 0.95, "quartz": 0.05 } },
@@ -25,6 +26,7 @@
     { "name": "soft_copper",      "kind": "part", "mass_per_piece": 5.0,  "volume_per_piece": 0.00056, "specific_heat": 385.0, "composition": { "copper": 0.95, "quartz": 0.05 } },
     { "name": "copper_wire",      "kind": "part", "mass_per_piece": 1.0,  "volume_per_piece": 0.00025, "specific_heat": 385.0, "composition": { "copper": 0.95, "quartz": 0.05 } },
     { "name": "frame",            "kind": "part", "mass_per_piece": 10.5, "volume_per_piece": 0.03,    "specific_heat": 450.0, "composition": { "iron": 0.95, "quartz": 0.02, "hematite": 0.01, "carbon": 0.02 } },
-    { "name": "coil",             "kind": "part", "mass_per_piece": 6.75, "volume_per_piece": 0.002,   "specific_heat": 430.0, "composition": { "copper": 0.36, "iron": 0.59, "quartz": 0.03, "hematite": 0.01, "carbon": 0.01 } }
+    { "name": "coil",             "kind": "part", "mass_per_piece": 6.75, "volume_per_piece": 0.002,   "specific_heat": 430.0, "composition": { "copper": 0.36, "iron": 0.59, "quartz": 0.03, "hematite": 0.01, "carbon": 0.01 } },
+    { "name": "coal",             "kind": "bulk", "bulk_density": 850.0,  "specific_heat": 1300.0, "fuel_heat": 25.0e6, "composition": { "coal": 0.90, "trace": 0.10 } }
   ]
 }

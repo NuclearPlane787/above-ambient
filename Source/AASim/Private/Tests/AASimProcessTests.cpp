@@ -55,6 +55,52 @@ bool FAAProcessDataTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The press has the cold band"), D.Buildings[D.Buildings.Find(TEXT("press"))].Thresholds.TCold > 0.0f);
 	TestTrue(TEXT("The kiln has none"), D.Buildings[D.Buildings.Find(TEXT("kiln"))].Thresholds.TCold == 0.0f);
 
+	// The fires of spec 004, A5, and what they burn.
+	{
+		struct FFireOf
+		{
+			const TCHAR* Building;
+			double MostWatts;
+			double FlueShare;
+			double HearthHeatCapacity;  // on the game's clock
+			double ShellConductance;
+			double HeatMassKg;
+			TArray<FString> Fuels;
+		};
+		const TArray<FString> Any = { TEXT("timber"), TEXT("charcoal"), TEXT("coal") };
+		const FFireOf Fires[] = { { TEXT("stove"), 10000.0, 0.0, 0.0, 0.0, 100.0, Any }, { TEXT("kiln"), 50000.0, 0.3, 1000.0, 16.7, 1000.0, Any },
+			{ TEXT("shaft_furnace"), 70000.0, 0.0, 4000.0, 15.6, 600.0, { TEXT("charcoal") } } };
+		for (const FFireOf& Expected : Fires)
+		{
+			const int32 Building = D.Buildings.Find(Expected.Building);
+			if (!TestTrue(FString::Printf(TEXT("There is a %s"), Expected.Building), Building >= 0))
+			{
+				return false;
+			}
+			const FAABuildingType& Type = D.Buildings[Building];
+			TestTrue(FString::Printf(TEXT("The fire of the %s is the spec's"), Expected.Building), Type.Fire.Exists() && Type.Fire.MostWatts == Expected.MostWatts && Type.Fire.FlueShare == Expected.FlueShare &&
+				FMath::Abs(Type.Fire.HearthHeatCapacity - Expected.HearthHeatCapacity) <= 1.0e-9 * Expected.HearthHeatCapacity && Type.Fire.ShellConductance == Expected.ShellConductance && Type.Fire.Fuels == Expected.Fuels);
+			TestEqual(FString::Printf(TEXT("...and the heat mass of the %s"), Expected.Building), Type.HeatMassKg, Expected.HeatMassKg);
+			TestTrue(FString::Printf(TEXT("Neither heat nor cold stops a %s"), Expected.Building), Type.Thresholds.TWarn == AALimits::MaxTemperature && Type.Thresholds.TFreeze == 0.0f && Type.Thresholds.TCold == 0.0f);
+		}
+		for (const TCHAR* Name : { TEXT("crusher"), TEXT("press"), TEXT("assembler") })
+		{
+			const FAABuildingType& Type = D.Buildings[D.Buildings.Find(Name)];
+			TestTrue(FString::Printf(TEXT("A %s has no fire and the default temperatures"), Name), !Type.Fire.Exists() && Type.Thresholds.TWarn == 343.15f && Type.Thresholds.TFreeze == 253.15f);
+		}
+		const auto FuelHeat = [&](const TCHAR* Item) { return D.Items[D.Items.Find(Item)].FuelHeat * D.TimeScale; };
+		TestEqual(TEXT("Timber gives 15 MJ/kg, before the time scale"), FuelHeat(TEXT("timber")), 15.0e6, 1.0e-3);
+		TestEqual(TEXT("Charcoal 30"), FuelHeat(TEXT("charcoal")), 30.0e6, 1.0e-3);
+		TestEqual(TEXT("Coal 25"), FuelHeat(TEXT("coal")), 25.0e6, 1.0e-3);
+		int32 NumFuels = 0;
+		for (int32 Index = 0; Index < D.Items.Num(); ++Index)
+		{
+			NumFuels += D.Items[Index].FuelHeat > 0.0 ? 1 : 0;
+		}
+		TestEqual(TEXT("...and nothing else burns"), NumFuels, 3);
+		TestTrue(TEXT("Coal is the last item, and the last component"), D.Items.Find(TEXT("coal")) == D.Items.Num() - 1 && D.Components.Find(TEXT("coal")) == D.Components.Num() - 1);
+	}
+
 	// Items: bulk and part.
 	const int32 Charcoal = D.Items.Find(TEXT("charcoal"));
 	const int32 Crushed = D.Items.Find(TEXT("crushed_hematite"));
@@ -184,8 +230,8 @@ bool FAAProcessDataTest::RunTest(const FString& Parameters)
  * compositions and with a lopsided one: for every component,
  *     in - used up by reactions + made by reactions = into outputs + vented,
  * the reactions make exactly the mass they use, and in = out + vented in total.
- * Part 2, five batches through a process machine: what was offered is in the input buffers, in
- * the output buffers, taken out or vented, and the vent's books per component add up.
+ * Part 2, five batches through a process machine, with fuel to burn if it has a hearth: what was offered
+ * is in the machine, taken out, vented or burnt, and the vent's books per component add up.
  * Tolerances: 1e-12 of the batch for totals; 1e-9 of the batch per component (an output that
  * would be 100 % one component keeps a 1e-12 trace, which moves that much between two components).
  */
@@ -322,13 +368,19 @@ bool FAAProcessMassTest::RunTest(const FString& Parameters)
 		{
 			continue;
 		}
-		// Five batches of every input, offered as the machine takes them.
+		// Five batches of every input, offered as the machine takes them, and fuel on top for a hearth.
 		TArray<FAALot> Supply;
 		double Offered = 0.0;
 		for (const FAARecipeInput& Input : R.Inputs)
 		{
 			Supply.Add(D.Items.MakeLot(Input.Item, 5.0 * Input.Amount));
 			Offered += D.Items.MassOf(Supply.Last());
+		}
+		const bool bHearth = D.Buildings[R.Building].Fire.HasHearth();
+		if (bHearth)
+		{
+			Supply.Add(D.Items.MakeLot(Processes.GetFuels(R.Building)[0], 600.0));
+			Offered += 600.0;
 		}
 		double TakenOut = 0.0;
 		double EnergyOffered = 0.0;
@@ -376,10 +428,10 @@ bool FAAProcessMassTest::RunTest(const FString& Parameters)
 		{
 			LeftInSupply += D.Items.MassOf(Lot);
 		}
-		const double Accounted = LeftInSupply + Processes.GetMassInBuffers() + TakenOut + Processes.GetMassVented();
+		const double Accounted = LeftInSupply + Processes.GetMassInBuffers() + TakenOut + Processes.GetMassVented() + Processes.GetMassBurnt();
 		const double Error = FMath::Abs(Offered - Accounted) / Offered;
 		WorstMachine = FMath::Max(WorstMachine, Error);
-		TestTrue(FString::Printf(TEXT("%s: offered = left + in buffers + taken out + vented (%.6f against %.6f kg)"), *R.Name, Offered, Accounted), Error <= 1.0e-12);
+		TestTrue(FString::Printf(TEXT("%s: offered = left + in the machine + taken out + vented + burnt (%.6f against %.6f kg)"), *R.Name, Offered, Accounted), Error <= 1.0e-12);
 		TestTrue(FString::Printf(TEXT("%s: the machine's own books agree with the system's"), *R.Name),
 			M.MassIn == Processes.GetMassIn() && M.MassOut == Processes.GetMassOut() && M.MassVented == Processes.GetMassVented());
 		TestTrue(FString::Printf(TEXT("%s: mass in = mass out + vented over five batches"), *R.Name),
@@ -394,8 +446,14 @@ bool FAAProcessMassTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s: five batches gave five times the recipe's heat (%.6g against %.6g J)"), *R.Name, M.HeatJoules, 5.0 * R.HeatJoules),
 			FMath::Abs(M.HeatJoules - 5.0 * R.HeatJoules) <= 1.0e-9 * FMath::Max(FMath::Abs(5.0 * R.HeatJoules), 1.0));
 		// Since stage F the heat world also books what the lots brought in or carried off (hot charging).
+		// With a hearth both go into that, and the heat world gets what passes the shell.
+		const double IntoCells = bHearth ? M.ShellJoules : M.HeatJoules + M.LotHeatJoules;
 		TestTrue(FString::Printf(TEXT("%s: and the heat world booked it, with the heat the lots brought, as energy from machines"), *R.Name),
-			FMath::Abs(Heat.GetEnergyFromMachines() - (M.HeatJoules + M.LotHeatJoules)) <= 1.0e-9 * FMath::Max(FMath::Abs(M.HeatJoules) + FMath::Abs(M.LotHeatJoules), 1.0));
+			FMath::Abs(Heat.GetEnergyFromMachines() - IntoCells) <= 1.0e-9 * FMath::Max(FMath::Abs(M.HeatJoules) + FMath::Abs(M.LotHeatJoules), 1.0));
+		TestTrue(FString::Printf(TEXT("%s: the hearth's books close (%.2e)"), *R.Name, HearthBooksError(M)), !bHearth || HearthBooksError(M) <= 1.0e-12);
+		// A batch that gives more than the shell loses needs no fuel once the hearth is hot.
+		const bool bNeedsFuel = bHearth && R.HeatJoules / R.BatchSeconds < 5000.0;
+		TestTrue(FString::Printf(TEXT("%s: it burns only what it needs (%.0f J)"), *R.Name, M.FuelJoules), (M.FuelJoules > 0.0) == bNeedsFuel && (M.ShellJoules > 0.0) == bHearth);
 		// Heat books of the lots: what was offered = what is left, in buffers and taken out, plus what went into the cells and up the vent.
 		const double EnergyAccounted = EnergyLeftInSupply() + Processes.GetEnergyInBuffers() + EnergyTakenOut + M.LotHeatJoules + Processes.GetEnergyVented();
 		TestTrue(FString::Printf(TEXT("%s: the lots' heat is accounted for (%.6g of %.6g J; %.6g J into the cells, %.6g J up the vent)"), *R.Name, EnergyAccounted, EnergyOffered, M.LotHeatJoules, Processes.GetEnergyVented()),
@@ -409,8 +467,8 @@ bool FAAProcessMassTest::RunTest(const FString& Parameters)
  * A line of crusher, bloomery and press makes wrought iron from hematite ore and charcoal.
  *
  * Three machines in one heat world. Lots are carried from one machine's output to the next one's
- * input by hand each step (belts carry lots by volume from stage F). The furnace starts at
- * 1,450 K in a world that conducts nothing, so it stays in its window.
+ * input by hand each step (belts carry lots by volume from stage F). The furnace's hearth starts at
+ * 1,450 K, and has charcoal to burn besides its batches.
  * Checked: bars come out; each step is purer in iron than the one before; every kilogram is
  * accounted for (1e-12 of what was supplied); and the iron in the products is exactly the iron
  * the reacted hematite holds (4 Fe per 2 Fe2O3 by mass, 1e-9).
@@ -442,8 +500,8 @@ bool FAAProcessLineTest::RunTest(const FString& Parameters)
 	const int32 Hematite = D.Components.Find(TEXT("hematite"));
 	const int32 Iron = D.Components.Find(TEXT("iron"));
 	FAALot OreSupply = D.Items.MakeLot(Ore, 200.0);
-	FAALot CharcoalSupply = D.Items.MakeLot(Charcoal, 100.0);
-	const double Supplied = 300.0;
+	FAALot CharcoalSupply = D.Items.MakeLot(Charcoal, 160.0);  // 100 for five batches, the rest to burn
+	const double Supplied = 360.0;
 	const double HematiteSupplied = ComponentMass(D.Items, OreSupply, Hematite);
 
 	FAALot Bars;      // collected from the press
@@ -453,6 +511,7 @@ bool FAAProcessLineTest::RunTest(const FString& Parameters)
 	double BloomIron = 0.0;  // iron fraction of the blooms, as they left the furnace
 	const float Dt = 1.0f;
 	int32 FirstBarStep = -1;
+	bool bInWindow = true;
 	const int32 Steps = 1700;  // count cap: 5 furnace batches of 240 s, then pressing
 	for (int32 Step = 0; Step < Steps; ++Step)
 	{
@@ -483,22 +542,25 @@ bool FAAProcessLineTest::RunTest(const FString& Parameters)
 		{
 			FirstBarStep = Step;
 		}
+		const FAAProcessMachine& Working = Processes.GetMachine(Furnace);
+		const double Hearth = Processes.GetHearthKelvin(Furnace);
+		bInWindow &= Working.State != EAAProcessState::Running || (Hearth >= D.Recipes[Working.Recipe].TMin && Hearth <= D.Recipes[Working.Recipe].TMax);
 	}
 
 	const FAAProcessMachine& F = Processes.GetMachine(Furnace);
 	const FAAProcessMachine& P = Processes.GetMachine(Press);
 	const double BarMass = D.Items.MassOf(Bars);
 	const double BarIron = Bars.Composition.GetFraction(Iron);
-	AddInfo(FString::Printf(TEXT("from 200 kg of ore and 100 kg of charcoal: crusher %lld batches, furnace %lld, press %lld; %.3f bars (%.2f kg) at %.2f %% iron, first after %d s; blooms were %.2f %% iron; %.2f kg of slag; %.2f kg vented; furnace at %.1f K"),
-		Processes.GetMachine(Crusher).Batches, F.Batches, P.Batches, Bars.Quantity, BarMass, 100.0 * BarIron, FirstBarStep, 100.0 * BloomIron,
-		Slag.Quantity, Processes.GetMassVented(), Heat.GetMachine(F.HeatMachine).MeanTemperature));
+	AddInfo(FString::Printf(TEXT("from 200 kg of ore and 100 kg of charcoal (and %.2f kg burnt): crusher %lld batches, furnace %lld, press %lld; %.3f bars (%.2f kg) at %.2f %% iron, first after %d s; blooms were %.2f %% iron; %.2f kg of slag; %.2f kg vented; furnace at %.1f K"),
+		Processes.GetMassBurnt(), Processes.GetMachine(Crusher).Batches, F.Batches, P.Batches, Bars.Quantity, BarMass, 100.0 * BarIron, FirstBarStep, 100.0 * BloomIron,
+		Slag.Quantity, Processes.GetMassVented(), Processes.GetHearthKelvin(Furnace)));
 	TestEqual(TEXT("The crusher crushed all the ore"), Processes.GetMachine(Crusher).Batches, static_cast<int64>(4));
 	TestEqual(TEXT("The furnace made five batches"), F.Batches, static_cast<int64>(5));
 	TestTrue(TEXT("The press pressed at least four blooms"), P.Batches >= 4);
 	TestTrue(TEXT("Wrought iron bars came out"), Bars.Quantity > 5.0 && Bars.Item == D.Items.Find(TEXT("wrought_iron_bar")));
 	TestTrue(TEXT("The ore holds no iron metal, the bloom mostly iron"), D.Items[Ore].Composition.GetFraction(Iron) == 0.0 && BloomIron > 0.8);
 	TestTrue(FString::Printf(TEXT("Pressing is a purity step: bars %.4f iron against blooms %.4f"), BarIron, BloomIron), BarIron > BloomIron + 0.02);
-	TestTrue(TEXT("The furnace stayed in its window"), F.State != EAAProcessState::OutsideWindow);
+	TestTrue(TEXT("The furnace's hearth was in its window whenever it worked"), bInWindow);
 
 	// Every kilogram.
 	double InHandMass = 0.0;
@@ -507,7 +569,7 @@ bool FAAProcessLineTest::RunTest(const FString& Parameters)
 		InHandMass += D.Items.MassOf(Lot);
 	}
 	const double Accounted = D.Items.MassOf(OreSupply) + D.Items.MassOf(CharcoalSupply) + InHandMass + Processes.GetMassInBuffers() +
-		BarMass + D.Items.MassOf(Slag) + Processes.GetMassVented();
+		BarMass + D.Items.MassOf(Slag) + Processes.GetMassVented() + Processes.GetMassBurnt();
 	TestTrue(FString::Printf(TEXT("Every kilogram is accounted for (%.9f of %.9f kg)"), Accounted, Supplied), FMath::Abs(Accounted - Supplied) <= 1.0e-12 * Supplied);
 
 	// Iron: what the reacted hematite holds, and nothing else.
@@ -540,7 +602,7 @@ bool FAAProcessLineTest::RunTest(const FString& Parameters)
 
 /**
  * A cold machine runs slower; outside its window a machine stops; and the other reasons a
- * machine waits (no input, output full, frozen).
+ * machine waits (no input, no fuel, output full, frozen, switched off).
  *
  * Tolerances: a batch is done when the seconds that passed, each counted at the speed the press had
  * in it, add up to the batch time, within one step of 1 s.
@@ -614,15 +676,81 @@ bool FAAProcessStatesTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("The outputs are plate and rod"), Plates.Item == D.Items.Find(TEXT("iron_plate")) && Rods.Item == D.Items.Find(TEXT("iron_rod")));
 	}
 
-	// ---- Window: a charcoal kiln below, inside and above its window. ----
+	// ---- Window: a kiln that burns bricks, below, inside and above their window. Its hearth decides, not its body. ----
+	{
+		FAAHeatWorld Heat;
+		D.InitHeat(Heat);
+		FAAProcessSystem Processes;
+		Processes.Init(D.Components, D.Items, D.Buildings, D.Recipes);
+		const FAARecipe& R = D.Recipes[D.Recipes.Find(TEXT("bricks"))];
+		const FAACellBox Box = PBox(4, 4, 4, 10, 10, 10);
+		const int32 Kiln = D.AddMachine(Processes, Heat, TEXT("bricks"), Box, 300.0f);
+		const int32 Timber = D.Items.Find(TEXT("timber"));
+		FAALot Clay = D.Items.MakeLot(D.Items.Find(TEXT("clay")), 2000.0);
+		FAALot Fuel;
+		const auto Run = [&](int32 Steps)
+		{
+			for (int32 Step = 0; Step < Steps; ++Step)
+			{
+				Processes.OfferInput(Kiln, Clay);
+				Processes.OfferInput(Kiln, Fuel);
+				Heat.Step(Dt);
+				Processes.Step(Dt, Heat);
+			}
+		};
+		const auto K = [&]() -> const FAAProcessMachine& { return Processes.GetMachine(Kiln); };
+
+		// Something it neither uses nor burns is not taken.
+		FAALot Wrong = D.Items.MakeLot(D.Items.Find(TEXT("hematite_ore")), 10.0);
+		TestEqual(TEXT("The kiln does not take ore for bricks"), Processes.OfferInput(Kiln, Wrong), 0.0);
+		TestEqual(TEXT("...and the ore is still in hand"), Wrong.Quantity, 10.0);
+
+		Run(100);
+		TestEqual(TEXT("Below its window (300 K) and with nothing to burn the kiln stands still: no fuel"), K().State, EAAProcessState::NoFuel);
+		TestEqual(TEXT("...it says what it would burn first"), K().WaitsFor, Timber);
+		TestEqual(TEXT("...no progress"), K().Progress, 0.0);
+		TestEqual(TEXT("...no heat"), K().HeatJoules, 0.0);
+		TestTrue(TEXT("...no batch in hand"), K().Batch.Num() == 0);
+		TestEqual(TEXT("Its input buffer is full: four batches"), K().Inputs[0].Quantity, 4.0 * R.Inputs[0].Amount);
+
+		// A hot body does not help: it is the hearth that counts.
+		Heat.SetTemperature(Box, 1300.0f);
+		Run(1);
+		TestTrue(TEXT("A body at 1,300 K does not make bricks in a cold hearth"), K().Progress == 0.0 && K().State == EAAProcessState::NoFuel && Processes.GetHearthKelvin(Kiln) < 400.0);
+		Heat.SetTemperature(Box, 293.15f);
+
+		Fuel = D.Items.MakeLot(Timber, 5000.0);
+		Run(5);
+		TestEqual(TEXT("With timber it is heating up"), K().State, EAAProcessState::HeatingUp);
+		TestTrue(TEXT("...without making anything yet"), K().Progress == 0.0 && Processes.GetHearthKelvin(Kiln) < R.TMin && Processes.GetHearthKelvin(Kiln) > 330.0);
+		Processes.SetHearthKelvin(Kiln, 0.5 * (R.TMin + R.TMax));
+		Run(60);
+		TestEqual(TEXT("Inside its window it runs"), K().State, EAAProcessState::Running);
+		const double ProgressInside = K().Progress;
+		TestEqual(TEXT("...at batch speed: 60 s of 300 s"), ProgressInside, 60.0 / R.BatchSeconds, 1.0e-9);
+		TestEqual(TEXT("...taking the recipe's heat in step with progress"), K().HeatJoules, R.HeatJoules * ProgressInside, 1.0e-6 * FMath::Abs(R.HeatJoules));
+
+		Processes.SetHearthKelvin(Kiln, 3000.0);
+		Run(20);
+		TestEqual(TEXT("Above its window it is stopped: outside window"), K().State, EAAProcessState::OutsideWindow);
+		TestTrue(TEXT("...with the batch in hand kept, not lost"), K().Progress == ProgressInside && K().Batch.Num() == 1);
+		TestEqual(TEXT("...and no batch finished"), K().Batches, static_cast<int64>(0));
+		TestEqual(TEXT("...taking no more heat"), K().HeatJoules, R.HeatJoules * ProgressInside, 1.0e-6 * FMath::Abs(R.HeatJoules));
+		TestTrue(TEXT("...and burning nothing: the hearth cools through the shell"), K().FireWatts == 0.0 && Processes.GetHearthKelvin(Kiln) < 3000.0 && Processes.GetHearthKelvin(Kiln) > R.TMax);
+		Run(80);
+		TestEqual(TEXT("Once it has cooled into the window it goes on"), K().State, EAAProcessState::Running);
+		Run(300);
+		TestEqual(TEXT("...and finishes the batch it had in hand"), K().Batches, static_cast<int64>(1));
+	}
+
+	// ---- Output full, no input, switched off: a charcoal kiln. ----
 	{
 		FAAHeatWorld Heat;
 		D.InitHeat(Heat);
 		FAAProcessSystem Processes;
 		Processes.Init(D.Components, D.Items, D.Buildings, D.Recipes);
 		const FAARecipe& R = D.Recipes[D.Recipes.Find(TEXT("charcoal"))];
-		const FAACellBox Box = PBox(4, 4, 4, 10, 10, 10);
-		const int32 Kiln = D.AddMachine(Processes, Heat, TEXT("charcoal"), Box, 300.0f);
+		const int32 Kiln = D.AddMachine(Processes, Heat, TEXT("charcoal"), PBox(4, 4, 4, 10, 10, 10), 773.15f);
 		const int32 Timber = D.Items.Find(TEXT("timber"));
 		FAALot Supply = D.Items.MakeLot(Timber, 2000.0);
 		const auto Run = [&](int32 Steps)
@@ -635,42 +763,12 @@ bool FAAProcessStatesTest::RunTest(const FString& Parameters)
 			}
 		};
 		const auto K = [&]() -> const FAAProcessMachine& { return Processes.GetMachine(Kiln); };
-
-		// Something that is not timber is not taken.
-		FAALot Wrong = D.Items.MakeLot(D.Items.Find(TEXT("clay")), 10.0);
-		TestEqual(TEXT("The kiln does not take clay for charcoal"), Processes.OfferInput(Kiln, Wrong), 0.0);
-		TestEqual(TEXT("...and the clay is still in hand"), Wrong.Quantity, 10.0);
-
-		Run(100);
-		TestEqual(TEXT("Below its window (300 K) the kiln is stopped: outside window"), K().State, EAAProcessState::OutsideWindow);
-		TestEqual(TEXT("...no progress"), K().Progress, 0.0);
-		TestEqual(TEXT("...no heat"), K().HeatJoules, 0.0);
-		TestEqual(TEXT("Its input buffer is full: four batches"), K().Inputs[0].Quantity, 4.0 * R.Inputs[0].Amount);
-
-		Heat.SetTemperature(Box, 773.15f);
-		Run(60);
-		TestEqual(TEXT("Inside its window (773 K) it runs"), K().State, EAAProcessState::Running);
-		const double ProgressInside = K().Progress;
-		TestEqual(TEXT("...at batch speed: 60 s of 120 s"), ProgressInside, 60.0 / R.BatchSeconds, 1.0e-9);
-		TestEqual(TEXT("...giving the recipe's heat in step with progress"), K().HeatJoules, R.HeatJoules * ProgressInside, 1.0e-6 * R.HeatJoules);
-
-		Heat.SetTemperature(Box, 1100.0f);
-		Run(100);
-		TestEqual(TEXT("Above its window (1,100 K) it is stopped: outside window"), K().State, EAAProcessState::OutsideWindow);
-		TestTrue(TEXT("...with the batch in hand kept, not lost"), K().Progress >= ProgressInside && K().Progress < ProgressInside + 2.0 / R.BatchSeconds);
-		TestEqual(TEXT("...and no batch finished"), K().Batches, static_cast<int64>(0));
-		const double ProgressHeld = K().Progress;
-		const double HeatHeld = K().HeatJoules;
-		Run(50);
-		TestEqual(TEXT("...it stays stopped for as long as it is too hot"), K().Progress, ProgressHeld);
-		TestEqual(TEXT("...giving no more heat"), K().HeatJoules, HeatHeld);
-
-		Heat.SetTemperature(Box, 773.15f);
-		Run(70);
-		TestEqual(TEXT("Back inside the window the batch is finished"), K().Batches, static_cast<int64>(1));
+		Run(1);
+		TestEqual(TEXT("Timber goes to the fire first, then into the buffer: four batches less the one in hand"), K().Inputs[0].Quantity, 3.0 * R.Inputs[0].Amount);
+		TestEqual(TEXT("...the fire takes ten minutes' worth"), Processes.GetFuel(Kiln, Timber) + Processes.GetBurntKg(Kiln, Timber), 600.0 * 50000.0 / D.Items[Timber].FuelHeat, 1.0e-6);
 
 		// Output full: nothing is taken out. The buffer holds four nominal batches.
-		Run(1200);
+		Run(700);
 		TestEqual(TEXT("With nothing taken out, the kiln stops when the output buffer is full"), K().State, EAAProcessState::OutputFull);
 		const int64 BatchesWhenFull = K().Batches;
 		TestTrue(TEXT("...after four batches"), BatchesWhenFull == 4);
@@ -685,22 +783,28 @@ bool FAAProcessStatesTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("With the output taken, the held batch comes out"), K().Batches, BatchesWhenFull + 1);
 
 		// No input: the supply runs out.
-		Supply.Quantity = 0.0;
-		for (int32 Step = 0; Step < 1500; ++Step)
+		Supply = FAALot();
+		for (int32 Step = 0; Step < 700; ++Step)
 		{
 			Heat.Step(Dt);
 			Processes.Step(Dt, Heat);
 			Processes.TakeOutput(Kiln, 0, 1.0e9);
 		}
 		TestEqual(TEXT("With no timber left the kiln waits for input"), K().State, EAAProcessState::WaitingForInput);
+		TestEqual(TEXT("...for timber"), K().WaitsFor, Timber);
 		TestEqual(TEXT("...its input buffer empty"), K().Inputs[0].Quantity, 0.0);
+		TestTrue(TEXT("...its fire out, though there is timber in the firebox"), K().FireWatts == 0.0 && Processes.GetFuel(Kiln, Timber) > 0.0);
 
 		// Switched off.
-		FAALot More = D.Items.MakeLot(Timber, 100.0);
+		FAALot More = D.Items.MakeLot(Timber, 300.0);
 		Processes.OfferInput(Kiln, More);
-		Heat.SetMachineEnabled(K().HeatMachine, false);
+		TestTrue(TEXT("It can be switched off"), Processes.SetMachineOn(Heat, Kiln, false) && !Processes.IsMachineOn(Heat, Kiln));
 		Run(20);
 		TestEqual(TEXT("A machine that is switched off is stopped"), K().State, EAAProcessState::Stopped);
+		TestTrue(TEXT("...and its fire is out, whatever there is to do"), K().FireWatts == 0.0 && K().Batch.Num() == 0 && K().Inputs[0].Quantity > 0.0);
+		TestTrue(TEXT("...and on again"), Processes.SetMachineOn(Heat, Kiln, true) && Processes.IsMachineOn(Heat, Kiln));
+		Run(1);
+		TestTrue(TEXT("...it burns"), K().FireWatts > 0.0);
 	}
 	return true;
 }
@@ -729,7 +833,7 @@ bool FAAProcessSaveTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Machines are added"), Crusher == 0 && Furnace == 1);
 	TestTrue(TEXT("Adding machines changes the world hash"), World.ComputeStateHash() != EmptyHash);
 	FAALot Ore = D.Items.MakeLot(D.Items.Find(TEXT("hematite_ore")), 150.0);
-	FAALot Charcoal = D.Items.MakeLot(D.Items.Find(TEXT("charcoal")), 60.0);
+	FAALot Charcoal = D.Items.MakeLot(D.Items.Find(TEXT("charcoal")), 120.0);  // 60 for its batches, the rest to burn
 	const auto Drive = [&](FAASimWorld& W, FAALot& OreLot, FAALot& CharcoalLot, int32 Steps)
 	{
 		for (int32 Step = 0; Step < Steps; ++Step)

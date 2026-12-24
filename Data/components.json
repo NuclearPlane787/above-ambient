@@ -19,7 +19,8 @@
     { "name": "kaolinite",      "kind": "mineral",  "formula": "Al2Si2O5(OH)4" },
     { "name": "fired_clay",     "kind": "compound", "formula": "Al2Si2O7" },
     { "name": "lime",           "kind": "compound", "formula": "CaO" },
-    { "name": "carbon_dioxide", "kind": "compound", "formula": "CO2" }
+    { "name": "carbon_dioxide", "kind": "compound", "formula": "CO2" },
+    { "name": "coal",           "kind": "mineral",  "formula": "" }
   ],
   "gradeBands": [
     { "name": "ultra-pure",     "minFraction": 0.9999 },
