@@ -230,9 +230,10 @@ int32 FAABeltSystem::AddJunction() { return AddNode(EAABeltNodeKind::Junction, 1
 int32 FAABeltSystem::AddSplitter() { return AddNode(EAABeltNodeKind::Splitter, 1); }
 int32 FAABeltSystem::AddMerger() { return AddNode(EAABeltNodeKind::Merger, 1); }
 
-int32 FAABeltSystem::AddBelt(int32 FromNode, int32 ToNode, double ItemsPerMinute, double Length)
+int32 FAABeltSystem::AddBelt(int32 FromNode, int32 ToNode, const FAABeltTier& Tier, double Length)
 {
-	if (!IsNode(FromNode) || !IsNode(ToNode) || FromNode == ToNode ||
+	const double ItemsPerMinute = Tier.Speed / SlotLength;
+	if (!Tier.IsUsable() || !IsNode(FromNode) || !IsNode(ToNode) || FromNode == ToNode ||
 		!AALimits::InRange(ItemsPerMinute, AALimits::MinBeltSpeed, AALimits::MaxBeltSpeed) || !FMath::IsFinite(Length) || Length <= 0.0)
 	{
 		return -1;
@@ -258,6 +259,11 @@ int32 FAABeltSystem::AddBelt(int32 FromNode, int32 ToNode, double ItemsPerMinute
 	Belt.ItemsPerMinute = ItemsPerMinute;
 	Belt.Length = Length;
 	Belt.NumSlots = Slots;
+	Belt.CrossSection = Tier.CrossSection;
+	Belt.MetresPerMinute = Tier.Speed;
+	Belt.MaxLotVolume = Tier.CrossSection * SlotLength;
+	Belt.MaxLotTemperature = Tier.MaxLotTemperature;
+	Belt.HeatUAPerMetre = Tier.HeatUAPerMetre;
 	TotalSlots += Slots;
 	Belt.Items.SetNum(Belt.NumSlots);
 	const int32 Index = Belts.Add(MoveTemp(Belt));
@@ -340,25 +346,6 @@ bool FAABeltSystem::SetItemTable(const FAAItemTable& InItems)
 	return true;
 }
 
-int32 FAABeltSystem::AddBelt(int32 FromNode, int32 ToNode, const FAABeltTier& Tier, double Length)
-{
-	if (!Tier.IsUsable())
-	{
-		return -1;
-	}
-	const int32 Index = AddBelt(FromNode, ToNode, Tier.Speed / SlotLength, Length);
-	if (Index >= 0)
-	{
-		FAABelt& Belt = Belts[Index];
-		Belt.CrossSection = Tier.CrossSection;
-		Belt.MetresPerMinute = Tier.Speed;
-		Belt.MaxLotVolume = Tier.CrossSection * SlotLength;
-		Belt.MaxLotTemperature = Tier.MaxLotTemperature;
-		Belt.HeatUAPerMetre = Tier.HeatUAPerMetre;
-	}
-	return Index;
-}
-
 bool FAABeltSystem::SetBeltPath(int32 BeltIndex, const FIntVector& FromCell, const FIntVector& ToCell)
 {
 	if (!IsBelt(BeltIndex))
@@ -433,11 +420,7 @@ bool FAABeltSystem::Takes(const FAABelt& Belt, const FAALot& Lot) const
 	{
 		return true;  // a lot with no item takes no room and has no temperature
 	}
-	if (Belt.MaxLotVolume > 0.0 && ItemTable.VolumeOf(Lot) > Belt.MaxLotVolume * (1.0 + 1.0e-9))
-	{
-		return false;
-	}
-	return !(ItemTable.TemperatureOf(Lot) > Belt.MaxLotTemperature);
+	return !(ItemTable.VolumeOf(Lot) > Belt.MaxLotVolume * (1.0 + 1.0e-9)) && !(ItemTable.TemperatureOf(Lot) > Belt.MaxLotTemperature);
 }
 
 bool FAABeltSystem::BeltTakes(int32 BeltIndex, const FAALot& Lot) const
@@ -454,11 +437,7 @@ double FAABeltSystem::PushInputUpTo(int32 Node, FAALot& Lot)
 	double Quantity = Lot.Quantity;
 	if (Nodes[Node].Out.Num() > 0 && Lot.Item >= 0 && Lot.Item < ItemTable.Num())
 	{
-		const FAABelt& Belt = Belts[Nodes[Node].Out[0]];
-		if (Belt.MaxLotVolume > 0.0)
-		{
-			Quantity = FMath::Min(Quantity, Belt.MaxLotVolume / ItemTable[Lot.Item].VolumeOf(1.0));
-		}
+		Quantity = FMath::Min(Quantity, Belts[Nodes[Node].Out[0]].MaxLotVolume / ItemTable[Lot.Item].VolumeOf(1.0));
 	}
 	FAALot Rest = Lot;
 	const FAALot Part = AALots::Split(Rest, Quantity);
@@ -860,17 +839,14 @@ uint64 FAABeltSystem::ComputeStateHash() const
 		HashBeltValue(Hash, &Belt.Count, sizeof(int32));
 		HashBeltValue(Hash, &Belt.LastEntryTime, sizeof(double));
 		HashBeltValue(Hash, &Belt.FullUntil, sizeof(double));
-		if (Belt.CrossSection > 0.0 || Belt.bHasPath)  // so belts added the old way hash as they did before
-		{
-			HashBeltValue(Hash, &Belt.CrossSection, sizeof(double));
-			HashBeltValue(Hash, &Belt.MetresPerMinute, sizeof(double));
-			HashBeltValue(Hash, &Belt.MaxLotTemperature, sizeof(double));
-			HashBeltValue(Hash, &Belt.HeatUAPerMetre, sizeof(double));
-			const uint8 HasPath = Belt.bHasPath ? 1 : 0;
-			HashBeltValue(Hash, &HasPath, 1);
-			HashBeltValue(Hash, &Belt.PathFrom, sizeof(FIntVector));
-			HashBeltValue(Hash, &Belt.PathTo, sizeof(FIntVector));
-		}
+		HashBeltValue(Hash, &Belt.CrossSection, sizeof(double));
+		HashBeltValue(Hash, &Belt.MetresPerMinute, sizeof(double));
+		HashBeltValue(Hash, &Belt.MaxLotTemperature, sizeof(double));
+		HashBeltValue(Hash, &Belt.HeatUAPerMetre, sizeof(double));
+		const uint8 HasPath = Belt.bHasPath ? 1 : 0;
+		HashBeltValue(Hash, &HasPath, 1);
+		HashBeltValue(Hash, &Belt.PathFrom, sizeof(FIntVector));
+		HashBeltValue(Hash, &Belt.PathTo, sizeof(FIntVector));
 		for (int32 Index = 0; Index < Belt.Count; ++Index)
 		{
 			HashItem(Hash, Belt.GetItem(Index));
@@ -978,15 +954,13 @@ bool FAABeltSystem::Serialize(FArchive& Ar)
 		if (bLoading)
 		{
 			const bool bEndsOk = !Belt.bAlive || (Nodes.IsValidIndex(Belt.From) && Nodes.IsValidIndex(Belt.To));
-			// A belt by volume has a usable tier and the speed its tier gives; one added the old way has none of it.
+			// A belt has a usable tier and the speed that tier gives it. (One that was removed keeps both.)
 			FAABeltTier Tier;
 			Tier.CrossSection = Belt.CrossSection;
 			Tier.Speed = Belt.MetresPerMinute;
 			Tier.MaxLotTemperature = Belt.MaxLotTemperature;
 			Tier.HeatUAPerMetre = Belt.HeatUAPerMetre;
-			const bool bTierOk = Belt.CrossSection == 0.0
-				? (Belt.MetresPerMinute == 0.0 && Belt.HeatUAPerMetre == 0.0 && AALimits::InRange(Belt.MaxLotTemperature, 0.0, AALimits::MaxTemperature))
-				: (Tier.IsUsable() && Belt.ItemsPerMinute == Belt.MetresPerMinute / SlotLength);
+			const bool bTierOk = Tier.IsUsable() && Belt.ItemsPerMinute == Belt.MetresPerMinute / SlotLength;
 			Belt.MaxLotVolume = Belt.CrossSection * SlotLength;
 			for (int32 Axis = 0; Axis < 3; ++Axis)
 			{

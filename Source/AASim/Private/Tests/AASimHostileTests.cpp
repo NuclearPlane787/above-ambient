@@ -291,9 +291,9 @@ namespace
 		const int32 Splitter = World.Belts.AddSplitter();
 		S.BeltOutA = World.Belts.AddOutput(2);
 		S.BeltOutB = World.Belts.AddOutput(2);
-		S.BeltMain = World.Belts.AddBelt(S.BeltIn, Splitter, 120.0, 4.0);
-		S.BeltA = World.Belts.AddBelt(Splitter, S.BeltOutA, 60.0, 3.0);
-		S.BeltB = World.Belts.AddBelt(Splitter, S.BeltOutB, 60.0, 5.0);
+		S.BeltMain = World.Belts.AddBelt(S.BeltIn, Splitter, LotsPerMinute(120.0), 4.0);
+		S.BeltA = World.Belts.AddBelt(Splitter, S.BeltOutA, LotsPerMinute(60.0), 3.0);
+		S.BeltB = World.Belts.AddBelt(Splitter, S.BeltOutB, LotsPerMinute(60.0), 5.0);
 		return true;
 	}
 
@@ -706,17 +706,17 @@ bool FAAHostileBadBeltAndLotInputsTest::RunTest(const FString& Parameters)
 		const int32 Out = Belts.AddOutput(1);
 		for (const double Bad : { 0.0, -1.0, HostileNaN, HostileInf, -HostileInf })
 		{
-			Accepted += Belts.AddBelt(In, Mid, Bad, 3.0) >= 0 ? 1 : 0;
-			Accepted += Belts.AddBelt(In, Mid, 60.0, Bad) >= 0 ? 1 : 0;
+			Accepted += Belts.AddBelt(In, Mid, LotsPerMinute(Bad), 3.0) >= 0 ? 1 : 0;
+			Accepted += Belts.AddBelt(In, Mid, LotsPerMinute(60.0), Bad) >= 0 ? 1 : 0;
 		}
-		Accepted += Belts.AddBelt(In, Mid, 60.0, 1.0e12) >= 0 ? 1 : 0;  // would need a trillion slots
-		Accepted += Belts.AddBelt(In, In, 60.0, 3.0) >= 0 ? 1 : 0;
-		Accepted += Belts.AddBelt(Out, Mid, 60.0, 3.0) >= 0 ? 1 : 0;    // nothing leaves an output
-		Accepted += Belts.AddBelt(Mid, In, 60.0, 3.0) >= 0 ? 1 : 0;     // nothing arrives at an input
+		Accepted += Belts.AddBelt(In, Mid, LotsPerMinute(60.0), 1.0e12) >= 0 ? 1 : 0;  // would need a trillion slots
+		Accepted += Belts.AddBelt(In, In, LotsPerMinute(60.0), 3.0) >= 0 ? 1 : 0;
+		Accepted += Belts.AddBelt(Out, Mid, LotsPerMinute(60.0), 3.0) >= 0 ? 1 : 0;    // nothing leaves an output
+		Accepted += Belts.AddBelt(Mid, In, LotsPerMinute(60.0), 3.0) >= 0 ? 1 : 0;     // nothing arrives at an input
 		for (const int32 Bad : { -1, 3, 1000, MAX_int32, MIN_int32 })
 		{
-			Accepted += Belts.AddBelt(In, Bad, 60.0, 3.0) >= 0 ? 1 : 0;
-			Accepted += Belts.AddBelt(Bad, Out, 60.0, 3.0) >= 0 ? 1 : 0;
+			Accepted += Belts.AddBelt(In, Bad, LotsPerMinute(60.0), 3.0) >= 0 ? 1 : 0;
+			Accepted += Belts.AddBelt(Bad, Out, LotsPerMinute(60.0), 3.0) >= 0 ? 1 : 0;
 			Accepted += Belts.CanPushInput(Bad) ? 1 : 0;
 			FAALot Lot;
 			Lot.Quantity = 1.0;
@@ -726,9 +726,9 @@ bool FAAHostileBadBeltAndLotInputsTest::RunTest(const FString& Parameters)
 			Belts.RemoveBelt(Bad);
 			Accepted += Belts.IsNode(Bad) || Belts.IsBelt(Bad) ? 1 : 0;
 		}
-		TestTrue(TEXT("A good belt is accepted"), Belts.AddBelt(In, Mid, 60.0, 3.0) >= 0);
-		Accepted += Belts.AddBelt(In, Out, 60.0, 3.0) >= 0 ? 1 : 0;     // an input has one belt only
-		TestTrue(TEXT("...and a second one"), Belts.AddBelt(Mid, Out, 60.0, 3.0) >= 0);
+		TestTrue(TEXT("A good belt is accepted"), Belts.AddBelt(In, Mid, LotsPerMinute(60.0), 3.0) >= 0);
+		Accepted += Belts.AddBelt(In, Out, LotsPerMinute(60.0), 3.0) >= 0 ? 1 : 0;     // an input has one belt only
+		TestTrue(TEXT("...and a second one"), Belts.AddBelt(Mid, Out, LotsPerMinute(60.0), 3.0) >= 0);
 		for (const double Bad : { HostileNaN, HostileInf, -HostileInf, -1.0 })
 		{
 			FAALot Lot;
@@ -885,10 +885,10 @@ bool FAAHostileEmptyNetworksTest::RunTest(const FString& Parameters)
 	Belts.AddMerger();
 	const int32 In = Belts.AddInput(1);
 	const int32 NoWayOut = Belts.AddSplitter();   // a splitter with nothing after it
-	Belts.AddBelt(In, NoWayOut, 60.0, 2.0);
+	Belts.AddBelt(In, NoWayOut, LotsPerMinute(60.0), 2.0);
 	const int32 NoWayIn = Belts.AddMerger();      // a merger with nothing before it
 	const int32 Out = Belts.AddOutput(1);
-	Belts.AddBelt(NoWayIn, Out, 60.0, 2.0);
+	Belts.AddBelt(NoWayIn, Out, LotsPerMinute(60.0), 2.0);
 	FAALot Lot;
 	Lot.Quantity = 1.0;
 	Lot.Composition = FAAComposition::MakePure(1);
@@ -984,8 +984,8 @@ bool FAAHostileRemoveMidFlowTest::RunTest(const FString& Parameters)
 	Run(10);
 	TestTrue(TEXT("Lots balance after removing every belt"), LotsBalance());
 	const int32 Mid = World.Belts.AddJunction();
-	TestTrue(TEXT("The input takes a new belt once its old one is gone"), World.Belts.AddBelt(S.BeltIn, Mid, 60.0, 2.0) >= 0);
-	TestTrue(TEXT("...and the line can be rebuilt"), World.Belts.AddBelt(Mid, S.BeltOutA, 60.0, 2.0) >= 0);
+	TestTrue(TEXT("The input takes a new belt once its old one is gone"), World.Belts.AddBelt(S.BeltIn, Mid, LotsPerMinute(60.0), 2.0) >= 0);
+	TestTrue(TEXT("...and the line can be rebuilt"), World.Belts.AddBelt(Mid, S.BeltOutA, LotsPerMinute(60.0), 2.0) >= 0);
 	const int64 PoppedBefore = World.Belts.GetLotsPopped();
 	Run(100);
 	TestTrue(TEXT("Lots are delivered over the rebuilt line"), World.Belts.GetLotsPopped() > PoppedBefore);
@@ -1487,18 +1487,18 @@ bool FAAHostileBeltLoopTest::RunTest(const FString& Parameters)
 	const int32 A = Belts.AddJunction();
 	const int32 B = Belts.AddJunction();
 	const int32 C = Belts.AddJunction();
-	Belts.AddBelt(A, B, 60.0, 2.0);
-	Belts.AddBelt(B, C, 60.0, 2.0);
-	Belts.AddBelt(C, A, 60.0, 2.0);
+	Belts.AddBelt(A, B, LotsPerMinute(60.0), 2.0);
+	Belts.AddBelt(B, C, LotsPerMinute(60.0), 2.0);
+	Belts.AddBelt(C, A, LotsPerMinute(60.0), 2.0);
 	// A ring fed by an input through a merger, with a splitter leading out of it.
 	const int32 In = Belts.AddInput(2);
 	const int32 Merger = Belts.AddMerger();
 	const int32 Splitter = Belts.AddSplitter();
 	const int32 Out = Belts.AddOutput(2);
-	Belts.AddBelt(In, Merger, 120.0, 2.0);
-	Belts.AddBelt(Merger, Splitter, 120.0, 3.0);
-	Belts.AddBelt(Splitter, Out, 60.0, 2.0);
-	Belts.AddBelt(Splitter, Merger, 60.0, 3.0);  // back round
+	Belts.AddBelt(In, Merger, LotsPerMinute(120.0), 2.0);
+	Belts.AddBelt(Merger, Splitter, LotsPerMinute(120.0), 3.0);
+	Belts.AddBelt(Splitter, Out, LotsPerMinute(60.0), 2.0);
+	Belts.AddBelt(Splitter, Merger, LotsPerMinute(60.0), 3.0);  // back round
 	FAALot Lot;
 	Lot.Quantity = 1.0;
 	Lot.Composition = FAAComposition::MakePure(1);
@@ -2611,11 +2611,13 @@ bool FAAHostileHugeBeltAndLotTest::RunTest(const FString& Parameters)
 	// Belt speeds at the ends of what a double holds are refused; the slowest and the fastest allowed work.
 	for (const double Speed : { 4.9e-324, 1.0e-310, 1.0e-300, 1.0e300, 1.7e308, AALimits::MinBeltSpeed, AALimits::MaxBeltSpeed })
 	{
+		// So many lots a minute need short slots: a belt itself moves at most 100 km a minute.
+		const double SlotLength = Speed > 1.0 ? AALimits::MaxBeltMetresPerMinute / AALimits::MaxBeltSpeed : 1.0;
 		FAABeltSystem Belts;
-		Belts.Init(1.0);
+		Belts.Init(SlotLength);
 		const int32 In = Belts.AddInput(2);
 		const int32 Out = Belts.AddOutput(2);
-		const int32 Belt = Belts.AddBelt(In, Out, Speed, 3.0);
+		const int32 Belt = Belts.AddBelt(In, Out, LotsPerMinute(Speed, SlotLength), 3.0);
 		const bool bAllowed = Speed >= AALimits::MinBeltSpeed && Speed <= AALimits::MaxBeltSpeed;
 		TestEqual(FString::Printf(TEXT("speed %g: %s"), Speed, bAllowed ? TEXT("accepted") : TEXT("refused")), Belt >= 0, bAllowed);
 		if (Belt >= 0)
@@ -2652,7 +2654,7 @@ bool FAAHostileHugeBeltAndLotTest::RunTest(const FString& Parameters)
 		Belts.Init(1.0);
 		const int32 In = Belts.AddInput(4);
 		const int32 Out = Belts.AddOutput(4);
-		Belts.AddBelt(In, Out, 600.0, 2.0);
+		Belts.AddBelt(In, Out, LotsPerMinute(600.0), 2.0);
 		FAALot Lot;
 		Lot.Quantity = 1.7e308;
 		Lot.Composition = FAAComposition::MakePure(1);
@@ -2935,7 +2937,7 @@ bool FAAHostileBeltSlotsTest::RunTest(const FString& Parameters)
 	World.Belts.Init(1.0);
 	const int32 In = World.Belts.AddInput(1);
 	const int32 Out = World.Belts.AddOutput(1);
-	const int32 Belt = World.Belts.AddBelt(In, Out, 60.0, 1234.0);
+	const int32 Belt = World.Belts.AddBelt(In, Out, LotsPerMinute(60.0), 1234.0);
 	TestTrue(TEXT("The belt is accepted and holds 1234 lots"), Belt >= 0 && World.Belts.GetBelt(Belt).NumSlots == 1234);
 	TArray<uint8> Good;
 	TestTrue(TEXT("Save succeeds"), World.Save(Good));
@@ -2972,12 +2974,12 @@ bool FAAHostileBeltSlotsTest::RunTest(const FString& Parameters)
 	int32 Accepted = 0;
 	for (int32 Index = 0; Index < Most + 4; ++Index)
 	{
-		Accepted += Belts.AddBelt(Belts.AddJunction(), Hub, 60.0, static_cast<double>(PerBelt)) >= 0 ? 1 : 0;
+		Accepted += Belts.AddBelt(Belts.AddJunction(), Hub, LotsPerMinute(60.0), static_cast<double>(PerBelt)) >= 0 ? 1 : 0;
 	}
 	TestEqual(TEXT("Belts are accepted up to the limit on all slots together"), Accepted, Most);
-	TestEqual(TEXT("...and then even a short one is refused"), Belts.AddBelt(Hub, End, 60.0, 1.0), -1);
+	TestEqual(TEXT("...and then even a short one is refused"), Belts.AddBelt(Hub, End, LotsPerMinute(60.0), 1.0), -1);
 	Belts.RemoveBelt(0);
-	TestTrue(TEXT("Removing a belt makes room again"), Belts.AddBelt(Hub, End, 60.0, 1.0) >= 0);
+	TestTrue(TEXT("Removing a belt makes room again"), Belts.AddBelt(Hub, End, LotsPerMinute(60.0), 1.0) >= 0);
 	return true;
 }
 

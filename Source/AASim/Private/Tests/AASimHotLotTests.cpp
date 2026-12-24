@@ -214,13 +214,6 @@ bool FAABeltVolumeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("...with its share of the heat"), Big.Energy, BigEnergy * (100.0 - SlotKg) / 100.0, 1.0e-9 * BigEnergy);
 	TestEqual(TEXT("A full input takes nothing more"), Belts.PushInputUpTo(In, Big), 0.0);
 
-	// A belt added the old way has no volume limit and no capacity figure.
-	const int32 OldIn = Belts.AddInput(1);
-	const int32 OldOut = Belts.AddOutput(1);
-	const int32 OldBelt = Belts.AddBelt(OldIn, OldOut, 60.0, 10.0);
-	TestEqual(TEXT("A belt added by lots per minute has no capacity by volume"), Belts.GetBeltCapacity(OldBelt), 0.0);
-	TestTrue(TEXT("...and takes a lot of any size"), Belts.PushInput(OldIn, D.Items.MakeLot(Charcoal, 1.0e6)));
-
 	// Tiers that are refused.
 	{
 		const auto Refused = [&](const TCHAR* What, TFunctionRef<void(FAABeltTier&)> Change)

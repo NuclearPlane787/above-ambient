@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AASimBelt.h"
 #include "AASimHeat.h"
 #include "AASimJson.h"
 #include "AASimLot.h"
@@ -152,6 +153,17 @@ namespace AASimTests
 	inline int32 Body(const FAAMaterialTable& Table)
 	{
 		return AAScenarios::FindMachineBody(Table);
+	}
+
+	/** A belt tier for tests of the belts themselves: it moves so many lots a minute, of any size and temperature. */
+	inline FAABeltTier LotsPerMinute(double Lots, double SlotLength = 1.0)
+	{
+		FAABeltTier Tier;
+		Tier.CrossSection = AALimits::MaxBeltCrossSection;
+		Tier.Speed = Lots * SlotLength;
+		Tier.MaxLotTemperature = AALimits::MaxTemperature;
+		Tier.HeatUAPerMetre = 0.0;
+		return Tier;
 	}
 
 	/** AALots::TryMerge where the merge must succeed: a refusal is a test error and gives A back. */

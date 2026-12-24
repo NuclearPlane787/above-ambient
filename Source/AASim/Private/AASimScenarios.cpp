@@ -295,16 +295,18 @@ bool AAScenarios::BuildBeltBench(FAABeltSystem& System, int32 NumUnits)
 		return false;
 	}
 	int32 Count = 0;
-	const auto Belt = [&](int32 From, int32 To, double ItemsPerMinute)
+	const auto Belt = [&](int32 From, int32 To, double MetresPerMinute)
 	{
-		Count += System.AddBelt(From, To, ItemsPerMinute, 4.0) >= 0 ? 1 : 0;  // 4 m: four lots per belt
+		FAABeltTier Tier;
+		Tier.Speed = MetresPerMinute;
+		Count += System.AddBelt(From, To, Tier, 4.0) >= 0 ? 1 : 0;  // 4 m: four lots per belt
 	};
 
 	// One unit is 50 belts: 20 in a row from an input, a splitter into two branches of 10,
 	// a merger, and 10 more to an output. Speeds differ from unit to unit.
 	for (int32 Unit = 0; Unit < NumUnits; ++Unit)
 	{
-		const double Speed = 60.0 * (1 + Unit % 4);  // 60, 120, 180 or 240 lots per minute
+		const double Speed = 60.0 * (1 + Unit % 4);  // 60, 120, 180 or 240 m a minute: at one lot per metre, as many lots
 		int32 Previous = System.AddInput(1);
 		for (int32 Index = 0; Index < 20; ++Index)
 		{

@@ -87,9 +87,9 @@ bool FAABeltThroughputTest::RunTest(const FString& Parameters)
 		const int32 A = System.AddJunction();
 		const int32 B = System.AddJunction();
 		const int32 Output = System.AddOutput(8);
-		System.AddBelt(Input, A, Case.Speeds[0], 10.0);
-		System.AddBelt(A, B, Case.Speeds[1], 10.0);
-		System.AddBelt(B, Output, Case.Speeds[2], 10.0);
+		System.AddBelt(Input, A, LotsPerMinute(Case.Speeds[0]), 10.0);
+		System.AddBelt(A, B, LotsPerMinute(Case.Speeds[1]), 10.0);
+		System.AddBelt(B, Output, LotsPerMinute(Case.Speeds[2]), 10.0);
 
 		int32 Number = 0;
 		int32 Delivered = 0;
@@ -124,9 +124,9 @@ bool FAABeltThroughputTest::RunTest(const FString& Parameters)
 	const int32 A = System.AddJunction();
 	const int32 B = System.AddJunction();
 	const int32 Output = System.AddOutput(8);
-	System.AddBelt(Input, A, 120.0, 10.0);
-	System.AddBelt(A, B, 60.0, 10.0);
-	System.AddBelt(B, Output, 240.0, 10.0);
+	System.AddBelt(Input, A, LotsPerMinute(120.0), 10.0);
+	System.AddBelt(A, B, LotsPerMinute(60.0), 10.0);
+	System.AddBelt(B, Output, LotsPerMinute(240.0), 10.0);
 	System.PushInput(Input, NumberedLot(0));
 	int32 ArrivedAtTick = -1;
 	for (int32 Step = 1; Step <= 400 && ArrivedAtTick < 0; ++Step)
@@ -159,12 +159,12 @@ bool FAABeltSplitterTest::RunTest(const FString& Parameters)
 			System.Init(1.0);
 			const int32 Input = System.AddInput(1);
 			const int32 Splitter = System.AddSplitter();
-			System.AddBelt(Input, Splitter, 120.0, 6.0);
+			System.AddBelt(Input, Splitter, LotsPerMinute(120.0), 6.0);
 			TArray<int32> Outputs;
 			for (int32 Way = 0; Way < Ways; ++Way)
 			{
 				Outputs.Add(System.AddOutput(4));
-				System.AddBelt(Splitter, Outputs.Last(), 120.0, 3.0 + 2.0 * Way);  // branches of different lengths
+				System.AddBelt(Splitter, Outputs.Last(), LotsPerMinute(120.0), 3.0 + 2.0 * Way);  // branches of different lengths
 			}
 			TArray<TArray<uint64>> Received;
 			Received.SetNum(Ways);
@@ -217,9 +217,9 @@ bool FAABeltSplitterTest::RunTest(const FString& Parameters)
 		const int32 Splitter = System.AddSplitter();
 		const int32 Left = System.AddOutput(2);
 		const int32 Right = System.AddOutput(2);
-		System.AddBelt(Input, Splitter, 60.0, 4.0);
-		System.AddBelt(Splitter, Left, 60.0, 4.0);
-		System.AddBelt(Splitter, Right, 60.0, 4.0);
+		System.AddBelt(Input, Splitter, LotsPerMinute(60.0), 4.0);
+		System.AddBelt(Splitter, Left, LotsPerMinute(60.0), 4.0);
+		System.AddBelt(Splitter, Right, LotsPerMinute(60.0), 4.0);
 		System.SetOutputBlocked(Right, true);
 		TArray<uint64> ToLeft;
 		TArray<uint64> ToRight;
@@ -263,9 +263,9 @@ bool FAABeltSplitterTest::RunTest(const FString& Parameters)
 		const int32 InB = System.AddInput(1);
 		const int32 Merger = System.AddMerger();
 		const int32 Output = System.AddOutput(4);
-		System.AddBelt(InA, Merger, 120.0, 5.0);
-		System.AddBelt(InB, Merger, 120.0, 5.0);
-		System.AddBelt(Merger, Output, 120.0, 5.0);
+		System.AddBelt(InA, Merger, LotsPerMinute(120.0), 5.0);
+		System.AddBelt(InB, Merger, LotsPerMinute(120.0), 5.0);
+		System.AddBelt(Merger, Output, LotsPerMinute(120.0), 5.0);
 		// Serial numbers: A gets the even ones and B the odd ones while both are accepted together.
 		TArray<uint64> Received;
 		TArray<bool> FromA;
@@ -319,9 +319,9 @@ bool FAABeltBackpressureTest::RunTest(const FString& Parameters)
 	const int32 A = System.AddJunction();
 	const int32 B = System.AddJunction();
 	const int32 Output = System.AddOutput(3);
-	const int32 First = System.AddBelt(Input, A, 120.0, 8.0);   // 8 slots
-	const int32 Second = System.AddBelt(A, B, 90.0, 5.0);       // 5 slots
-	const int32 Third = System.AddBelt(B, Output, 200.0, 12.0); // 12 slots
+	const int32 First = System.AddBelt(Input, A, LotsPerMinute(120.0), 8.0);   // 8 slots
+	const int32 Second = System.AddBelt(A, B, LotsPerMinute(90.0), 5.0);       // 5 slots
+	const int32 Third = System.AddBelt(B, Output, LotsPerMinute(200.0), 12.0); // 12 slots
 	TestEqual(TEXT("A belt holds one lot per metre"), System.GetBelt(First).NumSlots, 8);
 
 	System.SetOutputBlocked(Output, true);
@@ -387,7 +387,7 @@ bool FAABeltBackpressureTest::RunTest(const FString& Parameters)
 	Lazy.Init(1.0);
 	const int32 LazyIn = Lazy.AddInput(1);
 	const int32 LazyOut = Lazy.AddOutput(2);
-	Lazy.AddBelt(LazyIn, LazyOut, 120.0, 4.0);
+	Lazy.AddBelt(LazyIn, LazyOut, LotsPerMinute(120.0), 4.0);
 	int32 Number = 0;
 	for (int32 Step = 0; Step < 500; ++Step)
 	{
@@ -424,12 +424,12 @@ bool FAABeltDeterminismTest::RunTest(const FString& Parameters)
 	const int32 Input = System.AddInput();
 	const int32 Output = System.AddOutput();
 	const int32 Junction = System.AddJunction();
-	TestEqual(TEXT("A belt cannot leave an output"), System.AddBelt(Output, Junction, 60.0, 4.0), -1);
-	TestEqual(TEXT("A belt cannot arrive at an input"), System.AddBelt(Junction, Input, 60.0, 4.0), -1);
-	TestEqual(TEXT("A belt needs a positive speed"), System.AddBelt(Input, Junction, 0.0, 4.0), -1);
-	TestEqual(TEXT("A belt cannot loop onto its own node"), System.AddBelt(Junction, Junction, 60.0, 4.0), -1);
-	TestTrue(TEXT("A proper belt is accepted"), System.AddBelt(Input, Junction, 60.0, 4.0) >= 0);
-	TestEqual(TEXT("An input has only one belt"), System.AddBelt(Input, Output, 60.0, 4.0), -1);
+	TestEqual(TEXT("A belt cannot leave an output"), System.AddBelt(Output, Junction, LotsPerMinute(60.0), 4.0), -1);
+	TestEqual(TEXT("A belt cannot arrive at an input"), System.AddBelt(Junction, Input, LotsPerMinute(60.0), 4.0), -1);
+	TestEqual(TEXT("A belt needs a positive speed"), System.AddBelt(Input, Junction, LotsPerMinute(0.0), 4.0), -1);
+	TestEqual(TEXT("A belt cannot loop onto its own node"), System.AddBelt(Junction, Junction, LotsPerMinute(60.0), 4.0), -1);
+	TestTrue(TEXT("A proper belt is accepted"), System.AddBelt(Input, Junction, LotsPerMinute(60.0), 4.0) >= 0);
+	TestEqual(TEXT("An input has only one belt"), System.AddBelt(Input, Output, LotsPerMinute(60.0), 4.0), -1);
 
 	const FAALot Lot = NumberedLot(7);
 	auto Run = [&]()
@@ -476,7 +476,7 @@ namespace
 		const double Lengths[] = { 1.0, 2.0, 5.0, 9.0 };
 		const auto Belt = [&](int32 From, int32 To)
 		{
-			System.AddBelt(From, To, Speeds[Random.RandHelper(UE_ARRAY_COUNT(Speeds))], Lengths[Random.RandHelper(UE_ARRAY_COUNT(Lengths))]);
+			System.AddBelt(From, To, LotsPerMinute(Speeds[Random.RandHelper(UE_ARRAY_COUNT(Speeds))]), Lengths[Random.RandHelper(UE_ARRAY_COUNT(Lengths))]);
 		};
 		System.Init(1.0);
 		const int32 NumInputs = 1 + Random.RandHelper(3);
