@@ -155,6 +155,8 @@ namespace AASimGameCalls
 		int32 CopiesKept = 0;
 		int32 WaysOut = 0;
 		int32 Compared = 0;            // moments at which a world without sleep was held against the first
+		int64 Parts = 0;               // huts and other things that pass heat to each other, counted at each check
+		int64 PartsAsleep = 0;         // those of them that slept
 		double WorstAsleep = 0.0;      // kelvin between the two: air and slabs
 		double WorstBodyAsleep = 0.0;  // machines
 		TArray<int64> Batches;
@@ -184,6 +186,7 @@ namespace AASimGameCalls
 		const bool bAwake;
 		bool bApart = false;  // a machine stopped in one of the two and not in the other: from then on they may differ
 		double Hour = 17.0;
+		int32 StillSteps = 0;  // so long the clock stands
 
 		/** Places read as the visor does it: a copy, and the number that says how long it is good. */
 		struct FCopy
@@ -566,7 +569,7 @@ namespace AASimGameCalls
 		{
 			for (int32 Step = 0; Step < Steps && !bFailed; ++Step)
 			{
-				Hour += StepSeconds * ClockSpeed / 3600.0;
+				Hour += StillSteps-- > 0 ? 0.0 : StepSeconds * ClockSpeed / 3600.0;
 				const float Outdoors = static_cast<float>(OutdoorCelsius(Hour) + Kelvin0);
 				// Once in a while: what a room says about the step is what its cells gained and lost.
 				const bool bWeigh = Step == Steps - 1;
@@ -624,8 +627,10 @@ namespace AASimGameCalls
 				const double After = RoomJoules(Info, Room);
 				const double Says = (Info.WattsThroughWalls + Info.WattsThroughFloor + Info.WattsThroughOpenings) * static_cast<double>(StepSeconds) + FromMachines;
 				const double Off = FMath::Abs(After - Before[Room] - Says) / FMath::Max(After, 1.0);
-				Seen.WorstRoom = FMath::Max(Seen.WorstRoom, Off);
-				if (!(Off < 1.0e-10))
+				// A room that sleeps keeps the numbers of its last step, and there no cell moved by more than the threshold.
+				const bool bSleeps = After == Before[Room] && Heat.GetStats().NumAsleep > 0;
+				Seen.WorstRoom = FMath::Max(Seen.WorstRoom, bSleeps ? 0.0 : Off);
+				if (!(Off < (bSleeps ? Heat.GetParams().SleepThreshold / 250.0 : 1.0e-10)))
 				{
 					Fail(FString::Printf(TEXT("room %d of %d cells gained %.6f J and says %.6f"), Room, Info.NumAirCells, After - Before[Room], Says));
 				}
@@ -668,6 +673,9 @@ namespace AASimGameCalls
 				Living += W.Heat.GetRoom(Room).bAlive ? 1 : 0;
 			}
 			Seen.MostRooms = FMath::Max(Seen.MostRooms, Living);
+			const FAAHeatStats Stats = W.Heat.GetStats();
+			Seen.Parts += Stats.NumAwake + Stats.NumAsleep;
+			Seen.PartsAsleep += Stats.NumAsleep;
 			Seen.Hottest = FMath::Max(Seen.Hottest, static_cast<double>(Hottest) - Kelvin0);
 			return !bFailed;
 		}
@@ -1412,10 +1420,13 @@ namespace AASimGameCalls
 		for (int32 Seed = FirstSeed; Seed < FirstSeed + Seeds && FPlatformTime::Seconds() - Start < Seconds; ++Seed)
 		{
 			FGame Game(Test, Tables, Seen, Seed, bAwake);
-			if (!Game.Init(FMath::Fmod(17.0 + 5.0 * Seed, 24.0)))
+			// While the clock runs hardly anything ever comes to rest. So beside a world without sleep it stands for a
+			// while at half past nine, when outdoors is as cold as the ground: then what isn't heated sleeps.
+			if (!Game.Init(bAwake ? 9.5 : FMath::Fmod(17.0 + 5.0 * Seed, 24.0)))
 			{
 				return false;
 			}
+			Game.StillSteps = bAwake ? 6000 : 0;
 			// Every other place is a quiet one, where a hot hut stands for some hours before much is done to it.
 			const bool bQuiet = Seed % 2 == 0;
 			if (bQuiet)
@@ -1463,10 +1474,12 @@ namespace AASimGameCalls
 		}
 		Test.AddInfo(FString::Printf(TEXT("%d places, %d changes, %lld steps, %d checks, %d saves in %.1f s; up to %d rooms; %strips %d, freezes %d; %.0f kg burnt; hottest cell %.0f C, a body %.2f K colder than all outside; %d copies still good, %d ways out"),
 			Done, Seen.Changes, Seen.Steps, Seen.Checks, Seen.Saves, FPlatformTime::Seconds() - Start, Seen.MostRooms, *Batches, Seen.Trips, Seen.Freezes, Seen.Burnt, Seen.Hottest, Seen.PulledBelow, Seen.CopiesKept, Seen.WaysOut));
+		Test.AddInfo(FString::Printf(TEXT("huts and other things asleep: %lld of %lld, counted at the checks"), Seen.PartsAsleep, Seen.Parts));
 		Test.AddInfo(FString::Printf(TEXT("worst: heat world %.1e, everything together %.1e, a room's watts %.1e, a hearth %.1e, a component's kilograms %.1e"), Seen.WorstHeat, Seen.WorstJoined, Seen.WorstRoom, Seen.WorstHearth, Seen.WorstKg));
 		if (bAwake)
 		{
 			Test.AddInfo(FString::Printf(TEXT("against a world without sleep, %d times: air and slabs %.4f K, machines %.4f K"), Seen.Compared, Seen.WorstAsleep, Seen.WorstBodyAsleep));
+			Test.TestTrue(TEXT("At least a tenth of all there was slept"), Seen.PartsAsleep * 10 >= Seen.Parts);
 		}
 		Test.TestEqual(TEXT("Places where something was wrong"), Failed, 0);
 		return true;
@@ -1494,8 +1507,10 @@ bool FAAGameCallsRandomTest::RunTest(const FString& Parameters)
 }
 
 /**
- * The same, beside a world in which nothing ever sleeps: whatever is built, opened, lit or moved wakes what it must.
- * A room that slept on while its door is open, or a hut that did not hear of the cold, shows here.
+ * The same, beside a world in which nothing ever sleeps. The clock stands first, so that what isn't heated comes to rest
+ * and sleeps, and then runs. A stove that is lit in a sleeping hut, goods that are worked there, or a night that gets
+ * warmer must wake it: a hut that slept on would be colder than its twin. (A warm hut never sleeps in the game: every
+ * fire and every machine at work wakes it at each step. That a door wakes it is held by AASim.Rooms.Sleeping.)
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAGameCallsSleepTest, "AASim.GameCalls.SleepHidesNothing", AASimTests::Flags)
 bool FAAGameCallsSleepTest::RunTest(const FString& Parameters)
