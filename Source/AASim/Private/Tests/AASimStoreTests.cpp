@@ -552,6 +552,9 @@ bool FAAStoreRemoveMachineTest::RunTest(const FString& Parameters)
 	const double HearthJoules = P.GetHearthJoules();
 	const double Added = P.GetHearthJoulesAdded();
 	const int32 OvenInHeat = Before.HeatMachine;
+	// The bodies of the two, 8 cells each of 1 MJ/K; what is left there afterwards is nothing, as warm, at 1 kJ/K a cell.
+	const FAACellBox Cells[] = { PBox(0, 0, 0, 2, 2, 2), PBox(3, 0, 0, 5, 2, 2) };
+	const double Bodies = (1.0e6 - 1.0e3) * 8.0 * (World.Heat.GetMeanTemperature(Cells[0]) + World.Heat.GetMeanTemperature(Cells[1]));
 	TArray<FAALot> Back;
 	TestTrue(TEXT("The oven is removed"), P.RemoveMachine(World.Heat, Oven, Back));
 	TestTrue(TEXT("...with its batch, its goods and its fuel in three lots"), Back.Num() == 3 && Back[0].Quantity == 10.0 && Back[1].Quantity == 15.0 && Back[2].Item == T.Log && Back[2].Quantity == Before.Firebox[0].Quantity);
@@ -567,14 +570,15 @@ bool FAAStoreRemoveMachineTest::RunTest(const FString& Parameters)
 	const FProcessBooks After(World);
 	TestEqual(TEXT("No gram is lost"), After.Mass + Mass, Books.Mass, 1.0e-12 * Books.Mass);
 	TestEqual(TEXT("...and what came back is what went in, less what burnt"), Mass + P.GetMassBurnt(), In, 1.0e-9);
-	TestEqual(TEXT("No joule is lost: the goods have theirs, the hearth's are booked"), After.Energy + Energy + HearthJoules, Books.Energy, 1.0e-9 * Books.Energy);
+	TestEqual(TEXT("No joule is lost: the goods have theirs, the hearth's and the bodies' went with the machines"), After.Energy + Energy + HearthJoules + Bodies, Books.Energy, 1.0e-9 * Books.Energy);
+	TestTrue(TEXT("...whose cells are empty again"), World.Heat.GetMaterial(FIntVector(0, 0, 0)) == 0 && World.Heat.GetMaterial(FIntVector(4, 1, 1)) == 0);
 	TestEqual(TEXT("...the hearth's left the books of all hearths"), P.GetHearthJoulesAdded(), Added - HearthJoules, 1.0e-6);
 	TestEqual(TEXT("...which still close"), P.GetFuelJoules() + P.GetHearthBatchJoules() + P.GetHearthJoulesAdded(), P.GetShellJoules() + P.GetFlueJoules() + P.GetHearthJoules(), 1.0e-9 * P.GetFuelJoules());
 
 	TestTrue(TEXT("Their indices are free"), !P.IsMachine(Bench) && !P.IsMachine(Oven) && P.IsMachine(Stays) && P.NumMachines() == 3);
 	TestFalse(TEXT("A machine is removed once"), P.RemoveMachine(World.Heat, Oven, Back));
 	TestFalse(TEXT("...and what is no machine not at all"), P.RemoveMachine(World.Heat, -1, Back) || P.RemoveMachine(World.Heat, 3, Back) || P.RemoveMachine(World.Heat, MAX_int32, Back));
-	TestFalse(TEXT("The heat world's machine stands still"), World.Heat.GetMachine(OvenInHeat).bEnabled);
+	TestFalse(TEXT("The heat world's machine is gone too"), World.Heat.GetMachine(OvenInHeat).bAlive);
 	// Nothing answers for an index that is free.
 	FAALot Lot = T.Items.MakeLot(T.Clump, 1.0);
 	const int32 One[] = { T.Pegs };
@@ -588,6 +592,25 @@ bool FAAStoreRemoveMachineTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The next machine takes the lowest free index"), New, Bench);
 	const FAAProcessMachine& Fresh = P.GetMachine(New);
 	TestTrue(TEXT("...and starts from nothing"), Fresh.Batches == 0 && Fresh.Batch.Num() == 0 && Fresh.MassIn == 0.0 && Fresh.FuelJoules == 0.0 && Fresh.BurntKg.Num() == 2 && Fresh.Building == T.Oven);
+
+	// The mistake a game could make: only the heat machine is removed. The machine then stands still with all it
+	// has, the world still saves and loads, and removing it gives the goods back.
+	P.SetHearthKelvin(New, 500.0);
+	T.Offer(World, New, T.Mud, 30.0);
+	T.Offer(World, New, T.Log, 5.0);
+	RunFor(World, 3.0);
+	TestTrue(TEXT("The new oven works"), Fresh.State == EAAProcessState::Running && Fresh.Batch.Num() == 1);
+	TestTrue(TEXT("Its heat machine is taken away"), World.Heat.RemoveMachine(Fresh.HeatMachine));
+	const double Progress = Fresh.Progress;
+	RunFor(World, 5.0);
+	TestTrue(TEXT("It stands still and keeps all it has"), Fresh.State == EAAProcessState::Stopped && Fresh.Progress == Progress && Fresh.Batch.Num() == 1 && Fresh.FireWatts == 0.0 && Fresh.BodyWatts == 0.0);
+	TArray<uint8> Bytes;
+	FAASimWorld Loaded;
+	FString Error;
+	TestTrue(FString::Printf(TEXT("Such a world saves and loads (%s)"), *Error), World.Save(Bytes) && Loaded.Load(Bytes, Error) && Loaded.ComputeStateHash() == World.ComputeStateHash());
+	RunFor(Loaded, 1.0);
+	Back.Reset();
+	TestTrue(TEXT("...and the goods can be got out"), Loaded.Processes.RemoveMachine(Loaded.Heat, New, Back) && Back.Num() == 3 && Back[0].Quantity == 10.0 && Back[1].Quantity == 20.0);
 	return true;
 }
 

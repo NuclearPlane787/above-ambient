@@ -430,8 +430,10 @@ public:
 	/**
 	 * Removes a machine, here and in the heat world. Everything that is in it is added to OutGoods:
 	 * the batch in hand, both buffers, the part of a piece that was not whole yet, unburnt fuel. The
-	 * heat of its hearth is gone with it (and booked: GetHearthJoulesAdded goes down by it). False,
-	 * and nothing changes, if there is no such machine.
+	 * heat of its hearth is gone with it (and booked: GetHearthJoulesAdded goes down by it), and so is
+	 * its body's. False, and nothing changes, if there is no such machine.
+	 * Use this, never FAAHeatWorld::RemoveMachine, for a machine of this system: one whose heat
+	 * machine is gone stands still, and another machine may get that index.
 	 */
 	bool RemoveMachine(FAAHeatWorld& Heat, int32 Machine, TArray<FAALot>& OutGoods);
 	/** Whether an index is in use. */

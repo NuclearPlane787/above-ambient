@@ -282,19 +282,9 @@ bool FAASimWorld::SerializeBody(FArchive& Ar)
 		}
 	}
 
-	if (!Belts.Serialize(Ar) || !Processes.Serialize(Ar, Heat.NumMachines()) || Ar.IsError())
-	{
-		return false;
-	}
-	// A process machine stands on a machine of the heat world that is there.
-	for (int32 Index = 0; Index < Processes.NumMachines(); ++Index)
-	{
-		if (Processes.IsMachine(Index) && !Heat.GetMachine(Processes.GetMachine(Index).HeatMachine).bAlive)
-		{
-			return false;
-		}
-	}
-	return true;
+	// A process machine whose heat machine was removed on its own is let through: it stands still, and a
+	// game that made that mistake can still be saved and loaded.
+	return Belts.Serialize(Ar) && Processes.Serialize(Ar, Heat.NumMachines()) && !Ar.IsError();
 }
 
 bool FAASimWorld::Save(TArray<uint8>& OutBytes)

@@ -343,18 +343,6 @@ TConstArrayView<int32> FAAProcessSystem::GetFuels(int32 Building) const
 // Machines: adding, removing, telling them what to do
 // ---------------------------------------------------------------------------------------------
 
-namespace AAProcess
-{
-	/** Takes a machine out of the heat world: its index is free there and its cells are air again. */
-	void RemoveHeatMachine(FAAHeatWorld& Heat, int32 Machine)
-	{
-		if (!Heat.RemoveMachine(Machine))
-		{
-			Heat.SetMachineEnabled(Machine, false);  // what can't be removed must at least stand still
-		}
-	}
-}
-
 int32 FAAProcessSystem::AddMachine(FAAHeatWorld& Heat, int32 Building, const FAACellBox& Box, int32 BodyMaterial)
 {
 	if (!IsInitialized() || Building < 0 || Building >= Buildings.Num())
@@ -428,10 +416,7 @@ bool FAAProcessSystem::RemoveMachine(FAAHeatWorld& Heat, int32 MachineIndex, TAr
 		}
 	}
 	TotalHearthJoulesAdded -= Machine.HearthJoules;
-	if (Machine.HeatMachine < Heat.NumMachines())
-	{
-		AAProcess::RemoveHeatMachine(Heat, Machine.HeatMachine);
-	}
+	Heat.RemoveMachine(Machine.HeatMachine);  // its index is free there, its cells are air again and its warmth is gone
 	Machine = FAAProcessMachine();
 	FirstFreeMachine = FMath::Min(FirstFreeMachine, MachineIndex);
 	return true;
