@@ -55,6 +55,7 @@ const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
 		{ { KeyText(TEXT("B")) }, NSLOCTEXT("AboveAmbient", "Keys_Menu", "All pieces and machines, with their prices") },
 		{ { KeyText(TEXT("1")), KeyText(TEXT("7")) }, NSLOCTEXT("AboveAmbient", "Keys_Slots", "Take the piece with that number; 7 removes") },
 		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Place", "Place the piece, or remove the one under the crosshair") },
+		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Row", "Held: a row of foundations, walls or roofs") },
 		{ { KeyText(TEXT("R")) }, NSLOCTEXT("AboveAmbient", "Keys_Turn", "Turn the piece") },
 		{ { KeyText(TEXT("Q")) }, NSLOCTEXT("AboveAmbient", "Keys_Away", "Put the piece away") },
 		{ {}, NSLOCTEXT("AboveAmbient", "Keys_Game", "The game") },
