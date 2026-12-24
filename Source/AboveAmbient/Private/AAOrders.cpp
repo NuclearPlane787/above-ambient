@@ -39,7 +39,7 @@ namespace
 			FOrderPlan& Ten = Result.AddDefaulted_GetRef();
 			Ten.Id = TEXT("ten_frames");
 			Ten.Title = NSLOCTEXT("AboveAmbient", "Order_TenTitle", "Ten frames");
-			Ten.Text = NSLOCTEXT("AboveAmbient", "Order_Ten", "The survey asks for ten frames, for its relay masts.");
+			Ten.Text = NSLOCTEXT("AboveAmbient", "Order_Ten", "The survey asks for ten frames, for its relay masts. It takes them from the store when all ten are there.");
 			Ten.Answer = NSLOCTEXT("AboveAmbient", "Order_TenMet", "Ten frames received.");
 			Ten.Thanks = NSLOCTEXT("AboveAmbient", "Order_TenThanks", "Sent with thanks: a bloomery and a press, ready to place (B), and 600 kg timber in the station's store.");
 			Ten.Want = { { TEXT("frame"), 10.0 } };
@@ -49,7 +49,8 @@ namespace
 			FOrderPlan& Twenty = Result.AddDefaulted_GetRef();
 			Twenty.Id = TEXT("twenty_frames");
 			Twenty.Title = NSLOCTEXT("AboveAmbient", "Order_TwentyTitle", "Twenty more frames");
-			Twenty.Text = NSLOCTEXT("AboveAmbient", "Order_Twenty", "The survey asks for twenty more frames before its party leaves.");
+			Twenty.Text = NSLOCTEXT("AboveAmbient", "Order_Twenty", "The survey asks for twenty more frames before its party leaves. It takes them from the store when all twenty are there.");
+			Twenty.Said = NSLOCTEXT("AboveAmbient", "Order_TwentySaid", "The survey asks for twenty more frames before its party leaves.");
 			Twenty.Answer = NSLOCTEXT("AboveAmbient", "Order_TwentyMet", "Twenty more frames received.");
 			Twenty.Thanks = NSLOCTEXT("AboveAmbient", "Order_TwentyThanks", "Sent with thanks: 600 kg timber and 40 rods in the station's store.");
 			Twenty.Want = { { TEXT("frame"), 20.0 } };
@@ -58,6 +59,12 @@ namespace
 			return Result;
 		}();
 		return Plans;
+	}
+
+	/** What is said when an order is given. */
+	const FText& SaidOf(const FOrderPlan& Plan)
+	{
+		return Plan.Said.IsEmpty() ? Plan.Text : Plan.Said;
 	}
 
 	/** All that is said when an order is met. */
@@ -153,7 +160,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	if (!bBegun)
 	{
 		Give(0, Hours, Made);
-		OutNews.Text = OrderPlans()[0].Said;
+		OutNews.Text = SaidOf(OrderPlans()[0]);
 		// The first evening is short: what it asks for is said at once, not when it has begun.
 		const double Clock = FMath::Fmod(Hours, 24.0);
 		if (Clock >= AANight::ToHour && Clock < AANight::FromHour)
@@ -207,7 +214,7 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	}
 	LastAnswer = Answer;
 	Give(Index + 1, Hours, Made);
-	OutNews.Text = FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Answer, bStands ? Order.Text : NoMoreText());
+	OutNews.Text = FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Answer, bStands ? SaidOf(OrderPlans()[Index]) : NoMoreText());
 	return true;
 }
 

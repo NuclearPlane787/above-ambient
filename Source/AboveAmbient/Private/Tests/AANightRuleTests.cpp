@@ -954,7 +954,7 @@ namespace AANightRuleTests
 		Trade.Blooms = 1.0;
 		Trade.Step();
 		TestEqual(TEXT("The second order"), Trade.Standing(), TEXT("ten_frames"));
-		TestEqual(TEXT("Its words"), Trade.Said.Last(), TEXT("That is iron. The survey asks for ten frames, for its relay masts."));
+		TestEqual(TEXT("Its words"), Trade.Said.Last(), TEXT("That is iron. The survey asks for ten frames, for its relay masts. It takes them from the store when all ten are there."));
 		TestEqual(TEXT("The answer to the last one"), Trade.Orders.GetLastAnswer().ToString(), TEXT("That is iron."));
 		TestEqual(TEXT("and what the board says of it"), Trade.Orders.LastOrderText().ToString(), TEXT("The order before: the first iron, done."));
 
@@ -979,6 +979,7 @@ namespace AANightRuleTests
 		Trade.bStoresLocked = false;
 		Trade.Step();
 		TestEqual(TEXT("The third order"), Trade.Standing(), TEXT("twenty_frames"));
+		TestEqual(TEXT("The board says what becomes of the frames, here too"), Trade.Orders.GetOrder()->Text.ToString(), TEXT("The survey asks for twenty more frames before its party leaves. It takes them from the store when all twenty are there."));
 		TestEqual(TEXT("Exactly ten were taken"), Trade.FramesInStores, 2.0);
 		TestEqual(TEXT("Thanks: timber"), Trade.Got.Count(TEXT("timber")), 600.0);
 		TestEqual(TEXT("Thanks: a bloomery"), Trade.Crates.FindRef(EAAPieceType::Bloomery), 1);
