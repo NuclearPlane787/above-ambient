@@ -146,7 +146,7 @@ namespace
 			if (Shown)
 			{
 				int32 Broken = 0;
-				for (const FText& Line : Shown->Lines)
+				for (const FText& Line : LinesOf(*Shown))
 				{
 					Broken += AANightPanel::BreakLines(Painter, Line, BoardBody, Wide - 22.0).Num();
 				}
@@ -155,6 +155,22 @@ namespace
 			const int32 Rows = Source.GetNights().Num() + (Source.GetTonight() ? 1 : 0);
 			const double Needed = Shown == nullptr ? 256.0 : FMath::Max(VerdictHead + Lines * FAAHudPainter::LineHeight(BoardBody), 28.0 + Rows * NightRowTall);
 			return FMath::Clamp(Needed, VerdictLowest, VerdictTallest);
+		}
+
+		/** What is said of a night: what went wrong; of one under way also how long it still goes on. */
+		static TArray<FText> LinesOf(const FAANightResult& Shown)
+		{
+			if (Shown.bOver)
+			{
+				return Shown.Lines;
+			}
+			const int32 Minutes = FMath::Max(0, FMath::CeilToInt32((AANight::LengthHours - Shown.SoFarHours) * 60.0 - 1.0e-4));
+			const FText Now = AANight::ClockText(AANight::FromHour + Shown.SoFarHours);
+			TArray<FText> Lines = { Minutes >= 60
+				? FText::Format(NSLOCTEXT("AboveAmbient", "Board_ToGo", "It is {0}: {1} h {2} min to go."), Now, FText::AsNumber(Minutes / 60), FText::AsNumber(Minutes % 60))
+				: FText::Format(NSLOCTEXT("AboveAmbient", "Board_MinutesToGo", "It is {0}: {1} min to go."), Now, FText::AsNumber(Minutes)) };
+			Lines.Append(AANight::WhatWentWrong(Shown));
+			return Lines;
 		}
 
 		/** All strips, or, if there are too many, those that went lowest; in the order the machines came. */
@@ -222,16 +238,7 @@ namespace
 
 			// What went wrong, the first thing first.
 			double Top = Y + VerdictHead;
-			TArray<FText> Lines = Shown.Lines;
-			if (!Shown.bOver)
-			{
-				const int32 Minutes = FMath::Max(0, FMath::CeilToInt32((AANight::LengthHours - Shown.SoFarHours) * 60.0 - 1.0e-4));
-				const FText Now = AANight::ClockText(AANight::FromHour + Shown.SoFarHours);
-				Lines = { Minutes >= 60
-					? FText::Format(NSLOCTEXT("AboveAmbient", "Board_ToGo", "It is {0}: {1} h {2} min to go."), Now, FText::AsNumber(Minutes / 60), FText::AsNumber(Minutes % 60))
-					: FText::Format(NSLOCTEXT("AboveAmbient", "Board_MinutesToGo", "It is {0}: {1} min to go."), Now, FText::AsNumber(Minutes)) };
-			}
-			for (const FText& Line : Lines)
+			for (const FText& Line : LinesOf(Shown))
 			{
 				const TArray<FText> Broken = AANightPanel::BreakLines(Painter, Line, BoardBody, Wide - 22.0);
 				if (Top + Broken.Num() * FAAHudPainter::LineHeight(BoardBody) > Y + Tall + 4.0)

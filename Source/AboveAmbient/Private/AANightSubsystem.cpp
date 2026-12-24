@@ -233,6 +233,10 @@ void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 	{
 		SayAt(Sample.Hours, AANight::FirstBeginsText());
 	}
+	if (Event == FAANightBook::EEvent::Lost)
+	{
+		SayAt(Sample.Hours, AANight::LostText(*GetTonight()));
+	}
 	if (Event == FAANightBook::EEvent::Ended)
 	{
 		SayAt(Sample.Hours, AANight::VerdictText(GetNights().Last(), !bPassedBefore));

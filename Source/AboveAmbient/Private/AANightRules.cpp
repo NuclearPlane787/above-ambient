@@ -81,7 +81,7 @@ namespace
 		}
 		OutHours = Longest->From;
 		const FText Reason = ReasonOfGap(*Longest);
-		if (Night.IronShare <= 0.0)
+		if (Night.bOver && Night.IronShare <= 0.0)
 		{
 			return Reason.IsEmpty()
 				? NSLOCTEXT("AboveAmbient", "Night_NoIronAtAll", "No iron all night.")
@@ -112,14 +112,13 @@ namespace
 		const FText Line = Strip.LowestSpeed <= 0.0
 			? FText::Format(NSLOCTEXT("AboveAmbient", "Night_StoodStill", "{0}: stood still at {1}, {2}."), Strip.Name, When, Why)
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Night_DownTo", "{0}: down to {1} at {2}, {3}."), Strip.Name, AANight::PercentText(Strip.LowestSpeed), When, Why);
-		// Slow and at its lowest in the same minute: once is enough.
-		const FText SlowFrom = AANight::ClockText(Strip.SlowFromHours);
-		if (SlowFrom.EqualTo(When))
+		// At its lowest in the very first slot in which it was slow: once is enough.
+		if (AANight::HoursIntoNight(Strip.LowestHours) - AANight::HoursIntoNight(Strip.SlowFromHours) < AANight::SlotHours)
 		{
 			return Line;
 		}
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Night_TwoSentences", "{0} {1}"), Line,
-			FText::Format(NSLOCTEXT("AboveAmbient", "Night_SlowFrom", "Slow from {0}."), SlowFrom));
+			FText::Format(NSLOCTEXT("AboveAmbient", "Night_SlowFrom", "Slow from {0}."), AANight::ClockText(Strip.SlowFromHours)));
 	}
 
 	FText LineAboutFrames(int32 Frames)
@@ -203,7 +202,42 @@ namespace
 		{
 			Out->SetNumberField(TEXT("slow_from"), Strip.SlowFromHours);
 		}
+		if (Strip.Now.Work > 0.0)
+		{
+			TArray<TSharedPtr<FJsonValue>> Now;
+			for (const double Sum : { Strip.Now.Work, Strip.Now.ColdLost, Strip.Now.HotLost, Strip.Now.ColdFelt, Strip.Now.HotFelt })
+			{
+				Now.Add(MakeShared<FJsonValueNumber>(Sum));
+			}
+			Out->SetArrayField(TEXT("now"), Now);
+		}
 		return Out;
+	}
+
+	/** Reads the slot under way. A strip without one had nothing to do in it, or was saved before slots were added up. */
+	bool LoadSum(const FJsonObject& Saved, FAANightStrip::FSum& Out)
+	{
+		if (!Saved.HasField(TEXT("now")))
+		{
+			return true;
+		}
+		const TArray<TSharedPtr<FJsonValue>>* Now = nullptr;
+		if (!Saved.TryGetArrayField(TEXT("now"), Now) || Now == nullptr || Now->Num() != 5)
+		{
+			return false;
+		}
+		int32 Index = 0;
+		for (double* Sum : { &Out.Work, &Out.ColdLost, &Out.HotLost, &Out.ColdFelt, &Out.HotFelt })
+		{
+			if (!(*Now)[Index].IsValid() || !(*Now)[Index]->TryGetNumber(*Sum) || !FMath::IsFinite(*Sum))
+			{
+				return false;
+			}
+			++Index;
+		}
+		// No slot is longer than a slot, and nothing loses more than all of its speed.
+		return Out.Work > 0.0 && Out.Work <= AANight::SlotHours * 1.01 && Out.ColdLost >= 0.0 && Out.HotLost >= 0.0 && Out.ColdLost + Out.HotLost <= Out.Work * 1.000001
+			&& FMath::Abs(Out.ColdFelt) <= Out.ColdLost * 1.0e6 && FMath::Abs(Out.HotFelt) <= Out.HotLost * 1.0e6;
 	}
 
 	bool LoadStrip(const FJsonObject& Saved, FAANightStrip& Out)
@@ -247,7 +281,7 @@ namespace
 			return false;
 		}
 		Out.bWasSlow = Saved.HasField(TEXT("slow_from"));
-		return !Out.bWasSlow || (Out.bWorked && ReadNightNumber(Saved, TEXT("slow_from"), 0.0, 24.0, Out.SlowFromHours));
+		return (!Out.bWasSlow || (Out.bWorked && ReadNightNumber(Saved, TEXT("slow_from"), 0.0, 24.0, Out.SlowFromHours))) && LoadSum(Saved, Out.Now);
 	}
 
 	TSharedRef<FJsonObject> SaveGap(const FAANightGap& Gap)
@@ -503,20 +537,87 @@ bool FAANightResult::HasLostIron() const
 	return SoFarHours * (1.0 - IronShare) > AANight::LengthHours * (1.0 - AANight::IronShare) + SameHours;
 }
 
+bool FAANightResult::IsLost() const
+{
+	return HasLostIron() || Strips.ContainsByPredicate([](const FAANightStrip& Strip) { return Strip.bWasSlow; });
+}
+
+namespace
+{
+	/** What went wrong, in the order in which it began: the iron, and each machine that was too slow. */
+	TArray<FText> LinesAboutWhatWentWrong(const FAANightResult& Night, bool bIron)
+	{
+		struct FNote
+		{
+			double Hours = 0.0;  // into the night
+			FText Text;
+		};
+		TArray<FNote> Notes;
+		if (!bIron)
+		{
+			double GapFrom = 0.0;
+			const FText Line = LineAboutIron(Night, GapFrom);
+			Notes.Add({ GapFrom >= TNumericLimits<double>::Max() ? AANight::LengthHours : AANight::HoursIntoNight(ClockTimeOf(GapFrom)), Line });
+		}
+		TArray<const FAANightStrip*> Slow;
+		for (const FAANightStrip& Strip : Night.Strips)
+		{
+			if (Strip.bWasSlow)
+			{
+				Slow.Add(&Strip);
+			}
+		}
+		Slow.StableSort([](const FAANightStrip& A, const FAANightStrip& B) { return AANight::HoursIntoNight(A.SlowFromHours) < AANight::HoursIntoNight(B.SlowFromHours) - SameHours; });
+		for (int32 Index = 0; Index < FMath::Min(Slow.Num(), MachinesNamed); ++Index)
+		{
+			Notes.Add({ AANight::HoursIntoNight(Slow[Index]->SlowFromHours), LineAboutMachine(*Slow[Index]) });
+		}
+		Notes.StableSort([](const FNote& A, const FNote& B) { return A.Hours < B.Hours - SameHours; });
+		TArray<FText> Lines;
+		for (const FNote& Note : Notes)
+		{
+			Lines.Add(Note.Text);
+		}
+		const int32 NotNamed = Slow.Num() - MachinesNamed;
+		if (NotNamed > 0)
+		{
+			Lines.Add(FText::Format(NotNamed == 1
+				? NSLOCTEXT("AboveAmbient", "Night_OneMoreSlow", "One more machine fell below {1}.")
+				: NSLOCTEXT("AboveAmbient", "Night_MoreSlow", "{0} more machines fell below {1}."), FText::AsNumber(NotNamed), AANight::PercentText(AANight::LeastSpeed)));
+		}
+		return Lines;
+	}
+}
+
+TArray<FText> AANight::WhatWentWrong(const FAANightResult& Tonight)
+{
+	return Tonight.IsLost() ? LinesAboutWhatWentWrong(Tonight, !Tonight.HasLostIron()) : TArray<FText>();
+}
+
+FText AANight::LostText(const FAANightResult& Tonight)
+{
+	FText Line;
+	FText Limit;
+	if (Tonight.HasLostIron())
+	{
+		double NotUsed = 0.0;
+		Line = LineAboutIron(Tonight, NotUsed);
+		Limit = FText::Format(NSLOCTEXT("AboveAmbient", "Night_LostIron", "That is more than {0} of the night"), PercentText(1.0 - IronShare));
+	}
+	else if (const FAANightStrip* Slowest = Tonight.FindSlowest())
+	{
+		Line = LineAboutMachine(*Slowest);
+		Limit = FText::Format(NSLOCTEXT("AboveAmbient", "Night_LostSpeed", "That is below {0}"), PercentText(LeastSpeed));
+	}
+	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_Lost", "{0} {1}: tonight's test can't be passed any more. The night goes on until {2}."), Line, Limit, ClockText(ToHour));
+}
+
 void AANight::Judge(FAANightResult& Night)
 {
 	const bool bIron = Night.IronShare >= AANight::IronShare - SameShare;
 	const bool bFrames = Night.Frames >= AANight::LeastFrames;
-	TArray<const FAANightStrip*> Slow;
-	for (const FAANightStrip& Strip : Night.Strips)
-	{
-		if (Strip.bWasSlow)
-		{
-			Slow.Add(&Strip);
-		}
-	}
 	Night.Lines.Reset();
-	Night.bPassed = bIron && bFrames && Slow.Num() == 0;
+	Night.bPassed = bIron && bFrames && !Night.Strips.ContainsByPredicate([](const FAANightStrip& Strip) { return Strip.bWasSlow; });
 	if (Night.bPassed)
 	{
 		Night.Lines.Add(Night.IronShare >= 0.995
@@ -525,36 +626,7 @@ void AANight::Judge(FAANightResult& Night)
 		return;
 	}
 
-	// What went wrong, in the order in which it began.
-	struct FNote
-	{
-		double Hours = 0.0;  // into the night
-		FText Text;
-	};
-	TArray<FNote> Notes;
-	if (!bIron)
-	{
-		double GapFrom = 0.0;
-		const FText Line = LineAboutIron(Night, GapFrom);
-		Notes.Add({ GapFrom >= TNumericLimits<double>::Max() ? LengthHours : HoursIntoNight(ClockTimeOf(GapFrom)), Line });
-	}
-	Slow.StableSort([](const FAANightStrip& A, const FAANightStrip& B) { return HoursIntoNight(A.SlowFromHours) < HoursIntoNight(B.SlowFromHours) - SameHours; });
-	for (int32 Index = 0; Index < FMath::Min(Slow.Num(), MachinesNamed); ++Index)
-	{
-		Notes.Add({ HoursIntoNight(Slow[Index]->SlowFromHours), LineAboutMachine(*Slow[Index]) });
-	}
-	Notes.StableSort([](const FNote& A, const FNote& B) { return A.Hours < B.Hours - SameHours; });
-	for (const FNote& Note : Notes)
-	{
-		Night.Lines.Add(Note.Text);
-	}
-	const int32 NotNamed = Slow.Num() - MachinesNamed;
-	if (NotNamed > 0)
-	{
-		Night.Lines.Add(FText::Format(NotNamed == 1
-			? NSLOCTEXT("AboveAmbient", "Night_OneMoreSlow", "One more machine fell below {1}.")
-			: NSLOCTEXT("AboveAmbient", "Night_MoreSlow", "{0} more machines fell below {1}."), FText::AsNumber(NotNamed), PercentText(LeastSpeed)));
-	}
+	Night.Lines = LinesAboutWhatWentWrong(Night, bIron);
 	if (!bFrames)
 	{
 		Night.Lines.Add(LineAboutFrames(Night.Frames));
@@ -603,9 +675,11 @@ FAANightBook::EEvent FAANightBook::Step(const FAANightSample& Sample)
 	const double To = From + AANight::LengthHours;
 	const double Until = FMath::Min(Now, To);
 	const double Since = FMath::Max3(Before, From, Until - LongestStepHours);
-	if (Until - Since > SameHours)
+	const bool bSlotEnded = Until - Since > SameHours && Add(Sample, Since, Until);
+	if (bSlotEnded && Event == EEvent::None && !Tonight.bLost && Tonight.IsLost())
 	{
-		Add(Sample, Since, Until);
+		Tonight.bLost = true;
+		Event = EEvent::Lost;
 	}
 	if (Now >= To - SameHours)
 	{
@@ -623,10 +697,21 @@ void FAANightBook::Begin(double Evening, double FramesMade)
 	From = Evening;
 	IronHours = 0.0;
 	FramesBefore = FramesMade;
+	SlotNow = 0;
 }
 
-void FAANightBook::Add(const FAANightSample& Sample, double Start, double End)
+bool FAANightBook::Add(const FAANightSample& Sample, double Start, double End)
 {
+	// A step belongs to the slot in which it began.
+	const int32 Slot = FMath::Clamp(FMath::FloorToInt32((Start - From) / AANight::SlotHours + 1.0e-5), 0, AANight::Slots - 1);
+	bool bSlotEnded = false;
+	if (Slot > SlotNow)
+	{
+		EndSlot();
+		bSlotEnded = true;
+		SlotNow = Slot;
+	}
+
 	Tonight.SoFarHours = End - From;
 	if (Sample.bIron)
 	{
@@ -643,7 +728,6 @@ void FAANightBook::Add(const FAANightSample& Sample, double Start, double End)
 	Tonight.IronShare = FMath::Clamp(IronHours / Tonight.SoFarHours, 0.0, 1.0);
 	Tonight.Frames = FMath::Max(0, FMath::FloorToInt32(Sample.Frames - FramesBefore + AAGoods::Tolerance));
 
-	const int32 Slot = FMath::Clamp(FMath::FloorToInt32((Start - From) / AANight::SlotHours + 1.0e-5), 0, AANight::Slots - 1);
 	TArray<bool, TInlineAllocator<64>> Stands;
 	Stands.Init(false, Tonight.Strips.Num());
 	int32 Next = 0;
@@ -667,37 +751,16 @@ void FAANightBook::Add(const FAANightSample& Sample, double Start, double End)
 		Next = Index + 1;
 
 		FAANightStrip& Strip = Tonight.Strips[Index];
-		while (Strip.Speed.Num() <= Slot)
-		{
-			Strip.Speed.Add(-1.0f);
-			Strip.Hot.Add(false);
-		}
 		if (!Machine.bHasWork)
 		{
 			continue;
 		}
 		const double Speed = FMath::IsFinite(Machine.Speed) ? FMath::Clamp(Machine.Speed, 0.0, 1.0) : 0.0;
-		const float Rounded = static_cast<float>(FMath::FloorToInt32(Speed * 100.0 + 1.0e-6)) / 100.0f;
-		if (Strip.Speed[Slot] < 0.0f || Rounded < Strip.Speed[Slot])
-		{
-			Strip.Speed[Slot] = Rounded;
-			Strip.Hot[Slot] = Rounded < 1.0f && !Machine.bCold;
-		}
-		const double Time = ClockTimeOf(End);
-		if (!Strip.bWorked || Speed < Strip.LowestSpeed)
-		{
-			Strip.bWorked = true;
-			Strip.LowestSpeed = Speed;
-			Strip.LowestHours = Time;
-			Strip.LowestCelsius = Machine.FeltCelsius;
-			Strip.bCold = Machine.bCold;
-		}
-		if (!Strip.bWasSlow && Speed < AANight::LeastSpeed - SameShare)
-		{
-			Strip.bWasSlow = true;
-			Strip.SlowFromHours = Time;
-		}
-		Tonight.SlowestSpeed = FMath::Min(Tonight.SlowestSpeed, Speed);
+		const double Lost = (End - Start) * (1.0 - Speed);
+		Strip.bWorked = true;
+		Strip.Now.Work += End - Start;
+		(Machine.bCold ? Strip.Now.ColdLost : Strip.Now.HotLost) += Lost;
+		(Machine.bCold ? Strip.Now.ColdFelt : Strip.Now.HotFelt) += Lost * (FMath::IsFinite(Machine.FeltCelsius) ? Machine.FeltCelsius : 0.0);
 	}
 	for (int32 Index = 0; Index < Stands.Num(); ++Index)
 	{
@@ -705,6 +768,53 @@ void FAANightBook::Add(const FAANightSample& Sample, double Start, double End)
 		{
 			Tonight.Strips[Index].GoneHours = ClockTimeOf(Start);
 		}
+	}
+
+	if (End - From >= (Slot + 1) * AANight::SlotHours - SameHours)
+	{
+		EndSlot();
+		bSlotEnded = true;
+		SlotNow = Slot + 1;
+	}
+	return bSlotEnded;
+}
+
+void FAANightBook::EndSlot()
+{
+	for (FAANightStrip& Strip : Tonight.Strips)
+	{
+		const FAANightStrip::FSum Sum = Strip.Now;
+		Strip.Now = FAANightStrip::FSum();
+		if (Sum.Work <= 0.0 && Strip.GoneHours >= 0.0)
+		{
+			continue;  // it was taken down before: its strip has ended
+		}
+		while (Strip.Speed.Num() <= SlotNow)
+		{
+			Strip.Speed.Add(-1.0f);
+			Strip.Hot.Add(false);
+		}
+		if (Sum.Work <= 0.0)
+		{
+			continue;
+		}
+		const double Speed = FMath::Clamp(FMath::RoundToDouble((1.0 - (Sum.ColdLost + Sum.HotLost) / Sum.Work) * 100.0) / 100.0, 0.0, 1.0);
+		const bool bHot = Speed < 1.0 && Sum.HotLost > Sum.ColdLost;
+		Strip.Speed[SlotNow] = static_cast<float>(Speed);
+		Strip.Hot[SlotNow] = bHot;
+		if (Speed < Strip.LowestSpeed)
+		{
+			Strip.LowestSpeed = Speed;
+			Strip.LowestHours = ClockTimeOf(From + (SlotNow + 0.5) * AANight::SlotHours);
+			Strip.LowestCelsius = bHot ? Sum.HotFelt / Sum.HotLost : Sum.ColdFelt / Sum.ColdLost;
+			Strip.bCold = !bHot;
+		}
+		if (!Strip.bWasSlow && Speed < AANight::LeastSpeed - SameShare)
+		{
+			Strip.bWasSlow = true;
+			Strip.SlowFromHours = ClockTimeOf(From + SlotNow * AANight::SlotHours);
+		}
+		Tonight.SlowestSpeed = FMath::Min(Tonight.SlowestSpeed, Speed);
 	}
 }
 
@@ -772,6 +882,8 @@ void FAANightBook::Save(FJsonObject& Out) const
 		Running->SetNumberField(TEXT("from"), From);
 		Running->SetNumberField(TEXT("iron_hours"), IronHours);
 		Running->SetNumberField(TEXT("frames_before"), FramesBefore);
+		Running->SetNumberField(TEXT("slot"), SlotNow);
+		Running->SetBoolField(TEXT("lost"), Tonight.bLost);
 		Out.SetObjectField(TEXT("tonight"), Running);
 	}
 }
@@ -808,6 +920,14 @@ bool FAANightBook::Load(const FJsonObject& Saved, FAANightBook& Out, FString& Ou
 		if (!Saved.TryGetObjectField(TEXT("tonight"), Running) || Running == nullptr || !Running->IsValid() || !LoadNight(**Running, Out.Tonight)
 			|| !ReadNightNumber(**Running, TEXT("from"), 0.0, 1.0e9, Out.From) || !ReadNightNumber(**Running, TEXT("iron_hours"), 0.0, AANight::LengthHours + SameHours, Out.IronHours)
 			|| !ReadNightNumber(**Running, TEXT("frames_before"), 0.0, 1.0e12, Out.FramesBefore))
+		{
+			OutError = TEXT("the night under way is damaged");
+			return false;
+		}
+		// Older saves don't have these two: each step was judged by itself then. What it wrote down stays.
+		Out.SlotNow = FMath::Clamp(FMath::FloorToInt32(Out.Tonight.SoFarHours / AANight::SlotHours + 1.0e-5), 0, AANight::Slots);
+		if (((*Running)->HasField(TEXT("slot")) && !ReadNightWhole(**Running, TEXT("slot"), 0.0, AANight::Slots, Out.SlotNow))
+			|| ((*Running)->HasField(TEXT("lost")) && !ReadNightFlag(**Running, TEXT("lost"), Out.Tonight.bLost)))
 		{
 			OutError = TEXT("the night under way is damaged");
 			return false;

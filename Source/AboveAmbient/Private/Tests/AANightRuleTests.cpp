@@ -270,23 +270,26 @@ namespace AANightRuleTests
 		{
 			return PlayNight([Speed, Celsius](FAANightSample& Sample)
 			{
-				if (FMath::Abs(Sample.Hours - At(2, 0)) < StepHours * 0.5)
+				if (IsIn(Sample, At(2, 0), At(2, 3)))
 				{
 					Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), Speed, Celsius);
 				}
 			});
 		};
 		const FAANightResult Slow = PressAtTwo(0.79, -8.2);
-		TestFalse(TEXT("79 % for one step fails"), Slow.bPassed);
+		TestFalse(TEXT("79 % for one slot fails"), Slow.bPassed);
 		TestEqual(TEXT("Slowest"), Slow.SlowestSpeed, 0.79);
 		TestEqual(TEXT("One slot shows it"), CountSlots(Slow.Strips[1], [](float Speed) { return Speed < 1.0f; }), 1);
-		TestEqual(TEXT("The board"), LinesOf(Slow), FString(TEXT("Press: down to 79 % at 02:00, too cold at -8 \u00B0C.")));
+		TestEqual(TEXT("The board: the middle of the slot"), LinesOf(Slow), FString(TEXT("Press: down to 79 % at 02:01, too cold at -8 \u00B0C.")));
 		TestTrue(TEXT("80 % passes"), PressAtTwo(0.8, -8.0).bPassed);
-		const FAANightResult Just = PressAtTwo(0.7999, -8.0);
-		TestFalse(TEXT("79.99 % fails"), Just.bPassed);
-		TestTrue(TEXT("And doesn't read as 80 %"), LinesOf(Just).Contains(TEXT("79 %")));
+		// What the board shows is what is judged: whole percent, as in the mockup.
+		const FAANightResult Just = PressAtTwo(0.796, -8.0);
+		TestTrue(TEXT("79.6 % is 80 % and passes"), Just.bPassed && Just.Strips[1].LowestSpeed == 0.8);
+		const FAANightResult NotQuite = PressAtTwo(0.794, -8.0);
+		TestTrue(TEXT("79.4 % is 79 % and doesn't"), !NotQuite.bPassed && LinesOf(NotQuite).Contains(TEXT("79 %")));
 
-		// Stopped by the cold: when it stood still first, and since when it was slow.
+		// Stopped by the cold: when it stood still first, and since when it was slow. It loses 1.5625 % from slot to
+		// slot: the 14th, from 00:39, is the first below 79.5 %, the 65th, from 03:12, the first with nothing at all.
 		const FAANightResult Cold = PlayNight([](FAANightSample& Sample)
 		{
 			if (IsIn(Sample, At(0, 0), At(6, 0)))
@@ -296,10 +299,9 @@ namespace AANightRuleTests
 				Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), Share >= 1.0 - 1.0e-9 ? 0.0 : 1.0 - Share, -5.0 - 15.0 * Share);
 			}
 		});
-		TestEqual(TEXT("Stopped by the cold"), LinesOf(Cold), FString(TEXT("Press: stood still at 03:12, too cold at -20 \u00B0C. Slow from 00:38.")));
+		TestEqual(TEXT("Stopped by the cold"), LinesOf(Cold), FString(TEXT("Press: stood still at 03:13, too cold at -20 \u00B0C. Slow from 00:39.")));
 		TestTrue(TEXT("By the cold"), Cold.Strips[1].bCold);
-		// 56 slots from 03:12 to 06:00, and the one in which it came to a stop.
-		TestEqual(TEXT("Slots at a standstill"), CountSlots(Cold.Strips[1], [](float Speed) { return Speed == 0.0f; }), 57);
+		TestEqual(TEXT("Slots at a standstill: from 03:12 to 06:00"), CountSlots(Cold.Strips[1], [](float Speed) { return Speed == 0.0f; }), 56);
 
 		const FAANightResult Hot = PlayNight([](FAANightSample& Sample)
 		{
@@ -308,9 +310,202 @@ namespace AANightRuleTests
 				Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), Sample.Hours > At(0, 40) ? 0.0 : 0.6, Sample.Hours > At(0, 40) ? 90.4 : 80.0);
 			}
 		});
-		TestEqual(TEXT("Stopped by the heat"), LinesOf(Hot), FString(TEXT("Press: stood still at 00:40, too hot at 90 \u00B0C. Slow from 23:15.")));
+		TestEqual(TEXT("Stopped by the heat"), LinesOf(Hot), FString(TEXT("Press: stood still at 00:43, too hot at 90 \u00B0C. Slow from 23:15.")));
 		TestFalse(TEXT("Not by the cold"), Hot.Strips[1].bCold);
 		TestTrue(TEXT("The slots know that it was the heat"), Hot.Strips[1].Hot.Last());
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightMeanTest, "AboveAmbient.Night.Rules.EachSlotByItsMean", AATests::Flags)
+	bool FAANightMeanTest::RunTest(const FString& /*Parameters*/)
+	{
+		// The press from 02:00 on: What says how fast and at what temperature in each of the slot's 50 steps; a speed below 0 is no work.
+		using FStep = TPair<double, double>;
+		auto WithSlot = [](TFunctionRef<FStep(int32)> What)
+		{
+			return PlayNight([&What](FAANightSample& Sample)
+			{
+				if (IsIn(Sample, At(2, 0), At(2, 3)))
+				{
+					const FStep Step = What(FMath::RoundToInt32((Sample.Hours - At(2, 0)) / StepHours) - 1);
+					Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), FMath::Max(0.0, Step.Key), Step.Value);
+					Sample.Machines[1].bHasWork = Step.Key >= 0.0;
+				}
+			});
+		};
+		constexpr int32 SlotAtTwo = 170;  // 8 and a half hours into the night
+		auto ValueAtTwo = [](const FAANightResult& Night) { return Night.Strips.Num() == 2 ? FMath::RoundToInt32(Night.Strips[1].Speed[SlotAtTwo] * 100.0f) : -100; };
+
+		FAANightResult Night = WithSlot([](int32 Step) { return FStep(Step == 20 ? 0.0 : 1.0, 0.0); });
+		TestTrue(TEXT("One step at a standstill fails nothing"), Night.bPassed);
+		TestEqual(TEXT("It is one step of fifty"), ValueAtTwo(Night), 98);
+		TestEqual(TEXT("and the lowest value of the night"), Night.SlowestSpeed, 0.98);
+		TestNearlyEqual(TEXT("in the middle of its slot"), Night.Strips[1].LowestHours, 2.025, 1.0e-6);
+
+		Night = WithSlot([](int32 Step) { return FStep(Step < 10 ? 0.0 : 1.0, 0.0); });
+		TestTrue(TEXT("Ten steps of fifty: 80 % just passes"), Night.bPassed && ValueAtTwo(Night) == 80);
+		Night = WithSlot([](int32 Step) { return FStep(Step < 11 ? 0.0 : 1.0, 0.0); });
+		TestTrue(TEXT("Eleven don't"), !Night.bPassed && ValueAtTwo(Night) == 78);
+
+		// It worked in a part of the slot only: that part counts.
+		Night = WithSlot([](int32 Step) { return FStep(Step >= 30 && Step < 35 ? 0.5 : -1.0, -12.5); });
+		TestTrue(TEXT("Half speed for five steps, else nothing to do: half speed"), !Night.bPassed && ValueAtTwo(Night) == 50);
+		Night = WithSlot([](int32) { return FStep(-1.0, -12.5); });
+		TestTrue(TEXT("Nothing to do in the whole slot: no value"), Night.bPassed && ValueAtTwo(Night) == -100);
+
+		// The temperature is that at which it was slowed, the cause what cost it more.
+		Night = WithSlot([](int32 Step) { return FStep(Step < 25 ? 0.4 : Step < 45 ? 0.2 : -1.0, Step < 25 ? -14.0 : Step < 45 ? -17.0 : 500.0); });
+		TestEqual(TEXT("Its mean"), ValueAtTwo(Night), 31);  // 25 x 40 % and 20 x 20 % over 45 steps
+		TestNearlyEqual(TEXT("What it felt, by what each step lost: 60 % and 80 %"), Night.Strips[1].LowestCelsius, (25.0 * 0.6 * -14.0 + 20.0 * 0.8 * -17.0) / (25.0 * 0.6 + 20.0 * 0.8), 1.0e-6);
+		Night = WithSlot([](int32 Step) { return FStep(Step < 25 ? 1.0 : 0.2, Step < 25 ? 30.0 : -17.0); });
+		TestTrue(TEXT("The door opens in the middle of the slot: too cold at -17, not at the mean of 30 and -17"), ValueAtTwo(Night) == 60 && FMath::IsNearlyEqual(Night.Strips[1].LowestCelsius, -17.0, 1.0e-6));
+		Night = WithSlot([](int32 Step) { return FStep(Step < 30 ? 0.7 : 0.3, Step < 30 ? -9.5 : 84.0); });
+		TestTrue(TEXT("The heat cost it 14 of 50 steps, the cold 9"), Night.Strips[1].Hot[SlotAtTwo] && !Night.Strips[1].bCold && FMath::IsNearlyEqual(Night.Strips[1].LowestCelsius, 84.0, 1.0e-6));
+		Night = WithSlot([](int32 Step) { return FStep(Step < 30 ? 0.3 : 0.7, Step < 30 ? -15.5 : 76.0); });
+		TestTrue(TEXT("The cold 21, the heat 6"), !Night.Strips[1].Hot[SlotAtTwo] && Night.Strips[1].bCold && FMath::IsNearlyEqual(Night.Strips[1].LowestCelsius, -15.5, 1.0e-6));
+
+		// A slot counts when it is over, also the last one, and also for a machine that was taken down in it.
+		{
+			FAANightBook Book;
+			auto Still = [](FAANightSample& Sample) { Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), Sample.Hours > 26.0001 ? 0.0 : 1.0, -20.0); };
+			Play(Book, 17.0, 26.049, Still);
+			TestTrue(TEXT("One step before the end of the slot"), Book.GetTonight()->SlowestSpeed == 1.0 && !Book.GetTonight()->IsLost() && Book.GetTonight()->Strips[1].Speed.Num() == SlotAtTwo);
+			Play(Book, 26.049, 26.05, Still);
+			TestTrue(TEXT("At its end"), Book.GetTonight()->SlowestSpeed == 0.0 && Book.GetTonight()->IsLost() && Book.GetTonight()->Strips[1].Speed.Num() == SlotAtTwo + 1);
+		}
+		const FAANightResult Late = PlayNight([](FAANightSample& Sample)
+		{
+			if (Sample.Hours > At(7, 27) + StepHours * 0.5)
+			{
+				Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), 0.7, -9.4);
+			}
+		});
+		TestEqual(TEXT("The last slot counts"), LinesOf(Late), FString(TEXT("Press: down to 70 % at 07:28, too cold at -9 \u00B0C.")));
+		const FAANightResult Gone = PlayNight([](FAANightSample& Sample)
+		{
+			if (Sample.Hours > At(2, 1))
+			{
+				Sample.Machines.RemoveAt(1);
+			}
+			else if (Sample.Hours > At(2, 0) + StepHours * 0.5)
+			{
+				Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), 0.6, -11.0);
+			}
+		});
+		TestEqual(TEXT("Taken down after a minute of the slot"), LinesOf(Gone), FString(TEXT("Press: down to 60 % at 02:01, too cold at -11 \u00B0C.")));
+		TestEqual(TEXT("Its strip ends with that slot"), Gone.Strips[1].Speed.Num(), SlotAtTwo + 1);
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightLostTest, "AboveAmbient.Night.Rules.SaysWhenItCantBePassedAnyMore", AATests::Flags)
+	bool FAANightLostTest::RunTest(const FString& /*Parameters*/)
+	{
+		/** Plays and notes when the book says that the night is lost, and in which words. */
+		struct FSaid
+		{
+			TArray<double> Hours;
+			TArray<FString> Words;
+		};
+		auto PlayOn = [](FAANightBook& Book, double From, double To, TFunctionRef<void(FAANightSample&)> Change)
+		{
+			FSaid Said;
+			const int32 Steps = FMath::RoundToInt32((To - From) / StepHours);
+			for (int32 Step = 1; Step <= Steps; ++Step)
+			{
+				FAANightSample Sample = GoodSample(From + Step * StepHours);
+				Change(Sample);
+				if (Book.Step(Sample) == FAANightBook::EEvent::Lost)
+				{
+					Said.Hours.Add(Sample.Hours);
+					Said.Words.Add(AANight::LostText(*Book.GetTonight()).ToString());
+				}
+			}
+			return Said;
+		};
+		{
+			// Two evenings with a press that is too cold from 23:04 on, step by step colder.
+			auto Cold = [](FAANightSample& Sample)
+			{
+				const double Since = FMath::Fmod(Sample.Hours, 24.0) - 23.0 - 4.0 / 60.0;
+				if (Since > 0.0)
+				{
+					Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), FMath::Max(0.0, 0.35 - Since * 0.1), -14.75 - Since * 1.5);
+				}
+			};
+			FAANightBook Book;
+			const FSaid Said = PlayOn(Book, 17.0, 60.0, Cold);
+			if (TestEqual(TEXT("Once a night"), Said.Hours.Num(), 2))
+			{
+				TestNearlyEqual(TEXT("At the end of the slot"), Said.Hours[0], 23.1, 1.0e-6);
+				TestNearlyEqual(TEXT("The next night too"), Said.Hours[1], 47.1, 1.0e-6);
+				// The first of the slot's three minutes was at full speed: (16 x 100 % + 34 x 34.8 %) / 50.
+				TestEqual(TEXT("Which demand, why, when, and that the night goes on"), Said.Words[0],
+					FString(TEXT("Press: down to 56 % at 23:04, too cold at -15 \u00B0C. That is below 80 %: tonight's test can't be passed any more. The night goes on until 07:30.")));
+			}
+			TestTrue(TEXT("It went on"), Book.GetNights().Num() == 2 && !Book.GetNights()[0].bPassed && Book.GetNights()[0].SoFarHours > 13.999);
+
+			// Saved before and after it, in the middle of a slot: said once in all.
+			for (const double SaveAt : { 23.09, 23.12 })
+			{
+				FAANightBook Before;
+				FAANightBook After;
+				FString Error;
+				const FSaid First = PlayOn(Before, 17.0, SaveAt, Cold);
+				TestTrue(TEXT("Loads"), FromText(TextOf(Before), After, Error));
+				const FSaid Second = PlayOn(After, SaveAt, 32.0, Cold);
+				TestEqual(TEXT("Once, whenever it was saved"), First.Hours.Num() + Second.Hours.Num(), 1);
+				TestEqual(TEXT("With the same words"), (First.Words.Num() > 0 ? First : Second).Words[0], Said.Words.Num() > 0 ? Said.Words[0] : FString());
+			}
+		}
+		{
+			// Iron: 3 % of the night are 25 minutes and 12 seconds. They are over in the slot that ends at 17:57.
+			FAANightBook Book;
+			auto Late = [](FAANightSample& Sample)
+			{
+				if (Sample.Hours <= 18.3)
+				{
+					NoIron(Sample, EAANoIron::HeatingUp);
+				}
+			};
+			TArray<FText> Wrong;
+			PlayOn(Book, 17.0, 17.9, Late);
+			TestTrue(TEXT("At 17:54 it can still be passed"), !Book.GetTonight()->IsLost() && AANight::WhatWentWrong(*Book.GetTonight()).Num() == 0);
+			const FSaid Said = PlayOn(Book, 17.9, 32.0, Late);
+			if (TestEqual(TEXT("Once"), Said.Hours.Num(), 1))
+			{
+				TestNearlyEqual(TEXT("At 17:57"), Said.Hours[0], 17.95, 1.0e-6);
+				TestEqual(TEXT("In words"), Said.Words[0], TEXT("No iron from 17:30 to 17:57: the bloomery was heating up. That is more than 3 % of the night: tonight's test can't be passed any more. The night goes on until 07:30."));
+			}
+		}
+		{
+			// 420 of 14,000 steps are just allowed.
+			FAANightBook Book;
+			const FSaid Said = PlayOn(Book, 17.0, 32.0, [](FAANightSample& Sample)
+			{
+				if (IsIn(Sample, At(17, 30), At(17, 30) + 420 * StepHours))
+				{
+					NoIron(Sample, EAANoIron::HeatingUp);
+				}
+			});
+			TestTrue(TEXT("Not a word about a night that passes"), Said.Hours.Num() == 0 && Book.GetNights()[0].bPassed);
+		}
+		{
+			// Both, and what the board shows of a night under way: the first thing first.
+			FAANightBook Book;
+			PlayOn(Book, 17.0, 22.0, [](FAANightSample& Sample)
+			{
+				if (IsIn(Sample, At(19, 0), At(19, 30)))
+				{
+					NoIron(Sample, EAANoIron::NoGoods, TEXT("charcoal"));
+				}
+				if (IsIn(Sample, At(18, 0), At(18, 30)))
+				{
+					Sample.Machines[1] = MadeUpMachine(2, TEXT("Press"), 0.5, -12.5);
+				}
+			});
+			const TArray<FText> Wrong = AANight::WhatWentWrong(*Book.GetTonight());
+			TestTrue(TEXT("Two lines"), Wrong.Num() == 2 && Wrong[0].ToString().StartsWith(TEXT("Press: down to 50 % at 18:01")) && Wrong[1].ToString() == TEXT("No iron from 19:00 to 19:30: the bloomery had no charcoal."));
+		}
 		return true;
 	}
 
@@ -355,13 +550,14 @@ namespace AANightRuleTests
 			}
 			Sample.Machines.Add(MadeUpMachine(3, TEXT("Crusher"), Hours > At(20, 30) && Hours < At(20, 45) ? 0.5 : 1.0, Hours > At(20, 30) && Hours < At(20, 45) ? 80.0 : 40.0));
 			Sample.Machines.Add(MadeUpMachine(4, TEXT("Press 2"), Hours > At(1, 50) ? 0.62 : 1.0, Hours > At(1, 50) ? -10.7 : 0.0));
-			Sample.Machines.Add(MadeUpMachine(5, TEXT("Assembler"), Hours > At(5, 0) ? 0.7 : 1.0, Hours > At(5, 0) ? -9.5 : 0.0));
+			Sample.Machines.Add(MadeUpMachine(5, TEXT("Assembler"), Hours > At(5, 0) ? 0.7 : 1.0, Hours > At(5, 0) ? -9.4 : 0.0));
 			Sample.Machines.Add(MadeUpMachine(6, TEXT("Crusher 2"), Hours > At(5, 30) ? 0.7 : 1.0, Hours > At(5, 30) ? -9.5 : 0.0));
 		});
-		const FString Expected = FString(TEXT("Crusher: down to 50 % at 20:30, too hot at 80 \u00B0C."))
+		// 01:50 lies in the slot that began at 01:48: its mean is 87 %, and the next one's is the first below 80 %.
+		const FString Expected = FString(TEXT("Crusher: down to 50 % at 20:31, too hot at 80 \u00B0C."))
 			+ TEXT(" | No iron from 22:10 to 23:40: the bloomery had no charcoal.")
-			+ TEXT(" | Press 2: down to 62 % at 01:50, too cold at -11 \u00B0C.")
-			+ TEXT(" | Assembler: down to 70 % at 05:00, too cold at -9 \u00B0C.")
+			+ TEXT(" | Press 2: down to 62 % at 01:52, too cold at -11 \u00B0C.")
+			+ TEXT(" | Assembler: down to 70 % at 05:01, too cold at -9 \u00B0C.")
 			+ TEXT(" | One more machine fell below 80 %.")
 			+ TEXT(" | Two frames of three.");
 		TestEqual(TEXT("The first thing first, frames last"), LinesOf(Night), Expected);
@@ -497,8 +693,9 @@ namespace AANightRuleTests
 				Sample.Machines.RemoveAt(1);
 			}
 		};
+		// 23.02: in the middle of a slot, whose sums must go with it.
 		FAANightBook Whole;
-		Play(Whole, 16.5, 23.0, Bad);
+		Play(Whole, 16.5, 23.02, Bad);
 		const FString Saved = TextOf(Whole);
 		FAANightBook Loaded;
 		FString Error;
@@ -508,8 +705,8 @@ namespace AANightRuleTests
 			return false;
 		}
 		TestEqual(TEXT("Saved again it is the same text"), TextOf(Loaded), Saved);
-		Play(Whole, 23.0, 56.0, Bad);
-		Play(Loaded, 23.0, 56.0, Bad);
+		Play(Whole, 23.02, 56.0, Bad);
+		Play(Loaded, 23.02, 56.0, Bad);
 		TestEqual(TEXT("Two nights on, the board is the same to the last digit"), TextOf(Loaded), TextOf(Whole));
 		TestEqual(TEXT("What went wrong"), LinesOf(Loaded.GetNights()[0]), LinesOf(Whole.GetNights()[0]));
 		TestTrue(TEXT("With the bloomery's name"), LinesOf(Loaded.GetNights()[0]).Contains(TEXT("No iron from 22:30 to 00:24: Bloomery 2 had no charcoal.")));
@@ -544,6 +741,64 @@ namespace AANightRuleTests
 		AddInfo(FString::Printf(TEXT("Refused %d of %d saves with nonsense in one part; the save has %d characters"), Refused, Tried, Saved.Len()));
 		FAANightBook NotUsed;
 		TestTrue(TEXT("Put back together it loads"), FAANightBook::Load(*Object, NotUsed, Error));
+
+		// Sums that no slot can have.
+		const TSharedPtr<FJsonObject> Bloomery = Tonight->GetArrayField(TEXT("strips"))[0]->AsObject();
+		TestTrue(TEXT("The slot under way is in the save"), Bloomery->HasTypedField<EJson::Array>(TEXT("now")) && Bloomery->GetArrayField(TEXT("now")).Num() == 5);
+		for (const TArray<double>& Sums : TArray<TArray<double>>{ {}, { 0.02 }, { 0.02, 0.01, 0.0, 0.4 }, { 0.2, 0.0, 0.0, 0.0, 0.0 }, { -0.02, 0.0, 0.0, 0.0, 0.0 }, { 0.02, 0.03, 0.0, 0.0, 0.0 },
+			{ 0.02, 0.0, 0.03, 0.0, 0.0 }, { 0.02, 0.015, 0.015, 0.0, 0.0 }, { 0.02, 0.0, 0.0, 5.0, 0.0 }, { 0.02, 0.0, 0.0, 0.0, 5.0 }, { 0.02, 0.0, 0.0, 0.0, 0.0, 0.0 } })
+		{
+			TArray<TSharedPtr<FJsonValue>> Values;
+			for (const double Sum : Sums)
+			{
+				Values.Add(MakeShared<FJsonValueNumber>(Sum));
+			}
+			const TSharedPtr<FJsonValue> Before = Bloomery->TryGetField(TEXT("now"));
+			Bloomery->SetArrayField(TEXT("now"), Values);
+			TestFalse(FString::Printf(TEXT("%d sums that make no sense"), Sums.Num()), FAANightBook::Load(*Object, NotUsed, Error));
+			Bloomery->SetField(TEXT("now"), Before);
+		}
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightOldSaveTest, "AboveAmbient.Night.Rules.ASaveFromBeforeTheMeans", AATests::Flags)
+	bool FAANightOldSaveTest::RunTest(const FString& /*Parameters*/)
+	{
+		// The game that three players had: no sums, no slot, no "lost", and the slot under way already in the strip with its lowest step.
+		auto Warm = [](FAANightSample&) {};
+		FAANightBook Book;
+		Play(Book, 17.0, 23.02, Warm);
+		TSharedPtr<FJsonObject> Object;
+		FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(TextOf(Book)), Object);
+		const TSharedPtr<FJsonObject> Tonight = Object->GetObjectField(TEXT("tonight"));
+		Tonight->RemoveField(TEXT("slot"));
+		Tonight->RemoveField(TEXT("lost"));
+		for (const TSharedPtr<FJsonValue>& Strip : Tonight->GetArrayField(TEXT("strips")))
+		{
+			TestTrue(TEXT("There was something to take away"), Strip->AsObject()->HasField(TEXT("now")));
+			Strip->AsObject()->RemoveField(TEXT("now"));
+			TArray<TSharedPtr<FJsonValue>> Runs = Strip->AsObject()->GetArrayField(TEXT("speed"));
+			Runs.Append({ MakeShared<FJsonValueNumber>(90.0), MakeShared<FJsonValueNumber>(1.0) });  // 90 % in one slot
+			Strip->AsObject()->SetArrayField(TEXT("speed"), Runs);
+		}
+		FAANightBook Old;
+		FString Error;
+		if (!TestTrue(TEXT("It loads"), FAANightBook::Load(*Object, Old, Error)))
+		{
+			AddError(Error);
+			return false;
+		}
+		constexpr int32 SlotThen = 110;  // from 23:00 to 23:03
+		TestEqual(TEXT("With the slot under way"), Old.GetTonight()->Strips[0].Speed.Num(), SlotThen + 1);
+		Play(Old, 23.02, 23.04, Warm);
+		TestEqual(TEXT("It isn't written down twice"), Old.GetTonight()->Strips[0].Speed.Num(), SlotThen + 1);
+		Play(Old, 23.04, 32.0, Warm);
+		if (TestEqual(TEXT("The night ends"), Old.GetNights().Num(), 1))
+		{
+			const FAANightResult& Night = Old.GetNights()[0];
+			TestTrue(TEXT("Passed"), Night.bPassed);
+			TestTrue(TEXT("Every slot once, that one by the part that was seen"), Night.Strips[0].Speed.Num() == AANight::Slots && Night.Strips[0].Speed[SlotThen] == 1.0f && Night.Strips[1].Speed.Num() == AANight::Slots);
+		}
 		return true;
 	}
 

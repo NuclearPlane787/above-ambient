@@ -78,27 +78,44 @@ struct FAANightSample
 	TArray<FAANightMachineSample> Machines;    // all that stand, in the order they were placed
 };
 
-/** One machine's night: a value for each slot of the strip. */
+/**
+ * One machine's night: a value for each slot of the strip, and it is these values that are judged, as in the
+ * mockup: a machine that falters for a moment has not failed the night. What the board shows is what counts.
+ */
 struct FAANightStrip
 {
 	int32 PieceId = 0;
 	FText Name;                  // "Press", or "Press 2" if there are several
-	/** The lowest speed in each slot, 0 to 1; -1 where it had nothing to do. Ends early for a machine that was taken down. */
+	/**
+	 * How fast it went in each slot that is over: the mean over the time in which it had work to do, in whole
+	 * percent, 0 to 1; -1 where it had nothing to do. Ends early for a machine that was taken down.
+	 */
 	TArray<float> Speed;
 	TArray<bool> Hot;            // for each slot: what slowed it was the heat (else the cold)
 	int32 FirstSlot = 0;         // it was placed then
 	double GoneHours = -1.0;     // clock time at which it was taken down, or -1
 
-	// Its lowest point while it had work to do.
-	bool bWorked = false;        // it had some at all; the next four mean nothing without it
-	double LowestSpeed = 1.0;
-	double LowestHours = 0.0;    // clock time at which it first was so low
-	double LowestCelsius = 0.0;  // what it felt then
+	// Its lowest slot so far.
+	bool bWorked = false;        // it had work to do at all
+	double LowestSpeed = 1.0;    // the next three mean nothing at full speed
+	double LowestHours = 0.0;    // clock time of the middle of that slot, the first that was so low
+	double LowestCelsius = 0.0;  // what it felt there while it was slowed, the mean
 	bool bCold = false;          // the cold did it (else the heat)
 
 	// Below the speed the test asks for.
 	bool bWasSlow = false;
-	double SlowFromHours = 0.0;  // clock time at which it first fell below
+	double SlowFromHours = 0.0;  // clock time at which the first slot below it began
+
+	/** The slot under way, added up step by step. It counts when it is over. */
+	struct FSum
+	{
+		double Work = 0.0;       // hours of the clock with work to do
+		double ColdLost = 0.0;   // of them what the cold took: an hour at 80 % is 0.2 hours lost
+		double HotLost = 0.0;    // and what the heat took
+		double ColdFelt = 0.0;   // the lost hours times what it felt then, in degrees
+		double HotFelt = 0.0;
+	};
+	FSum Now;
 };
 
 /** A stretch of the night in which no iron was made. */
@@ -129,6 +146,7 @@ struct FAANightResult
 	int32 Frames = 0;
 	double SlowestSpeed = 1.0;
 	double SoFarHours = 0.0;     // how much of the night has passed
+	bool bLost = false;          // it was said that it can't be passed any more
 	/** In the order the machines came. Only the last few nights keep their strips and gaps. */
 	TArray<FAANightStrip> Strips;
 	TArray<FAANightGap> Gaps;
@@ -139,6 +157,8 @@ struct FAANightResult
 	const FAANightStrip* FindSlowest() const;
 	/** The iron that is missing already is more than the test allows, whatever comes. */
 	bool HasLostIron() const;
+	/** Whatever comes, the test can't be passed any more: for the iron, or because a machine was too slow in a slot. */
+	bool IsLost() const;
 };
 
 /** All nights: the one under way and those that are over. */
@@ -149,6 +169,7 @@ public:
 	{
 		None,
 		Began,  // it is 17:30
+		Lost,   // since the slot that has just ended the test can't be passed any more. Once a night at most
 		Ended,  // it is 07:30: the result is GetNights().Last()
 	};
 
@@ -178,8 +199,11 @@ public:
 
 private:
 	void Begin(double Evening, double FramesMade);
-	void Add(const FAANightSample& Sample, double Start, double End);
+	/** True if a slot ended with this step, or with the one before. */
+	bool Add(const FAANightSample& Sample, double Start, double End);
 	void AddMissingIron(const FAANightSample& Sample, double Start, double End);
+	/** Writes down what each machine did in the slot under way. */
+	void EndSlot();
 	void End();
 
 	double LastHours = -1.0;     // the clock at the step before, since the start; -1 before the first
@@ -192,6 +216,7 @@ private:
 	double From = 0.0;           // since the start
 	double IronHours = 0.0;
 	double FramesBefore = 0.0;
+	int32 SlotNow = 0;           // the slot under way
 };
 
 namespace AANight
@@ -204,6 +229,10 @@ namespace AANight
 	/** The same in one breath: what the survey says on the first day, and when the first test begins. */
 	ABOVEAMBIENT_API FText AnnouncementText();
 	ABOVEAMBIENT_API FText FirstBeginsText();
+	/** What went wrong so far in a night under way, the first thing first; nothing as long as it can still be passed. */
+	ABOVEAMBIENT_API TArray<FText> WhatWentWrong(const FAANightResult& Tonight);
+	/** What is said when the test can't be passed any more: which demand, why, when, and that the night goes on. */
+	ABOVEAMBIENT_API FText LostText(const FAANightResult& Tonight);
 	/** What is said in the morning: "Night 2 passed. ...", with the first thing that went wrong. */
 	ABOVEAMBIENT_API FText VerdictText(const FAANightResult& Night, bool bFirstToPass);
 

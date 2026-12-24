@@ -42,7 +42,7 @@ namespace AATenDays
 		{
 			int32 Steps = 0;
 			int32 Iron = 0;
-			double Lowest = 1.0;       // speed of a machine with work
+			double Lowest = 1.0;       // of the machines with work: the mean speed over three minutes of the clock, in whole percent
 			double FramesBefore = 0.0;
 			double FramesAfter = 0.0;
 		};
@@ -70,13 +70,23 @@ namespace AATenDays
 			LastFrames = Frames;
 			// The step ended now. It is of the night if it ended after 17:30 and not after 07:30.
 			const double Into = FMath::Fmod(Game.Now() - AANight::FromHour + 48.0 - 1.0e-6, 24.0);
+			// Every three minutes what each machine did in them is written down, also in the morning when the last ones are over.
+			const int32 Slot = Into >= AANight::LengthHours ? -1 : FMath::FloorToInt32(Into * 20.0);
+			if (Slot != SlotNow)
+			{
+				for (const TPair<int32, FVector2D>& Machine : Speeds)
+				{
+					Nights.Last().Lowest = FMath::Min(Nights.Last().Lowest, FMath::FloorToDouble(100.0 * Machine.Value.X / Machine.Value.Y + 0.5) / 100.0);
+				}
+				Speeds.Reset();
+				SlotNow = Slot;
+			}
 			if (Into >= AANight::LengthHours)
 			{
 				bNight = false;
 				return;
 			}
 			bool bIron = false;
-			double Lowest = 1.0;
 			for (const FAAPiece& Piece : Game.Build->GetPieces())
 			{
 				FAAMachineView View;
@@ -92,7 +102,10 @@ namespace AATenDays
 					bIron |= Before != nullptr && Done > *Before;
 					Blooms.Add(Piece.Id, Done);
 				}
-				Lowest = View.bHasWork ? FMath::Min(Lowest, View.Speed) : Lowest;
+				if (View.bHasWork)
+				{
+					Speeds.FindOrAdd(Piece.Id, FVector2D::ZeroVector) += FVector2D(View.Speed, 1.0);
+				}
 			}
 			if (!bNight)
 			{
@@ -103,13 +116,14 @@ namespace AATenDays
 			FNight& Night = Nights.Last();
 			++Night.Steps;
 			Night.Iron += bIron ? 1 : 0;
-			Night.Lowest = FMath::Min(Night.Lowest, Lowest);
 			Night.FramesAfter = Frames;
 		}
 
 		AARandom::FGame& Game;
 		FDelegateHandle Handle;
 		bool bNight = false;
+		int32 SlotNow = -1;
+		TMap<int32, FVector2D> Speeds;  // of the slot under way: sum of the speeds, and steps with work
 		TMap<int32, double> Blooms;
 		double LastFrames = 0.0;
 	};

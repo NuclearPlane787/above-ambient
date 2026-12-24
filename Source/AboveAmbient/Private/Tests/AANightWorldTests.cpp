@@ -321,9 +321,10 @@ namespace AANightWorldTests
 				Night.StepNight(Sample);
 			}
 		};
+		// In the middle of a slot.
 		FNightWorld Whole;
 		Whole.StepOrders();
-		Feed(*Whole.Night, 17000, 23000);
+		Feed(*Whole.Night, 17000, 23020);
 		const FString Saved = Whole.Saves->SaveToString();
 		FNightWorld Other;
 		Feed(*Other.Night, 10000, 25000);  // it had a night of its own, which goes
@@ -334,8 +335,8 @@ namespace AANightWorldTests
 			return false;
 		}
 		TestEqual(TEXT("The same right after"), NightPartOf(*Other.Saves), NightPartOf(*Whole.Saves));
-		Feed(*Whole.Night, 23000, 32000);
-		Feed(*Other.Night, 23000, 32000);
+		Feed(*Whole.Night, 23020, 32000);
+		Feed(*Other.Night, 23020, 32000);
 		TestEqual(TEXT("The same in the morning, to the last digit"), NightPartOf(*Other.Saves), NightPartOf(*Whole.Saves));
 		TestEqual(TEXT("What was said is the same"), Other.Night->GetMessages().Last().ToString(), Whole.Night->GetMessages().Last().ToString());
 		TestEqual(TEXT("The verdict, with the first thing first"), Whole.Night->GetMessages().Last().ToString(),
@@ -366,10 +367,15 @@ namespace AANightWorldTests
 			return Game.Night->GetMessages().Num() > 0 ? Game.Night->GetMessages().Last().ToString() : FString();
 		};
 		TestEqual(TEXT("A failed night"), Night(1, false), TEXT("Night 1 not passed. No iron all night: no bloomery was set up."));
-		TestEqual(TEXT("On the first evening it also said that the test begins"), Game.Night->GetMessages().Num(), 2);
+		if (TestEqual(TEXT("On the first evening it also said that the test begins, and that it can't be passed any more"), Game.Night->GetMessages().Num(), 3))
+		{
+			TestEqual(TEXT("Said once, when more than 25 minutes were missing"), Game.Night->GetMessages()[1].ToString(),
+				TEXT("No iron from 17:30 to 17:57: no bloomery was set up. That is more than 3 % of the night: tonight's test can't be passed any more. The night goes on until 07:30."));
+			TestNearlyEqual(TEXT("At 17:57"), Game.Night->GetNews()[1].Hours, 17.95, 1.0e-6);
+		}
 		TestEqual(TEXT("The first that passed"), Night(2, true), TEXT("Night 2 passed. Iron all night, and no machine below 80 %. That was the test of Era 1. The nights go on."));
 		TestEqual(TEXT("The next"), Night(3, true), TEXT("Night 3 passed. Iron all night, and no machine below 80 %."));
-		TestEqual(TEXT("One message a night from then on"), Game.Night->GetMessages().Num(), 4);
+		TestEqual(TEXT("One message a night from then on"), Game.Night->GetMessages().Num(), 5);
 		for (int32 Day = 4; Day <= 46; ++Day)
 		{
 			Night(Day, false);
