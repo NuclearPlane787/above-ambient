@@ -211,14 +211,14 @@ namespace AANightWorldTests
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSpeedTest, "AboveAmbient.Night.World.TheSameAtEveryGameSpeed", AATests::Flags)
 	bool FAANightWorldSpeedTest::RunTest(const FString& /*Parameters*/)
 	{
-		// The first hour of a night in real frames: a press that slows down as the sim's open air gets colder,
-		// and a quarter of an hour without iron. After a thousand steps the book is written down.
+		// The first hour of a night in real frames: a press that slows down as it gets colder outdoors, with
+		// what it feels from the sim, and a quarter of an hour without iron. After a thousand steps the book
+		// is written down.
 		constexpr int32 Steps = 1000;
 		auto PlayHour = [this](double GameSpeed, float FrameSeconds)
 		{
 			FNightWorld Game;
 			const int32 Press = Game.Place(EAAPieceType::Press, 0, 0);
-			Game.Heat->SetOutdoorAirFollowsAmbient(true);
 			Game.Clock->SetHours(17.45);
 			FAANightBook Book;
 			int32 Seen = 0;
@@ -235,7 +235,7 @@ namespace AANightWorldTests
 				Machine.bHasWork = true;
 				Machine.bCold = true;
 				Machine.FeltCelsius = View.FeltCelsius;
-				Machine.Speed = FMath::Clamp((Game.Heat->GetCelsiusAt(FVector(1000.0, 1000.0, 125.0)) + 20.0) / 15.0, 0.0, 1.0);
+				Machine.Speed = FMath::Clamp((Game.Clock->GetAmbientCelsius() + 20.0) / 15.0, 0.0, 1.0);
 				Book.Step(Sample);
 				if (++Seen == Steps)
 				{
