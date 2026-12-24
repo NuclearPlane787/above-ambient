@@ -167,8 +167,10 @@ namespace AAPanels
 
 	// ---- The room (AARoomPanel.cpp) ----
 
-	/** The panel in the top right corner. Returns the area it covers. */
-	FBox2D DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres);
+	/** What a whole bar of the room's panel stands for, kW, so that the largest flow has room: one of a few round numbers far apart. */
+	double FullBarFor(const FAARoomView& View);
+	/** The panel in the top right corner. FullBar: what a whole bar stands for, kW; by itself as much as this view needs. Returns the area it covers. */
+	FBox2D DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres, double FullBar = 0.0);
 	/** A line between two places in the world (grid metres), light with a dark edge, over whatever stands before it. */
 	void DrawWorldLine(FAAHudPainter& Painter, const FVector& From, const FVector& To, double Thickness, const FLinearColor& Color);
 	/** The gap of a place under a roof that is not closed in: its outline, and a dotted way there. Seen through walls. */
@@ -187,9 +189,15 @@ namespace AAPanels
 		/** Shows this from now on, whatever the bridge says: for pictures. */
 		void Pretend(const FAARoomView& View) { Seen = View; bPretend = true; bKnown = true; }
 		int32 GetTimesAsked() const { return TimesAsked; }
+		/**
+		 * What a whole bar stands for, kW. It only grows for as long as one is in the room, so that a longer bar is more heat:
+		 * with a scale of its own for every moment, 14 kW were once drawn as long as 26 kW a little later.
+		 */
+		double GetFullBar() const { return FullBar; }
 
 	private:
 		FAARoomView Seen;
+		double FullBar = 0.0;
 		bool bKnown = false;
 		bool bPretend = false;
 		double LastSeconds = 0.0;

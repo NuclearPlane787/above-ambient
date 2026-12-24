@@ -15,20 +15,23 @@ namespace AARoomPanelParts
 {
 	using namespace AAPanels;
 
-	/** A full bar, kW: a round number no smaller than the largest flow, so that the bars do not breathe with every watt. */
-	double FullBar(double Largest)
+	/** One line of the panel: what brings heat into the room or takes it out, kW. */
+	struct FFlow { FText Name; double Kilowatts; };
+
+	TArray<FFlow> FlowsOf(const FAARoomView& View)
 	{
-		for (double Decade = 1.0; Decade < 1.0e9; Decade *= 10.0)
+		TArray<FFlow> Flows;
+		if (View.Kind == FAARoomView::EKind::Room)
 		{
-			for (const double Head : { 2.0, 3.0, 5.0, 7.0, 10.0, 14.0 })
+			Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Machines", "Machines"), View.FromMachines });
+			Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Walls", "Walls and roof"), View.ThroughWalls });
+			Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Floor", "Floor"), View.ThroughFloor });
+			if (View.Openings > 0)
 			{
-				if (Head * Decade >= Largest)
-				{
-					return Head * Decade;
-				}
+				Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Openings", "Doors and vents"), View.ThroughOpenings });
 			}
 		}
-		return Largest;
+		return Flows;
 	}
 
 	/** The part of a line that lies on the screen. False if none of it does. */
@@ -112,7 +115,28 @@ void AAPanels::DrawWorldLine(FAAHudPainter& Painter, const FVector& From, const 
 	}
 }
 
-FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres)
+double AAPanels::FullBarFor(const FAARoomView& View)
+{
+	double Largest = 0.0;
+	for (const AARoomPanelParts::FFlow& Flow : AARoomPanelParts::FlowsOf(View))
+	{
+		Largest = FMath::Max(Largest, FMath::IsFinite(Flow.Kilowatts) ? FMath::Abs(Flow.Kilowatts) : 0.0);
+	}
+	// 30 kW is a hut with a bloomery or a few stoves. From there on each is twice the one before, or a little more.
+	for (double Decade = 10.0; Decade < 1.0e9; Decade *= 10.0)
+	{
+		for (const double Head : { 3.0, 6.0, 12.0 })
+		{
+			if (Head * Decade >= Largest)
+			{
+				return Head * Decade;
+			}
+		}
+	}
+	return Largest;
+}
+
+FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres, double FullBar)
 {
 	using namespace AARoomPanelParts;
 	const bool bRoom = View.Kind == FAARoomView::EKind::Room;
@@ -120,18 +144,7 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	const double W = CornerWidth(Painter.Width(), Wanted);
 	const double Less = Wanted - W;  // what a narrow screen takes off comes off the bars
 	constexpr double RowHeight = 27.0;
-	struct FFlow { FText Name; double Kilowatts; };
-	TArray<FFlow> Flows;
-	if (bRoom)
-	{
-		Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Machines", "Machines"), View.FromMachines });
-		Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Walls", "Walls and roof"), View.ThroughWalls });
-		Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Floor", "Floor"), View.ThroughFloor });
-		if (View.Openings > 0)
-		{
-			Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Openings", "Doors and vents"), View.ThroughOpenings });
-		}
-	}
+	const TArray<FFlow> Flows = FlowsOf(View);
 	constexpr double SmallHeight = 24.0;
 	const int32 SmallPrint = bRoom && View.Openings > 0 ? (View.bNoDraught ? 2 : 1) : 0;
 	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + SmallHeight * SmallPrint + 8.0 : 0.0);
@@ -169,12 +182,7 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	}
 
 	// What brings heat (to the right, warm) and what takes it (to the left, cold).
-	double Largest = 0.0;
-	for (const FFlow& Flow : Flows)
-	{
-		Largest = FMath::Max(Largest, FMath::Abs(Flow.Kilowatts));
-	}
-	const double Full = FullBar(FMath::IsFinite(Largest) ? Largest : 0.0);
+	const double Full = FMath::Max(FullBar, FullBarFor(View));
 	const double Middle = X + 232.0 - Less * 0.5;
 	const double HalfBar = 80.0 - Less * 0.5;
 	double Top = Y + 78.0;
@@ -299,9 +307,14 @@ const FAARoomView* AAPanels::FRoomWatch::Look(const UWorld& World, const FVector
 	if (Heat && bDue)
 	{
 		++TimesAsked;
+		const int32 Before = Seen.Room;
+		const bool bSamePieces = Revision == LastRevision;
 		LastSeconds = NowSeconds;
 		LastRevision = Revision;
 		bKnown = Heat->GetRoomView(WorldCm, Seen, /*bWithWayOut*/ true);
+		// Another room has another number, but so has the same one after a piece was placed: that is no reason to change the scale.
+		const bool bStays = bKnown && Seen.Kind == FAARoomView::EKind::Room && (Seen.Room == Before || !bSamePieces);
+		FullBar = FMath::Max(bStays ? FullBar : 0.0, FullBarFor(Seen));
 	}
 	return Heat && bKnown ? &Seen : nullptr;
 }
@@ -328,7 +341,8 @@ void AAGameWindows::DrawRoomPanel(AAAPlayerController& Player, FAAHudPainter& Pa
 		return;
 	}
 	// From the middle of the body: the way out then runs below the eyes and is seen from above.
-	const FAARoomView* View = AAPanels::RoomWatchOf(Player).Look(*World, Pawn->GetActorLocation(), World->GetRealTimeSeconds());
+	AAPanels::FRoomWatch& Watch = AAPanels::RoomWatchOf(Player);
+	const FAARoomView* View = Watch.Look(*World, Pawn->GetActorLocation(), World->GetRealTimeSeconds());
 	if (View == nullptr)
 	{
 		return;
@@ -337,5 +351,5 @@ void AAGameWindows::DrawRoomPanel(AAAPlayerController& Player, FAAHudPainter& Pa
 	FRotator Looking;
 	Player.GetPlayerViewPoint(Eye, Looking);
 	AAPanels::DrawWayOut(Painter, *View, Eye, Looking);
-	AAPanels::DrawRoom(Painter, *View, FVector::Distance(AABuild::GridToWorld(View->Gap), Pawn->GetActorLocation()) / AABuild::CellCm);
+	AAPanels::DrawRoom(Painter, *View, FVector::Distance(AABuild::GridToWorld(View->Gap), Pawn->GetActorLocation()) / AABuild::CellCm, Watch.GetFullBar());
 }

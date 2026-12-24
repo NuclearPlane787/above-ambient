@@ -749,6 +749,87 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelRoomScaleTest, "AboveAmbient.Panels.ALongerBarIsMoreHeat", AATests::Flags)
+bool FAAPanelRoomScaleTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	// A shut hut round the player with four stoves in it, lit one after the other. The bar of the machines, held against the
+	// number beside it: as long as the scale stays, both grow alike. Before, +14 kW was drawn as long as +26 kW.
+	Stage.Heat->SetPaused(true);
+	Stage.Build->PlaceSmallHut(FIntVector(0, 0, 0));
+	const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(8, 0, 0));
+	Stage.Heat->PutGoods(Store, { { TEXT("timber"), 5000.0 } });
+	TArray<int32> Stoves;
+	for (const FIntVector& At : { FIntVector(0, 0, 0), FIntVector(3, 0, 0), FIntVector(0, 3, 0), FIntVector(3, 3, 0) })
+	{
+		Stoves.Add(Stage.Place(EAAPieceType::Stove, At));
+	}
+	const FVector Inside(200.0, 200.0, 95.0);
+	Stage.Avatar->SetActorLocation(Inside);
+	struct FSeen { double Kilowatts = 0.0; double Bar = 0.0; };
+	auto Look = [&Stage]()
+	{
+		Stage.World.Tick(20);  // a third of a second: it is asked for again
+		FAAHudPainter Painter(1920.0, 1080.0);
+		AAGameWindows::DrawRoomPanel(*Stage.Player, Painter);
+		FSeen Seen;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			Seen.Kilowatts = Seen.Kilowatts == 0.0 && Mark.Text.StartsWith(TEXT("+")) ? FCString::Atod(*Mark.Text) : Seen.Kilowatts;
+			Seen.Bar = Seen.Bar == 0.0 && Mark.Text.IsEmpty() && FMath::IsNearlyEqual(Mark.Area.GetSize().Y, 13.0, 0.01) ? Mark.Area.GetSize().X : Seen.Bar;
+		}
+		return Seen;
+	};
+	TArray<FSeen> Seen;
+	for (const int32 Stove : Stoves)
+	{
+		Stage.Heat->SetMachineOn(Stove, true);
+		Stage.Heat->AdvanceSim(120.0, true);
+		Seen.Add(Look());
+	}
+	auto Says = [](const FSeen& One) { return FString::Printf(TEXT("+%g kW as a bar of %.1f"), One.Kilowatts, One.Bar); };
+	auto Same = [](const FSeen& A, const FSeen& B) { return A.Bar > 0.0 && B.Bar > 0.0 && FMath::IsNearlyEqual(A.Kilowatts / A.Bar, B.Kilowatts / B.Bar, 0.06 * A.Kilowatts / A.Bar); };
+	TestTrue(TEXT("One stove and two: ") + Says(Seen[0]) + TEXT(", ") + Says(Seen[1]), Seen[1].Kilowatts > Seen[0].Kilowatts * 1.5 && Same(Seen[0], Seen[1]));
+	TestTrue(TEXT("Four need another scale: ") + Says(Seen[3]), Seen[3].Kilowatts > 30.0 && !Same(Seen[0], Seen[3]) && Seen[3].Bar > 40.0);
+	for (int32 Index = 1; Index < Stoves.Num(); ++Index)
+	{
+		Stage.Heat->SetMachineOn(Stoves[Index], false);
+	}
+	Stage.Heat->AdvanceSim(600.0, true);
+	const FSeen Less = Look();
+	TestTrue(TEXT("It keeps that when the heat grows less: ") + Says(Less), Less.Kilowatts < 25.0 && Same(Seen[3], Less));
+	Stage.Place(EAAPieceType::Foundation, FIntVector(0, 12, 0));
+	const FSeen After = Look();
+	TestTrue(TEXT("And when a piece was placed somewhere: ") + Says(After), Same(Seen[3], After));
+	Stage.Avatar->SetActorLocation(FVector(-600.0, 200.0, 95.0));
+	TestEqual(TEXT("Outdoors there are no bars"), Look().Bar, 0.0);
+	Stage.Avatar->SetActorLocation(Inside);
+	const FSeen Again = Look();
+	TestTrue(TEXT("Who comes in again gets the scale that will do: ") + Says(Again), Same(Seen[0], Again));
+
+	// The steps are far apart: a scale is no use that changes with every stove.
+	FAARoomView View;
+	View.Kind = FAARoomView::EKind::Room;
+	TArray<double> Steps;
+	for (double Kilowatts = 0.1; Kilowatts < 5000.0; Kilowatts *= 1.02)
+	{
+		View.FromMachines = Kilowatts;
+		TestTrue(TEXT("Room for the largest"), FullBarFor(View) >= Kilowatts);
+		Steps.AddUnique(FullBarFor(View));
+	}
+	TestTrue(TEXT("From 30 kW up"), Steps[0] == 30.0 && Steps.Num() == 8);
+	for (int32 Index = 1; Index < Steps.Num(); ++Index)
+	{
+		TestTrue(FString::Printf(TEXT("%g kW after %g"), Steps[Index], Steps[Index - 1]), Steps[Index] >= 2.0 * Steps[Index - 1]);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelGapTest, "AboveAmbient.Panels.GapIsMarkedInTheWorld", AATests::Flags)
 bool FAAPanelGapTest::RunTest(const FString& Parameters)
 {
