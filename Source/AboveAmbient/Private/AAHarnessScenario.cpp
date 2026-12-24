@@ -2,6 +2,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAEvenings.h"
 #include "AAGameWindows.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudWindow.h"
@@ -22,7 +23,7 @@
 namespace
 {
 	const TCHAR* ScenarioSwitches[] = {
-		TEXT("AAShowNight="),
+		TEXT("AAShowNight="), TEXT("AAEveningUntil="),
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
 		TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
@@ -90,6 +91,7 @@ void FAAHarnessScenario::Apply(UWorld* World)
 	int32 Value = 0;
 
 	AANightScenes::Apply(World);
+	FAAEvening::ApplySwitch(World);
 
 	if (Build && ReadInt(TEXT("AAStove="), Value) && Value == 0)
 	{

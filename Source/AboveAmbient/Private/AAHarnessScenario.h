@@ -10,6 +10,7 @@ class UWorld;
  * it does nothing. They are passed with capture.ps1 -GameArgs and listed in Tools/harness/README.md:
  *
  *   -AAShowNight=cold         made-up nights on the notice board and the status panel: see AANightScenes.h
+ *   -AAEvening=3 -AAEveningUntil=4.5   a scripted player builds and plays evening 3 until 04:30: see AAEvenings.h
  *   -AAView=x,y,z,pitch,yaw   puts the player's feet at x,y,z (metres) and turns the view (degrees)
  *   -AAMachineRow=run         rows of the machine models in the open, for pictures: see AAMachineScenario.h
  *   -AAMachines=N             N running machine models close together (for frame-time numbers)

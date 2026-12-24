@@ -1,7 +1,7 @@
 #include "AACaptureRunner.h"
 
 #include "AAContentProbe.h"
-#include "AAFirstNight.h"
+#include "AAEvenings.h"
 #include "AAHands.h"
 #include "AAHarnessScenario.h"
 #include "AAInputProbe.h"
@@ -143,10 +143,6 @@ namespace
 			{
 				return true;
 			}
-			if (!FAAFirstNight::Tick(World))
-			{
-				return true;
-			}
 			if (!FAAPerfProbe::Tick(World))
 			{
 				return true;
@@ -163,7 +159,8 @@ namespace
 
 void FAACaptureRunner::StartIfRequested()
 {
-	FAAHands::StartIfRequested();  // a player from outside: -AAHands=<folder>
+	FAAHands::StartIfRequested();    // a player from outside: -AAHands=<folder>
+	FAAEvening::StartIfRequested();  // a scripted one: -AAEveningOut=<json>
 	FString OutPath;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("AACapture="), OutPath) || OutPath.IsEmpty())
 	{
