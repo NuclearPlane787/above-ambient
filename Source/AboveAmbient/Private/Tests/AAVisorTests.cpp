@@ -17,13 +17,13 @@
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAVisorPaletteTest, "AboveAmbient.Visor.PaletteAndScale", AATests::Flags)
 bool FAAVisorPaletteTest::RunTest(const FString& Parameters)
 {
-	// The scale: -30 C to 60 C by default.
+	// The scale: -30 C to 120 C by default.
 	const UAAGameSettings& Settings = UAAGameSettings::Get();
 	TestEqual(TEXT("Coldest temperature shown"), static_cast<double>(Settings.VisorMinCelsius), -30.0, 1.0e-6);
-	TestEqual(TEXT("Hottest temperature shown"), static_cast<double>(Settings.VisorMaxCelsius), 60.0, 1.0e-6);
+	TestEqual(TEXT("Hottest temperature shown"), static_cast<double>(Settings.VisorMaxCelsius), 120.0, 1.0e-6);
 	TestEqual(TEXT("-30 C is the bottom of the scale"), UAAThermalVisorComponent::ScaleOfCelsius(-30.0), 0.0, 1.0e-9);
-	TestEqual(TEXT("60 C is the top of the scale"), UAAThermalVisorComponent::ScaleOfCelsius(60.0), 1.0, 1.0e-9);
-	TestEqual(TEXT("15 C is the middle of the scale"), UAAThermalVisorComponent::ScaleOfCelsius(15.0), 0.5, 1.0e-9);
+	TestEqual(TEXT("120 C is the top of the scale"), UAAThermalVisorComponent::ScaleOfCelsius(120.0), 1.0, 1.0e-9);
+	TestEqual(TEXT("45 C is the middle of the scale"), UAAThermalVisorComponent::ScaleOfCelsius(45.0), 0.5, 1.0e-9);
 	TestEqual(TEXT("Colder than the scale stays at the bottom"), UAAThermalVisorComponent::ScaleOfCelsius(-200.0), 0.0, 1.0e-9);
 	TestEqual(TEXT("Hotter than the scale stays at the top"), UAAThermalVisorComponent::ScaleOfCelsius(400.0), 1.0, 1.0e-9);
 
@@ -40,7 +40,7 @@ bool FAAVisorPaletteTest::RunTest(const FString& Parameters)
 	double SmallestStep = 1000.0;
 	double LargestStep = 0.0;
 	bool bAlwaysLighter = true;
-	constexpr int32 Samples = 90;  // one per degree of the default scale
+	constexpr int32 Samples = 150;  // one per degree of the default scale
 	for (int32 Index = 0; Index <= Samples; ++Index)
 	{
 		const double L = Lightness(UAAThermalVisorComponent::PaletteDisplayColor(static_cast<double>(Index) / Samples));

@@ -33,7 +33,7 @@ struct FAAVisorStats
  * the 128 chunks of 16 x 16 x 16 cells within a time budget per frame, copies those whose revision has
  * changed, and uploads those that look different. A post-process material on the player's camera
  * (Content/Materials/M_AA_ThermalVisor) colours each pixel from the texture at that pixel's world
- * position, with the inferno palette from VisorMinCelsius to VisorMaxCelsius (-30 to 60 by default),
+ * position, with the inferno palette from VisorMinCelsius to VisorMaxCelsius (-30 to 120 by default),
  * and draws the outlines. The HUD draws the legend.
  */
 UCLASS()

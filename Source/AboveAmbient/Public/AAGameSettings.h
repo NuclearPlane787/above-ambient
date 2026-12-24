@@ -113,10 +113,13 @@ public:
 
 	// ---- Thermal visor ----
 
-	/** Temperatures at the two ends of the visor's colour scale, degrees Celsius. */
+	/**
+	 * Temperatures at the two ends of the visor's colour scale, degrees Celsius. The upper one lies above what a shut hut with two
+	 * bloomeries reaches (95) and above the limits at which machines slow down and stop (70 and 90).
+	 */
 	UPROPERTY(Config)
 	float VisorMinCelsius = -30.0f;
 
 	UPROPERTY(Config)
-	float VisorMaxCelsius = 60.0f;
+	float VisorMaxCelsius = 120.0f;
 };
