@@ -34,32 +34,45 @@ def person(at):
 def words(text, at, size=22):
     a = actors.spawn_actor_from_class(unreal.TextRenderActor, cm(at), unreal.Rotator(roll=0, pitch=0, yaw=-90)); t = a.text_render; t.set_text(text); t.set_world_size(size); t.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER); t.set_text_render_color(unreal.Color(r=235, g=235, b=235, a=255))
 
-def moved(part, t):
-    """Where a moving part stands at time t of its cycle, in its machine's space: kit/motion.py's pose() done with Unreal's own rotations. This is what the game has to do."""
-    m, a, L = part["motion"], V(*part["axis"]), unreal.MathLibrary; kind, w = m["kind"], math.tau * t; at = cm(part["pivot"]); turn = lambda degrees: L.rotator_from_axis_and_angle(a, degrees); go = V(0, 0, 0); rot = unreal.Rotator()
-    if kind == "turn": rot = turn(360 * t)
-    elif kind == "swing": rot = turn(m["degrees"] * math.sin(w))
-    elif kind == "rock": rot = turn(m["degrees"] * (1 - math.cos(w)) / 2)
-    elif kind == "slide": go = a * (m["metres"] * (1 - math.cos(w)) / 2)
-    elif kind == "screw": s = (1 - math.cos(w)) / 2; go = a * (m["metres"] * s); rot = turn(m["degrees"] * s)
-    elif kind == "loop": go = a * (m["metres"] * (t % 1.0)); rot = turn(m.get("degrees", 0) * (t % 1.0))
-    elif kind == "level": go = a * (m["metres"] * (min(max(t, 0), 1) - 1))
-    elif kind == "shift": go = a * (m["low"] + (m["high"] - m["low"]) * t)
-    elif kind == "set": rot = turn(m["low"] + (m["high"] - m["low"]) * t)
-    elif kind in ("crank_slide", "crank_rod"):
+def motion(part, t):
+    """How far a moving part has gone (metres) and turned round its axis (degrees) at time t of its cycle, in its machine's space: kit/motion.py's pose(). This is what the game has to do."""
+    m, a, w = part["motion"], V(*part["axis"]), math.tau * t; kind, up, L = m["kind"], (1 - math.cos(w)) / 2, unreal.MathLibrary; still = V(0, 0, 0)
+    if kind == "turn": return still, 360 * t
+    if kind == "swing": return still, m["degrees"] * math.sin(w)
+    if kind == "rock": return still, m["degrees"] * up
+    if kind == "slide": return a * (m["metres"] * up), 0
+    if kind == "screw": return a * (m["metres"] * up), m["degrees"] * up
+    if kind == "loop": return a * (m["metres"] * t), m.get("degrees", 0) * t                    # after one cycle it starts again
+    if kind == "level": return a * (m["metres"] * (min(max(t, 0), 1) - 1)), 0
+    if kind == "shift": return a * (m["low"] + (m["high"] - m["low"]) * t), 0
+    if kind == "set": return still, m["low"] + (m["high"] - m["low"]) * t
+    if kind in ("crank_slide", "crank_rod"):
         r, rod = m["radius"], m["rod"]
-        if kind == "crank_slide": go = a * (r * math.cos(w) + math.sqrt(rod * rod - (r * math.sin(w)) ** 2) - r - rod)
-        else: s = V(*m["along"]); n = L.rotate_angle_axis(s, 90.0, a); go = s * (r * (math.cos(w) - 1)) + n * (r * math.sin(w)); rot = turn(-math.degrees(math.asin(r * math.sin(w) / rod)))
-    return unreal.Transform(location=at + go * 100, rotation=rot)
+        if kind == "crank_slide": return a * (r * math.cos(w) + math.sqrt(rod * rod - (r * math.sin(w)) ** 2) - r - rod), 0
+        s = V(*m["along"]); return s * (r * (math.cos(w) - 1)) + L.rotate_angle_axis(s, 90.0, a) * (r * math.sin(w)), -math.degrees(math.asin(r * math.sin(w) / rod))
+    return still, 0
 
-def sliding(actor, path, seconds, back):
-    """Lets an actor slide along `path` (its own space, metres) in `seconds`, then back again or once more from the start."""
-    subs, lib = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem), unreal.SubobjectDataBlueprintFunctionLibrary; root = subs.k2_gather_subobject_data_for_instance(actor)[0]
-    handle, why = subs.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=root, new_class=unreal.InterpToMovementComponent)); c = lib.get_associated_object(lib.get_data(handle))
-    if c is None: raise RuntimeError(f"no sliding component: {why}")
-    points = []
-    for p in ((0, 0, 0), path): q = unreal.InterpControlPoint(); q.set_editor_properties(dict(position_control_point=cm(p), position_is_relative=True)); points.append(q)
-    c.set_editor_properties(dict(duration=max(seconds, .1), behaviour_type=unreal.InterpToBehaviourType.PING_PONG if back else unreal.InterpToBehaviourType.LOOP_RESET, control_points=points, sweep=False))
+def moved(part, t):
+    """Where a moving part stands at time t of its cycle, in its machine's space, with Unreal's own rotations."""
+    go, angle = motion(part, t); return unreal.Transform(location=cm(part["pivot"]) + go * 100, rotation=unreal.MathLibrary.rotator_from_axis_and_angle(V(*part["axis"]), angle))
+
+class Moves:
+    """One level sequence that plays with the map and moves what slides, rocks, swings or turns a few degrees and starts again. Each part gets the keys of one cycle, which then repeats, so what belongs together stays in step."""
+    def __init__(self, root):
+        name = MAP + "Moves"
+        if unreal.EditorAssetLibrary.does_asset_exist(f"{root}/{name}"): unreal.EditorAssetLibrary.delete_asset(f"{root}/{name}")
+        self.path, self.count = f"{root}/{name}", 0; self.film = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, root, unreal.LevelSequence, unreal.LevelSequenceFactoryNew()); self.film.set_playback_end_seconds(3600.0); rate = self.film.get_tick_resolution(); self.ticks = rate.numerator / rate.denominator
+    def add(self, actor, part, whole, quarters):
+        """whole, quarters: where the machine stands, and by how many quarters it is turned. The axes of all that turns here lie along x, y or z, so one angle of the three runs evenly, however far."""
+        section = self.film.add_possessable(actor).add_track(unreal.MovieScene3DTransformTrack).add_section(); section.set_range_seconds(0.0, 3600.0); channels = section.get_all_channels(); loop = part["motion"]["kind"] == "loop"; steps = 1 if loop else 24; ax, ay, az = part["axis"]
+        for i in range(steps + 1):
+            go, angle = motion(part, i / steps); p = unreal.MathLibrary.transform_location(whole, cm(part["pivot"]) + go * 100); at = unreal.FrameNumber(round(self.ticks * 60 / part["motion"]["per_minute"] * i / steps))
+            for channel, value in zip(channels, (p.x, p.y, p.z, -ax * angle, -ay * angle, az * angle + 90.0 * quarters)): channel.add_key(at, value, 0.0, unreal.MovieSceneTimeUnit.TICK_RESOLUTION, unreal.MovieSceneKeyInterpolation.LINEAR)      # a rotator turns the other way round about x and y
+        for channel in channels[:6]: channel.set_post_infinity_extrapolation(unreal.RichCurveExtrapolation.RCCE_CYCLE)
+        self.count += 1
+    def play(self):
+        if not self.count: return
+        a = actors.spawn_actor_from_class(unreal.LevelSequenceActor, V(0, 0, 0), unreal.Rotator()); a.set_actor_label(MAP + "Moves"); a.set_sequence(self.film); how = a.get_editor_property("playback_settings"); how.set_editor_property("auto_play", True); a.set_editor_property("playback_settings", how); unreal.EditorAssetLibrary.save_asset(self.path)
 
 def turning(actor, axis, per_minute):
     """Lets an actor turn about its own place, `axis` in its own space."""
@@ -69,7 +82,7 @@ def turning(actor, axis, per_minute):
     ax, ay, az = axis; c.set_editor_property("rotation_rate", unreal.Rotator(roll=-ax * per_minute * 6, pitch=-ay * per_minute * 6, yaw=az * per_minute * 6))      # a rotator turns the other way round about x and y
 
 class Room:
-    def __init__(self, root, infos, sets): self.root, self.infos, self.sets, self.places = root, infos, sets, {}
+    def __init__(self, root, infos, sets): self.root, self.infos, self.sets, self.places, self.moves = root, infos, sets, {}, Moves(root)
     def size(self, name): return self.sets[name]["size"] if name in self.sets else self.infos[name]["cells"]
     def groups(self, names):
         """The machines by themselves, and for the pieces of a set the set."""
@@ -101,10 +114,9 @@ class Room:
             c.set_default_custom_primitive_data_float(0, heat); c.set_default_custom_primitive_data_float(1, frost)
             c.set_default_custom_primitive_data_float(2, run if on else 0.0)
             if not on or not part: continue
-            m, back = part["motion"], part["motion"]["kind"] in ("slide", "crank_slide", "screw")
+            m = part["motion"]
             if m["kind"] == "turn": turning(a, part["axis"], m["per_minute"])
-            elif m["kind"] == "loop" and not m["metres"]: turning(a, part["axis"], m["per_minute"] * m.get("degrees", 0) / 360)          # a wheel that comes round to the same picture after a few degrees
-            elif back or (m["kind"] == "loop" and m["metres"]): far = m.get("metres") or -2 * m["radius"]; whole_axis = L.transform_direction(whole, V(*part["axis"])); sliding(a, [q * far for q in (whole_axis.x, whole_axis.y, whole_axis.z)], 60 / m["per_minute"] / (2 if back else 1), back)
+            elif "per_minute" in m: self.moves.add(a, part, whole, q)
 
     def many(self, name, places, data):
         """The same machine many times over, the way the game draws it: one instanced mesh for the body and one for each moving part. places: lowest corner and quarter turns seen from above. data: heat, frost, run, phase."""
@@ -142,7 +154,7 @@ def build(root, job, infos, sets, say):
     if not levels.new_level(path): raise RuntimeError("could not create " + path)
     env = actors.spawn_actor_from_class(unreal.load_class(None, "/Script/AboveAmbient.AAEnvironment"), V(0, 0, 0), unreal.Rotator()); env.set_actor_label("Environment")
     shape("Cube", (0, 0, -5), (1200, 1200, 10), unreal.load_asset(root + "/Look/M_Grid"), "Floor"); room = Room(root, infos, sets)
-    dict(field=field, rows=rows, line=line)[job["layout"]](room, job)
+    dict(field=field, rows=rows, line=line)[job["layout"]](room, job); room.moves.play()
     start = actors.spawn_actor_from_class(unreal.PlayerStart, V(0, -1500, 100), unreal.Rotator(roll=0, pitch=0, yaw=90)); start.set_actor_label("PlayerStart")
     if not levels.save_current_level(): raise RuntimeError("could not save " + path)
     json.dump(room.places, open(os.path.join(job["out"], "places.json"), "w"), indent=1); say(f"map {path}, layout {job['layout']}, {len(actors.get_all_level_actors())} actors")

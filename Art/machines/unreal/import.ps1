@@ -24,7 +24,7 @@ $json = Join-Path $out 'unreal.json'; if (Test-Path $json) { Remove-Item -Force 
 $map = Join-Path $AARepoRoot 'Content\Machines\Machines.umap'; if (($Steps -contains 'map') -and (Test-Path $map)) { Remove-Item -Force $map }      # Unreal makes no new map over an old one
 $env:AA_MACHINES = @{ names = $Names; style = $Style; layout = $Layout; steps = $Steps; count = $Count; out = $out } | ConvertTo-Json -Compress
 # Building a material needs a renderer, which a commandlet only has with -AllowCommandletRendering. It still opens no window.
-$arguments = '"' + $AAProjectFile + '" -run=pythonscript -script="' + (Join-Path $PSScriptRoot 'in_unreal.py') + '" -EnablePlugins=GeometryScripting' +
+$arguments = '"' + $AAProjectFile + '" -run=pythonscript -script="' + (Join-Path $PSScriptRoot 'in_unreal.py') + '" -EnablePlugins=GeometryScripting,SequencerScripting' +
     ' -unattended -nosplash -nopause -nosound -AllowCommandletRendering -abslog="' + (Join-Path $out 'import-ue.log') + '"'
 $run = Invoke-AAProcess -FilePath (Get-AAEditorCmd) -Arguments $arguments -LogFile (Join-Path $out 'import.log') -TimeoutSec $TimeoutSec
 Select-String -Path (Join-Path $out 'import-ue.log') -Pattern 'machines: (.*)$' -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_.Matches[0].Groups[1].Value }
