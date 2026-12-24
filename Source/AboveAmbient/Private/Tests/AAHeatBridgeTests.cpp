@@ -354,4 +354,17 @@ bool FAAHeatOutdoorsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatDayLengthTest, "AboveAmbient.Heat.ADayThatDoesNotFitTheScaleIsAnError", AATests::Flags)
+bool FAAHeatDayLengthTest::RunTest(const FString& Parameters)
+{
+	// Heat runs 36 times faster than in the real world (Data/scale.json), so a day of 24 h has to take 40 minutes. With
+	// that length no other test's world logs an error, or it would fail; with another one the log says so, once a game.
+	AddExpectedMessagePlain(TEXT("a day takes 20 minutes and heat runs 36 times faster"), ELogVerbosity::Error, EAutomationExpectedMessageFlags::Contains, 1);
+	const TGuardValue<float> Shorter(GetMutableDefault<UAAGameSettings>()->DayLengthMinutes, 20.0f);
+	AATests::FTestWorld World(false);
+	const UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+	TestTrue(TEXT("The game runs all the same"), Heat && Heat->IsReady());
+	return true;
+}
+
 #endif
