@@ -1646,6 +1646,49 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		Stage.World.Tick(2);
 	}
 
+	// In a doorway E does nothing: the leaf would go through him. It says so, once he stands still.
+	{
+		const FString Why = TEXT("The door can't shut: you stand in it");
+		const int32 Door = Stage.Build->PlacePiece(FAAPiece(EAAPieceType::DoorWall, FIntVector(3, -1, 0), 2));  // its doorway: y 0 to 1
+		Stage.Build->SetDoorOpen(Door, true);
+		auto StandAt = [&Stage](double X)
+		{
+			Stage.Avatar->SetActorLocation(FVector(X, 50.0, 95.0));
+			Stage.World.Tick(30);
+			Stage.LookAt(FVector(X / 100.0 + 5.0, 0.5, 1.6));
+		};
+		for (const double X : { 275.0, 300.0, 325.0 })
+		{
+			StandAt(X);
+			TestTrue(TEXT("no hint in the doorway"), Hint().IsEmpty() && Stage.Player->GetDoorwayStoodIn() && Stage.Player->GetDoorwayStoodIn()->Id == Door);
+			const FAAHudPainter Painter = DrawHud(Stage);
+			TestTrue(TEXT("but a word why"), Shows(Painter, Why));
+			TestFalse(TEXT("without a key"), Painter.GetMarks().ContainsByPredicate([](const FAAHudPainter::FMark& Mark) { return Mark.Text == TEXT("E") && FMath::Abs(Mark.Area.GetCenter().Y - 592.0) < 20.0; }));
+			Stage.Press(EKeys::E);
+			TestTrue(TEXT("the door stays open"), Stage.Build->FindPiece(Door)->bDoorOpen);
+		}
+		// Whoever walks through is not told.
+		Stage.Avatar->MoveInput(FVector2D(0.0, 1.0));
+		for (int32 Frame = 0; Frame < 12; ++Frame)
+		{
+			Stage.Avatar->MoveInput(FVector2D(0.0, -1.0));
+			Stage.World.Tick(1);
+		}
+		TestTrue(TEXT("on his way through"), Stage.Player->GetDoorwayStoodIn() && !Shows(DrawHud(Stage), Why));
+		// A step before it he can shut it, and stands free.
+		StandAt(250.0);
+		TestEqual(TEXT("before the doorway"), Hint(), FString(TEXT("Shut")));
+		TestFalse(TEXT("no other word there"), Shows(DrawHud(Stage), Why));
+		const FVector Stood = Stage.Avatar->GetActorLocation();
+		Stage.Press(EKeys::E);
+		TestFalse(TEXT("E shuts it"), Stage.Build->FindPiece(Door)->bDoorOpen);
+		Stage.World.Tick(60);
+		TestTrue(TEXT("and doesn't push him"), FVector::Dist2D(Stage.Avatar->GetActorLocation(), Stood) < 1.0);
+		Stage.Build->RemovePiece(Door);
+		Stage.Avatar->SetActorLocation(FVector(0.0, 0.0, 95.0));
+		Stage.World.Tick(30);
+	}
+
 	// A plain wall is good for nothing.
 	Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(3, -2, 0), 2));
 	Stage.LookAt(FVector(3.0, 0.0, 1.5));

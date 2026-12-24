@@ -350,6 +350,15 @@ FText AAAHUD::GetUseHint() const
 	return AABuild::IsMachine(Piece->Type) ? AAPanels::MachineName(*GetWorld(), Piece->Id) : AABuild::DisplayName(Piece->Type);
 }
 
+FText AAAHUD::GetDoorwayHint() const
+{
+	const AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
+	const APawn* Body = Controller ? Controller->GetPawn() : nullptr;
+	constexpr double Slow = 50.0;  // cm/s: whoever walks through a door doesn't want to read
+	return Body && Body->GetVelocity().SizeSquared2D() < FMath::Square(Slow) && Controller->GetDoorwayStoodIn()
+		? NSLOCTEXT("AboveAmbient", "Hint_InDoorway", "The door can't shut: you stand in it") : FText::GetEmpty();
+}
+
 void AAAHUD::PretendFast(double Asked, double Real, const FText& Message)
 {
 	bPretend = true;
@@ -439,18 +448,23 @@ void AAAHUD::DrawCrosshair(FAAHudPainter& Painter)
 	Bars(Edge, FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
 	Bars(0.0, FLinearColor(1.0f, 1.0f, 1.0f, 0.95f));
 
-	// What E does with the thing in view.
-	const FText Hint = GetUseHint();
+	// What E does with the thing in view, or why it does nothing.
+	const FText Use = GetUseHint();
+	const FText Hint = Use.IsEmpty() ? GetDoorwayHint() : Use;
 	if (!Hint.IsEmpty())
 	{
 		const FText Key = FText::FromString(TEXT("E"));
-		const double KeyWide = Painter.KeyCapWidth(Key, 18.0);
-		const double W = 8.0 + KeyWide + 9.0 + Painter.Measure(Hint, 18.0).X + 12.0;
+		const double KeyWide = Use.IsEmpty() ? 0.0 : Painter.KeyCapWidth(Key, 18.0) + 9.0;
+		const double Left = Use.IsEmpty() ? 12.0 : 8.0;
+		const double W = Left + KeyWide + Painter.Measure(Hint, 18.0).X + 12.0;
 		const double X = (Painter.Width() - W) * 0.5;
 		constexpr double Y = 574.0;
 		Painter.Box(X, Y, W, 36.0, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.62));
-		Painter.KeyCap(X + 8.0, Y + 7.0, Key, 18.0);
-		Painter.Text(X + 8.0 + KeyWide + 9.0, Y + 6.0, Hint, 18.0, FAAHudPainter::Ink());
+		if (!Use.IsEmpty())
+		{
+			Painter.KeyCap(X + Left, Y + 7.0, Key, 18.0);
+		}
+		Painter.Text(X + Left + KeyWide, Y + 6.0, Hint, 18.0, FAAHudPainter::Ink());
 	}
 }
 

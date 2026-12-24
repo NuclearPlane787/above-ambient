@@ -311,6 +311,13 @@ namespace
 		OutT = TNear;
 		return true;
 	}
+
+	/** Whether somebody with his eye here stands in a doorway: as near to the hole as half his width and a finger's breadth. Grid metres. */
+	bool StandsInHole(const FVector& Eye, const FVector& HoleMin, const FVector& HoleMax)
+	{
+		constexpr double HalfBody = 0.36;
+		return ComputeSquaredDistanceFromBoxToPoint(HoleMin, HoleMax, Eye) < FMath::Square(HalfBody);
+	}
 }
 
 bool UAABuildSubsystem::See(const FVector& RayStart, const FVector& RayDirection, double MaxCm, FAASight& Out, const AActor* Ignored) const
@@ -421,13 +428,12 @@ UAABuildSubsystem::FMeeting UAABuildSubsystem::Meet(const FVector& RayStart, con
 		}
 		if (AABuild::GetOpeningHole(Piece, Min, Max))
 		{
-			// Who stands in a doorway looks through it at everything.
-			constexpr double StandsInIt = 0.5;
 			FVector Around(FrameMetres);
 			Around[AABuild::GetFaces(Piece).Axis] = 0.0;
 			if (FindRayInBox(Start, Direction, Min, Max, Far, T))
 			{
-				if (T > StandsInIt && T < Met.HoleT)
+				// Who stands in a doorway looks through it at everything.
+				if (T < Met.HoleT && !StandsInHole(Start, Min, Max))
 				{
 					Met.HoleT = T;
 					Met.HoleId = Piece.Id;
@@ -528,6 +534,18 @@ int32 UAABuildSubsystem::PickForUse(const FVector& RayStart, const FVector& RayD
 		Id = Beside.PieceId;
 	}
 	return Id;
+}
+
+int32 UAABuildSubsystem::FindDoorwayAround(const FVector& Eye) const
+{
+	const FVector At = AABuild::WorldToGrid(Eye);
+	FVector Min;
+	FVector Max;
+	const FAAPiece* Door = Pieces.FindByPredicate([&](const FAAPiece& Piece)
+	{
+		return Piece.Type == EAAPieceType::DoorWall && Piece.bDoorOpen && AABuild::GetOpeningHole(Piece, Min, Max) && StandsInHole(At, Min, Max);
+	});
+	return Door ? Door->Id : 0;
 }
 
 bool UAABuildSubsystem::IsPieceOfType(int32 Id, EAAPieceType Type) const

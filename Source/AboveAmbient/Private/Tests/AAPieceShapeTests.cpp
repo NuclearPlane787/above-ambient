@@ -155,8 +155,8 @@ bool FAAPieceOpeningShapesTest::RunTest(const FString& Parameters)
 			}
 			TestTrue(Name + TEXT(": something moves"), Moving > 0);
 
-			// It never takes room from inside: on its way and at its end a wall's door or vent keeps to the
-			// wall and to the cell before the hole on the outside.
+			// It never takes room from inside: on its way a wall's door or vent keeps to the wall and to the metre before it
+			// on the outside. At its end nobody finds it in his way: a door lies flat against the wall beside the doorway.
 			if (AABuild::IsWall(Type))
 			{
 				AABuild::GetTrim(Shut, Trim);
@@ -177,9 +177,14 @@ bool FAAPieceOpeningShapesTest::RunTest(const FString& Parameters)
 							FAAPiecePart Point;
 							Point.Min = Point.Max = Swing.TransformPosition(FVector((Corner & 1) ? Part.Max.X : Part.Min.X, (Corner & 2) ? Part.Max.Y : Part.Min.Y, (Corner & 4) ? Part.Max.Z : Part.Min.Z));
 							const FVector At = InWallSpace(Shut, Point).Min;
-							if (At.X < Hole0 - 0.1 || At.X > Hole0 + 1.1 || At.Y < -0.12 || At.Y > 1.12)
+							const double Hole1 = Type == EAAPieceType::DoorWall ? AABuild::WallWidth - 0.9 : Hole0 + 1.1;
+							if (At.X < Hole0 - 0.1 || At.X > Hole1 || At.Y < -0.12 || At.Y > 1.12)
 							{
 								AddError(FString::Printf(TEXT("%s: open by %d/8 a corner is at %.2f along, %.2f out"), *Name, Step, At.X, At.Y));
+							}
+							if (Step == 8 && Type == EAAPieceType::DoorWall && (At.X < Hole0 + 0.95 || At.Y < 0.0 || At.Y > 0.25))
+							{
+								AddError(FString::Printf(TEXT("%s: open a corner is at %.2f along, %.2f out, in somebody's way"), *Name, At.X, At.Y));
 							}
 						}
 					}
@@ -298,6 +303,15 @@ bool FAAPieceWaysThroughTest::RunTest(const FString& Parameters)
 				TestEqual(Name + TEXT(": outwards"), CanPass(World.Get(), Middle - Out * 1.5, Middle + Out * 1.5), bWayThrough);
 				TestEqual(Name + TEXT(": inwards"), CanPass(World.Get(), Middle + Out * 1.5, Middle - Out * 1.5), bWayThrough);
 			}
+		}
+		// Along the outside of a wall one goes past its door, open or shut, as near as one can.
+		for (const int32 Id : Walls)
+		{
+			const FAAPiece Wall = *Build->FindPiece(Id);
+			const FVector Along(AABuild::WallAlong(Wall.Rotation));
+			const FVector Before = FVector(Wall.Origin) + FVector(AABuild::WallNormal(Wall.Rotation)) * 0.47;
+			TestTrue(FString::Printf(TEXT("%s facing %d, %s: past it along the wall"), AABuild::TypeId(Wall.Type), Wall.Rotation, bOpen ? TEXT("open") : TEXT("shut")),
+				CanPass(World.Get(), Before - Along, Before + Along * 5.0) && CanPass(World.Get(), Before + Along * 5.0, Before - Along));
 		}
 		// Nobody falls through a roof's vent.
 		Build->SetDoorOpen(RoofId, bOpen);
@@ -490,7 +504,8 @@ bool FAAPiecePointingTest::RunTest(const FString& Parameters)
 				bInside |= Around.IsInsideOrOn(Eye);
 				const double Share = ShareTo(More.Min, More.Max, Eye, End);
 				const double AroundShare = Share <= 1.0 ? 2.0 : ShareTo(Around.Min, Around.Max, Eye, End);
-				if (Share < HoleNearest && Share * Reach > 50.0)
+				// Not the doorway one stands in: a body is 0.7 m wide.
+				if (Share < HoleNearest && FBox(More.Min, More.Max).ComputeSquaredDistanceToPoint(Eye) > FMath::Square(0.36))
 				{
 					HoleNearest = Share;
 					HoleId = Piece.Id;

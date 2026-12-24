@@ -113,6 +113,8 @@ public:
 	 */
 	int32 PickForUse(const FVector& RayStart, const FVector& RayDirection, double MaxDistance) const;
 	static constexpr double FrameMetres = 0.3;
+	/** The open door in whose doorway somebody stands who has his eye here; 0 if there is none. Its leaf can't shut without going through him. */
+	int32 FindDoorwayAround(const FVector& Eye) const;
 
 	/**
 	 * The field station: a small hut with the store in its middle and the notice board in the corner to

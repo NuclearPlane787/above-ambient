@@ -183,7 +183,8 @@ void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces, const TSet<int32>
 				TArray<FTransform>& List = Wanted.FindOrAdd(Mover.Key);
 				Mover.Instance = List.Add(SwungTransform(Part, Swing.Now));
 				Movers.Add(Mover);
-				if (!bTrim)
+				// The open leaf of a door stops nobody: whoever stands at the wall where it comes to lie is not pushed away by it.
+				if (!bTrim && !(Piece.Type == EAAPieceType::DoorWall && Swing.Goal > 0.0))
 				{
 					Wanted.FindOrAdd(MakeKey(Part.Mesh, EAAPartLook::Door, EUse::Blocker)).Add(SwungTransform(Part, Swing.Goal));
 				}

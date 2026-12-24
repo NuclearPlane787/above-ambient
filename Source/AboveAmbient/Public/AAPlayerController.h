@@ -60,6 +60,8 @@ public:
 	bool Interact();
 	/** The piece that E would use now: a machine, a store, the board, a door or a vent within reach. Null if there is none. */
 	const FAAPiece* PickForUse() const;
+	/** The open door in whose doorway he stands. E can't shut it: the leaf would go through him. Null if he stands in none. */
+	const FAAPiece* GetDoorwayStoodIn() const;
 	/** H: opens the list of all keys, or closes it. */
 	void ToggleKeyList();
 

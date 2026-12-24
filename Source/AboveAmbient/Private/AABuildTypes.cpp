@@ -8,6 +8,7 @@ namespace
 	constexpr double TimberHalf = 0.06;     // half the thickness of a timber wall
 	constexpr double BrickHalf = 0.10;
 	constexpr double LeafHalf = 0.03;       // half the thickness of a door leaf
+	constexpr double LeafHinge = 0.07;      // how far out of the middle of the wall it hangs: open, it lies before the frame
 	constexpr double RoofThickness = 0.3;
 	constexpr double RoofOverhang = 0.12;   // past the foundation's edge: covers the walls that stand on it
 	constexpr double VentCurb = 0.08;       // how far the frame of a roof's vent stands above the roof
@@ -40,15 +41,18 @@ namespace
 		return Part;
 	}
 
-	/** Makes a part of a wall turn about an upright line, so that what lies along the wall comes to stand out of it. */
-	void HingeUpright(const FAAPiece& Piece, FAAPiecePart& Part, double Along, double Out)
+	/**
+	 * Hangs a part of a door's leaf on the far side of the doorway. It turns outwards and all the way round: open, it lies
+	 * flat against the wall beside the doorway, where two more metres of the wall are.
+	 */
+	void HangOnLeaf(const FAAPiece& Piece, FAAPiecePart& Part)
 	{
 		const FVector AlongAxis = ToVector(AABuild::WallAlong(Piece.Rotation));
 		const FVector OutAxis = ToVector(AABuild::WallNormal(Piece.Rotation));
-		Part.Hinge = ToVector(Piece.Origin) + AlongAxis * Along + OutAxis * Out;
+		Part.Hinge = ToVector(Piece.Origin) + AlongAxis * (AABuild::DoorOffset + 1.0) + OutAxis * LeafHinge;
 		Part.HingeAxis = 2;
-		// A turn by +90 degrees about z takes x to y. Which way round it is depends on the side the wall faces.
-		Part.OpenDegrees = FVector::CrossProduct(AlongAxis, OutAxis).Z > 0.0 ? 90.0 : -90.0;
+		// A turn by +90 degrees about z takes x to y. Which way round leads outwards depends on the side the wall faces.
+		Part.OpenDegrees = FVector::CrossProduct(AlongAxis, OutAxis).Z > 0.0 ? -180.0 : 180.0;
 	}
 
 	FAAPiecePart BoxPart(EAAPartLook Look, const FVector& Min, const FVector& Max, EAAPartMesh Mesh = EAAPartMesh::Cube)
@@ -532,11 +536,11 @@ void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, End0, Door0, -Half, Half, 0.0, WallHeight));
 		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Door1, End1, -Half, Half, 0.0, WallHeight));
 		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Door0, Door1, -Half, Half, DoorHeight, WallHeight));
-		// The leaf swings outwards: it takes no room from what stands inside, and open it keeps to the
-		// cells right before the doorway. Shut it reaches a finger's breadth into the wall on three sides,
-		// or light shines through the cracks.
+		// The leaf swings outwards: it takes no room from what stands inside. Open it is in nobody's way, neither his
+		// who opens it from out there nor his who comes along the wall. Shut it reaches a finger's breadth into the
+		// wall on three sides, or light shines through the cracks.
 		FAAPiecePart Leaf = WallPart(Piece, EAAPartLook::Door, Door0 - 0.01, Door1 + 0.01, -LeafHalf, LeafHalf, FoundationLip, DoorHeight + 0.01);
-		HingeUpright(Piece, Leaf, Door0, LeafHalf);
+		HangOnLeaf(Piece, Leaf);
 		OutParts.Add(Leaf);
 		break;
 	}
@@ -682,17 +686,17 @@ void AABuild::GetTrim(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, D1, D1 + 0.10, -Face, Face, 0.0, H + 0.10));
 		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, D0, D1, -Face, Face, H, H + 0.10));
 		// On the leaf: three ledges on each side and a handle at its free end. They turn with it.
-		auto OnLeaf = [&Piece, &OutParts, D0](EAAPartLook Look, double Along0, double Along1, double Out0, double Out1, double Up0, double Up1)
+		auto OnLeaf = [&Piece, &OutParts](EAAPartLook Look, double Along0, double Along1, double Out0, double Out1, double Up0, double Up1)
 		{
 			FAAPiecePart Part = WallPart(Piece, Look, Along0, Along1, Out0, Out1, Up0, Up1);
-			HingeUpright(Piece, Part, D0, LeafHalf);
+			HangOnLeaf(Piece, Part);
 			OutParts.Add(Part);
 		};
 		for (const double Up : { 0.25, 1.02, 1.78 })
 		{
 			OnLeaf(EAAPartLook::Frame, D0 + 0.05, D1 - 0.05, -LeafHalf - 0.015, LeafHalf + 0.015, Up, Up + 0.12);
 		}
-		OnLeaf(EAAPartLook::Metal, D1 - 0.16, D1 - 0.12, -LeafHalf - 0.06, LeafHalf + 0.06, 0.95, 1.21);
+		OnLeaf(EAAPartLook::Metal, D0 + 0.12, D0 + 0.16, -LeafHalf - 0.06, LeafHalf + 0.06, 0.95, 1.21);
 		// The lantern: a light between two plates, on an arm.
 		const double L = LanternAlong;
 		const double In = -TimberHalf - 0.14;

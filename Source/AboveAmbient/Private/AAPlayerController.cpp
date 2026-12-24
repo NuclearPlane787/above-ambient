@@ -442,6 +442,21 @@ const FAAPiece* AAAPlayerController::PickForUse() const
 	FVector Direction;
 	Avatar->GetAim(Start, Direction);
 	const int32 Id = Build->PickForUse(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5);
+	return Id != 0 && Id != Build->FindDoorwayAround(Start) ? Build->FindPiece(Id) : nullptr;
+}
+
+const FAAPiece* AAAPlayerController::GetDoorwayStoodIn() const
+{
+	const AAAPlayerCharacter* Avatar = Cast<AAAPlayerCharacter>(GetPawn());
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	if (Avatar == nullptr || Build == nullptr)
+	{
+		return nullptr;
+	}
+	FVector Eye;
+	FVector Direction;
+	Avatar->GetAim(Eye, Direction);
+	const int32 Id = Build->FindDoorwayAround(Eye);
 	return Id != 0 ? Build->FindPiece(Id) : nullptr;
 }
 

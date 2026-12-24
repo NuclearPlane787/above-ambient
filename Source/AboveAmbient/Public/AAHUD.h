@@ -35,6 +35,8 @@ public:
 
 	/** What E does with the thing under the crosshair: "Bloomery", "Open". Empty if nothing is within reach. */
 	FText GetUseHint() const;
+	/** Why E does nothing for somebody who stands still in a doorway. Empty anywhere else, and for one who walks through. */
+	FText GetDoorwayHint() const;
 
 	/** For pictures and tests: shows fast time as if it ran like this, with this message. Asked 1 is normal speed. */
 	void PretendFast(double Asked, double Real, const FText& Message);

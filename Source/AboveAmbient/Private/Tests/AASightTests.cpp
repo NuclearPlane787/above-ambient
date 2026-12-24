@@ -427,7 +427,7 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 							{
 								continue;  // on the line
 							}
-							// An open leaf stands out from the wall: what it hides is the door, wherever that is.
+							// An open leaf lies on the wall or stands out from it: what it hides is the door, wherever that is.
 							const FVector From = AABuild::GridToWorld(Eye);
 							const FVector Ray = Along(From, AABuild::GridToWorld(At));
 							FAASight Sight;
@@ -460,7 +460,7 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("%d looks at an opening, %d at most 0.3 m beside one, %d at the planks: %d wrong"), AtOpening, BesideIt, AtPlanks, Wrong));
 	TestTrue(TEXT("Many of each"), AtOpening > 1000 && BesideIt > 1000 && AtPlanks > 10000);
 
-	// The station: he stands in the doorway, the door open behind and beside him, and looks round.
+	// The station: he stands in the doorway, the door open, and looks round.
 	Build->RemoveAllPieces();
 	Build->PlaceFieldStation(FIntVector(0, 0, 0));
 	const int32 StoreId = Build->GetStationStore();
@@ -500,7 +500,22 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 		// He turns round: nothing out there is a door, neither the snow nor the sky.
 		Uses(TEXT("In the doorway: the snow before the hut"), Eye, Eye + Out * 5.0 - FVector(0.0, 0.0, 2.0), 0);
 		Uses(TEXT("In the doorway: the hills"), Eye, Eye + Out * 5.0 + FVector(0.0, 0.0, 1.0), 0);
-		// The open leaf itself is the door, from there too.
+		TestEqual(TEXT("The doorway he stands in"), Build->FindDoorwayAround(AABuild::GridToWorld(Eye)), Door.Id);
+	}
+	// A step in or out, as soon as the leaf can shut, the doorway is the door again.
+	for (const double Into : { -0.45, 0.45 })
+	{
+		FVector Eye = (HoleMin + HoleMax) * 0.5 - Out * Into;
+		Eye.Z = 1.6;
+		TestEqual(TEXT("Beside the doorway"), Build->FindDoorwayAround(AABuild::GridToWorld(Eye)), 0);
+		Uses(TEXT("Beside the doorway: its sill"), Eye, (HoleMin + HoleMax) * 0.5 - FVector(0.0, 0.0, 0.9), Door.Id);
+		if (Into > 0.0)
+		{
+			Uses(TEXT("In the hut, before the doorway: the hills"), Eye, Eye + Out * 5.0 + FVector(0.0, 0.0, 0.2), Door.Id);
+		}
+	}
+	// The open leaf itself is the door, for one who stands before the hut.
+	{
 		FAAPiece Open = Door;
 		Open.bDoorOpen = true;
 		TArray<FAAPiecePart> Parts;
@@ -508,7 +523,8 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 		const FAAPiecePart* Leaf = Parts.FindByPredicate([](const FAAPiecePart& Part) { return Part.Look == EAAPartLook::Door; });
 		if (TestNotNull(TEXT("The leaf"), Leaf))
 		{
-			Uses(TEXT("In the doorway: the leaf"), Eye, FVector((Leaf->Min.X + Leaf->Max.X) * 0.5, (Leaf->Min.Y + Leaf->Max.Y) * 0.5, 1.2), Door.Id);
+			const FVector OnLeaf((Leaf->Min.X + Leaf->Max.X) * 0.5, (Leaf->Min.Y + Leaf->Max.Y) * 0.5, 1.2);
+			Uses(TEXT("Before the hut: the leaf"), OnLeaf + Out * 2.5 + FVector(0.0, 0.0, 0.4), OnLeaf, Door.Id);
 		}
 	}
 	// From three metres before it, through the open door: the store is what he sees, not the hole it is seen through.

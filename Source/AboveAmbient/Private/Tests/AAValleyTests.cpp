@@ -476,6 +476,25 @@ bool FAAValleyFieldStationHutTest::RunTest(const FString& Parameters)
 	FVector Direction;
 	Player->GetAim(Eye, Direction);
 	TestEqual(TEXT("Nothing hides the board"), Build->PickPiece(Eye, AABuild::GridToWorld(BoardMiddle) - Eye, 600.0), BoardId);
+	// From before the hut, wherever he stands: E, and straight on into the doorway. The leaf is not in his way.
+	for (const FVector2D& From : { FVector2D(-6.0, -4.5), FVector2D(-5.0, -4.0), FVector2D(-4.8, -2.5), FVector2D(-5.0, -1.0), FVector2D(-6.0, -0.5) })
+	{
+		Build->SetDoorOpen(Door->Id, false);
+		Player->SetActorLocation(FVector(From.X * 100.0, From.Y * 100.0, 92.0));
+		World.Tick(30);
+		LookAt(FVector(-4.0, -2.5, 1.2));
+		TestTrue(TEXT("E opens the door from outside"), Controller->Interact() && Door->bDoorOpen);
+		int32 Frames = 0;
+		for (; Frames < 120 && Player->GetActorLocation().X < -405.0; ++Frames)
+		{
+			LookAt(FVector(-3.9, -2.5, 1.6));
+			WalkForward(1);
+		}
+		TestTrue(FString::Printf(TEXT("from (%.1f, %.1f) into the doorway in %d frames"), From.X, From.Y, Frames), Frames < 120);
+	}
+	Player->SetActorLocation(FVector(-340.0, -250.0, 95.0));
+	World.Tick(30);
+	Player->GetAim(Eye, Direction);
 	TestTrue(TEXT("It is seen from the front"), ((AABuild::WorldToGrid(Eye) - BoardMiddle) | (AABuild::FromUnturned(*BoardPiece, FVector(0.5, 1.0, 0.0)) - AABuild::FromUnturned(*BoardPiece, FVector(0.5, 0.0, 0.0)))) > 1.0);
 
 	// A second station (there is one in a map): the first keeps the name.
