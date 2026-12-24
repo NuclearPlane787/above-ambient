@@ -27,6 +27,7 @@ class Kit(Shared, Heavy):
     def __init__(self, name, cells, style="C", family="", seed=1):
         if family not in FAMILIES: raise ValueError(f"no family {family!r}; there are {FAMILIES}")
         self.name, self.cells, self.family, self.rng = name, cells, family, random.Random(seed); self.style, self.palette = STYLES[style], palette(style, family)
+        self.modern = False                                                  # True in drafts, which play later: motors get cooling ribs
         self.v, self.f, self.mat, self.smooth, self.data, self.group, self.piece, self.uv = [], [], [], [], [], [], [], {}   # data per vertex: heat, frost, tone, soot; piece: which call made a face; uv: metres along a belt
         self.slots, self.ports, self.moving, self.boxes, self.now, self.pieces, self.frame, self.loose, self.backless = [], [], [], [], 0, 0, Matrix(), set(), set()
         self.limit, self.floor, self.hidden, self.where = 0, True, set(), {}        # limit: most triangles, if not the usual; floor: False for what hangs on a wall or a rope; where: which line of the machine's file made each piece
@@ -120,8 +121,9 @@ class Kit(Shared, Heavy):
             for t in (0, .25, .5, .75, 1): line.append((b + u * s) * (1 - t) ** 2 + b * 2 * t * (1 - t) + (b + w * s) * t ** 2)
         line.append(pts[-1]); line = [p for i, p in enumerate(line) if not i or (p - line[i - 1]).length > 1e-4]; vs, fs, up = [], [], None       # without a bend its points fall together
         for i, p in enumerate(line):
-            t = (line[min(i + 1, len(line) - 1)] - line[max(i - 1, 0)]).normalized(); up = (up - t * up.dot(t)).normalized() if up else t.orthogonal().normalized(); s = t.cross(up)
-            vs += [p + (up * math.cos(q * math.tau / n) + s * math.sin(q * math.tau / n)) * r for q in range(n)]
+            a, b = ((line[j + 1] - line[j]).normalized() for j in (max(i - 1, 0), min(i, len(line) - 2))); t = (a + b).normalized() if (a + b).length > .1 else a; up = (up - t * up.dot(t)).normalized() if up else t.orthogonal().normalized(); s = t.cross(up)
+            w = (b - a).normalized(); wide = 1 / max(.5, t.dot(b)) - 1                   # the ring lies in the plane that halves the corner and is wider there, so that the pipe keeps its width
+            vs += [p + (o + w * w.dot(o) * wide) * r for q in range(n) for o in [up * math.cos(q * math.tau / n) + s * math.sin(q * math.tau / n)]]
         for i in range(len(line) - 1): fs += [[i * n + q, i * n + (q + 1) % n, (i + 1) * n + (q + 1) % n, (i + 1) * n + q] for q in range(n)]
         fs += [list(range(n)), [(len(line) - 1) * n + q for q in range(n)]]; self.add(vs, fs, mat, smooth=True, **k)
         for i in flanges:

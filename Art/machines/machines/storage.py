@@ -139,7 +139,7 @@ def bin_(k):
     with slid("gate_ore", (0, -.9304, -.3665), .213), k.place((0, .1982, .0781)):                                                      # made as it lies in front of the open gate, then set back behind it: on its way it keeps under the gate's edge, to 2 cm
         half = lambda y: along(y, (.022, .10), (.07, .20), (.10, .232), (.128, .216), (.18, .216), (.196, .197)); floor = lambda x, y: along(y, (.122, .503), (.128, .520), (.208, .577), (.210, .581), (.36, .581), (.40, .613))
         def lie(x, y): f = floor(x, y); return f + (along(y, (.022, .515), (.07, .548), (.12, .590), (.212, .672), (.33, .760)) - f) * (1 - along(y, (.022, 1), (.10, .85), (.13, .55), (.196, .25), (.24, .10)) * min(1, abs(x - 1.5) / half(y)) ** 2.2)
-        ore(k, lambda u, v: (1.5 + (2 * u - 1) * half(.022 + .308 * v), .036 + .294 * v + .014 * (1 - v) * math.sin(11 * u)), lie, (6, 6), floor, .012)
+        ore(k, lambda u, v: (1.5 + (2 * u - 1) * half(.022 + .308 * v), .036 + .294 * v + .014 * (1 - v) * math.sin(11 * u)), lie, (6, 6), floor, .012, (14, .045, .075))
     # 6. ports and lift: boards lead things from the rollers into its mouth; switch, wire and conduits; the chute, bolted to its head and carried by two struts
     k.item_port("+y", 1, "in", "in", deep=.255, arrow=-1); k.item_port("-y", 1, "out", "out", deep=.28, arrow=-1, fine=True)
     with k.on("+y", 1.5):

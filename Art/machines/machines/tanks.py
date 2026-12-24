@@ -50,12 +50,12 @@ def tube(k, path, r, mat, rad, n=16, m=7):
 
 def shell(k, C, R, z0, z1, rings, seams, turn, gap):
     """Rings of plate, a strap over each upright joint from seam to seam, an angle iron round the foot and one under the roof."""
-    s = (z1 - z0) / rings; N = sides(R); flat = math.cos(math.pi / N); k.drum((C.x, C.y, (z0 + z1) / 2), Z, R, z1 - z0, rings=rings, gap=gap, dish=False, **WARM)
+    s = (z1 - z0) / rings; N = sides(R); flat = math.cos(math.pi / N); k.drum((C.x, C.y, (z0 + z1) / 2), Z, R, z1 - z0, rings=rings, gap=gap, dish=False, tone=.5, **WARM)
     for i in range(rings):
         q = R + (.010 if i % 2 else 0); m = max(8, round(tau * (q * (1 + flat) / 2 - .001) / gap)) / 360; lo, hi = z0 + i * s + (.018 if i == 0 else .003), z0 + (i + 1) * s - (.018 if i == rings - 1 else .003)      # m: rivets in the kit's rows on this ring; a strap lies between two of them
         for j in range(seams):
             d = way((math.floor((turn + (j + (i % 2) / 2) * 360 / seams) * m) + .5) / m)
-            with k.face(C + d * q * flat, d, Z): k.box((.10, hi - lo, .017), "paint", at=(0, (lo + hi) / 2, -.006), bevel=0, **WARM); [k.rivets((x, z0 + i * s + .036, .010), (x, z0 + (i + 1) * s - .036, .010), Z, gap * 1.15, .011) for x in (-.027, .027)]
+            with k.face(C + d * q * flat, d, Z): k.box((.10, hi - lo, .017), "paint", at=(0, (lo + hi) / 2, -.006), bevel=0, tone=.5, **WARM); [k.rivets((x, z0 + i * s + .036, .010), (x, z0 + (i + 1) * s - .036, .010), Z, gap * 1.15, .011) for x in (-.027, .027)]
     for z, e in ((z0 - .030, 1), (z1 + .030, -1)): line = [(R - .006, z), (R + .055, z), (R + .055, z + e * .012), (R + .012, z + e * .012), (R + .012, z + e * .044), (R - .006, z + e * .044)]; k.lathe(line[::e], "paint", at=(C.x, C.y, 0), n=N, closed=True, **WARM)
 
 def roof(k, C, R, z, rise, seams, turn, gap=.24, inner=.15):
@@ -234,4 +234,4 @@ def large(k):
     drain(k, C, R, 3.06, 52, 46, .285, (49, 2.03, .46, .34), .45, .34, .055); plate(k, C, R, 246, 1.42)
     k.collide((0, 0, 0), (4, 4, 1.9)); k.collide((.3, .2, 1.9), (3.7, 3.75, 3.5)); k.collide((.05, .05, 1.9), (1.1, 1.1, 4.5)); k.collide((.2, .2, 3.4), (2.1, 2.2, 4.5))
 
-PIECES = {"tank_small": dict(cells=(2, 2, 3), build=small, triangles=16000), "tank_large": dict(cells=(4, 4, 4), build=large, triangles=28000)}
+PIECES = {"tank_small": dict(cells=(2, 2, 3), build=small, triangles=17000), "tank_large": dict(cells=(4, 4, 4), build=large, triangles=28000)}

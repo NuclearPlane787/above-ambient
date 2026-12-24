@@ -50,7 +50,7 @@ def build(k):
     k.item_port("+y", 1, "charcoal", "in", deep=.23); k.switch_post((1.83, .25, 0), -Y, "power", way="out", moves="main_switch", needle="voltage", opens=30)
     # 2. foundation: an L of dressed stones under dynamo and engine; the wheel runs free beside it
     for y0, y1, cuts in ((.02, .41, (.02, .46, .88, 1.32, 1.73)), (.41, .80, (.02, .26, .70, 1.10, 1.73)), (.80, 1.18, (.88, 1.30, 1.73)), (1.18, 1.56, (.88, 1.10, 1.73)), (1.56, 1.93, (.88, 1.32, 1.73)), (1.93, 2.32, (.88, 1.08, 1.73))):
-        for a, b in zip(cuts, cuts[1:]): k.box((b - a - .012, y1 - y0 - .012, .20), "stone", at=((a + b) / 2, (y0 + y1) / 2, 0), bevel=.022)
+        for a, b in zip(cuts, cuts[1:]): k.box((b - a - .012, y1 - y0 - .012, .20), "stone", at=((a + b) / 2, (y0 + y1) / 2, 0), bevel=.014)
     k.box((1.626, .70, .183), "mortar", at=(.875, .412, 0), bevel=0, tone=.4); k.box((.766, 1.53, .181), "mortar", at=(1.305, 1.513, 0), bevel=0, tone=.4)
     # 3. bed: a moulded base, held at both ends by foundation bolts in round lugs, with a cock for the oil that drips from the crank; on it two cheeks that carry the crankshaft, a low sill in front, a wall with the cylinder's mouth behind
     loft(k, (ex, 1.31, 0), [(z, a, a + .505, a - .254) for a, z in ((.325, .197), (.325, .238), (.300, .252), (.272, .290), (.266, .350), (.284, .378), (.284, .410))], "paint")

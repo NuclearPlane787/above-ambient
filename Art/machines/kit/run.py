@@ -29,7 +29,7 @@ def build(name, mod, style, only=None):
     kits = []
     for n, p in getattr(mod, "PIECES", {name: dict(cells=getattr(mod, "CELLS", None), build=getattr(mod, "build", None))}).items():
         if only and n != only: continue
-        k = Kit(n, p["cells"], style, p.get("family", mod.FAMILY)); k.limit, k.floor = p.get("triangles", getattr(mod, "TRIANGLES", 10000 if mod.__name__.startswith("drafts.") else 0)), p.get("floor", True); p["build"](k); k.mesh(); kits.append(k)
+        k = Kit(n, p["cells"], style, p.get("family", mod.FAMILY)); k.modern = mod.__name__.startswith("drafts."); k.limit, k.floor = p.get("triangles", getattr(mod, "TRIANGLES", 10000 if mod.__name__.startswith("drafts.") else 0)), p.get("floor", True); p["build"](k); k.mesh(); kits.append(k)
     return kits
 
 def arrange(kits, layout):

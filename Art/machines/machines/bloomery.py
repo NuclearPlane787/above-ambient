@@ -53,7 +53,7 @@ def build(k):
             cut = [0, *((i + rnd(-.1, .1)) / n for i in range(1, n)), 1]; w, d = x1 - x0, y1 - y0
             for a, b in zip(cut, cut[1:]):
                 x, y, w1, d1 = (x0 + w * (a + b) / 2, y0 + d / 2, w * (b - a), d) if w > d else (x0 + w / 2, y0 + d * (a + b) / 2, w, d * (b - a))
-                k.box((w1 - .012, d1 - .012, h - .006), "stone", at=(x, y, z), rot=Matrix.Rotation(rnd(-.006, .006), 3, "Z"), bevel=.022)
+                k.box((w1 - .012, d1 - .012, h - .006), "stone", at=(x, y, z), rot=Matrix.Rotation(rnd(-.006, .006), 3, "Z"), bevel=.014)
     k.box((1.34, 1.04, base - .012), "stone", at=(1, .86, 0), bevel=0, tone=.3, soot=.3); k.box((.90, .30, base - .015), "stone", at=(1.22, 1.52, 0), bevel=0, tone=.3, soot=.3)
     for x0, y0, x1, y1 in ((.05, .05, 1.95, 1.34), (.71, 1.33, 1.951, 1.765), (1.03, 1.76, 1.95, 1.95)): k.box((x1 - x0, y1 - y0, base - .028), "mortar", at=((x0 + x1) / 2, (y0 + y1) / 2, 0), bevel=0, tone=.4)
     # 2. shaft: courses of firebrick, bent to the round and cut along the two openings; inside, the wall is upright up to the belly

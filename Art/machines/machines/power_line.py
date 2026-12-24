@@ -55,8 +55,8 @@ def trunk(k):
     k.loft(ring, "timber", tone=0, soot=lambda p: .60 + .40 * max(0, 1 - max(0, p.z - .8) / 1.6))       # the tar is thickest at the foot
     def skin(j, f, z, up=.0022): i = next(i for i in range(len(LEVELS) - 1) if z <= LEVELS[i + 1]); t = (z - LEVELS[i]) / (LEVELS[i + 1] - LEVELS[i]); a, b = (ring[i][q % N].lerp(ring[i + 1][q % N], t) for q in (j, j + 1)); return a.lerp(b, f) + out((j + .5) * 360 / N) * up
     r = k.dice("cracks").uniform; knots = ((8, 1.92), (11, 2.45), (4, 2.95), (9, 4.05), (1, 3.75), (12, 4.85), (6, 5.15)); done = [(j, e, z - .04, z + .04) for j, z in knots for e in (0, 1)]
-    for i in range(42):                                      # cracks from drying, along the grain, in two lanes on each side; most of them low down, where people see them
-        j, lane, z0, w = (i * 5 + 2) % N, i // N % 2, .64 + (i * 1.63 + r(0, .4)) % (5.0 if i % 3 == 0 else 2.1), r(.0028, .0055); z1 = z0 + r(.35, 1.0); f0, f1 = (.3 + .4 * lane + r(-.1, .1) for _ in range(2)); zs = sorted([z0, z0 + (z1 - z0) * .4, z1] + [z for z in LEVELS if z0 < z < z1]); u = lambda z: (z - z0) / (z1 - z0)
+    for i in range(24):                                      # cracks from drying, along the grain, in two lanes on each side; most of them low down, where people see them
+        j, lane, z0, w = (i * 5 + 2) % N, i // N % 2, .64 + (i * 1.63 + r(0, .4)) % (5.0 if i % 3 == 0 else 2.1), r(.0016, .0030); z1 = z0 + r(.25, .70); f0, f1 = (.3 + .4 * lane + r(-.1, .1) for _ in range(2)); zs = sorted([z0, z0 + (z1 - z0) * .4, z1] + [z for z in LEVELS if z0 < z < z1]); u = lambda z: (z - z0) / (z1 - z0)
         if any((j, lane) == (a, b) and z0 - .04 < d and c < z1 + .04 for a, b, c, d in done): continue
         done.append((j, lane, z0, z1)); k.add([skin(j, f0 + (f1 - f0) * u(z) + e * w * min(u(z) / .4, (1 - u(z)) / .6) / (tau * R(z) / N), z) for z in zs for e in (-1, 1)], [[2 * q, 2 * q + 1, 2 * q + 3, 2 * q + 2] for q in range(len(zs) - 1)], "dark", tone=0, back=False)
     for j, z in knots:                                       # where branches were: a dark oval, split by a crack
@@ -72,8 +72,8 @@ def crib(k):
     def hewn(along, side, s, z0, z1, short=False):
         r = k.dice("crib", z0, s, along.x).uniform; o = side * (1 if s > .5 else -1); l0, l1 = (.175, .825) if short else (.014 + r(-.010, .010), .986 + r(-.010, .010)); w, L, m = .110 + (0 if short else r(-.005, .005)), l1 - l0, side * s
         k.box((L, w, z1 - z0) if along is X else (w, L, z1 - z0), "timber", at=m + along * (l0 + l1) / 2 + Z * z0, bevel=.014, soot=r(0, .35), tone=r(.1, .9)); face = m + o * w / 2
-        for j in range(1 if short else 3): a, g, z = l0 + r(.08, .45) * L, r(.25, .5) * L, z0 + (j + r(.3, .7)) / (1 if short else 3) * (z1 - z0); split(k, face + along * a + Z * z, face + along * min(a + g, l1 - .03) + Z * (z + r(-.008, .008)), r(.006, .010), o)
-        if z1 > .59: [split(k, m + side * q + along * (l0 + r(.1, .3) * L) + Z * z1, m + side * (q + r(-.008, .008)) + along * (l0 + r(.6, .9) * L) + Z * z1, r(.006, .009), Z) for q in (-.028, .022)]
+        for j in range(1 if short else 2): a, g, z = l0 + r(.08, .55) * L, r(.16, .34) * L, z0 + (j + r(.3, .7)) / (1 if short else 2) * (z1 - z0); split(k, face + along * a + Z * z, face + along * min(a + g, l1 - .03) + Z * (z + r(-.006, .006)), r(.0030, .0050), o)
+        if z1 > .59: [split(k, m + side * q + along * (l0 + r(.1, .3) * L) + Z * z1, m + side * (q + r(-.008, .008)) + along * (l0 + r(.45, .7) * L) + Z * z1, r(.0035, .0050), Z) for q in (-.028, .022)]
         for l, e in () if short else ((l0, -1), (l1, 1)):    # the ends have split: cracks from near the heart that open outwards
             c, right, t0, V = m + along * (l + e * .0018) + Z * ((z0 + z1) / 2), Z.cross(along * e), r(0, tau), []
             for i in range(4): t = t0 + i * tau / 4 + r(-.5, .5); u, v = math.cos(t), math.sin(t); far = min(.042 / max(.01, abs(u)), ((z1 - z0) / 2 - .013) / max(.01, abs(v))) * (1 if i < 2 else r(.5, .8)); a, w, d = right * u + Z * v, Z * u - right * v, r(.0028, .0050); V += [c + a * r(.007, .018), c + a * far - w * d, c + a * far + w * d]
@@ -101,7 +101,7 @@ def struts(k):
         k.extrude([(i0 - .006, RIM - .002), (o0 + .012, RIM - .002), (o0 + .012, z3 + .010), (o0 - .001, z3 + .010), (o0 - .001, z0 + .001), (i0 - .006, z0 + .001)], base - n * .054, base + n * .054, "paint", up=Z, edge=0)
         k.extrude([(o0 + .008, RIM - .002), (o0 + .046, RIM - .002), (o0 + .046, RIM + .009), (o0 + .008, RIM + .009)], base - n * .019, base + n * .019, "paint", up=Z, edge=0); k.bolt(base + u * (o0 + .029) + Z * (RIM + .009), Z, .0124)      # its toe, bolted down on the balk
         k.bolt(base + u * (o0 + .012) + Z * (z0 + .036), u, .0124); k.bolt(at(1.040), (u - Z * lean).normalized(), .0124)
-        for e in (-.048, .048): [split(k, at(a, g, e), at(b, g + .006, e), w, n * (1 if e > 0 else -1)) for a, b, g, w in ((.68, .92, .040, .008), (.80, 1.03, .070, .006))]
+        for e in (-.048, .048): [split(k, at(a, g, e), at(b, g + .006, e), w, n * (1 if e > 0 else -1)) for a, b, g, w in ((.70, .88, .040, .0045), (.84, 1.00, .070, .0035))]
     c, r = C(zc), R(zc); k.lathe([(r - .006, -.023), (r + .015, -.023), (r + .015, .023), (r - .006, .023)], "paint", at=c, n=14, a0=math.radians(275), a1=math.radians(625), closed=True)
     for s in (-1, 1): k.box((.012, .050, .046), "paint", at=(c.x + s * .018, c.y - r - .030, zc - .023), bevel=0); k.bolt((c.x + s * .024, c.y - r - .036, zc), X * s, .0124)
     k.rod((c.x - .014, c.y - r - .036, zc), (c.x + .014, c.y - r - .036, zc), .009, "steel", n=6, bevel=0)

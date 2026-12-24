@@ -59,8 +59,8 @@ def build(k):
     board(k)
     # 14. railing before crank and wheel: iron posts with a foot, two brass rails
     line = [Vector((x, y, .25)) for x, y in ((2.02, .115), (1.07, .115), (.115, .115), (.115, 1.42), (.115, 2.50))]
-    for p in line: k.lathe([(0, -.004), (.050, -.004), (.050, .014), (.025, .022), (.018, .06), (.016, .78), (.028, .796), (.033, .82), (.028, .845), (0, .855)], "paint", at=p, n=10, cap=False); k.lathe([(0, -.030), (.024, -.020), (.030, 0), (.024, .020), (0, .030)], "paint", at=p + Z * .43, n=8, cap=False)
-    for a, b in zip(line, line[1:]): [k.rod(a + Z * z, b + Z * z, q, "brass", n=12, bevel=0) for z, q in ((.82, .018), (.43, .013))]
+    for p in line: k.lathe([(0, -.004), (.050, -.004), (.050, .014), (.025, .022), (.018, .06), (.016, .96), (.028, .976), (.033, 1.0), (.028, 1.025), (0, 1.035)], "paint", at=p, n=10, cap=False); k.lathe([(0, -.030), (.024, -.020), (.030, 0), (.024, .020), (0, .030)], "paint", at=p + Z * .52, n=8, cap=False)
+    for a, b in zip(line, line[1:]): [k.rod(a + Z * z, b + Z * z, q, "brass", n=12, bevel=0) for z, q in ((1.0, .018), (.52, .013))]
     # 15. oil for all the cups: a round tank of sheet with pressed beads and a lid, its gauge glass and its tap towards whoever walks by on the right, a can under the tap
     o = Vector((2.58, 2.98, .25)); k.lathe([(0, -.004), (.206, -.004), (.206, .018), (.190, .028), (.190, .148), (.201, .163), (.190, .178), (.190, .395), (.201, .410), (.190, .425), (.190, .556), (.208, .562), (.208, .588), (.150, .618), (.052, .642), (0, .642)], "paint", at=o, n=24, cap=False)
     k.lathe([(0, 0), (.046, 0), (.046, .020), (.036, .027), (.013, .029), (.013, .044), (0, .047)], "brass", at=o + Z * .638, n=12, cap=False); g, t = way(-32), way(14)

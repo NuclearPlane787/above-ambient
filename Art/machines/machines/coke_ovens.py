@@ -19,7 +19,7 @@ def wharf(x, s, h=0.0): return Vector((x, .33 + s * math.cos(TILT) - h * math.si
 
 def lump(k, at, q, hot=-.2, **o):
     """One lump of coke, rough and angular: the same kind in the oven, on the wharf, on the belt and at the port. Black, unless hot says how it glows."""
-    r = k.dice("coke", at, q).uniform; k.ember(at, (q * r(.95, 1.35), q * r(.75, 1.0), q * r(.65, .95)), hot, "scale", rough=.24, **{"frost": 1, "soot": .2, **o})
+    r = k.dice("coke", at, q).uniform; k.ember(at, (q * r(.95, 1.35), q * r(.75, 1.0), q * r(.65, .95)), hot, "scale", broken=True, **{"frost": 1, "soot": .2, **o})
 
 def pour(k, name, spot, rise, area, size, grid, hot=None, gap=.58, crust=1.0):
     """Coke as it falls: large and small lumps without any order, in a heap that runs out unevenly. spot(a, b, h): a place, h above the floor; rise(a, b): how high the heap is there, below 0 outside it; area: a from, to, b from, to; hot: how hot the brightest are at a place; crust: how fast they darken where they stand out."""
@@ -227,7 +227,7 @@ def build(k):
     for z in (1.45, 2.45): k.box((.05, .44, .05), "paint", at=(.46, 3.165, z), bevel=.005); k.lathe([(.119, z), (.134, z), (.134, z + .05), (.119, z + .05)], "paint", at=(.46, 3.50, 0), n=20, closed=True)
     k.pipe([(.46, 3.40, .80), (.46, 3.13, .80), (4.90, 3.13, .80)], .034, "paint", n=10, bend=.07); k.flange((4.895, 3.13, .80), X, .034, "paint"); k.valve((.46, 3.285, .80), Y, .034, name="gas_valve"); k.hand("gas valve", (.46, 3.6, 1.0), "+y")
     for x in STAYS: k.rod((x + .10, 3.13, .80), (x + .10, 2.94, .80), .020, "paint", n=8, bevel=0); k.box((.050, .050, .055), "brass", at=(x + .10, 3.045, .773), bevel=.004); k.bar((x + .10, 3.045, .835), (x + .10, 3.125, .850), .016, .008, "brass", up=Z); k.rod((x + .10, 2.965, .80), (x + .10, 2.945, .80), .040, "cast_iron", n=12); k.box((.03, .075, .012), "steel", at=(x, 3.118, .755), bevel=0)
-    k.box((.36, .35, .075), "stone", at=(.645, 2.531, 2.945), bevel=.012, heat=.12); k.flue((.645, 2.531, 3.02), .12, 1.77, heat=.26)      # clear of the car; the first tie rod goes through its stone foot
+    k.box((.36, .35, .075), "stone", at=(.645, 2.531, 2.945), bevel=.012, heat=.12); k.flue((.645, 2.531, 3.012), .12, 1.778, heat=.26)      # clear of the car; the first tie rod goes through its stone foot
     # 14. the ram behind the open oven: carriage on rails, beam with a rack, pinion, wheel and belt, the jib with the back door
     for y in (3.30, 3.86): k.beam((.78, y, .035), (4.95, y, .035), .07, "I", "steel", wide=.045); [k.box((.045, .09, .13), "paint", at=(x, y, 0), bevel=.006) for x in (.79, 4.94)]
     for y in (3.245, 3.915): k.beam((x3 - .44, y, .20), (x3 + .44, y, .20), .12, "U", "paint", wide=.05, up=Z if y > 3.5 else -Z)

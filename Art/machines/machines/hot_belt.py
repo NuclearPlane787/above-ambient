@@ -136,24 +136,16 @@ def ends(k, *ways):
     """Ports: (name, way, place, facing)."""
     for name, way, at, facing in ways: k.port("item", name, at, facing, way=way)
 
-def motor(k, at, axis, r, half, up, stand=None, n=12, ribs=10):
-    """An electric motor with a quarter of the triangles of the kit's: ribs all round, two end shields, and on the side `up` the box where the wire comes in, in a pipe out of the floor. stand: the height of what it is bolted on, by two cast blocks on a plate; without it, it hangs."""
+def motor(k, at, axis, r, half, up, stand=None, n=12):
+    """An electric motor with a quarter of the triangles of the kit's: a smooth frame, open at both ends, a dark hollow with the bearing in its middle, and on the side `up` the box where the wire comes in, in a pipe out of the floor. stand: the height of what it is bolted on, by two cast blocks on a plate; without it, it hangs."""
     at = Vector(at)
     with k.face(at, axis, up):
-        k.extrude([(q * math.cos((i + e) * math.tau / ribs), q * math.sin((i + e) * math.tau / ribs)) for i in range(ribs) for q, e in ((r * .83, 0), (r, .32), (r, .68))], (0, 0, -half * .60), (0, 0, half * .60), "paint", up=Y, edge=0, heat=.12); k.box((half * .66, r * .54, half * .66), "paint", at=(0, r * 1.06, -half * .33), bevel=0, heat=.12)
-        for e in (-1, 1): k.lathe([(r * 1.04, e * half * .55), (r * 1.04, e * half * .76), (r * .40, e * half)], "paint", n=n, heat=.12)
+        k.lathe([(r * .74, -half * .86), (r * .96, -half * .84), (r, -half * .62), (r, half * .62), (r * .96, half * .84), (r * .74, half * .86)], "paint", n=n, heat=.12, cap=False, back=False); k.box((half * .66, r * .54, half * .66), "paint", at=(0, r * 1.06, -half * .33), bevel=0, heat=.12)
+        for e in (-1, 1): k.lathe([(r * .745, e * half * .85), (r * .30, e * half * .66)][::e], "dark", n=n, heat=.12, cap=False, back=False); k.lathe([(r * .30, e * half * .66), (r * .28, e * half), (0, e * half)][::e], "paint", n=8, heat=.12, cap=False, back=False)
     if stand is not None:
         k.box((half * 1.56, r * 2.3, .012), "cast_iron", at=(at.x, at.y, stand), bevel=0)
         for e in (-1, 1): k.box((.034, r * 1.9, at.z - r * .78 - stand), "cast_iron", at=(at.x + e * half * .44, at.y, stand), bevel=0, taper=(1, .74)); nut(k, (at.x + e * half * .65, at.y - r * .86, stand + .012), Z, .010, 5)
     p = at + Vector(up) * r * 1.46; k.lathe([(.011, 0), (.011, p.z)], "steel", at=(p.x, p.y, 0), n=6); k.lathe([(.027, 0), (.022, .020)], "cast_iron", at=(p.x, p.y, 0), n=6)
-
-def mark(k, at, wide):
-    """The works' plate as on every machine, two mountains in a ring, with a third of the kit's triangles."""
-    h, w = wide * .52, wide / 2; c = h * .19; u, v = w * .92, h * .42
-    with k.face(at, -Y):
-        k.box((wide, h, .005), "brass", bevel=0); flat = lambda pts, z, mat, fs=None: k.add([(x, y, z) for x, y in pts], fs or [list(range(len(pts)))], mat, tone=.5, back=False)
-        flat([(-u, c - v), (c - u, -v), (u - c, -v), (u, c - v), (u, v - c), (u - c, v), (c - u, v), (-u, v - c)], .0066, "dark"); flat([(r * h * math.cos(i * math.pi / 6), r * h * math.sin(i * math.pi / 6)) for r in (.34, .27) for i in range(12)], .0084, "brass", [[i, (i + 1) % 12, 12 + (i + 1) % 12, 12 + i] for i in range(12)])
-        flat([(x * h, y * h) for x, y in ((-.225, -.12), (.225, -.12), (.11, .07), (.05, 0), (-.06, .16))], .0084, "brass"); [flat([(e * .42 * h - .002, -.02 * h), (e * .84 * h, -.02 * h), (e * .84 * h, .02 * h), (e * .42 * h - .002, .02 * h)][::e], .0084, "brass") for e in (-1, 1)]
 
 # ---- the pieces ----
 def there(y0, y1, z=H): return Vector((.5, y0, z)), Vector((.5, y1, z))
@@ -239,7 +231,7 @@ def splitter(k):
         k.arrow(C + Vector((0, -.2780, top - .001)), "out", .046)
     with k.moves("table_pinion", pin + Z * H, (0, 0, -1), motion.setting(-90 * teeth / few, 90 * teeth / few, run=.5), bearing=.03, mates=("turntable",)):
         k.extrude([(r * math.cos(t), r * math.sin(t)) for i in range(few) for r, e in ((small - .011, 0), (small + .009, .5)) for t in [math.pi * .75 + (i + e) * math.tau / few]], pin + Z * low, pin + Z * top, "steel", up=Y, edge=0); k.lathe([(.013, .345), (.013, H - .009)], "steel", at=pin, n=5)
-    k.bar(C - X * .475 + Z * .372, C + X * .475 + Z * .372, .10, .03, up=Z); k.lathe([(.06, .380), (.06, H - .0555)], "cast_iron", at=C, n=10); k.bar(pin - Y * .205 + Z * .365, pin + Y * .260 + Z * .365, .09, .014, up=Z); motor(k, pin + Z * .262, Z, .066, .098, -Y, None, 7, 5)      # a bar carries the table, another the motor under the pinion
+    k.bar(C - X * .475 + Z * .372, C + X * .475 + Z * .372, .10, .03, up=Z); k.lathe([(.06, .380), (.06, H - .0555)], "cast_iron", at=C, n=10); k.bar(pin - Y * .205 + Z * .365, pin + Y * .260 + Z * .365, .09, .014, up=Z); motor(k, pin + Z * .262, Z, .066, .098, -Y, None, 6)      # a bar carries the table, another the motor under the pinion
     ends(k, ("in", "in", (.5, 1, H), "+y"), ("out", "out", (.5, 0, H), "-y"), ("left", "out", (0, .5, H), "-x"), ("right", "out", (1, .5, H), "+x")); k.collide((.02, .02, 0), (.98, .98, .52))
 
 def merger(k):
@@ -257,10 +249,10 @@ def end(k):
     def gear(c): star(k, c + X * gx, X, big - .010, big + .010, teeth, .024, turned=q - .5 * math.tau / teeth); stub(k, c + X * (gx + .012), X, .126, .004, 12, "trim", tone=.5); stub(k, c + X * (gx - .012), -X, .126, .004, 10, "trim", tone=.5); stub(k, c + X * (gx + .016), X, .034, .012, 6, "cast_iron", tone=.5); [disc(k, c + X * (gx + .0178) + (Y * math.cos(t) + Z * math.sin(t)) * .080, X, .026, 7, "dark") for t in (.3, .3 + math.pi / 2, .3 + math.pi, .3 + 1.5 * math.pi)]
     irons(k, path, guide=straight(1, .19), track=straight(1, y0 + .11), lower=down(straight(1, y0)), low=[(-.027, -.026), (.014, -.026), (.014, .0085), (-.027, .0085)]); wheels(k, (Vector((.5, 0, H)), X, Z), 1, reach=(.352, gx + .02), shaft=y0, more=gear, under=False, n=6)
     stay(k, Vector((.5, .62, H)), X, Z); sill(k); legs(k, Vector((.5, .86, H)), X, tie=False, bolts=(1,)); legs(k, Vector((.5, .32, H)), X, bolts=(1,))
-    motor(k, Vector((.69, pin.y, pin.z)), X, .078, .130, -Y, 0, 10, 9)
+    motor(k, Vector((.69, pin.y, pin.z)), X, .078, .130, -Y, 0, 10)
     with k.moves("pinion", pin + X * gx, (-1, 0, 0), motion.turn(RATE / 4 * teeth / few), bearing=.03, mates=APRON): star(k, pin + X * gx, X, small - .010, small + .010, few, .030, "steel", turned=q + math.pi); k.lathe([(.012, .30), (.012, gx + .03)], "steel", at=pin, rot=onto(X), n=6, tone=.5)
     for s in (-1, 1): k.box((.026, .044, .222), "paint", at=(.5 + s * .361, .172, H - .062), bevel=0); nut(k, (.5 + s * .24, .152, H + .100), -Y, .012, 5)
-    k.box((.732, .026, .130), "cast_iron", at=(.5, .180, H + .028), bevel=0, heat=.28); k.box((.70, .016, .104), "paint", at=(.5, .160, H + .041), bevel=0); mark(k, (.5, .152, H + .093), .16)
+    k.box((.732, .026, .130), "cast_iron", at=(.5, .180, H + .028), bevel=0, heat=.28); k.box((.70, .016, .104), "paint", at=(.5, .160, H + .041), bevel=0); k.mark((.5, .152, H + .093), .16)
     sign(k, (.075, .62, H + .085), side=-1); ends(k, ("in", "in", (.5, 1, H), "+y")); k.hand("take off", (.5, .3, H + .1)); k.collide((.06, .04, 0), (.94, 1, .60))
 
 PIECES = {"hot_1": dict(cells=(1, 1, 1), build=lambda k: run(k, 1), triangles=2000), "hot_4": dict(cells=(1, 4, 1), build=lambda k: run(k, 4), triangles=8000), "hot_right": dict(cells=(1, 1, 1), build=corner, triangles=2000), "hot_left": dict(cells=(1, 1, 1), build=other_hand, triangles=2000),

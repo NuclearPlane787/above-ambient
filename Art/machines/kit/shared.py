@@ -107,7 +107,7 @@ class Shared:
         n = rings or max(1, round(length / .8)); N = max(20, min(44, round(r * 48))); s = length / n
         with self.face(at, axis):
             for i in range(n):
-                R, z = r + (.010 if i % 2 else 0), -length / 2 + i * s; self.lathe([(R - .02, z), (R, z), (R, z + s), (R - .02, z + s)], mat, n=N, cap=False, **k)
+                R, z = r + (.010 if i % 2 else 0), -length / 2 + i * s; self.lathe([(R - .02, z), (R, z)] + ([(R, z + .03), (R, z + s - .03)] if n > 1 and not i % 2 else []) + [(R, z + s), (R - .02, z + s)], mat, n=N, cap=False, **k)      # two more loops on the smaller rings, so that the dirt under the larger one's edge stays there
             for i in range(n + 1):                                                                             # a row on the larger ring beside each seam
                 z = -length / 2 + i * s; q = i if i < n and (i % 2 or i == 0) else i - 1; R = (r + (.010 if q % 2 else 0)) * (1 + math.cos(math.pi / N)) / 2 - .001; z += .035 if q == i else -.035; m = max(8, round(tau * R / gap))
                 for j in range(m): a = j * tau / m; o = Vector((math.cos(a), math.sin(a), 0)); self.rivet(o * R + Z * z, o, .012, mat, **k)
@@ -126,12 +126,16 @@ class Shared:
                 self.add([f(t, y, z) for t in (.004, L) for y, z in ((-thick * .9, 0), (w, 0), (w, .006), (-thick * .55, .006))], [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], mat, **k); self.rivets(f(.035, w * .58, .005), f(L - .03, w * .58, .005), out, .11, .010, mat, **k)
 
     # ---- what machines hold ----
+    @staticmethod
+    def _rock(r):
+        """Eight corners and ten faces of a stone broken from the rock, about 1 each way from its middle: its top is turned against its bottom. r: a dice."""
+        corners = [Vector((math.cos(t) * r(.90, 1.22), math.sin(t) * r(.90, 1.22), z * r(.62, 1.05))) for z in (-1, 1) for q in range(4) for t in [(q + .25 * z + r(-.16, .16)) * tau / 4]]
+        return corners, [[3, 2, 1, 0], [4, 5, 6, 7]] + [f for q in range(4) for f in ([q, (q + 1) % 4, 4 + q], [(q + 1) % 4, 4 + (q + 1) % 4, 4 + q])]
+
     def lump(self, at, size, mat="ore", **k):
-        """A stone of 20 flat faces. at: its middle."""
-        g, f = (1 + 5 ** .5) / 2, self.dice("lump", at, size).uniform; k.setdefault("loose", True)
-        V = [Vector(p).normalized() for p in ((-1, g, 0), (1, g, 0), (-1, -g, 0), (1, -g, 0), (0, -1, g), (0, 1, g), (0, -1, -g), (0, 1, -g), (g, 0, -1), (g, 0, 1), (-g, 0, -1), (-g, 0, 1))]; s = Vector((f(.8, 1.15), f(.7, 1.0), f(.55, .85))) * size / 2
-        m = Matrix.Translation(at) @ (Matrix.Rotation(f(0, tau), 3, "Z") @ Matrix.Rotation(f(-.7, .7), 3, "X")).to_4x4()
-        self.add([Vector((v.x * s.x, v.y * s.y, v.z * s.z)) * f(.82, 1.12) for v in V], [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6), (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)], mat, m=m, **k)
+        """A stone broken from the rock, ten faces, no two alike. at: its middle."""
+        f = self.dice("lump", at, size).uniform; k.setdefault("loose", True); s = Vector((f(.8, 1.15), f(.7, 1.0), f(.60, .90))) * size / 2; V, F = self._rock(f)
+        self.add([(v.x * s.x, v.y * s.y, v.z * s.z) for v in V], F, mat, m=Matrix.Translation(at) @ (Matrix.Rotation(f(0, tau), 3, "Z") @ Matrix.Rotation(f(-.6, .6), 3, "X")).to_4x4(), **{"back": False, **k})
 
     def heap(self, at, rx, ry, height, mat="ore", n=60, size=(.04, .10), square=False, **k):
         """A mound of broken stone. at: middle of its foot; rx, ry: half its size; square: fills a box instead of a round. n: loose stones on it, `size` metres. For a bed between slanting walls see rubble()."""
@@ -162,10 +166,13 @@ class Shared:
                 else: vs = [spot(inside(u + max(-.95 / nu, min(.95 / nu, w.x / lu)), q + 2 + 2 * z), inside(v + max(-.95 / nv, min(.95 / nv, w.y / lv)), 5 - q + z), max(.001, top + w.z)) for z in (-1, 1) for q in range(4) for t in [(q + .25 * z + r(-.16, .16)) * tau / 4] for w in [m @ Vector((math.cos(t) * a * r(.85, 1.40), math.sin(t) * b * r(.95, 1.55), z * c * r(.50, 1.25)))]]; self.add(vs, [way(f) for f in [[3, 2, 1, 0], [4, 5, 6, 7]] + [f for q in range(4) for f in ([q, (q + 1) % 4, 4 + q], [(q + 1) % 4, 4 + (q + 1) % 4, 4 + q])]], mat, soot=min(1, max(0, (soot if not callable(soot) else .3) + r(-.35, .5))), back=False, **k)      # its top is turned against its bottom
         for i in range(stones): s = r(*size); u, v = (r(min(.5, s / d), max(.5, 1 - s / d)) for d in (wide, deep)); self.lump(spot(u, v, rise(u, v) - rough * .3 + s * .06), s, mat, **k)          # their own size away from the walls
 
-    def ember(self, at, size, hot, mat="dark", fine=1, rough=.16, turn=None, wild=.07, crust=(), **k):
+    def ember(self, at, size, hot, mat="dark", fine=1, rough=.16, turn=None, wild=.07, crust=(), broken=False, **k):
         """A glowing lump, coal or iron. Every face has a heat of its own: what is white-hot keeps its edges. Dents are hotter, what looks up is cooler. size: three numbers; hot: how hot, a number or a function of the place, .57 to .85;
-        fine: 1 for 20 faces, 2 for 80; wild: how much the faces differ; crust: pairs of a direction and how much cooler the side is that looks there."""
-        b = bmesh.new(); bmesh.ops.create_icosphere(b, subdivisions=fine, radius=.5); r = self.dice("ember", at, size).uniform; m = turn or Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.6, .6), 3, "X"); w = {v: r(1 - rough, 1 + rough * .7) for v in b.verts}; vs, hs = [], []
+        fine: 1 for 20 faces, 2 for 80; wild: how much the faces differ; crust: pairs of a direction and how much cooler the side is that looks there; broken: sharp and angular as coke or slag, ten faces."""
+        b = bmesh.new(); r = self.dice("ember", at, size).uniform
+        if broken: V, F = self._rock(r); V = [b.verts.new(v / 2) for v in V]; [b.faces.new([V[i] for i in t]) for f in F for t in ([f] if len(f) == 3 else [f[:3], [f[0], *f[2:]]])]
+        else: bmesh.ops.create_icosphere(b, subdivisions=fine, radius=.5)
+        m = turn or Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.6, .6), 3, "X"); w = {v: 1 if broken else r(1 - rough, 1 + rough * .7) for v in b.verts}; vs, hs = [], []
         for v in b.verts: v.co = Vector(at) + m @ Vector([c * s * w[v] for c, s in zip(v.co, size)])
         b.normal_update(); warm = hot if callable(hot) else lambda p: hot
         for f in b.faces: e = r(-wild, wild) - sum(c * min(1, max(0, f.normal.dot(p) - .7) * 6) for p, c in crust); vs += [v.co.copy() for v in f.verts]; hs += [min(1, max(.2, warm(v.co) + .8 * (1 - w[v]) - .08 * f.normal.z + e)) for v in f.verts]
@@ -274,18 +281,31 @@ class Shared:
         m = len(loop); k.setdefault("loose", True); self.add(vs, [[i * 4 + e, (i + 1) * 4 + e, (i + 1) * 4 + (e + 1) % 4, i * 4 + (e + 1) % 4] for i in range(m) for e in range(4)], mat, along=run, **k)
 
     def motor(self, at, axis, r=.15, length=.40, shaft=.10, drop=None, mat="paint", heat=.15, **k):
-        """An electric motor. at: middle of its body; axis: the way its shaft points out; drop: how far below the shaft it stands (its feet are made to fit). Returns the tip of the shaft."""
-        drop = drop or r * 1.25; b = length / 2; n = 18; s = tau / n; k = dict(k, heat=heat)
+        """An electric motor as they were built before 1930: a smooth cast frame, open at both ends, where arms hold the bearing and the copper of the windings shows. In a draft, which plays later, a closed one with ribs. at: middle of its body; axis: the way its shaft points out;
+        drop: how far below the shaft it stands (its feet are made to fit). Returns the tip of the shaft."""
+        drop = drop or r * 1.25; b = length / 2; k = dict(k, heat=heat)
         with self.face(at, axis):
-            self.extrude([(q * math.cos(i * s + e), q * math.sin(i * s + e)) for i in range(n) for q, e in ((r * .91, -s * .36), (r, -s * .16), (r, s * .16), (r * .91, s * .36))], (0, 0, -b * .62), (0, 0, b * .62), mat, up=Y, edge=0, **k)
-            for e in (-1, 1): self.lathe([(0, e * b * .60), (r * .97, e * b * .60), (r * .97, e * b * .72), (r * .80, e * b * .90), (r * .40, e * b * .94), (r * .34, e * b), (0, e * b)], mat, n=22, cap=False, **k)
-            for i in range(6): a = i * tau / 6 + .3; self.box((r * .13, r * .30, .004), "dark", at=(math.cos(a) * r * .62, math.sin(a) * r * .62, -b * .925), rot=Matrix.Rotation(a - math.pi / 2, 3, "Z"), bevel=0)
+            if self.modern: self._ribs(r, b, mat, k)
+            else:
+                n, m = (22, 4) if r > .12 else (18, 3) if r > .085 else (14, 3); q = r * .76
+                self.lathe([(q, -b * .77), (r * .92, -b * .79), (r * .92, -b * .58), (r, -b * .54), (r, b * .54), (r * .92, b * .58), (r * .92, b * .79), (q, b * .77)], mat, n=n, cap=False, **{**k, "back": False})
+                for e in (-1, 1):
+                    self.lathe([(q + .001, e * b * .772), (q, e * b * .46), (0, e * b * .46)][::e], "dark", n=n, cap=False, **{**k, "back": False}); self.lathe([(q, e * b * .62), (r * .50, e * b * .64), (r * .48, e * b * .455)][::e], "copper", n=12, cap=False, **{"soot": .45, **k, "back": False})
+                    self.lathe([(r * .27, e * b * .455), (r * .25, e * b * .94), (r * .17, e * b), (0, e * b)][::e], mat, n=10, cap=False, **{**k, "back": False})
+                    for i in range(m): a = tau * (i + .5) / m - math.pi / 2; self.box((r * .62, r * .17, b * .10), mat, at=(math.cos(a) * r * .53, math.sin(a) * r * .53, e * b * .715 - b * .05), rot=Matrix.Rotation(a, 3, "Z"), bevel=0, **k)
             self.box((r * .78, r * .40, b * .62), mat, at=(0, r * 1.08, -b * .31), bevel=.008, **k); self.box((r * 1.75, .022, b * 1.15), mat, at=(0, -drop + .011, -b * .575), bevel=.006, **k)
             for e in (-1, 1):
                 self.box((r * .26, max(.02, drop - r * .62), b * .9), mat, at=(e * r * .62, -(drop + r * .62) / 2 + .005, -b * .45), bevel=.006, **k)
                 for z in (-1, 1): self.bolt((e * r * .72, .022 - drop, z * b * .5), (0, 1, 0), .012)
             self.rod((0, 0, b * .9), (0, 0, b + shaft), r * .17, "steel", n=12)
         return Vector(at) + Vector(axis).normalized() * (b + shaft)
+
+    def _ribs(self, r, b, mat, k):
+        """The body of a closed motor with cooling ribs."""
+        n = 18; s = tau / n
+        self.extrude([(q * math.cos(i * s + e), q * math.sin(i * s + e)) for i in range(n) for q, e in ((r * .91, -s * .36), (r, -s * .16), (r, s * .16), (r * .91, s * .36))], (0, 0, -b * .62), (0, 0, b * .62), mat, up=Y, edge=0, **k)
+        for e in (-1, 1): self.lathe([(0, e * b * .60), (r * .97, e * b * .60), (r * .97, e * b * .72), (r * .80, e * b * .90), (r * .40, e * b * .94), (r * .34, e * b), (0, e * b)], mat, n=22, cap=False, **k)
+        for i in range(6): a = i * tau / 6 + .3; self.box((r * .13, r * .30, .004), "dark", at=(math.cos(a) * r * .62, math.sin(a) * r * .62, -b * .925), rot=Matrix.Rotation(a - math.pi / 2, 3, "Z"), bevel=0)
 
     def bearing(self, at, axis, r=.04, drop=.11, mat="cast_iron", oiler=True, **k):
         """A pillow block that carries a shaft of radius r. at: middle of the shaft; it stands on something `drop` below."""
@@ -308,6 +328,14 @@ class Shared:
     def foot(self, at, size=.17, mat="cast_iron", **k):
         """A cast foot under a post, bolted to the floor. at: middle of its underside; what stands on it starts .05 higher."""
         self.box((size, size, .022), mat, at=at, bevel=.006, **k); self.box((size * .78, size * .78, .030), mat, at=Vector(at) + Z * .021, bevel=.008, taper=.93, **k); [self.bolt(Vector(at) + Vector((e * size * .43, e * size * .43, .022)), (0, 0, 1), .010) for e in (-1, 1)]
+
+    def mark(self, at, wide, n=12, face=-Y):
+        """The nameplate for pieces that may cost little, like belts: the same two mountains in a ring, with a third of the triangles."""
+        h, w = wide * .52, wide / 2; c = h * .19; u, v = w * .92, h * .42
+        with self.face(at, face):
+            self.box((wide, h, .005), "brass", bevel=0); flat = lambda pts, z, mat, fs=None: self.add([(x, y, z) for x, y in pts], fs or [list(range(len(pts)))], mat, tone=.5, back=False)
+            flat([(-u, c - v), (c - u, -v), (u - c, -v), (u, c - v), (u, v - c), (u - c, v), (c - u, v), (-u, v - c)], .0066, "dark"); flat([(r * h * math.cos(i * tau / n), r * h * math.sin(i * tau / n)) for r in (.34, .27) for i in range(n)], .0084, "brass", [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)])
+            flat([(x * h, y * h) for x, y in ((-.225, -.12), (.225, -.12), (.11, .07), (.05, 0), (-.06, .16))], .0084, "brass"); [flat([(e * .42 * h - .002, -.02 * h), (e * .84 * h, -.02 * h), (e * .84 * h, .02 * h), (e * .42 * h - .002, .02 * h)][::e], .0084, "brass") for e in (-1, 1)]
 
     def nameplate(self, at, axis=(0, -1, 0), wide=.24, **k):
         """The maker's plate in brass and black enamel: the works' mark, two mountains in a ring. No letters, and nothing that stands for them. Every machine has one, on its front, where a person can see it."""

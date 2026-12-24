@@ -106,7 +106,7 @@ def build(k):
         k.lathe([(.206, .238), (.206, .319), (.198, .329), (.174, .329), (.174, .284)], "paint", n=22, cap=False, back=False, heat=.2); k.lathe([(.180, .2855), (.070, .2855)], "dark", n=22, cap=False, back=False, frost=.2)
         k.lathe([(.088, .284), (.066, .330), (.066, .384), (.056, .394), (0, .394)], "paint", n=16, cap=False, back=False, heat=.2)
         for i in range(10): u = (i + .5) * tau / 10; k.box((.014, .108, .040), "paint", at=(math.cos(u) * .129, math.sin(u) * .129, .285), rot=Matrix.Rotation(u - math.pi / 2, 3, "Z"), bevel=0, heat=.2)
-    k.rod((.5, 2.120, H + .074), (.5, 2.120, H + .176), .010, "brass", n=6, bevel=0); k.oiler((.5, 2.120, H + .174), Z); k.oiler((.5, 2.769, H + .063), Z)       # the front cup stands on a pipe, above the cage, where a can gets to it
+    k.rod((.5, 2.120, H + .036), (.5, 2.120, H + .176), .010, "brass", n=6, bevel=0); k.oiler((.5, 2.120, H + .174), Z); k.oiler((.5, 2.769, H + .063), Z)       # the front cup stands on a pipe, above the cage, where a can gets to it
     turned((.5, 2.262, .764), X, [(.026 + .010 * math.cos(i * tau / 5), .010 * math.sin(i * tau / 5)) for i in range(5)], "steel", 11, closed=True); k.rod((.5, 2.262, .71), (.5, 2.262, .744), .014, "steel", n=6, bevel=0)
     for y in (1.888, 2.066):                                                             # a cage over the coupling: one sees it turn, and no sleeve is caught
         arc = [way(i, 24, 1) for i in range(13)]; k.extrude([(.160, bed - H)] + [(x * .160, z * .160) for x, z in arc] + [(-.160, bed - H), (-.150, bed - H)] + [(x * .150, z * .150) for x, z in arc[::-1]] + [(.150, bed - H)], (.5, y - .014, H), (.5, y + .014, H), "paint", up=Z, edge=0)

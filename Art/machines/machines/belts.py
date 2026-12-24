@@ -111,11 +111,11 @@ def ends(k, *ways):
     """Ports: (name, way, place, facing)."""
     for name, way, at, facing in ways: k.port("item", name, at, facing, way=way)
 
-def motor(k, at, axis, r, half, up, ribs=9):
-    """An electric motor with a fifth of the triangles of the kit's: ribs, two end shields, and on the side `up` the box where the wire comes in, in a pipe out of the floor."""
+def motor(k, at, axis, r, half, up, n=10):
+    """An electric motor with a fifth of the triangles of the kit's: a smooth frame, open at both ends, a dark hollow with the bearing in its middle, and on the side `up` the box where the wire comes in, in a pipe out of the floor."""
     with k.face(at, axis, up):
-        k.extrude([(q * math.cos(i * math.pi / ribs), q * math.sin(i * math.pi / ribs)) for i in range(2 * ribs) for q in [r * (.99 - .19 * (i % 2))]], (0, 0, -half * .62), (0, 0, half * .62), "paint", up=Y, edge=0, heat=.12); k.box((r * .8, r * .44, half * .66), "paint", at=(0, r * 1.06, -half * .33), bevel=0, heat=.12)
-        for e in (-1, 1): k.lathe([(r, e * half * .56), (r, e * half * .76), (r * .62, e * half)], "paint", n=10, heat=.12)
+        k.lathe([(r * .74, -half * .86), (r, -half * .80), (r, half * .80), (r * .74, half * .86)], "paint", n=n, heat=.12, cap=False, back=False); k.box((r * .8, r * .44, half * .66), "paint", at=(0, r * 1.06, -half * .33), bevel=0, heat=.12)
+        for e in (-1, 1): k.lathe([(r * .745, e * half * .85), (r * .30, e * half * .66)][::e], "dark", n=n, heat=.12, cap=False, back=False); k.lathe([(r * .30, e * half * .66), (r * .28, e * half), (0, e * half)][::e], "paint", n=8, heat=.12, cap=False, back=False)
     p = Vector(at) + Vector(up) * r * 1.12; k.lathe([(.012, 0), (.012, p.z)], "steel", at=(p.x, p.y, 0), n=6); k.lathe([(.030, 0), (.024, .024)], "cast_iron", at=(p.x, p.y, 0), n=6)
 
 # ---- the pieces ----
@@ -198,7 +198,7 @@ def end(k):
     k.lathe([(.013, .12), (.013, .204)], "steel", at=m, rot=turn, n=6); k.lathe([(.036, -.018), (.036, .018)], "trim", at=(.905, m.y, m.z), rot=turn, n=10); drive(k, c + X * .405, r, Vector((.905, m.y, m.z)), .036, 142)
     for mat, w, o, e in (("timber", .366, (.105, .150, .508, .655), .006), ("paint", .363, (.092, .107, .511, .648), 0)): k.extrude([(o[0], o[2]), (o[1], o[2]), (o[1], o[3]), (o[0], o[3])], (.5 - w, 0, 0), (.5 + w, 0, 0), mat, up=Z, edge=e)      # the buffer, close above the belt, and its plate
     for s in (-1, 1): k.box((.030, .034, .080), "paint", at=(.5 + s * RAIL, .127, .490), bevel=0); nut(k, (.5 + s * .24, .092, H + .08), -Y, .012)
-    k.box((.17, .004, .085), "brass", at=(.5, .091, H + .038), bevel=0); [k.add([(.5 + e * w / 2, .0874, H + z + g * (.0075 if w > .11 else .004)) for e, g in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [[0, 1, 2, 3]], "dark", back=False) for w, z in ((.12, .094), (.09, .076), (.10, .062))]; [k.add([(.5 + x * .073 + a, .0874, H + .0805 + z * .030 + b) for a, b in ((-.005, 0), (0, -.005), (.005, 0), (0, .005))], [[0, 1, 2, 3]], "dark", back=False) for x in (-1, 1) for z in (-1, 1)]
+    k.mark((.5, .092, H + .080), .164, 10)
     sign(k, (.085, .62, H + .085), side=-1); ends(k, ("in", "in", (.5, 1, H), "+y")); k.hand("take off", (.5, .3, H + .1)); k.collide((.06, .06, 0), (.94, 1, .60))
 
 def drive(k, a, ra, b, rb, turns, wide=.030, thick=.009):

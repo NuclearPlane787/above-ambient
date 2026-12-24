@@ -135,11 +135,11 @@ def build(k):
             for i in range(rows):
                 cuts = [0] + [w * (j + (.5 if i % 2 else 1)) for j in range(n if i % 2 else n - 1)] + [L]
                 for x0, x1 in zip(cuts, cuts[1:]): brick(x0 + .005, x1 - .005, z + i * c + .004, z + (i + 1) * c - .004, f(-.003, .004))
-    course = h / 9; wall((L0, B1), (L0, B0), .07, 9, course); wall((L1, B0), (L1, B1), .07, 9, course); wall((L1, B1), (L0, B1), .07, 9, course)
+    rows = 7; course = h / rows; wall((L0, B1), (L0, B0), .07, rows, course); wall((L1, B0), (L1, B1), .07, rows, course); wall((L1, B1), (L0, B1), .07, rows, course)
     r, rough, a, b, w = R + .012, k.dice("front").uniform, L0, L1, (L1 - L0) / 6; under = lambda x: C.z - math.sqrt(max(0, r * r - (x - C.x) ** 2)) if abs(x - C.x) < r else 9
     k.extrude([(a + .03, .07), (b - .03, .07), (b - .03, TOP)] + [(C.x + r * math.cos(t), C.z - r * math.sin(t)) for t in [math.pi * i / 24 for i in range(25)]] + [(a + .03, TOP)], (0, B0 + .06, 0), (0, B0 + .014, 0), "mortar", up=Z, edge=0, tone=.5)
-    for i in range(9):
-        z0, z1 = .07 + h * i / 9 + .004, .07 + h * (i + 1) / 9 - .004; line = [a] + [a + w * (j + (.5 if i % 2 else 1)) for j in range(6 if i % 2 else 5)] + [b]; gone = math.sqrt(max(0, r * r - (C.z - z0) ** 2))
+    for i in range(rows):
+        z0, z1 = .07 + h * i / rows + .004, .07 + h * (i + 1) / rows - .004; line = [a] + [a + w * (j + (.5 if i % 2 else 1)) for j in range(6 if i % 2 else 5)] + [b]; gone = math.sqrt(max(0, r * r - (C.z - z0) ** 2))
         for p, q in zip(line, line[1:]):
             for u, v in ((p, min(q, C.x - gone)), (max(p, C.x + gone), q)) if gone else ((p, q),):
                 u, v = u + .005, v - .005
