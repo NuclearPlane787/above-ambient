@@ -1,6 +1,6 @@
 # A02 — Machine models for Eras 2 and 3, drafts for Eras 4 to 8: report
 
-Run on 2026-12-24, 06:26 to 11:50 KST, unattended. Branch `spec/A01-machine-models`, in
+Run on 2026-12-24, 06:26 to 11:54 KST, unattended. Branch `spec/A01-machine-models`, in
 `C:\Dev\AboveAmbient-wt\c`. Blender 5.2.3 LTS, Unreal 5.9, one RTX 4090.
 
 ![All machines of Eras 1 to 3](A02/all-day.jpg)
@@ -163,7 +163,9 @@ I compared the pictures before and after.
 
 **The very last look.** After that seven new agents, each with four machines under neutral file names, looked at
 24 of the 28 machines of Eras 1 to 3 once more. All 24 were named right, 82 to 98 % sure. They found
-5 broken spots of weight 2 and 20 of weight 1, and 6 and 23 spots that look unfinished, none of weight 3.
+5 broken spots of weight 2 and 20 of weight 1, and spots that look unfinished: 6 of weight 2
+and 23 of weight 1. None is of weight 3.
+The seventh agent was not done at the hard stop: assembler, drill, ropeway and tanks have only the earlier looks.
 
 One was a fault of the kit. The rolling mill's back roller table is a mirror image of its front one. In a mirror
 image the kit turned some single-sided faces inwards, so the motor of that table had no frame: only its core, its
