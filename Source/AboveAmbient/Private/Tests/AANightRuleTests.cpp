@@ -187,6 +187,11 @@ namespace AANightRuleTests
 		TestNearlyEqual(TEXT("98 %"), Small.IronShare, 0.98, 1.0e-6);
 		TestEqual(TEXT("The board doesn't say it was all night"), LinesOf(Small), TEXT("Iron for 98 % of the night, and no machine below 80 %."));
 
+		// Nor when it is only three minutes: the numbers beside the line say 99 %.
+		const FAANightResult Least = WithGap(At(22, 10), 50);
+		TestEqual(TEXT("The number on the board"), AANight::PercentText(Least.IronShare).ToString(), TEXT("99 %"));
+		TestEqual(TEXT("And what it says"), LinesOf(Least), TEXT("Iron for 99 % of the night, and no machine below 80 %."));
+
 		const FAANightResult Large = WithGap(At(22, 10), 560);
 		TestFalse(TEXT("A gap of 4 % fails"), Large.bPassed);
 		TestNearlyEqual(TEXT("96 %"), Large.IronShare, 0.96, 1.0e-6);
