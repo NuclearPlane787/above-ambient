@@ -18,6 +18,7 @@ from kit.shared import X, Y, Z, onto
 
 WIDE, RAIL, THICK, BACK = .295, .336, .012, .135           # half the belt; the middle of the guides, in line with the cheeks of the ports; how thick it is; how far below the other half comes back
 ROUND = (THICK + BACK) / 2                                 # from the middle of a drum to the outside of the belt that goes round it
+NOSE = .024                                                # so round is the upper edge of a belt at the end of a piece. A larger one would leave a wide groove between two pieces, where things have to pass
 BELT, GUIDE = [(-WIDE, -THICK), (WIDE, -THICK), (WIDE, 0), (-WIDE, 0)], [(-.025, .073), (.025, .073), (.025, .086), (.019, .091), (-.019, .091), (-.025, .086)]
 
 def sweep(k, path, outline, mat, run=None, **q):
@@ -46,13 +47,18 @@ def metres(path):
     return at
 
 def belt(k, path, total, run=None, under=None, stop=False):
-    """The endless belt, one ring: along the top, down at the edge and round the drum, back underneath and up round the other drum. total: what the UV counts up to along the top; run: the UV at each place there;
+    """The endless belt, one ring: along the top, round the edge and down to the drum, round that, back underneath and up round the other drum. total: what the UV counts up to along the top; run: the UV at each place there;
     under: another path for the lower half; stop: nothing follows at the far end, so there the belt goes round from the top of the drum."""
+    def nose(end, way, far):
+        """The round edge at an end, from the upper side to the end face, and the metres from the end of the path to each of its places, along the belt. far: to the next place of the path; a line close before the edge keeps the rest of the belt flat in the light."""
+        e, a, _ = end; out = a.cross(Z) * way; c = e - (out + Z) * NOSE; arc = [math.pi / 6 * i for i in range(4)]; flat = [NOSE + .008] * (far > .04)
+        return [(e - out * x, a, Z) for x in flat] + [(c + (out * math.sin(q) + Z * math.cos(q)) * NOSE, a, out * math.sin(q) + Z * math.cos(q)) for q in arc], flat + [NOSE - q * NOSE for q in arc]
     def drum_side(end, way, stop=False, n=4):
         e, a, _ = end; out = a.cross(Z) * way; c = e - Z * ROUND - out * (0 if stop else ROUND); return [(c + o * ROUND, a, o) for o in [out * math.cos(q) + Z * math.sin(q) for q in ([math.pi * (.5 - i / 6) for i in range(1, 7)] if stop else [-math.pi / 2 * i / n for i in range(n + 1)])]]
-    (p, a, _), (q, b, _) = path[0], path[-1]; top = [(p, a, Z - a.cross(Z)), *path[1:-1], (q, b, Z if stop else Z + b.cross(Z))]; ring = top + drum_side(path[-1], 1, stop) + [(p - Z * BACK - u * THICK, a, -u) for p, a, u in (under or path)[-2:0:-1]] + drum_side(path[0], -1, n=3 if stop else 4)[::-1] + top[:1]
-    at, n = metres(ring), len(top) - 1; whole = round((total + at[-1] - at[n]) * 4) / 4      # all round a whole number of ribs, so that they come back without a jump
-    with k.moves("belt", (.5, .5, H), (0, 0, 1), motion.run()): sweep(k, ring, BELT, "belt", (run or [s * total / at[n] for s in at[:n + 1]]) + [total + (s - at[n]) * (whole - total) / (at[-1] - at[n]) for s in at[n + 1:]], tone=.5, smooth=True)
+    m = metres(path); run = run or [s * total / m[-1] for s in m]; first, u0 = nose(path[0], -1, m[1]); last, u1 = nose(path[-1], 1, m[-1] - m[-2]) if not stop else ([path[-1]], [0]); top = first[::-1] + path[1:-1] + last; run = [run[0] + s for s in u0[::-1]] + run[1:-1] + [run[-1] - s for s in u1]
+    ring = top + drum_side(path[-1], 1, stop) + [(p - Z * BACK - u * THICK, a, -u) for p, a, u in (under or path)[-2:0:-1]] + drum_side(path[0], -1, n=3 if stop else 4)[::-1] + top[:1]
+    at, n = metres(ring), len(top) - 1; whole = round((run[-1] - run[0] + at[-1] - at[n]) * 4) / 4      # all round a whole number of ribs, so that they come back without a jump
+    with k.moves("belt", (.5, .5, H), (0, 0, 1), motion.run()): sweep(k, ring, BELT, "belt", run + [run[-1] + (s - at[n]) * (whole + run[0] - run[-1]) / (at[-1] - at[n]) for s in at[n + 1:]], tone=.5, smooth=True)
 
 def nut(k, at, axis, r=.011, n=6): r *= k.style.bolt; k.lathe([(r, 0), (r, r * .8)], "steel", at=at, rot=onto(axis), n=n, smooth=False)      # a bolt's head with half the triangles of the kit's
 
@@ -191,19 +197,19 @@ def end(k):
     c, r, turn = Vector((.5, .14, H - ROUND)), .062, onto(X); path = straight(1, .08); rails(k, path, guide=straight(1, .12)); stay(k, Vector((.5, .42, H)), X, Z); drum(k, path[0], -1); roller(k, Vector((.5, .52, H)), X); legs(k, Vector((.5, .80, H)), X, tie=False); legs(k, Vector((.5, .26, H)), X)
     belt(k, straight(1, c.y), 1 - c.y, stop=True)
     with k.moves("drum", c, (1, 0, 0), motion.turn(142), bearing=.08):
-        k.lathe([(ROUND - THICK - .001, -.31), (ROUND - THICK - .001, .31)], "steel", at=c, rot=turn, n=10); k.lathe([(.016, -.345), (.016, .426)], "steel", at=c, rot=turn, n=6); k.lathe([(r, -.018), (r, .018)], "trim", at=c + X * .405, rot=turn, n=12)
+        k.lathe([(ROUND - THICK - .001, -.31), (ROUND - THICK - .001, .31)], "steel", at=c, rot=turn, n=10); k.lathe([(.016, -.345), (.016, .426)], "steel", at=c, rot=turn, n=6); k.lathe([(r, -.018), (r, .018)], "trim", at=c + X * .405, rot=turn, n=11)
         for i in range(4): a = i * math.pi / 2 + .4; k.add([c + Vector((.4255, math.cos(a) * .039 + math.cos(j * math.pi / 3) * .012, math.sin(a) * .039 + math.sin(j * math.pi / 3) * .012)) for j in range(6)], [list(range(6))], "dark", back=False)
     bearing(k, c, -X); bearing(k, c, X, cap=False); k.lathe([(.026, 0), (.024, .034)], "cast_iron", at=c + X * (RAIL + .004), rot=turn, n=8); k.lathe([(.009, 0), (.009, .018)], "brass", at=c + Vector((RAIL + .026, 0, .024)), n=5)
-    m = Vector((.725, .47, .175)); motor(k, m, X, .075, .14, -Y); k.box((.20, .13, .09), "paint", at=(m.x, m.y, .012), bevel=0, taper=(1, .75)); k.box((.27, .20, .014), "cast_iron", at=(m.x, m.y, 0), bevel=0); [nut(k, m + Vector((e * .115, e * .080, .014 - m.z)), Z) for e in (-1, 1)]
+    m = Vector((.725, .47, .175)); motor(k, m, X, .075, .14, -Y); k.box((.20, .13, .09), "paint", at=(m.x, m.y, .012), bevel=0, taper=(1, .75)); k.box((.27, .20, .014), "cast_iron", at=(m.x, m.y, 0), bevel=0); [nut(k, m + Vector((e * .115, e * .080, .014 - m.z)), Z, n=4) for e in (-1, 1)]
     k.lathe([(.013, .12), (.013, .204)], "steel", at=m, rot=turn, n=6); k.lathe([(.036, -.018), (.036, .018)], "trim", at=(.905, m.y, m.z), rot=turn, n=10); drive(k, c + X * .405, r, Vector((.905, m.y, m.z)), .036, 142)
     for mat, w, o, e in (("timber", .366, (.105, .150, .508, .655), .006), ("paint", .363, (.092, .107, .511, .648), 0)): k.extrude([(o[0], o[2]), (o[1], o[2]), (o[1], o[3]), (o[0], o[3])], (.5 - w, 0, 0), (.5 + w, 0, 0), mat, up=Z, edge=e)      # the buffer, close above the belt, and its plate
-    for s in (-1, 1): k.box((.030, .034, .080), "paint", at=(.5 + s * RAIL, .127, .490), bevel=0); nut(k, (.5 + s * .24, .092, H + .08), -Y, .012)
+    for s in (-1, 1): k.box((.030, .034, .080), "paint", at=(.5 + s * RAIL, .127, .490), bevel=0); nut(k, (.5 + s * .24, .092, H + .08), -Y, .012, 5)
     k.mark((.5, .092, H + .080), .164, 10)
     sign(k, (.085, .62, H + .085), side=-1); ends(k, ("in", "in", (.5, 1, H), "+y")); k.hand("take off", (.5, .3, H + .1)); k.collide((.06, .06, 0), (.94, 1, .60))
 
 def drive(k, a, ra, b, rb, turns, wide=.030, thick=.009):
     """The kit's belt round two pulleys, with a third of its corners. turns: of the pulley at a."""
-    d = b - a; L = d.length; u = d / L; w = X.cross(u); q = math.asin((ra - rb) / L); loop = [(a, ra, math.pi / 2 - q + (math.pi + 2 * q) * i / 6) for i in range(7)] + [(b, rb, -math.pi / 2 + q + (math.pi - 2 * q) * i / 4) for i in range(5)]; vs, run, s, last = [], [], 0.0, None
+    d = b - a; L = d.length; u = d / L; w = X.cross(u); q = math.asin((ra - rb) / L); loop = [(a, ra, math.pi / 2 - q + (math.pi + 2 * q) * i / 5) for i in range(6)] + [(b, rb, -math.pi / 2 + q + (math.pi - 2 * q) * i / 4) for i in range(5)]; vs, run, s, last = [], [], 0.0, None
     for c, r, t in loop + loop[:1]:
         o = u * math.cos(t) + w * math.sin(t); p = c + o * r; s += (p - last).length if last else 0; last = p
         for h, x in ((0, -1), (0, 1), (thick, 1), (thick, -1)): vs.append(p + o * h + X * x * wide / 2); run.append((s, math.tau * ra * turns / 60))
