@@ -214,8 +214,9 @@ class Kit(Shared, Heavy):
         UV 0 is a place in the palette (kit/style.py): column = material, row = family, row 0 at the top once it is in Unreal.
         Unreal turns y round when it imports. So the machine is exported standing on y -D..0 and arrives on x 0..W, y 0..D, z 0 with its
         front facing +y. The body's mesh already lies there; every moving part is a mesh about its own pivot, to be placed at `pivot`.
+        An item (PIECES with item=True) has the middle of its foot at the origin instead, so that a belt can carry and turn it.
         The .json is already in the game's axes, in metres: nothing in it has to be turned."""
-        names = list(MATERIALS); row = FAMILIES.index(self.family); one = bpy.data.materials.get("machine") or bpy.data.materials.new("machine"); keep = [(o, o.data, o.location.copy()) for o in self.objects]; bpy.ops.object.select_all(action="DESELECT"); D = self.cells[1]
+        names = list(MATERIALS); row = FAMILIES.index(self.family); one = bpy.data.materials.get("machine") or bpy.data.materials.new("machine"); keep = [(o, o.data, o.location.copy()) for o in self.objects]; bpy.ops.object.select_all(action="DESELECT"); item = getattr(self, "item", False); ox, D = (self.cells[0] / 2, self.cells[1] / 2) if item else (0, self.cells[1])          # what becomes the origin
         for i, (o, me, loc) in enumerate(keep):
             c = me.copy(); belt = [tuple(l.uv) for l in c.uv_layers["run"].data] if "run" in c.uv_layers else None
             if belt: c.uv_layers.remove(c.uv_layers["run"])
@@ -227,10 +228,10 @@ class Kit(Shared, Heavy):
             if belt: u = c.uv_layers.new(name="run"); [setattr(u.data[i], "uv", (x, 1 - y)) for i, (x, y) in enumerate(belt)]
             c.materials.clear(); c.materials.append(one); o.data = c; o.select_set(True)
             if i: o.location.y -= D
-            else: c.transform(Matrix.Translation((0, -D, 0)))
+            else: c.transform(Matrix.Translation((-ox, -D, 0)))
         path = os.path.join(folder, self.name); bpy.ops.export_scene.gltf(filepath=path + ".glb", export_format="GLB", use_selection=True, export_yup=True, export_vertex_color="NAME", export_vertex_color_name="aa", export_all_vertex_colors=False, export_attributes=False)
         for o, me, loc in keep: c = o.data; o.data = me; o.location = loc; bpy.data.meshes.remove(c); me.name = me.name.removeprefix("kept.")
-        at = lambda p: [p[0], round(D - p[1], 4), p[2]]; turn = {"-y": "+y", "+y": "-y"}
+        at = lambda p: [round(p[0] - ox, 4) if ox else p[0], round(D - p[1], 4), p[2]]; turn = {"-y": "+y", "+y": "-y"}
         ports = [dict(p, at=at(p["at"]), facing=turn.get(p["facing"], p["facing"])) for p in self.ports]
         moving = []
         for m in self.moving:
@@ -241,9 +242,9 @@ class Kit(Shared, Heavy):
             moving.append(dict(name=m["name"], mesh=mesh_name(self.name, m["name"]), pivot=at(m["pivot"]), axis=[x, -y, z] if straight else [-x, y, -z], motion=motion))     # turning by a positive angle about this axis in Unreal is the same movement
         moved = {}                                                                     # where each moving part is a third of the way through its cycle: Unreal checks its own way of moving against this
         for m, o in zip(self.moving, self.objects[1:]): M = Matrix.Translation(m["pivot"]) @ pose(m, .34); q = [M @ v.co for v in o.data.vertices]; b = [(min(c), max(c)) for c in zip(*q)]; moved[m["name"]] = [[round(b[0][0], 4), round(b[0][1], 4)], [round(D - b[1][1], 4), round(D - b[1][0], 4)], [round(b[2][0], 4), round(b[2][1], 4)]]
-        boxes = [[[a[0], round(D - b[1], 3), a[2]], [b[0], round(D - a[1], 3), b[2]]] for a, b in self.boxes]
-        size = [[round(min(c), 4), round(max(c), 4)] for c in zip(*[o.location + v.co for o in self.objects for v in o.data.vertices])]; size[1] = [round(D - size[1][1], 4), round(D - size[1][0], 4)]
-        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, body=mesh_name(self.name), size=size, ports=ports, moving=moving, moved=dict(t=.34, boxes=moved), collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
+        boxes = [[[round(a[0] - ox, 3), round(D - b[1], 3), a[2]], [round(b[0] - ox, 3), round(D - a[1], 3), b[2]]] for a, b in self.boxes]
+        size = [[round(min(c), 4), round(max(c), 4)] for c in zip(*[o.location + v.co for o in self.objects for v in o.data.vertices])]; size[1] = [round(D - size[1][1], 4), round(D - size[1][0], 4)]; size[0] = [round(c - ox, 4) for c in size[0]]
+        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, **(dict(item=True) if item else {}), body=mesh_name(self.name), size=size, ports=ports, moving=moving, moved=dict(t=.34, boxes=moved), collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
 
     def tris(self): return sum(len(q.vertices) - 2 for o in self.objects for q in o.data.polygons)
 

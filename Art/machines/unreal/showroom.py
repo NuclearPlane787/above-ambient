@@ -13,8 +13,9 @@ actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem); V = unreal.Ve
 MAP = "Machines"
 # What stands in the working line: a machine or piece, which of its ports joins, and what it joins: the number of an earlier one in this list and that one's port
 LINE = [("drill",), ("belt_4", "in", 0, "ore"), ("crusher", "ore", 1, "out"), ("separator", "crushed ore", 2, "crushed ore"), ("belt_4", "in", 3, "rich ore"), ("blast_furnace", "ore", 4, "out")]
+GOODS = {1: "item_hematite_ore", 4: "item_crushed_hematite"}          # what travels on the belts of that line, one a metre: the belt's number in LINE, the item
 
-LAID = ("belts", "hot_belt", "pipes")          # sets whose pieces lie end to end: in the field of 200 they are no machines, but run along its rows
+LAID = ("belts", "hot_belt", "pipes", "items")          # no machines: in the field of 200 the long pieces run along its rows, the others are left out
 
 def cm(p): return V(p[0] * 100, p[1] * 100, p[2] * 100)
 
@@ -101,7 +102,7 @@ class Room:
     def machine(self, name, at, heat=0.0, frost=0.0, material=None, t=0.0, running=True, to_sun=True, run=1.0, quarters=0):
         """One machine with its moving parts, each a mesh of its own. at: its lowest corner, in metres. to_sun: turned half round inside its cells, so the front faces -y, where the sun is; the game turns pieces the same way.
         t: how far its moving parts are through their cycle. running: they move, its belts run at `run` times their full speed, its lamps are lit. quarters: turned by so many quarters, seen from above, in place of to_sun."""
-        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; q = quarters % 4 or (2 if to_sun else 0); shift = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}[q]; whole = unreal.Transform(location=cm((at[0] + shift[0], at[1] + shift[1], at[2])), rotation=unreal.Rotator(yaw=90.0 * q))
+        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; q = quarters % 4 or (2 if to_sun else 0); shift = (W / 2, D / 2) if info.get("item") else {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}[q]; whole = unreal.Transform(location=cm((at[0] + shift[0], at[1] + shift[1], at[2])), rotation=unreal.Rotator(yaw=90.0 * q))
         for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]]:
             on = running and frost == 0
             if not part: own = unreal.Transform()
@@ -204,6 +205,8 @@ def line(room, job):
             if c in taken: raise RuntimeError(f"{name} ({i}) and {LINE[taken[c]][0]} ({taken[c]}) both want the cell {c}")
             taken[c] = i
         room.machine(name, at, 1.0 if room.infos[name]["family"] == "heat" else 0.0, 0.0, quarters=q, to_sun=False)
+        if GOODS.get(i) in room.infos:
+            for b in range(D): x, y = turned((W / 2, b + .5), q, W, D); room.machine(GOODS[i], (at[0] + x - .5, at[1] + y - .5, at[2] + port(name, "in")["at"][2]), quarters=q, to_sun=False)          # an item's cell is 1 x 1 x 1, it stands on its middle
     lo = [min(c[j] for c in taken) for j in range(3)]; hi = [max(c[j] for c in taken) + 1 for j in range(3)]; person((hi[0] + .6, lo[1] + .3, 0)); unreal.log(f"machines: a line of {len(LINE)}, {len([1 for l in LINE if len(l) > 1])} joints, at most {worst * 100:.2f} cm off")
     for name, way in (("line-front", (-.3, -1)), ("line-back", (.3, 1)), ("line-left", (-1, -.25)), ("line-right", (1, -.25))): room.frame(name, lo, hi, way, max(2.2, (hi[2] - lo[2]) * .8))
 

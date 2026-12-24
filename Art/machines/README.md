@@ -4,7 +4,7 @@ All machines are built from Python code in Blender: no downloads, no hand work. 
 | File | What it does |
 |---|---|
 | `STYLE.md` | the look, on one page: sizes, shapes, materials, colours, heat |
-| `machines/*.py` | one file per machine: `CELLS`, `FAMILY`, `build(k)`, if you like `TRIANGLES`, a limit of its own. Sets of pieces (belts, storage) have `PIECES` |
+| `machines/*.py` | one file per machine: `CELLS`, `FAMILY`, `build(k)`, if you like `TRIANGLES`, a limit of its own. Sets of pieces (belts, storage) have `PIECES`. `items.py` holds what travels on the belts |
 | `drafts/*.py` | rough drafts of the buildings of Eras 4 to 8, at most 10,000 triangles each: size, outline, ports, what stands where. They never go into Unreal |
 | `kit/parts.py` | the kit: places, basic shapes, moving parts, ports, collision, export |
 | `kit/shared.py` | what machines share: ports, lift, motor, belt drive, flywheel, bearing, door, feet, profiles, bricks, heaps, decks |
@@ -82,6 +82,8 @@ def build(k):
 - The nameplate for pieces that may cost little, like belts: `k.mark(at, wide)`, a third of the triangles of `k.nameplate`.
 
 **Sets.** A file with several pieces that join, as the belts, has `PIECES` (each with `cells`, `build`, its own limit of `triangles`) in place of `CELLS` and `build`, and a `LAYOUT` for the pictures. Pieces join on the edge of a cell without a gap: what runs on ends exactly on the edge, and both sides have the same section there.
+
+**Items.** What travels on a belt is a piece in `items.py`, at most 500 triangles, called `item_` and its id in `Data/items.json`. `item=True` puts the origin in the middle of its foot, so that a belt can carry and turn it, and it needs no port. It lies along the belt (y) and is as large as the simulation says: loose goods are the heap on one metre of a full belt, 20 l; of parts it is one. Heat 1 on an instance is as hot as this thing ever gets.
 
 **Drafts.** As a machine, but one round and one repair: the top of the file says how the thing works and why it has this size, and which size the spec proposed. A machine that takes the draft's place starts from its file, keeps its ports if it can, and moves to `machines/`.
 

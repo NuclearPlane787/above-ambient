@@ -160,7 +160,7 @@ def problems(k):
     if not 1 <= len(k.boxes) <= boxes: out.append(f"{len(k.boxes)} collision boxes, 1 to {boxes} wanted")
     for a, b in k.boxes:
         if min(a) < -e or any(b[i] > W[i] + (FLUE if i == 2 else 0) + e for i in range(3)) or any(b[i] <= a[i] for i in range(3)): out.append(f"bad collision box {a} {b}")
-    if not k.ports: out.append("no ports")
+    if not k.ports and not getattr(k, "item", False): out.append("no ports")
     out += ports(k)
     for m in k.moving:
         if m["motion"].get("kind") not in KINDS: out.append(f"moving part {m['name']}: no such motion {m['motion']}; see kit/motion.py")
