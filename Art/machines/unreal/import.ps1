@@ -4,7 +4,7 @@
 #   import.ps1 -Layout field              200 machines in view, for the frame time
 #   import.ps1 -Layout line               one working line, port to port; fails if two ports do not meet
 #   import.ps1 -Steps map                 only the map (steps: palette, material, import, map)
-# Writes Content/Machines (not committed), unreal/out/unreal.json (sizes, triangles, problems) and unreal/out/places.json.
+# Writes Content/Machines (not committed; Json/<name>.json in it are the descriptions the game reads), unreal/out/unreal.json (sizes, triangles, problems) and unreal/out/places.json.
 # Exit code 0 only if nothing was wrong. Time cap: -TimeoutSec.
 param(
     [string[]]$Names,
