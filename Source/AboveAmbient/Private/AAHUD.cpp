@@ -71,7 +71,8 @@ const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
 		{ { KeyText(TEXT("F")) }, NSLOCTEXT("AboveAmbient", "Keys_Fast", "Held: time runs up to 8 times as fast") },
 		{ {}, NSLOCTEXT("AboveAmbient", "Keys_Building", "Building") },
 		{ { KeyText(TEXT("B")) }, NSLOCTEXT("AboveAmbient", "Keys_Menu", "All pieces and machines, with their prices") },
-		{ { KeyText(TEXT("1")), KeyText(TEXT("7")) }, NSLOCTEXT("AboveAmbient", "Keys_Slots", "Take the piece with that number; 7 removes") },
+		{ { KeyText(TEXT("1")), KeyText(TEXT("0")) }, NSLOCTEXT("AboveAmbient", "Keys_Slots", "Take the piece with that number; 7 removes") },
+		{ { KeyText(TEXT("Z")), KeyText(TEXT("X")), KeyText(TEXT("C")), KeyText(TEXT("T")), KeyText(TEXT("G")) }, NSLOCTEXT("AboveAmbient", "Keys_Letters", "Take a kiln, crusher, press, assembler or store") },
 		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Place", "Place the piece, or remove the one under the crosshair") },
 		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Row", "Held: a row of foundations, walls or roofs") },
 		{ { KeyText(TEXT("R")) }, NSLOCTEXT("AboveAmbient", "Keys_Turn", "Turn the piece") },
@@ -89,8 +90,10 @@ const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
 FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 {
 	const TArray<FKeyLine>& Lines = AllKeys();
-	constexpr double RowHeight = 33.0;
-	constexpr double HeadingHeight = 44.0;
+	// Between the messages at the top and the line of the hand below, which may have three rows.
+	constexpr double RowHeight = 29.0;
+	constexpr double HeadingHeight = 37.0;
+	constexpr double HandTop = 864.0;
 	double H = 84.0;
 	for (const FKeyLine& Line : Lines)
 	{
@@ -101,7 +104,7 @@ FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 	const double X = (Painter.Width() - W) * 0.5;
 	const double Left = X + 28.0;
 	const double Right = X + W - 28.0;
-	double Y = (Painter.Height() - H) * 0.5;
+	double Y = FMath::Min((Painter.Height() - H) * 0.5, HandTop - H);
 	const FBox2D Area(FVector2D(X, Y), FVector2D(X + W, Y + H));
 	Painter.Box(X, Y, W, H, FAAHudPainter::Panel());
 	Painter.Frame(X, Y, W, H, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.22));
@@ -120,7 +123,7 @@ FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 		double At = Left;
 		for (int32 Index = 0; Index < Line.Keys.Num(); ++Index)
 		{
-			// Two keys are the ends of a row on the keyboard: "1 to 7".
+			// Two keys are the ends of a row on the keyboard: "1 to 0".
 			if (Index == 1 && Line.Keys.Num() == 2)
 			{
 				At += Painter.Text(At + 2.0, Y + 4.0, NSLOCTEXT("AboveAmbient", "Keys_To", "to"), 16.0, FAAHudPainter::Dim()) + 10.0;

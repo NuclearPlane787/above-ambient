@@ -4,8 +4,8 @@
 # The game presses its own keys (AAInputProbe.cpp) and says what each did, one line for each:
 #   walking (W, S, A, D, Shift), looking, jumping, the visor (V), the tools (1 to 7, R, click, Q), and a row of
 #   three foundations with the button held down;
-#   the build menu (B): each tile by its key and by a click; closed by B, E, Escape, Q and a click beside; with it
-#   open W still walks and the mouse moves only its cursor;
+#   the build menu (B): each tile by its key, by a click, and by its key without the menu; closed by B, E, Escape, Q
+#   and a click beside; with it open W still walks and the mouse moves only its cursor;
 #   E at a door, a wall's vent, a roof's vent, a press, a store and the notice board; what the press is to make, by
 #   key and by click, and its switch; the list of keys (H) and the box for developers (F3);
 #   F held and let go, and F held while a machine stops;

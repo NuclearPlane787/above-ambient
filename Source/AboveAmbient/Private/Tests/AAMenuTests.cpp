@@ -309,6 +309,59 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuKeysAloneTest, "AboveAmbient.Menu.ItsKeysWorkWithoutIt", AATests::Flags)
+bool FAAMenuKeysAloneTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	auto Hand = [&Rig]() { return Rig.Tool->IsAway() ? FString(TEXT("nothing")) : Rig.Tool->IsRemoving() ? FString(TEXT("remover")) : FString(AABuild::TypeId(Rig.Tool->GetSelected())); };
+	const FAABuildMenuLayout Layout(1920.0);
+	int32 Letters = 0;
+	for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+	{
+		const FString Key = Tile.Key.ToString();
+		const FString Piece = Tile.Type == EAAPieceType::Count ? TEXT("remover") : AABuild::TypeId(Tile.Type);
+		Rig.Tap(Tile.Key);
+		TestEqual(Key + TEXT(" without the menu"), Hand(), Piece);
+		TestFalse(Key + TEXT(": no window has opened"), Rig.Controller->GetWindows().IsOpen());
+		Rig.Tap(Tile.Key);
+		TestEqual(Key + TEXT(" again"), Hand(), FString(TEXT("nothing")));
+		// From one piece straight to another, and with the menu as before.
+		Rig.Tap(EKeys::Two);
+		Rig.Tap(Tile.Key);
+		TestEqual(Key + TEXT(" with a wall in the hand"), Hand(), Tile.Type == EAAPieceType::Wall ? FString(TEXT("nothing")) : Piece);
+		Rig.Tap(EKeys::Q);
+		Rig.Tap(EKeys::B);
+		Rig.Tap(Tile.Key);
+		TestTrue(Key + TEXT(" in the menu: ") + Hand(), Hand() == Piece && !Rig.Controller->GetWindows().IsOpen());
+		Rig.Tap(EKeys::B);
+		Rig.Tap(Tile.Key);
+		TestEqual(Key + TEXT(" in the menu, with it in the hand: it stays"), Hand(), Piece);
+		Rig.Tap(EKeys::Q);
+		Letters += Tile.Key.ToString().Len() == 1 ? 1 : 0;
+	}
+	TestTrue(TEXT("Numbers and letters"), Layout.Tiles.Num() == 15 && Letters == 5);
+
+	// A window that knows the key keeps it: X is a machine's switch there. One that doesn't makes room for the piece.
+	const int32 Press = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Press, FIntVector(4, 4, 0)));
+	auto IsOn = [&]()
+	{
+		FAAMachineView View;
+		Rig.Heat->GetMachineView(Press, View);
+		return View.bOn;
+	};
+	const bool bBefore = IsOn();
+	Rig.Controller->GetWindows().Open(AAGameWindows::MakeMachineWindow(*Rig.Controller, Press));
+	Rig.Tap(EKeys::X);
+	TestTrue(TEXT("X in a press's window switches it"), IsOn() != bBefore && Rig.Controller->GetWindows().IsOpen() && Rig.Tool->IsAway());
+	Rig.Tap(EKeys::T);
+	TestTrue(TEXT("T there takes an assembler: ") + Hand(), !Rig.Controller->GetWindows().IsOpen() && Rig.Tool->GetSelected() == EAAPieceType::Assembler);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolLineTest, "AboveAmbient.Menu.TheLineAtTheBottom", AATests::Flags)
 bool FAAToolLineTest::RunTest(const FString& Parameters)
 {

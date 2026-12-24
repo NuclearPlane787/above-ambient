@@ -1,5 +1,6 @@
 #include "AAPlayerController.h"
 
+#include "AABuildMenu.h"
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
 #include "AAFastTime.h"
@@ -114,6 +115,20 @@ void AAAPlayerController::BuildInputAssets()
 	KeyListAction = MakeKeyAction(TEXT("IA_KeyList"), EKeys::H);
 	// The engine's own F3 sets the lit view, which is the one that is on anyway.
 	DeveloperBoxAction = MakeKeyAction(TEXT("IA_DeveloperBox"), EKeys::F3);
+
+	// The other keys that the build menu shows on its tiles work without it too: whoever has read them there
+	// presses them. A key with a job of its own keeps that.
+	BuildPieceActions.Reset();
+	BuildPieceTypes.Reset();
+	for (const FAABuildMenuLayout::FTile& Tile : FAABuildMenuLayout(1920.0).Tiles)
+	{
+		const bool bTaken = MappingContext->GetMappings().ContainsByPredicate([&Tile](const FEnhancedActionKeyMapping& Mapping) { return Mapping.Key == Tile.Key; });
+		if (!bTaken && Tile.Type != EAAPieceType::Count)
+		{
+			BuildPieceActions.Add(MakeKeyAction(*FString::Printf(TEXT("IA_Build%s"), AABuild::TypeId(Tile.Type)), Tile.Key));
+			BuildPieceTypes.Add(Tile.Type);
+		}
+	}
 }
 
 const UInputMappingContext* AAAPlayerController::GetMappingContext()
@@ -143,6 +158,11 @@ void AAAPlayerController::SetupInputComponent()
 	{
 		const int32 Slot = Index + 1;
 		Input->BindActionValueLambda(BuildSlotActions[Index], ETriggerEvent::Started, [this, Slot](const FInputActionValue&) { OnBuildSlot(Slot); });
+	}
+	for (int32 Index = 0; Index < BuildPieceActions.Num(); ++Index)
+	{
+		const EAAPieceType Type = BuildPieceTypes[Index];
+		Input->BindActionValueLambda(BuildPieceActions[Index], ETriggerEvent::Started, [this, Type](const FInputActionValue&) { OnBuildPiece(Type); });
 	}
 	Input->BindAction(RotateAction, ETriggerEvent::Started, this, &AAAPlayerController::OnRotate);
 	Input->BindAction(PrimaryAction, ETriggerEvent::Started, this, &AAAPlayerController::OnPrimary);
@@ -349,6 +369,12 @@ void AAAPlayerController::OnBuildSlot(int32 Slot)
 	// A window that has no use for the number makes room: whoever takes a piece wants to see where it goes.
 	Windows.Close();
 	BuildTool->SelectSlot(Slot);
+}
+
+void AAAPlayerController::OnBuildPiece(EAAPieceType Type)
+{
+	Windows.Close();
+	BuildTool->TogglePiece(Type);
 }
 
 void AAAPlayerController::OnRotate(const FInputActionValue& /*Value*/)

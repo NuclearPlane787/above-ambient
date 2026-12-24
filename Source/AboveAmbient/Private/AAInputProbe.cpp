@@ -656,6 +656,12 @@ namespace AAInputProbeParts
 				Tap(EKeys::B);
 				ClickAt([Middle = Tile.Box.GetCenter()](FVector2D& Out) { Out = Middle; return true; });
 				Look(Tile, &TookByClick, &WrongByClick);
+				Tap(Tile.Key);
+				Look(Tile, &TookWithout, &WrongWithout);
+				// The same key again puts it away.
+				Tap(Tile.Key);
+				Tap(Tile.Key);
+				Do([this, Tile]() { StillThere += Tool()->IsAway() ? FString() : TEXT(" ") + Tile.Key.ToString(); });
 			}
 			auto CheckTiles = [this](const TCHAR* Name, const FString* Took, const FString* Wrong)
 			{
@@ -667,6 +673,12 @@ namespace AAInputProbeParts
 			};
 			CheckTiles(TEXT("B, then the key of each tile"), &TookByKey, &WrongByKey);
 			CheckTiles(TEXT("B, then a click on each tile"), &TookByClick, &WrongByClick);
+			CheckTiles(TEXT("The key of each tile without the menu"), &TookWithout, &WrongWithout);
+			Check(TEXT("The same key again"), [this](FString& Saw)
+			{
+				Saw = StillThere.IsEmpty() ? FString(TEXT("puts each of them away")) : TEXT("NOT away:") + StillThere;
+				return StillThere.IsEmpty();
+			});
 		}
 
 		/** Pieces to try E on, north of where the game begins, where nothing else stands. */
@@ -1032,6 +1044,9 @@ namespace AAInputProbeParts
 		FString WrongByKey;
 		FString TookByClick;
 		FString WrongByClick;
+		FString TookWithout;
+		FString WrongWithout;
+		FString StillThere;
 		int32 PressId = 0;
 		int32 StoreId = 0;
 		FString WordsBetween;

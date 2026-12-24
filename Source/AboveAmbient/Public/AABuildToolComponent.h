@@ -56,6 +56,8 @@ public:
 	 * wall across his view. For a type that can't be built the hand is empty afterwards.
 	 */
 	void SelectPiece(EAAPieceType Type);
+	/** What the key of a piece does: takes it into the hand, or puts it away if it is there already. */
+	void TogglePiece(EAAPieceType Type);
 	/** Takes the remover into the hand. */
 	void SelectRemove();
 	void PutAway();

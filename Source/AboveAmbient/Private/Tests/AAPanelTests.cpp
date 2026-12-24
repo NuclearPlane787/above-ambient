@@ -1376,7 +1376,7 @@ bool FAAHudKeyListTest::RunTest(const FString& Parameters)
 	}
 	const TMap<FKey, FString> Names = {
 		{ EKeys::Mouse2D, TEXT("Mouse") }, { EKeys::LeftMouseButton, TEXT("Left mouse") }, { EKeys::LeftShift, TEXT("Shift") }, { EKeys::SpaceBar, TEXT("Space") },
-		{ EKeys::One, TEXT("1") }, { EKeys::Two, TEXT("1") }, { EKeys::Three, TEXT("1") }, { EKeys::Four, TEXT("1") }, { EKeys::Five, TEXT("1") }, { EKeys::Six, TEXT("1") }, { EKeys::Seven, TEXT("7") },  // "1 to 7"
+		{ EKeys::One, TEXT("1") }, { EKeys::Two, TEXT("1") }, { EKeys::Three, TEXT("1") }, { EKeys::Four, TEXT("1") }, { EKeys::Five, TEXT("1") }, { EKeys::Six, TEXT("1") }, { EKeys::Seven, TEXT("1") }, { EKeys::Eight, TEXT("1") }, { EKeys::Nine, TEXT("1") }, { EKeys::Zero, TEXT("0") },  // "1 to 0"
 	};
 	TMap<FKey, FString> Actions;
 	for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())

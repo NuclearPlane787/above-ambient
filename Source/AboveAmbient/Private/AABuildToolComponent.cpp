@@ -636,6 +636,18 @@ void UAABuildToolComponent::SelectPiece(EAAPieceType Type)
 	}
 }
 
+void UAABuildToolComponent::TogglePiece(EAAPieceType Type)
+{
+	if (!IsAway() && Type == GetSelected())
+	{
+		PutAway();
+	}
+	else
+	{
+		SelectPiece(Type);
+	}
+}
+
 void UAABuildToolComponent::SelectRemove()
 {
 	PutAway();

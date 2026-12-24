@@ -14,6 +14,7 @@ class FJsonObject;
 struct FAAPiece;
 struct FInputActionValue;
 struct FKey;
+enum class EAAPieceType : uint8;
 
 /**
  * Owns all player input. The Enhanced Input actions and the key mapping are built in code, so
@@ -22,7 +23,8 @@ struct FKey;
  * Keys:
  *   W A S D      move            mouse        look
  *   Left Shift   sprint          Space        jump
- *   1 to 7       build menu: foundation, wall, wall with door, roof, stove, bloomery, remove
+ *   1 to 7       take foundation, wall, wall with door, roof, stove, bloomery, or remove
+ *   8 9 0 Z X C T G   the other pieces, by the keys of the build menu's tiles
  *   B            build menu, with every piece and machine
  *   Left mouse   place or remove R            rotate the piece
  *   Q            put the tool away, or close a window
@@ -93,6 +95,7 @@ private:
 	void OnJumpStarted(const FInputActionValue& Value);
 	void OnJumpCompleted(const FInputActionValue& Value);
 	void OnBuildSlot(int32 Slot);
+	void OnBuildPiece(EAAPieceType Type);
 	void OnRotate(const FInputActionValue& Value);
 	void OnPrimary(const FInputActionValue& Value);
 	void OnPutAway(const FInputActionValue& Value);
@@ -137,6 +140,11 @@ private:
 	/** IA_Build1 to IA_Build7, in slot order. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInputAction>> BuildSlotActions;
+
+	/** The other keys on the tiles of the build menu, and what each of them takes into the hand. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInputAction>> BuildPieceActions;
+	TArray<EAAPieceType> BuildPieceTypes;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> RotateAction;

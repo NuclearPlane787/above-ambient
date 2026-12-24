@@ -54,7 +54,7 @@ FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide)
 		}
 		X += GroupGap - Between;
 	};
-	// The keys 1 to 7 are the ones that work without the menu. No key the player walks or acts with.
+	// They work without the menu too: AAAPlayerController::BuildInputAssets. No key the player walks or acts with.
 	Group(NSLOCTEXT("AboveAmbient", "Menu_Walls", "Ground and walls"), {
 		{ EAAPieceType::Foundation, EKeys::One }, { EAAPieceType::Wall, EKeys::Two }, { EAAPieceType::DoorWall, EKeys::Three },
 		{ EAAPieceType::WallVent, EKeys::Eight }, { EAAPieceType::BrickWall, EKeys::Nine } }, FirstRow, Gap);
