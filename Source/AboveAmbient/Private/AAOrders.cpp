@@ -72,6 +72,11 @@ int32 FAAOrderBook::Num()
 	return OrderPlans().Num();
 }
 
+bool FAAOrderBook::AsksFor(FName Item)
+{
+	return OrderPlans().ContainsByPredicate([Item](const FOrderPlan& Plan) { return Plan.Want.Count(Item) > 0.0; });
+}
+
 double FAAOrderBook::DueAfter(double Hours, double AtLeast)
 {
 	const double Earliest = Hours + AtLeast;

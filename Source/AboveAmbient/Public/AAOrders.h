@@ -46,6 +46,8 @@ public:
 
 	/** The number of orders there are. */
 	static int32 Num();
+	/** Whether any of them asks for an item. */
+	static bool AsksFor(FName Item);
 
 	/**
 	 * Moves on by one step of the sim. Hours is the clock since the start (see AANightRules.h), Made

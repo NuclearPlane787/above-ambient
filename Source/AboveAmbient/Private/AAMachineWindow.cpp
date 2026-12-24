@@ -7,6 +7,7 @@
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AANightPanel.h"
+#include "AAOrders.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -693,8 +694,12 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 		{ NSLOCTEXT("AboveAmbient", "Kind_Earth", "Ore and earth"), { TEXT("hematite_ore"), TEXT("crushed_hematite"), TEXT("native_copper"), TEXT("clay"), TEXT("limestone"), TEXT("quicklime"), TEXT("slag") } },
 		{ NSLOCTEXT("AboveAmbient", "Kind_Metal", "Metal"), { TEXT("iron_bloom"), TEXT("wrought_iron_bar"), TEXT("soft_copper") } },
 		{ NSLOCTEXT("AboveAmbient", "Kind_Parts", "Parts"), { TEXT("brick"), TEXT("iron_plate"), TEXT("iron_rod"), TEXT("copper_wire"), TEXT("frame"), TEXT("coil") } } };
+	constexpr double RowHeight = 30.0;
+	constexpr double NoteHeight = 20.0;  // under a thing that nothing uses
+	auto HeightOf = [&Scene](const FAAGoodsLine& Line) { return RowHeight + (Scene.NoUse.Contains(Line.Item) ? NoteHeight : 0.0); };
 	TArray<FAAGoodsLine> Lines[UE_ARRAY_COUNT(Kinds)];
-	int32 Most = 1;
+	double Heights[UE_ARRAY_COUNT(Kinds)] = {};
+	double Tallest = RowHeight;
 	const FAAGoods Goods = Scene.Goods.Whole();
 	for (const FAAGoodsLine& Line : Goods.Lines)
 	{
@@ -705,7 +710,8 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 			Kind = Kinds[Index].Items.Contains(Line.Item) ? Index : Kind;
 		}
 		Lines[Kind].Add(Line);
-		Most = FMath::Max(Most, Lines[Kind].Num());
+		Heights[Kind] += HeightOf(Line);
+		Tallest = FMath::Max(Tallest, Heights[Kind]);
 	}
 	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Kinds); ++Index)
 	{
@@ -713,11 +719,10 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 		Lines[Index].StableSort([&](const FAAGoodsLine& A, const FAAGoodsLine& B) { return Kinds[Index].Items.IndexOfByKey(A.Item) < Kinds[Index].Items.IndexOfByKey(B.Item); });
 	}
 
-	constexpr double RowHeight = 30.0;
 	constexpr int32 MostUsers = 10;
 	const int32 Shown = FMath::Min(Scene.Users.Num(), MostUsers);
 	const double SledgeHeight = Scene.bSledge ? RowHeight + 8.0 : 0.0;
-	const double GoodsHeight = 46.0 + RowHeight * Most + SledgeHeight + 14.0;
+	const double GoodsHeight = 46.0 + Tallest + SledgeHeight + 14.0;
 	const double UsersHeight = 40.0 + RowHeight * FMath::Max(1, FMath::DivideAndRoundUp(Shown, 2)) + (Scene.Users.Num() > Shown ? RowHeight : 0.0) + 10.0;
 	const double W = FMath::Min(WindowWidth, Painter.Width() - 40.0);
 	const double H = 98.0 + GoodsHeight + UsersHeight + 38.0;
@@ -743,7 +748,11 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 			const FText Quantity = QuantityText(Line.Item, Line.Quantity);
 			const double Wide = Painter.TextIn(ColumnX + ColumnW, Top, ColumnW * 0.5, Quantity, 20.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
 			Painter.TextIn(ColumnX, Top + 1.0, ColumnW - Wide - 8.0, AAGoods::ItemName(Line.Item, /*bMany*/ true), 18.0, FAAHudPainter::Ink());
-			Top += RowHeight;
+			if (Scene.NoUse.Contains(Line.Item))
+			{
+				Painter.TextIn(ColumnX, Top + 24.0, ColumnW, NSLOCTEXT("AboveAmbient", "Store_NoUse", "nothing uses it yet"), 16.0, FAAHudPainter::Dim());
+			}
+			Top += HeightOf(Line);
 		}
 		if (Lines[Index].Num() == 0)
 		{
@@ -752,7 +761,7 @@ FBox2D AAPanels::DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene)
 	}
 	if (Scene.bSledge)
 	{
-		Painter.TextIn(Left, Y + 46.0 + RowHeight * Most + 8.0, Inner, AANightPanel::SledgeText(/*bWhereTo*/ false), 17.0, FAAHudPainter::Ink());
+		Painter.TextIn(Left, Y + 46.0 + Tallest + 8.0, Inner, AANightPanel::SledgeText(/*bWhereTo*/ false), 17.0, FAAHudPainter::Ink());
 	}
 	Y += GoodsHeight;
 
@@ -934,6 +943,41 @@ AAFuel::FHeld AAPanels::HeldIn(const UWorld& World, const FMachineScene& Scene)
 	return Recipe && Scene.View.bHasHearth ? AAFuel::HeldFor(FireOf(World, Scene.View.Type), Scene.View, *Recipe) : AAFuel::FHeld();
 }
 
+TArray<FName> AAPanels::NoUseOf(const UWorld& World, const FAAGoods& Goods)
+{
+	// Everything that something takes. It comes from data that does not change while the game runs.
+	static TSet<FName> Used;
+	if (Used.Num() == 0)
+	{
+		for (int32 Index = 0; Index < static_cast<int32>(EAAPieceType::Count); ++Index)
+		{
+			const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+			FAAGoods Takes = UAAEconomySubsystem::PriceOf(Type);
+			for (const FAARecipeView& Recipe : RecipesOf(World, Type))
+			{
+				Takes.Add(Recipe.In);
+			}
+			for (const FAAFireView::FFuel& Fuel : FireOf(World, Type).Fuels)
+			{
+				Takes.Add(Fuel.Item, 1.0);
+			}
+			for (const FAAGoodsLine& Line : Takes.Lines)
+			{
+				Used.Add(Line.Item);
+			}
+		}
+	}
+	TArray<FName> Result;
+	for (const FAAGoodsLine& Line : Goods.Lines)
+	{
+		if (!Used.Contains(Line.Item) && !FAAOrderBook::AsksFor(Line.Item))
+		{
+			Result.Add(Line.Item);
+		}
+	}
+	return Result;
+}
+
 bool AAPanels::GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out)
 {
 	const UAABuildSubsystem* Build = World.GetSubsystem<UAABuildSubsystem>();
@@ -945,6 +989,7 @@ bool AAPanels::GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out)
 		return false;
 	}
 	Out.Name = AABuild::DisplayName(EAAPieceType::Store);
+	Out.NoUse = NoUseOf(World, Out.Goods);
 	const UAAEconomySubsystem* Economy = World.GetSubsystem<UAAEconomySubsystem>();
 	Out.bSledge = Economy && Economy->GetStationStore() == PieceId;
 	for (const FAAPiece& Other : Build->GetPieces())

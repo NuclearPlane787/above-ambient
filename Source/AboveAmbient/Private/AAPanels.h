@@ -94,6 +94,7 @@ namespace AAPanels
 		struct FUser { FText Name; FAAMachineView View; };
 		TArray<FUser> Users;
 		bool bSledge = false;             // the station's store: the morning sledge comes here
+		TArray<FName> NoUse;              // of its goods, those that nothing in the game takes yet
 	};
 
 	/** A place in a window that does something when it is clicked. */
@@ -136,6 +137,8 @@ namespace AAPanels
 	/** What Held is for a scene of which the rest is known. */
 	AAFuel::FHeld HeldIn(const UWorld& World, const FMachineScene& Scene);
 	bool GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out);
+	/** Of these goods, those that nothing in the game takes yet: no recipe, no fire, no price of a piece, no order of the survey. */
+	TArray<FName> NoUseOf(const UWorld& World, const FAAGoods& Goods);
 	/** "Press", or "Press 2" for the second one that was placed. Asks the game. */
 	FText MachineName(const UWorld& World, int32 PieceId);
 

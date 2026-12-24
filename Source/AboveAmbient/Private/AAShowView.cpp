@@ -384,6 +384,7 @@ bool AAShowView::MakeStore(const UWorld& World, const FString& Name, AAPanels::F
 			Out.Users.Add({ FText::Format(FText::FromString(TEXT("{0} {1}")), Machine.Name, FText::AsNumber(More)), Machine.View });
 		}
 	}
+	Out.NoUse = AAPanels::NoUseOf(World, Out.Goods);
 	return true;
 }
 

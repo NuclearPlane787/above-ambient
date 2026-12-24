@@ -16,6 +16,7 @@
 #include "AANightRules.h"
 #include "AANightScenes.h"
 #include "AANightSubsystem.h"
+#include "AAOrders.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -673,6 +674,41 @@ bool FAAPanelStoreTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("400 kg clay"), Shows(Painter, TEXT("400 kg")) && Shows(Painter, TEXT("clay")));
 	TestTrue(TEXT("27 bricks"), Shows(Painter, TEXT("27")) && Shows(Painter, TEXT("bricks")));
 	TestTrue(TEXT("half a kilogram of coal"), Shows(Painter, TEXT("0.5 kg")));
+	TestFalse(TEXT("all of that is good for something"), Shows(Painter, TEXT("nothing uses it")));
+	// Slag is left over with every bloom, and lies there. What of all goods nothing takes: no recipe, no fire, no price, no order.
+	FAAGoods Everything;
+	FAAGoods Takes;
+	for (const FName Item : AAGoods::AllItems())
+	{
+		Everything.Add(Item, 5.0);
+	}
+	for (int32 Index = 0; Index < static_cast<int32>(EAAPieceType::Count); ++Index)
+	{
+		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+		Takes.Add(UAAEconomySubsystem::PriceOf(Type));
+		for (const FAARecipeView& Recipe : Stage.Heat->GetRecipesFor(Type))
+		{
+			Takes.Add(Recipe.In);
+		}
+		for (const FAAFireView::FFuel& Fuel : Stage.Heat->GetFireOf(Type).Fuels)
+		{
+			Takes.Add(Fuel.Item, 1.0);
+		}
+	}
+	const TArray<FName> NoUse = NoUseOf(*Stage.World.Get(), Everything);
+	for (const FName Item : AAGoods::AllItems())
+	{
+		TestEqual(TEXT("nothing uses ") + Item.ToString(), NoUse.Contains(Item), Takes.Count(Item) == 0.0 && !FAAOrderBook::AsksFor(Item));
+	}
+	TestTrue(TEXT("frames are asked for, slag isn't"), FAAOrderBook::AsksFor(TEXT("frame")) && !FAAOrderBook::AsksFor(TEXT("slag")) && NoUse.Contains(TEXT("slag")));
+	Stage.Heat->PutGoods(Store, { { TEXT("slag"), 95.0 } });
+	Painter = Stage.Draw();
+	FVector2D Slag;
+	FVector2D Note;
+	if (TestTrue(TEXT("95 kg slag, and what it is for"), Shows(Painter, TEXT("95 kg")) && FindText(Painter, TEXT("slag"), Slag) && FindText(Painter, TEXT("nothing uses it yet"), Note)))
+	{
+		TestTrue(TEXT("right under it"), Note.Y > Slag.Y + 15.0 && Note.Y < Slag.Y + 30.0 && FMath::Abs(Note.X - Slag.X) < 100.0);
+	}
 	// The sledge comes to one store: the station's, or without a station the first that was placed.
 	TestTrue(TEXT("the sledge comes here"), Shows(Painter, *AANightPanel::SledgeText(false).ToString()) && Shows(Painter, TEXT("Every morning at 07:30 the sledge brings 900 kg timber")));
 	const int32 Shed = Stage.Place(EAAPieceType::Store, FIntVector(24, 20, 0));
