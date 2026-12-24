@@ -198,9 +198,10 @@ TArray<FAAEveningAct> FAAEvening::PlanOf(const FAAEveningChoice& Choice)
 	const FIntVector Across(0, F, 0);
 	const int32 Wide = Size.X * F;
 	const int32 Deep = Size.Y * F;
-	// From here he sees and reaches every place in the hut. No machine will stand on it.
+	// From here he sees and reaches every place in the hut, also those beside a crusher that is higher than his
+	// eyes. No machine will stand on it.
 	const double MiddleX = Site.X + Wide * 0.5;
-	const double MiddleY = Site.Y + 3.5;
+	const double MiddleY = Site.Y + 4.5;
 
 	FPlanner He;
 	if (bTwo)
@@ -255,17 +256,10 @@ TArray<FAAEveningAct> FAAEvening::PlanOf(const FAAEveningChoice& Choice)
 	{
 		He.Put(EAAPieceType::Press, FIntVector(bTwo ? 3 : 4, 0, 0));
 	}
-	if (bBetween)
-	{
-		// From the middle of the hut the crusher hides the corners beside it.
-		He.WalkTo(Site.X + Wide - 1.5, Site.Y + 4.5);
-	}
 	He.Put(EAAPieceType::Assembler, FIntVector(Wide - 3, 0, 0));
 	if (bBetween)
 	{
-		He.WalkTo(Site.X + 1.5, Site.Y + 4.5);
 		He.Put(EAAPieceType::Kiln, FIntVector(0, 0, 0));
-		He.WalkTo(MiddleX, MiddleY);
 	}
 	else
 	{
