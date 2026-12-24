@@ -208,6 +208,13 @@ bool FAAMenuKeysTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A click beside the window closes it"), !Windows.IsOpen() && InHand(EAAPieceType::Kiln));
 	TestEqual(TEXT("Still nothing built"), Rig.Build->GetPieces().Num(), 0);
 
+	// The mouse pointer starts in the middle of the screen: on no tile, on any screen.
+	for (const FVector2D& Screen : Screens)
+	{
+		const double Wide = Screen.X * 1080.0 / Screen.Y;
+		TestTrue(FString::Printf(TEXT("%.0f x %.0f: nothing is chosen by opening the menu"), Screen.X, Screen.Y), FAABuildMenuLayout(Wide).FindTile(FVector2D(Wide * 0.5, 540.0)) == nullptr);
+	}
+
 	// The player can walk with the menu open.
 	Rig.Tap(EKeys::B);
 	const FVector Before = Rig.Controller->GetPawn()->GetActorLocation();

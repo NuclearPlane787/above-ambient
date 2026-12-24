@@ -35,8 +35,10 @@ FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide)
 	const double SecondRow = bNarrow ? 436.0 : 384.0;
 	const double Tall = 2.0 * Padding + TitleHeight + 2.0 * (HeadingHeight + Gap) + FirstRow + SecondRow + RemoveHeight + 4.0;
 
+	// A little below the middle: the messages at the top stay free, and the mouse pointer starts between the rows,
+	// not on a tile.
 	const double Left = (ScreenWide - Inside) * 0.5;
-	const double Top = FMath::Max(8.0, (1080.0 - Tall) * 0.5);
+	const double Top = FMath::Clamp((1080.0 - Tall) * 0.5 + 28.0, 8.0, FMath::Max(8.0, 1080.0 - 8.0 - Tall));
 	Panel = FBox2D(FVector2D(Left - Padding, Top), FVector2D(Left + Inside + Padding, Top + Tall));
 
 	double X = Left;
@@ -430,8 +432,8 @@ namespace AAToolLine
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
 			const bool bChosen = Tool.GetSlot() == Index + 1;
-			const FLinearColor Color = bChosen ? FAAHudPainter::Accent() : FAAHudPainter::Dim();
-			Painter.Frame(X, Y, KeySize, KeySize, bChosen ? 2.0 : 1.0, bChosen ? Color : FAAHudPainter::Fade(Color, 0.6));
+			const FLinearColor Color = bChosen ? FAAHudPainter::Accent() : FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.78);
+			Painter.Frame(X, Y, KeySize, KeySize, bChosen ? 2.0 : 1.0, bChosen ? Color : FAAHudPainter::Fade(Color, 0.7));
 			Painter.Text(X + KeySize * 0.5, Y + 2.0, Index < UAABuildToolComponent::NumSlots ? FText::AsNumber(Index + 1) : EKeys::B.GetDisplayName(false), Size, Color, EAAAlign::Center, bChosen);
 			X += KeySize + 7.0;
 			X += Painter.Text(X, Y + 2.0, Names[Index], Size, Color) + Between;

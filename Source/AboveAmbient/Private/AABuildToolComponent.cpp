@@ -4,6 +4,7 @@
 #include "AAEconomySubsystem.h"
 #include "AAEnvironment.h"
 #include "AAGameSettings.h"
+#include "AAMachineModels.h"
 #include "AAPieceRenderer.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -12,6 +13,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/Pawn.h"
@@ -985,6 +987,41 @@ void UAABuildToolComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 // The ghost
 // ---------------------------------------------------------------------------------------------
 
+namespace AAPlacing
+{
+	/** The ghost of a model is this much larger than the machine, so that it does not flicker against one it covers. */
+	constexpr double GhostScale = 1.01;
+
+	/** The meshes and places of a piece that is drawn by a model; empty for boxes, and if the models are not built. */
+	void GetModelMeshes(const FAAPiece& Piece, TArray<TPair<UStaticMesh*, FTransform>>& Out)
+	{
+		Out.Reset();
+		const FName Name = AABuild::ModelName(Piece.Type);
+		const FAAMachineModels& Models = FAAMachineModels::Get();
+		const FAAMachineModel* Model = Name.IsNone() || !Models.IsAvailable() ? nullptr : Models.Find(Name);
+		if (Model == nullptr)
+		{
+			return;
+		}
+		TArray<FAAMachineMesh> Meshes;
+		AAMachine::GetMeshes(*Model, Piece.Origin, Piece.Rotation, Meshes);
+		const FAAGridBox Cells = AABuild::GetCells(Piece);
+		const FVector Middle = AABuild::GridToWorld((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		const FTransform Larger(FQuat::Identity, Middle * (1.0 - GhostScale), FVector(GhostScale));
+		for (const FAAMachineMesh& Mesh : Meshes)
+		{
+			UObject* Loaded = Mesh.Mesh.ResolveObject();
+			UStaticMesh* Asset = Cast<UStaticMesh>(Loaded ? Loaded : Mesh.Mesh.TryLoad());
+			if (Asset == nullptr)
+			{
+				Out.Reset();  // half a machine misleads more than boxes
+				return;
+			}
+			Out.Emplace(Asset, Mesh.Transform * Larger);
+		}
+	}
+}
+
 int32 UAABuildToolComponent::GetVisibleGhostParts() const
 {
 	int32 Count = 0;
@@ -1027,6 +1064,7 @@ UStaticMeshComponent* UAABuildToolComponent::GetGhostComponent(TArray<TObjectPtr
 		Component->SetMobility(EComponentMobility::Movable);
 		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Component->SetCastShadow(false);
+		Component->SetForceDisableNanite(true);  // Nanite draws nothing one can see through
 		Component->SetupAttachment(GhostActor->GetRootComponent());
 		Component->RegisterComponent();
 		List.Add(Component);
@@ -1102,10 +1140,10 @@ void UAABuildToolComponent::UpdateGhost()
 	Paint(RedMaterial, FLinearColor(0.280f, 0.012f, 0.010f), 0.42f);
 	Paint(FrontMaterial, FLinearColor(0.420f, 0.230f, 0.030f), 0.90f);
 
-	auto Show = [this](TArray<TObjectPtr<UStaticMeshComponent>>& List, int32 Index, EAAPartMesh Mesh, const FTransform& Transform, UMaterialInterface* Material)
+	auto Show = [this](TArray<TObjectPtr<UStaticMeshComponent>>& List, int32 Index, UStaticMesh* Mesh, const FTransform& Transform, UMaterialInterface* Material)
 	{
 		UStaticMeshComponent* Component = GetGhostComponent(List, Index);
-		Component->SetStaticMesh(AAAPieceRenderer::LoadPartMesh(Mesh));
+		Component->SetStaticMesh(Mesh);
 		if (Material)
 		{
 			Component->SetMaterial(0, Material);
@@ -1117,14 +1155,28 @@ void UAABuildToolComponent::UpdateGhost()
 	int32 UsedFront = 0;
 	auto ShowPiece = [&](const FAAPiece& Piece, UMaterialInterface* Material)
 	{
+		TArray<TPair<UStaticMesh*, FTransform>> Meshes;
+		AAPlacing::GetModelMeshes(Piece, Meshes);
+		for (const TPair<UStaticMesh*, FTransform>& Mesh : Meshes)
+		{
+			Show(GhostParts, Used++, Mesh.Key, Mesh.Value, Material);
+		}
 		TArray<FAAPiecePart> Parts;
-		AABuild::GetParts(Piece, Parts);
+		if (Meshes.Num() == 0)
+		{
+			AABuild::GetParts(Piece, Parts);
+		}
 		for (const FAAPiecePart& Part : Parts)
 		{
+			// A piece that is to be placed is shown without its door leaf or vent: the hole says where they will be.
+			if (Part.Moves() && !bRemoving)
+			{
+				continue;
+			}
 			// A touch larger than the real part, so the ghost does not flicker against a piece it covers.
 			FTransform Transform = AAAPieceRenderer::PartTransform(Part);
 			Transform.SetScale3D(Transform.GetScale3D() + FVector(0.02));
-			Show(GhostParts, Used++, Part.Mesh, Transform, Material);
+			Show(GhostParts, Used++, AAAPieceRenderer::LoadPartMesh(Part.Mesh), Transform, Material);
 		}
 		if (!bRemoving && AAPlacing::HasFront(Piece.Type))
 		{
@@ -1132,7 +1184,7 @@ void UAABuildToolComponent::UpdateGhost()
 			AAPlacing::GetFrontArrow(Piece, Arrow);
 			for (const FTransform& Strip : Arrow)
 			{
-				Show(FrontParts, UsedFront++, EAAPartMesh::Cube, Strip, FrontMaterial);
+				Show(FrontParts, UsedFront++, AAAPieceRenderer::LoadPartMesh(EAAPartMesh::Cube), Strip, FrontMaterial);
 			}
 		}
 	};

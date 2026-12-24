@@ -8,6 +8,7 @@
 #include "AAGameSettings.h"
 #include "AAGoods.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAMachineModels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 
@@ -850,6 +851,59 @@ bool FAAToolReasonsTest::RunTest(const FString& Parameters)
 				FVector::DotProduct(Out, Front) > HalfDepth && FVector::DotProduct(Out, Front) < HalfDepth + 1.2 && FMath::Abs(Out.X * Front.Y + Out.Y * Front.X) < 0.01);
 		}
 		Rig.Tap(EKeys::R);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolGhostTest, "AboveAmbient.Tool.TheGhostHasTheShape", AATests::Flags)
+bool FAAToolGhostTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 100.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	UAABuildToolComponent* Tool = Rig.Tool;
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(0, 0, 0)));
+	Rig.WalkTo(2.0, -4.0);
+	Rig.LookAt(2.0, 2.0, 0.0);
+	for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
+	{
+		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+		if (!UAAEconomySubsystem::CanBeBuilt(Type))
+		{
+			continue;
+		}
+		const FString Name = AABuild::TypeId(Type);
+		Tool->SelectPiece(Type);
+		Rig.Wait(0.1);
+		if (!TestTrue(Name + TEXT(" follows the crosshair"), Tool->HasCandidate()))
+		{
+			continue;
+		}
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(Tool->GetCandidate(), Parts);
+		int32 Fixed = 0;
+		for (const FAAPiecePart& Part : Parts)
+		{
+			Fixed += Part.Moves() ? 0 : 1;
+		}
+		const FAAMachineModels& Models = FAAMachineModels::Get();
+		const FAAMachineModel* Model = Models.IsAvailable() ? Models.Find(AABuild::ModelName(Type)) : nullptr;
+		TestEqual(Name + TEXT(": a machine by its model, a door and a vent as holes"), Tool->GetVisibleGhostParts(), Model ? 1 + Model->Parts.Num() : Fixed);
+		TestEqual(Name + TEXT(": only what has an opening leaves something out"), Fixed < Parts.Num(), AABuild::HasOpening(Type));
+	}
+
+	// In red over a piece that is to be removed, with everything it has.
+	const int32 DoorId = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::DoorWall, FIntVector(0, 0, 0), 3));
+	Rig.Tap(EKeys::Seven);
+	Rig.LookAt(2.0, 0.0, 3.0);
+	const FAAPiece* Door = Tool->GetRemoveTargetId() == DoorId ? Rig.Build->FindPiece(DoorId) : nullptr;
+	if (TestTrue(TEXT("The wall with the door can be removed"), Door && Door->Type == EAAPieceType::DoorWall))
+	{
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(*Door, Parts);
+		TestEqual(TEXT("All of it is marked"), Tool->GetVisibleGhostParts(), Parts.Num());
 	}
 	return true;
 }

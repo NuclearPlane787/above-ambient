@@ -35,7 +35,7 @@ void AAShowMenu::Apply(AAAPlayerController* Player)
 		const FVector At = AABuild::WorldToGrid(Pawn->GetActorLocation()) + Left * 5.0;
 		const int32 StoreId = Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(FMath::RoundToInt32(At.X - 1.0), FMath::RoundToInt32(At.Y - 1.0), 0)));
 		UE_CLOG(StoreId == 0, LogAboveAmbient, Warning, TEXT("AAShowMenu: no room for a store"));
-		if (Text == TEXT("poor"))
+		if (StoreId != 0 && Text == TEXT("poor"))
 		{
 			Heat->PutGoods(StoreId, FAAGoods({ { TEXT("timber"), 41.0 }, { TEXT("brick"), 6.0 }, { TEXT("iron_rod"), 3.0 } }));
 		}
