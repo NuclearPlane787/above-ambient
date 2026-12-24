@@ -1,19 +1,26 @@
-// The look of frost on a machine, for M_Machine. It takes the place of the lines that work out `f` in unreal/material.py.
-// Tested outside Unreal on the exported crusher, kiln, press, bloomery, steam engine and water intake: docs/specs/004/*.jpg
+// The look of frost on a machine. unreal/material.py puts this text into the code of M_Machine, after soot and before heat.
+// Made and tested outside Unreal first, on the exported crusher, kiln, press, bloomery, steam engine and water intake: docs/specs/004/*.jpg
 //
 // Uses from SHADE     c (paint, after soot), rough, metal, Clean, FrostK, Frost, rib, OutRoughness, OutMetallic
-// New inputs          FrostTex   T_Frost.png as a texture object, linear, no compression that blurs it, repeating, with mips
+//                     PosX, PosY, TurnX, TurnY   how far the place (cm) and the normal change from one pixel to the next, in the world's axes; taken before the branch, as gradients are not allowed inside
+// Inputs              FrostTex   T_Frost.png as a texture object, linear, not compressed, repeating, with mips
 //                     Cm         local position in cm, shifted per instance like Noise
 //                     LocalN     the surface normal in the same space as Cm
 //                     Up         the world normal's z
 //                     Facing     dot(world normal, direction to the camera)
 //                     Depth      metres from the camera
-// New output          OutHeight  metres of ice on the surface, for a bump that fades out by 7 m. Leave it out if it costs too much
+// Output              OutHeight  metres of ice on the surface, 0 without frost; SHADE makes a bump of it, which fades out by 7 m
+#define FROST_LOCAL(v) DFMultiplyVector(v, GetWorldToInstanceDF(Parameters))
+BRANCH
 if (Frost > 0.001) {
-  float3 w = LocalN * LocalN; w *= w; w /= w.x + w.y + w.z; float3 p = Cm / 17.0;                      // seen from three sides; the picture repeats every 17 cm
-  float3 T = Texture2DSample(FrostTex, FrostTexSampler, p.yz).rgb * w.x + Texture2DSample(FrostTex, FrostTexSampler, p.xz).rgb * w.y + Texture2DSample(FrostTex, FrostTexSampler, p.xy).rgb * w.z;
   float far = saturate((Depth - 1.0) / 9.0), rim = pow(1.0 - saturate(Facing), 3.0);                   // crystals show close by, from 10 m on the frost is even
-  float bend = length(fwidth(LocalN)) / max(length(fwidth(Cm)) / 100.0, 1e-5);                         // how sharply the surface turns, radians a metre: bevels, bolts, thin rods
+  float3 T = 0.5;
+  BRANCH
+  if (far < 1.0) {                                                                                     // seen from three sides, those that count; the picture repeats every 17 cm
+    float3 w = LocalN * LocalN; w *= w; w /= w.x + w.y + w.z; float3 p = Cm / 17.0, px = FROST_LOCAL(PosX) / 17.0, py = FROST_LOCAL(PosY) / 17.0;
+    T = Texture2DSampleGrad(FrostTex, FrostTexSampler, p.yz, px.yz, py.yz).rgb * w.x + Texture2DSampleGrad(FrostTex, FrostTexSampler, p.xz, px.xz, py.xz).rgb * w.y + Texture2DSampleGrad(FrostTex, FrostTexSampler, p.xy, px.xy, py.xy).rgb * w.z;
+  }
+  float bend = length(abs(TurnX) + abs(TurnY)) / max(length(abs(PosX) + abs(PosY)) / 100.0, 1e-5);       // how sharply the surface turns, radians a metre: bevels, bolts, thin rods
   float edge = smoothstep(12.0, 55.0, bend) * (1.0 - smoothstep(10.0, 24.0, Depth));
   float load = Frost * FrostK * (0.80 + 0.20 * Clean) * (1.0 - 0.5 * rib);                             // less in sheltered corners and on the ribs of a belt
   float ice = saturate(load * (1.0 + 0.25 * saturate(Up)) + (0.5 - T.r) * 0.88 * (1.0 - far) * load * (1.15 - load));
@@ -25,4 +32,3 @@ if (Frost > 0.001) {
   float dull = smoothstep(0.0, 0.35, load); OutRoughness = lerp(lerp(rough, 0.84, dull), 0.25, T.b * ice * (1.0 - far)); OutMetallic = metal * (1.0 - 0.95 * dull);      // enamel and steel go matt, a few crystals glitter
   OutHeight = (settled * 0.0010 + T.g * 0.0006 * ice) * (1.0 - saturate(Depth / 7.0));
 }
-// If the compiler refuses gradients inside the branch: work out ddx and ddy of p, Cm and LocalN before it, and sample with Texture2DGrad.
