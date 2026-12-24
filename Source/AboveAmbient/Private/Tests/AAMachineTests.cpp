@@ -211,7 +211,8 @@ bool FAAMachineDescriptionsTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("%s: moving parts"), Row.Name), Real->Parts.Num(), Row.Parts);
 		TestTrue(FString::Printf(TEXT("%s: its fire"), Row.Name), Real->bHasFire == (Row.Fire > 0.0) && FMath::Abs(Real->Fire.Z - Row.Fire) < 0.01);
 		TestTrue(FString::Printf(TEXT("%s: the light of its fire stands before it"), Row.Name), !Real->bHasFire
-			|| (Real->Fire.Y > Real->Size.Max.Y + 0.3 && Real->Fire.Y < Real->Size.Max.Y + 0.6 && Real->Fire.X > Real->Size.Min.X && Real->Fire.X < Real->Size.Max.X));
+			|| (Real->Fire.Y > Real->Size.Max.Y + 0.05 && Real->Fire.Y < Real->Size.Max.Y + 0.2 && Real->Fire.X > Real->Size.Min.X && Real->Fire.X < Real->Size.Max.X));
+		TestTrue(FString::Printf(TEXT("%s: and shines away from it"), Row.Name), !Real->bHasFire || Real->FireWay.Equals(FVector::YAxisVector));
 		// Models built before there was ice have none. A crate never has any.
 		TestTrue(FString::Printf(TEXT("%s: icicles above frost 0.7"), Row.Name), !Real->HasIce() || (Real->IceAbove == 0.7 && Real->Name != TEXT("crate")));
 		int32 Goods = 0;
@@ -819,6 +820,7 @@ namespace AAMachineTests
 		Mill.Ice = Shape(TEXT("Cone"));
 		Mill.bHasFire = true;
 		Mill.Fire = FVector(0.5, 3.2, 0.6);
+		Mill.FireWay = FVector::YAxisVector;
 		Mill.Collision = { FBox(FVector(0.0, 0.0, 0.0), FVector(2.0, 3.0, 1.9)), FBox(FVector(0.2, 0.3, 1.9), FVector(0.9, 1.2, 2.5)) };
 		FAAMachinePart Wheel;
 		Wheel.Name = TEXT("wheel");
@@ -1620,39 +1622,46 @@ bool FAAMachineFireLightTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("no light where no fire is"), Renderer->GetFireLight(20) == 0.0 && Renderer->GetFireLight(19) == 0.0);
 	TestTrue(TEXT("others got them"), CountLights(1, 18) >= Lights - 1);
 
-	// A light stands before its machine. Behind a wall or inside another machine it would be lost: then it stands above.
+	// A light shines out of the fire's door. Behind a wall or inside another machine it would be lost: then it shines up from above.
 	const FAAPlacedMachine Alone[] = { { 7, TEXT("mill"), FIntVector(10, 0, 0), 0 } };
+	const FAAPlacedMachine Turned[] = { { 7, TEXT("mill"), FIntVector(10, 0, 0), 1 } };
 	const FAAPlacedMachine Crowded[] = { { 7, TEXT("mill"), FIntVector(10, 0, 0), 0 }, { 8, TEXT("box"), FIntVector(10, 3, 0), 0 } };
 	Renderer->ShowMachines(Alone);
 	Burning.Heat = 0.5;
 	Renderer->SetNumbers(7, Burning);
 	World.Tick(2);
-	FVector At = FVector::ZeroVector;
-	Renderer->GetFireLight(7, &At);
-	const FVector Before7(1050.0, 320.0, 60.0);
-	const FBox Above7(FVector(1000.0, 0.0, 200.0), FVector(1200.0, 300.0, 300.0));
-	TestTrue(TEXT("the light stands before the machine"), At.Equals(Before7, 0.01));
+	auto ShinesOut = [Renderer](const FVector& From, const FVector& Way)
+	{
+		FRay Light;
+		return Renderer->GetFireLight(7, &Light) > 0.0 && Light.Origin.Equals(From, 0.01) && (Light.Direction | Way) > 0.95 && Light.Direction.Z < 0.0;
+	};
+	auto ShinesUp = [Renderer]()
+	{
+		FRay Light;
+		return Renderer->GetFireLight(7, &Light) > 0.0 && FBox(FVector(1000.0, 0.0, 200.0), FVector(1200.0, 300.0, 300.0)).IsInside(Light.Origin) && Light.Direction.Z > 0.999;
+	};
+	const FVector Door(1050.0, 320.0, 60.0);
+	TestTrue(TEXT("the light comes out of the door"), ShinesOut(Door, FVector::YAxisVector));
 	AStaticMeshActor* Wall = World.Get()->SpawnActor<AStaticMeshActor>(FVector(1100.0, 310.0, 150.0), FRotator::ZeroRotator);
 	Wall->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
 	Wall->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
 	Wall->SetActorScale3D(FVector(6.0, 0.1, 3.0));
 	Renderer->ShowMachines(Alone);
 	World.Tick(2);
-	Renderer->GetFireLight(7, &At);
-	TestTrue(TEXT("a wall is there: above the machine"), Above7.IsInside(At));
+	TestTrue(TEXT("a wall is there: up from the machine"), ShinesUp());
 	Wall->Destroy();
 	Renderer->ShowMachines(Alone);
 	World.Tick(2);
-	Renderer->GetFireLight(7, &At);
-	TestTrue(TEXT("the wall is gone: before it again"), At.Equals(Before7, 0.01));
+	TestTrue(TEXT("the wall is gone: out of the door again"), ShinesOut(Door, FVector::YAxisVector));
 	Renderer->ShowMachines(Crowded);
 	World.Tick(2);
-	Renderer->GetFireLight(7, &At);
-	TestTrue(TEXT("another machine is there: above it"), Above7.IsInside(At));
+	TestTrue(TEXT("another machine is there: up from this one"), ShinesUp());
 	Renderer->ShowMachines(Alone);
 	World.Tick(2);
-	Renderer->GetFireLight(7, &At);
-	TestTrue(TEXT("and gone again"), At.Equals(Before7, 0.01));
+	TestTrue(TEXT("and gone again"), ShinesOut(Door, FVector::YAxisVector));
+	Renderer->ShowMachines(Turned);
+	World.Tick(2);
+	TestTrue(TEXT("turned by a quarter: out of the door to the south"), ShinesOut(FVector(980.0, 50.0, 60.0), -FVector::XAxisVector));
 
 	Renderer->RemoveAllMachines();
 	TestEqual(TEXT("no lights without machines"), CountLights(1, 20), 0);

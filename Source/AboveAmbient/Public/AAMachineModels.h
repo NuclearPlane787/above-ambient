@@ -68,8 +68,9 @@ struct FAAMachineModel
 	FSoftObjectPath Ice;
 	/** They hang above this much frost. Their material lets them grow from here to 1. */
 	double IceAbove = 0.7;
-	/** Where the light of its fire stands: a little before the machine, at its fire door or between two of them. */
+	/** Where the light of its fire comes out, just before the machine at its fire door or between two of them, and which way it shines. */
 	FVector Fire = FVector::ZeroVector;
+	FVector FireWay = FVector::ZeroVector;
 	bool bHasFire = false;
 
 	bool HasIce() const { return Ice.IsValid(); }

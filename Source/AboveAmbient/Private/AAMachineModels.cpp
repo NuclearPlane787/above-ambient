@@ -366,8 +366,9 @@ namespace
 	{
 		// The doors a fire shines through, by the names that Art/machines gives them.
 		static const TCHAR* const Doors[] = { TEXT("door"), TEXT("hearth"), TEXT("left fire mouth"), TEXT("right fire mouth") };
-		// So far before the machine that nothing of it stands in the light, and its front is lit and not burnt out.
-		constexpr double Before = 0.45;
+		// So close that nothing of the machine stands in the light. It shines away from the machine: the stones
+		// round a door would be brighter than the fire in it.
+		constexpr double Before = 0.1;
 		int32 Count = 0;
 		for (const FAAMachinePort& Port : Model.Ports)
 		{
@@ -378,12 +379,14 @@ namespace
 					const FVector Way(Port.Facing);
 					const double Front = (Way | Model.Size.GetCenter()) + (Way.GetAbs() | Model.Size.GetExtent());
 					Model.Fire += Port.At + Way * (Front + Before - (Way | Port.At));
+					Model.FireWay += Way;
 					++Count;
 				}
 			}
 		}
 		Model.bHasFire = Count > 0;
 		Model.Fire /= FMath::Max(Count, 1);
+		Model.FireWay.Normalize();
 	}
 
 	bool ReadMachineModel(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, FName Name, FAAMachineModel& Out)

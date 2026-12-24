@@ -3,8 +3,8 @@
 #include "AboveAmbient.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/InstancedStaticMeshComponent.h"
-#include "Components/PointLightComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/HitResult.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -37,6 +37,9 @@ namespace
 
 	/** How far the light of a fire reaches. PLACEHOLDER number. */
 	constexpr float MachineFireReachCm = 1200.0f;
+	/** It fades out towards this angle from its middle, which looks a little down to the floor. */
+	constexpr float MachineFireConeDegrees = 80.0f;
+	constexpr double MachineFireDownDegrees = 15.0;
 	/** The last of the lights fades out over this share of its distance before another fire gets it, so that none jumps. */
 	constexpr double MachineFireFadeShare = 0.2;
 
@@ -289,7 +292,7 @@ void AAAMachineRenderer::ShowMachines(TConstArrayView<FAAPlacedMachine> Placed)
 	// A wall may have come or gone before a fire.
 	for (TPair<int32, FMachine>& Pair : Machines)
 	{
-		Pair.Value.FireLightAt.Reset();
+		Pair.Value.FireShines.Reset();
 		if (Pair.Value.SentNumbers.Heat > 0.0)
 		{
 			FiresChanged(Pair.Value);
@@ -360,7 +363,7 @@ bool AAAMachineRenderer::MoveMachine(int32 PieceId, const FIntVector& Origin, ui
 	Machine->Lift = Lift;
 	Machine->Whole = AAMachine::MachineTransform(Origin, Machine->Set->Model->Cells, QuarterTurns, Lift);
 	PlaceMachine(*Machine);
-	Machine->FireLightAt.Reset();
+	Machine->FireShines.Reset();
 	FiresChanged(*Machine);
 
 	TArray<FBox> ModelBoxes;
@@ -582,7 +585,7 @@ void AAAMachineRenderer::FiresChanged(const FMachine& Machine)
 	}
 }
 
-FVector AAAMachineRenderer::FindFireLightPlace(const FMachine& Machine) const
+FRay AAAMachineRenderer::FindFireLight(const FMachine& Machine) const
 {
 	const FAAMachineModel& Model = *Machine.Set->Model;
 	const FVector Inside(Model.Cells.X * 0.5, Model.Cells.Y * 0.5, Model.Fire.Z);
@@ -596,9 +599,13 @@ FVector AAAMachineRenderer::FindFireLightPlace(const FMachine& Machine) const
 		bTaken = BoxPieces[Index] != Machine.PieceId && Boxes->GetInstanceTransform(Index, Box)
 			&& FBox::BuildAABB(Box.GetLocation(), Box.GetScale3D() * (0.5 * AAMachine::CellCm)).IsInsideOrOn(Before);
 	}
-	// Above it at its front corner: flues, chimneys and lifts stand further back.
+	if (!bTaken)
+	{
+		return FRay(Before, Machine.Whole.TransformVectorNoScale(Model.FireWay) - FVector(0.0, 0.0, FMath::Tan(FMath::DegreesToRadians(MachineFireDownDegrees))));
+	}
+	// Up from its front corner: flues, chimneys and lifts stand further back.
 	const FVector Above(Model.Cells.X - 0.25, Model.Cells.Y - 0.25, Model.Cells.Z + 0.15);
-	return bTaken ? Machine.Whole.TransformPosition(Above * AAMachine::CellCm) : Before;
+	return FRay(Machine.Whole.TransformPosition(Above * AAMachine::CellCm), FVector::UpVector);
 }
 
 void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
@@ -609,7 +616,7 @@ void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 		double DistanceCm = 0.0;
 		int32 PieceId = 0;
 		double Candela = 0.0;
-		FVector At = FVector::ZeroVector;
+		FRay Shines;
 	};
 	TArray<FFire, TInlineAllocator<64>> Fires;
 	for (TPair<int32, FMachine>& Pair : Machines)
@@ -617,12 +624,12 @@ void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 		FMachine& Machine = Pair.Value;
 		if (Machine.Set->Model->bHasFire && Machine.SentNumbers.Heat > 0.0)
 		{
-			if (!Machine.FireLightAt.IsSet())
+			if (!Machine.FireShines.IsSet())
 			{
-				Machine.FireLightAt = FindFireLightPlace(Machine);
+				Machine.FireShines = FindFireLight(Machine);
 			}
-			const FVector At = Machine.FireLightAt.GetValue();
-			Fires.Add({ Eye.bValid ? FVector::Dist(At, Eye.Location) : 0.0, Pair.Key, Machine.SentNumbers.Heat * FullFireCandela, At });
+			const FRay& Shines = Machine.FireShines.GetValue();
+			Fires.Add({ Eye.bValid ? FVector::Dist(Shines.Origin, Eye.Location) : 0.0, Pair.Key, Machine.SentNumbers.Heat * FullFireCandela, Shines });
 		}
 	}
 	Fires.Sort([](const FFire& A, const FFire& B) { return A.DistanceCm != B.DistanceCm ? A.DistanceCm < B.DistanceCm : A.PieceId < B.PieceId; });
@@ -657,12 +664,14 @@ void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 		}
 		if (Index == INDEX_NONE)
 		{
-			UPointLightComponent* New = NewObject<UPointLightComponent>(this);
+			USpotLightComponent* New = NewObject<USpotLightComponent>(this);
 			New->SetMobility(EComponentMobility::Movable);
 			New->SetupAttachment(RootComponent);
 			New->IntensityUnits = ELightUnits::Candelas;
 			New->SetLightColor(FLinearColor(1.0f, 0.55f, 0.22f));
 			New->SetAttenuationRadius(MachineFireReachCm);
+			New->SetOuterConeAngle(MachineFireConeDegrees);
+			New->SetInnerConeAngle(0.0f);
 			New->SetSourceRadius(12.0f);
 			New->SetCastShadows(true);
 			New->RegisterComponent();
@@ -670,11 +679,8 @@ void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 			Index = FireLightPieces.Add(0);
 		}
 		FireLightPieces[Index] = Fire.PieceId;
-		UPointLightComponent* Light = FireLights[Index];
-		if (Light->GetComponentLocation() != Fire.At)
-		{
-			Light->SetWorldLocation(Fire.At);
-		}
+		USpotLightComponent* Light = FireLights[Index];
+		Light->SetWorldLocationAndRotation(Fire.Shines.Origin, Fire.Shines.Direction.ToOrientationQuat());
 		if (FMath::Abs(Light->Intensity - Fire.Candela) > 0.005 * FullFireCandela || Fire.Candela <= 0.0)
 		{
 			Light->SetIntensity(static_cast<float>(Fire.Candela));
@@ -867,16 +873,16 @@ bool AAAMachineRenderer::GetDrawnNumbers(int32 PieceId, int32 MeshIndex, float (
 	return true;
 }
 
-double AAAMachineRenderer::GetFireLight(int32 PieceId, FVector* OutAt) const
+double AAAMachineRenderer::GetFireLight(int32 PieceId, FRay* OutShines) const
 {
 	const int32 Index = PieceId != 0 ? FireLightPieces.Find(PieceId) : INDEX_NONE;
 	if (Index == INDEX_NONE || !FireLights[Index]->IsVisible())
 	{
 		return 0.0;
 	}
-	if (OutAt != nullptr)
+	if (OutShines != nullptr)
 	{
-		*OutAt = FireLights[Index]->GetComponentLocation();
+		*OutShines = FRay(FireLights[Index]->GetComponentLocation(), FireLights[Index]->GetForwardVector());
 	}
 	return FireLights[Index]->Intensity;
 }

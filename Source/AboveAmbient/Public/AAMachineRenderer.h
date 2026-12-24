@@ -9,7 +9,7 @@
 #include "AAMachineRenderer.generated.h"
 
 class UInstancedStaticMeshComponent;
-class UPointLightComponent;
+class USpotLightComponent;
 class UStaticMesh;
 struct FHitResult;
 
@@ -106,7 +106,7 @@ public:
 	/** Fires that light up their surroundings at the same time, at most. */
 	static constexpr int32 MaxFireLights = 8;
 	/** The light of a hearth at full heat, candela. PLACEHOLDER number. */
-	static constexpr double FullFireCandela = 7.0;
+	static constexpr double FullFireCandela = 4.0;
 
 	/** The piece whose collision box a trace or a sweep has hit; 0 if it hit something else. */
 	int32 GetPieceFromHit(const FHitResult& Hit) const;
@@ -127,8 +127,8 @@ public:
 	/** Instances of no size: empty slots, and ice that does not show. */
 	int32 GetEmptyInstanceCount() const { return CountInstances(false); }
 	int32 GetCollisionBoxCount() const { return BoxPieces.Num(); }
-	/** The strength, in candela, of the light that a machine's fire gives right now, 0 if it has none, and where that stands. */
-	double GetFireLight(int32 PieceId, FVector* OutAt = nullptr) const;
+	/** The strength, in candela, of the light that a machine's fire gives right now, 0 if it has none, and where it stands and shines to. */
+	double GetFireLight(int32 PieceId, FRay* OutShines = nullptr) const;
 	/** Parts moved by the last tick, and the time ticks take on the game thread. */
 	int32 GetMovedPartCount() const { return MovedParts; }
 	double GetMeanTickMs() const { return Ticks > 0 ? TickMsSum / Ticks : 0.0; }
@@ -203,7 +203,7 @@ private:
 		double Level = 0.0;
 		double LevelTarget = 0.0;
 		double Fire = 0.0;                        // of a stove, on its way to what the sim says
-		TOptional<FVector> FireLightAt;           // not set: to be found out again
+		TOptional<FRay> FireShines;               // where its light stands and shines to; not set: to be found out again
 		bool bIce = false;
 		bool bAwake = false;
 	};
@@ -229,8 +229,8 @@ private:
 	bool TickMachine(FMachine& Machine, double DeltaSeconds, double WorldSeconds, const FEye& Eye);
 	/** A fire has changed or moved: its light follows with the next tick. */
 	void FiresChanged(const FMachine& Machine);
-	/** Where the light of a fire stands: before the machine, or above it if a wall or another machine is there. */
-	FVector FindFireLightPlace(const FMachine& Machine) const;
+	/** Where the light of a fire stands and shines to: out of its door, or up from the machine if a wall or another machine is before that. */
+	FRay FindFireLight(const FMachine& Machine) const;
 	/** Gives the lights to the nearest fires. */
 	void UpdateFireLights(const FEye& Eye);
 	FEye FindEye() const;
@@ -253,7 +253,7 @@ private:
 
 	/** The lights of the fires, and the machine each stands at now; 0 for one that is out. */
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UPointLightComponent>> FireLights;
+	TArray<TObjectPtr<USpotLightComponent>> FireLights;
 	TArray<int32> FireLightPieces;
 	bool bFiresChanged = false;
 	/** There are more fires than lights, so it depends on where the player is which of them have one. */
