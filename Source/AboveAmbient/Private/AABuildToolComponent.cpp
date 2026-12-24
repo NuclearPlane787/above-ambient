@@ -1199,9 +1199,12 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 				Goods->Add(Payment.Price);
 				Goods->Add(Payment.GivenBack, -1.0);
 			}
+			// Where two stores pay it together there is no one stock to hold the whole price against.
+			const bool bOneStore = Row.Num() == 0 || RowCost.StoreId == Payment.StoreId;
 			Row.Add(Next);
 			GivingWay += Replaced ? 1 : 0;
 			RowCost = Payment;
+			RowCost.StoreId = bOneStore ? Payment.StoreId : 0;
 			RowCost.SetBalance(Balance);
 		}
 	}

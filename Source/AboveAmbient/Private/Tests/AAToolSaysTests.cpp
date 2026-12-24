@@ -734,6 +734,43 @@ bool FAAWallBeforeAFloorTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARowFromTwoStoresTest, "AboveAmbient.Tool.ARowThatTwoStoresPay", AATests::Flags)
+bool FAARowFromTwoStoresTest::RunTest(const FString& Parameters)
+{
+	// Timber for two walls in the store beside the site, for one more in another farther away.
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 100.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	const int32 Far = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(24, 4, 0)));
+	Rig.Heat->PutGoods(Far, FAAGoods({ { TEXT("timber"), 60.0 } }));
+	for (int32 X = -8; X < 8; X += 4)
+	{
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(X, 0, 0)));
+	}
+	Rig.WalkTo(0.0, -6.0);
+	Rig.Tap(EKeys::Two);
+	Rig.LookAt(-6.0, 0.0, 1.5);
+	Rig.Press(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	Rig.LookAt(-2.0, 0.0, 1.5);
+	FString Line = ToolLine(Rig);
+	TestTrue(TEXT("One more, from the store beside it: ") + Line, Rig.Tool->GetRow().Num() == 1 && Line.Contains(TEXT("\n48 of 52 kg timber\n")));
+	Rig.LookAt(2.0, 0.0, 1.5);
+	Line = ToolLine(Rig);
+	TestTrue(TEXT("Two more, all green"), Rig.Tool->IsGhostGreen() && Rig.Tool->GetRow().Num() == 2);
+	TestTrue(TEXT("The two stores have it, so nothing says that it isn't there: ") + Line, Line.Contains(TEXT("\n96 kg timber\n")) && !Line.Contains(TEXT("there)")));
+	Rig.LookAt(6.0, 0.0, 1.5);
+	Line = ToolLine(Rig);
+	TestTrue(TEXT("A fourth can't be paid: ") + Line, !Rig.Tool->IsGhostGreen() && Rig.Tool->GetRow().Num() == 2 && Line.Contains(TEXT("kg timber missing")));
+	Rig.Release(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	TestEqual(TEXT("Three stand"), Rig.Build->CountPieces(EAAPieceType::Wall), 3);
+	TestTrue(TEXT("and both stores have paid"), Rig.Heat->CountGoods(Rig.StoreId, TEXT("timber")) == 4.0 && Rig.Heat->CountGoods(Far, TEXT("timber")) == 12.0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARowTakenBackTest, "AboveAmbient.Tool.ARowTakenBackIsNoFault", AATests::Flags)
 bool FAARowTakenBackTest::RunTest(const FString& Parameters)
 {
