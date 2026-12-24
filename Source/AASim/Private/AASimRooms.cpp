@@ -3,6 +3,7 @@
 #include "Algo/Reverse.h"
 
 #include <cmath>
+#include <type_traits>
 
 // Worlds with rooms (FAAHeatParams::bRooms; spec 004, part A): what stands where, which cells make a
 // room, and the islands that are stepped. The step itself is in AASimRoomsStep.cpp.
@@ -11,6 +12,64 @@ using namespace AARooms;
 
 namespace
 {
+	/** Something, and the number it is sorted by. */
+	template <typename Type>
+	struct TKeyed
+	{
+		uint64 Key;
+		Type Value;
+	};
+
+	/**
+	 * Sorts by Key, the lowest first. Goes through the bytes of the keys from the lowest up and leaves out those that all
+	 * keys have in common. Keys are places, so that leaves three to five: several times faster than comparing them.
+	 */
+	template <typename Type>
+	void SortByKey(TArray<TKeyed<Type>>& Items)
+	{
+		uint64 Differ = 0;
+		for (const TKeyed<Type>& Item : Items)
+		{
+			Differ |= Item.Key ^ Items[0].Key;
+		}
+		TArray<TKeyed<Type>> Sorted;
+		Sorted.SetNumUninitialized(Items.Num());
+		for (int32 Shift = 0; Shift < 64; Shift += 8)
+		{
+			if (((Differ >> Shift) & 0xFF) == 0)
+			{
+				continue;
+			}
+			int32 Next[256] = {};  // how many have each byte, then where the next one with it goes
+			for (const TKeyed<Type>& Item : Items)
+			{
+				++Next[(Item.Key >> Shift) & 0xFF];
+			}
+			int32 Sum = 0;
+			for (int32& Count : Next)
+			{
+				Sum += Count;
+				Count = Sum - Count;
+			}
+			TKeyed<Type>* To = Sorted.GetData();
+			for (const TKeyed<Type>& Item : Items)
+			{
+				To[Next[(Item.Key >> Shift) & 0xFF]++] = Item;
+			}
+			Swap(Items, Sorted);
+		}
+	}
+
+	/**
+	 * Calls Func for each of these faces, or axes, with its number as a constant: Next and WallOn then come down to a few
+	 * instructions, and there is nothing to look up. A return in Func goes on with the next one.
+	 */
+	template <int32... Numbers, typename FuncType>
+	FORCEINLINE void ForEachOf(FuncType&& Func)
+	{
+		(Func(std::integral_constant<int32, Numbers>()), ...);
+	}
+
 	/** The cell on the other side of each face. */
 	const FIntVector Toward[6] = { FIntVector(-1, 0, 0), FIntVector(1, 0, 0), FIntVector(0, -1, 0), FIntVector(0, 1, 0), FIntVector(0, 0, -1), FIntVector(0, 0, 1) };
 }
@@ -212,7 +271,6 @@ FAAHeatWorld::FRooms::FRooms(FAAHeatWorld& InWorld) : W(InWorld)
 {
 	ShownAmbient = W.Params.AmbientTemperature;
 	UpdateCoefficients();
-	FindStableDt();
 }
 
 uint64 FAAHeatWorld::FRooms::CellKey(const FIntVector& Cell)
@@ -604,6 +662,7 @@ int32 FAAHeatWorld::FRooms::PutWall(const FIntVector& Cell, int32 Axis, int32 Ty
 	FWall& Wall = Walls[Index];
 	Wall = FWall();
 	Wall.Cell = Cell;
+	Wall.Place = Ref;
 	Wall.Axis = static_cast<uint8>(Axis);
 	Wall.Type = static_cast<uint8>(Type);
 	Wall.bAlive = true;
@@ -1226,13 +1285,13 @@ bool FAAHeatWorld::FRooms::IsClosed(const FRef& Seed, uint32 Stamp, uint32 Outsi
 /** Puts cells into the order of CellKey. */
 void FAAHeatWorld::FRooms::SortCells(TArray<FRef>& Cells) const
 {
-	TArray<TPair<uint64, FRef>> Keyed;
+	TArray<TKeyed<FRef>> Keyed;
 	Keyed.Reserve(Cells.Num());
 	for (const FRef& Ref : Cells)
 	{
-		Keyed.Emplace(CellKey(CellOf(Ref)), Ref);
+		Keyed.Add({ CellKey(CellOf(Ref)), Ref });
 	}
-	Keyed.Sort([](const TPair<uint64, FRef>& A, const TPair<uint64, FRef>& B) { return A.Key < B.Key; });
+	SortByKey(Keyed);
 	for (int32 Index = 0; Index < Cells.Num(); ++Index)
 	{
 		Cells[Index] = Keyed[Index].Value;
@@ -1491,14 +1550,10 @@ void FAAHeatWorld::FRooms::FindRooms()
 /** m2 K/W: half a cell. */
 double FAAHeatWorld::FRooms::Half(const FRef& Ref) const
 {
-	const FSite& Site = *Sites[Ref.Site];
+	const FSite& Site = SiteOf(Ref);
 	switch (Site.Kind[Ref.Cell])
 	{
-	case Body:
-	{
-		const double Conductivity = W.Materials[MachineList[Site.Machine[Ref.Cell]].Material].Conductivity;
-		return Conductivity > 0.0 ? 0.5 * Dx / Conductivity : Never;
-	}
+	case Body: return BodyHalf[MachineList[Site.Machine[Ref.Cell]].Material];
 	case Slab: return SlabHalf;
 	default: return AirHalf;
 	}
@@ -1512,7 +1567,7 @@ double FAAHeatWorld::FRooms::SideResistance(const FRef& Ref, int32 Face, const F
 	{
 		return P.OutdoorFilm;
 	}
-	if (Sites[Ref.Site]->Kind[Ref.Cell] != Slab)
+	if (SiteOf(Ref).Kind[Ref.Cell] != Slab)
 	{
 		return Half(Ref) + P.IndoorFilm;
 	}
@@ -1521,14 +1576,14 @@ double FAAHeatWorld::FRooms::SideResistance(const FRef& Ref, int32 Face, const F
 		return SlabHalf + P.FloorResistance + P.IndoorFilm;  // a wall that lies on the floor
 	}
 	// Under a foundation is the ground, unless somebody lives there. Nothing goes out of its sides.
-	const bool bCeiling = Face == 4 && IsNode(Beyond) && Sites[Beyond.Site]->Kind[Beyond.Cell] != Slab;
+	const bool bCeiling = Face == 4 && IsNode(Beyond) && SiteOf(Beyond).Kind[Beyond.Cell] != Slab;
 	return bCeiling ? SlabHalf + P.IndoorFilm : Never;
 }
 
 FAAHeatWorld::FRooms::FSides FAAHeatWorld::FRooms::SidesOf(const FWall& Wall) const
 {
 	FSides Sides;
-	Sides.High = Find(Wall.Cell);
+	Sides.High = Wall.Place;
 	Sides.Low = Next(Sides.High, Wall.Axis * 2);
 	Sides.RLow = SideResistance(Sides.Low, Wall.Axis * 2 + 1, Sides.High);
 	Sides.RHigh = SideResistance(Sides.High, Wall.Axis * 2, Sides.Low);
@@ -1541,15 +1596,15 @@ FAAHeatWorld::FRooms::FSides FAAHeatWorld::FRooms::SidesOf(const FWall& Wall) co
 double FAAHeatWorld::FRooms::OpenConductance(const FRef& Low, const FRef& High, int32 Axis) const
 {
 	const FAAHeatParams& P = W.Params;
-	const uint8 KindLow = Sites[Low.Site]->Kind[Low.Cell];
-	const uint8 KindHigh = Sites[High.Site]->Kind[High.Cell];
+	const uint8 KindLow = SiteOf(Low).Kind[Low.Cell];
+	const uint8 KindHigh = SiteOf(High).Kind[High.Cell];
 	if (KindLow != Slab && KindHigh != Slab)
 	{
 		return Pass(Half(Low) + Half(High));
 	}
 	if (KindLow == Slab && KindHigh == Slab)
 	{
-		return Pass(SlabHalf + SlabHalf);
+		return SlabG;
 	}
 	if (Axis != 2)
 	{
@@ -1590,7 +1645,7 @@ void FAAHeatWorld::FRooms::ReachMachine(FParts& Parts, int32 Machine)
 
 void FAAHeatWorld::FRooms::ReachSlab(FParts& Parts, const FRef& Ref)
 {
-	FSite& Site = *Sites[Ref.Site];
+	FSite& Site = SiteOf(Ref);
 	if (Site.Visit[Ref.Cell] == LastVisit)
 	{
 		return;
@@ -1619,7 +1674,7 @@ void FAAHeatWorld::FRooms::ReachWall(FParts& Parts, int32 Wall)
 
 void FAAHeatWorld::FRooms::ReachCell(FParts& Parts, const FRef& Ref)
 {
-	const FSite& Site = *Sites[Ref.Site];
+	const FSite& Site = SiteOf(Ref);
 	switch (Site.Kind[Ref.Cell])
 	{
 	case Body: ReachMachine(Parts, Site.Machine[Ref.Cell]); break;
@@ -1640,9 +1695,10 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 {
 	const auto FromCell = [&](const FRef& Ref)
 	{
-		const uint8 Kind = Sites[Ref.Site]->Kind[Ref.Cell];
-		for (int32 Face = 0; Face < 6; ++Face)
+		const uint8 Kind = SiteOf(Ref).Kind[Ref.Cell];
+		ForEachOf<0, 1, 2, 3, 4, 5>([&](auto Number)
 		{
+			constexpr int32 Face = decltype(Number)::value;
 			const int32 Wall = WallOn(Ref, Face);
 			const FRef To = Next(Ref, Face);
 			if (Wall >= 0)
@@ -1652,16 +1708,16 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 					ReachWall(Parts, Wall);
 				}
 			}
-			else if (IsNode(To))
+			else if (To.Site >= 0)
 			{
-				const uint8 Other = Sites[To.Site]->Kind[To.Cell];
+				const uint8 Other = SiteOf(To).Kind[To.Cell];
 				const bool bSideOfSlab = Face < 4 && (Kind == Slab) != (Other == Slab);
-				if (!bSideOfSlab && !(Kind == Air && Other == Air))
+				if (!bSideOfSlab && !(Kind == Air && Other == Air) && IsNode(To))
 				{
 					ReachCell(Parts, To);
 				}
 			}
-		}
+		});
 	};
 	int32 Room = 0, Machine = 0, Slabs = 0, Wall = 0;
 	while (true)
@@ -1687,7 +1743,7 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 		{
 			const int32 Index = Parts.Walls[Wall++];
 			const FSides Sides = SidesOf(Walls[Index]);
-			const auto IsAirOfRoom = [this](const FRef& Ref) { return IsNode(Ref) && Sites[Ref.Site]->Kind[Ref.Cell] == Air; };
+			const auto IsAirOfRoom = [this](const FRef& Ref) { return IsNode(Ref) && SiteOf(Ref).Kind[Ref.Cell] == Air; };
 			if (Sides.bLowJoined || IsAirOfRoom(Sides.Low))
 			{
 				ReachCell(Parts, Sides.Low);
@@ -1723,8 +1779,18 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 	Parts.Rooms.Sort([this](int32 A, int32 B) { return CellKey(RoomList[A].Info.Cell) < CellKey(RoomList[B].Info.Cell); });
 	Parts.Machines.Sort([this](int32 A, int32 B) { return CellKey(W.Machines[A].Box.Min) < CellKey(W.Machines[B].Box.Min); });
 	SortCells(Parts.Slabs);
-	const auto WallKey = [this](int32 Wall) { return (CellKey(Walls[Wall].Cell) << 2) | Walls[Wall].Axis; };
-	Parts.Walls.Sort([&WallKey](int32 A, int32 B) { return WallKey(A) < WallKey(B); });
+	TArray<TKeyed<int32>> WallOrder;
+	WallOrder.Reserve(Parts.Walls.Num());
+	int32 NumRuns = 0;
+	int32 NumLayers = 0;
+	for (const int32 Wall : Parts.Walls)
+	{
+		WallOrder.Add({ (CellKey(Walls[Wall].Cell) << 2) | Walls[Wall].Axis, Wall });
+		const int32 Layers = WallCoef[Walls[Wall].Type].Layers;
+		NumRuns += Layers > 0 ? 1 : 0;
+		NumLayers += Layers;
+	}
+	SortByKey(WallOrder);
 
 	const int32 Index = FreeIslands.Num() > 0 ? FreeIslands.Pop(EAllowShrinking::No) : Islands.Add(MakeUnique<FIsland>());
 	FIsland& I = *Islands[Index];
@@ -1752,21 +1818,21 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 	I.D.SetNumUninitialized(NumNodes);
 	I.InvC.SetNumUninitialized(NumNodes);
 	int32 Node = 0;
-	const auto AddNode = [&](const FRef& Ref, double InvC)
+	const auto AddNode = [&, Where = I.Where.GetData(), E = I.E.GetData(), T = I.T.GetData(), InvCs = I.InvC.GetData()](const FRef& Ref, double InvC)
 	{
-		FSite& Site = *Sites[Ref.Site];
-		I.Where[Node] = Ref;
-		I.E[Node] = Site.Energy[Ref.Cell];
-		I.InvC[Node] = InvC;
-		I.T[Node] = I.E[Node] * InvC;
+		FSite& Site = SiteOf(Ref);
+		Where[Node] = Ref;
+		E[Node] = Site.Energy[Ref.Cell];
+		InvCs[Node] = InvC;
+		T[Node] = E[Node] * InvC;
 		Site.Island[Ref.Cell] = Index;
 		Site.Node[Ref.Cell] = Node;
 		++Node;
 	};
-	const auto NodeOf = [this](const FRef& Ref) { return Sites[Ref.Site]->Node[Ref.Cell]; };
+	const auto NodeOf = [this](const FRef& Ref) { return SiteOf(Ref).Node[Ref.Cell]; };
 	const auto SpanOf = [this](const FRef& Ref)
 	{
-		const int32 Room = Sites[Ref.Site]->Room[Ref.Cell];
+		const int32 Room = SiteOf(Ref).Room[Ref.Cell];
 		return Room >= 0 ? RoomList[Room].Span : -1;
 	};
 	for (const int32 Room : Parts.Rooms)
@@ -1783,6 +1849,7 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 			AddNode(Ref, InvAirC);
 		}
 	}
+	I.BodySpan.Reserve(I.FirstSlab - I.FirstBody);
 	for (const int32 Machine : Parts.Machines)
 	{
 		FMachineRec& Rec = MachineList[Machine];
@@ -1811,8 +1878,8 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 		{
 			return;
 		}
-		const bool bLowSlab = Sites[Low.Site]->Kind[Low.Cell] == Slab;
-		const bool bHighSlab = Sites[High.Site]->Kind[High.Cell] == Slab;
+		const bool bLowSlab = SiteOf(Low).Kind[Low.Cell] == Slab;
+		const bool bHighSlab = SiteOf(High).Kind[High.Cell] == Slab;
 		if (bLowSlab != bHighSlab)
 		{
 			const FRef& Other = bLowSlab ? High : Low;
@@ -1829,15 +1896,16 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 	for (int32 At = 0; At < I.FirstBody; ++At)
 	{
 		const FRef Ref = I.Where[At];
-		const uint8 WallBits = Sites[Ref.Site]->WallBits[Ref.Cell];
-		for (int32 Axis = 0; Axis < 3; ++Axis)
+		const uint8 WallBits = SiteOf(Ref).WallBits[Ref.Cell];
+		ForEachOf<0, 1, 2>([&](auto Number)
 		{
+			constexpr int32 Axis = decltype(Number)::value;
 			if ((WallBits >> Axis) & 1)
 			{
-				continue;
+				return;
 			}
 			const FRef Low = Next(Ref, Axis * 2);
-			if (Sites[Low.Site]->Kind[Low.Cell] == Air)
+			if (SiteOf(Low).Kind[Low.Cell] == Air)
 			{
 				(Axis == 2 ? I.Up : I.Side).Add(FPair{ NodeOf(Low), At });
 			}
@@ -1845,44 +1913,69 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 			{
 				Link(Low, Ref, Axis);
 			}
-		}
+		});
 	}
-	for (int32 At = I.FirstBody; At < NumNodes; ++At)
+	for (int32 At = I.FirstBody; At < I.FirstSlab; ++At)
 	{
 		const FRef Ref = I.Where[At];
-		const bool bSlab = At >= I.FirstSlab;
-		for (int32 Face = 0; Face < 6; ++Face)
+		ForEachOf<0, 1, 2, 3, 4, 5>([&](auto Number)
 		{
+			constexpr int32 Face = decltype(Number)::value;
 			const FRef Beyond = Next(Ref, Face);
-			const bool bNode = IsNode(Beyond);
-			if (bSlab && Face == 4 && !bNode)
+			if (WallOn(Ref, Face) >= 0)
 			{
-				I.Ground.Add(FOutLink{ At, GroundG });
+				return;
 			}
-			else if (WallOn(Ref, Face) >= 0)
-			{
-				continue;
-			}
-			else if (bNode)
-			{
-				if ((Face & 1) == 0)
-				{
-					Link(Beyond, Ref, Face >> 1);
-				}
-			}
-			else if (!bSlab)
+			if (!IsNode(Beyond))
 			{
 				I.Outside.Add(FOutLink{ At, Pass(Half(Ref) + AirHalf) });  // like the air of a room, but always as cold as outdoors
 			}
-			else if (Face == 5)
+			else if ((Face & 1) == 0)
 			{
-				I.Outside.Add(FOutLink{ At, Pass(SlabHalf + W.Params.FloorResistance + W.Params.OutdoorFilm) });
+				Link(Beyond, Ref, Face >> 1);
 			}
+		});
+	}
+	// Foundations: sideways only to each other.
+	I.Links.Reserve(I.Links.Num() + 2 * Parts.Slabs.Num());
+	I.Ground.Reserve(Parts.Slabs.Num());
+	I.Outside.Reserve(I.Outside.Num() + Parts.Slabs.Num());
+	const double SkyG = Pass(SlabHalf + W.Params.FloorResistance + W.Params.OutdoorFilm);
+	for (int32 At = I.FirstSlab; At < NumNodes; ++At)
+	{
+		const FRef Ref = I.Where[At];
+		const uint8 WallBits = SiteOf(Ref).WallBits[Ref.Cell];
+		ForEachOf<0, 1>([&](auto Number)
+		{
+			constexpr int32 Axis = decltype(Number)::value;
+			const FRef Low = Next(Ref, Axis * 2);
+			if (((WallBits >> Axis) & 1) == 0 && Low.Site >= 0 && SiteOf(Low).Kind[Low.Cell] == Slab && SlabG > 0.0)
+			{
+				I.Links.Add(FLink{ NodeOf(Low), At, SlabG });
+			}
+		});
+		const FRef Under = Next(Ref, 4);
+		if (!IsNode(Under))
+		{
+			I.Ground.Add(FOutLink{ At, GroundG });
+		}
+		else if ((WallBits & 4) == 0)
+		{
+			Link(Under, Ref, 2);
+		}
+		if (!IsNode(Next(Ref, 5)) && WallOn(Ref, 5) < 0)
+		{
+			I.Outside.Add(FOutLink{ At, SkyG });
 		}
 	}
 
-	for (const int32 WallIndex : Parts.Walls)
+	I.Runs.Reserve(NumRuns);
+	I.Bare.Reserve(Parts.Walls.Num() - NumRuns);
+	I.LayerE.Reserve(NumLayers);
+	I.LayerT.Reserve(NumLayers);
+	for (const TKeyed<int32>& Item : WallOrder)
 	{
+		const int32 WallIndex = Item.Value;
 		FWall& Wall = Walls[WallIndex];
 		const FWallCoef& Coef = WallCoef[Wall.Type];
 		const FSides Sides = SidesOf(Wall);
@@ -1953,7 +2046,7 @@ int32 FAAHeatWorld::FRooms::MakeIsland(FParts& Parts, int32 LoneSite)
 	}
 	if (I.bLone)
 	{
-		Lowest(CellKey(Walls[Parts.Walls[0]].Cell));
+		Lowest(CellKey(Walls[WallOrder[0].Value].Cell));
 		Sites[LoneSite]->LoneIsland = Index;
 	}
 	I.Key = (Key << 1) | (I.bLone ? 1 : 0);
@@ -1967,6 +2060,7 @@ void FAAHeatWorld::FRooms::ForEachAirAt(int32 Machine, FuncType&& Func) const
 	const FAACellBox& Box = W.Machines[Machine].Box;
 	ForEachCell(Box, [&](const FIntVector& Cell)
 	{
+		FRef Ref;  // looked up once, and only for cells on the outside
 		for (const int32 Face : { 0, 1, 2, 3, 5 })
 		{
 			const int32 Axis = Face >> 1;
@@ -1974,7 +2068,7 @@ void FAAHeatWorld::FRooms::ForEachAirAt(int32 Machine, FuncType&& Func) const
 			{
 				continue;  // the machine itself is beyond
 			}
-			const FRef Ref = Find(Cell);
+			Ref = Ref.Site < 0 ? Find(Cell) : Ref;
 			const FRef Beyond = Next(Ref, Face);
 			if (WallOn(Ref, Face) < 0 && (Beyond.Site < 0 || Sites[Beyond.Site]->Kind[Beyond.Cell] == Air))
 			{
@@ -2006,12 +2100,13 @@ void FAAHeatWorld::FRooms::FindIslands()
 	++LastRound;
 	++LastVisit;
 	TArray<int32> Made;
-	FParts Parts;
+	FParts& Parts = Reached;
+	Parts.Reset();
 	const auto Finish = [&]
 	{
 		Gather(Parts);
 		Made.Add(MakeIsland(Parts, -1));
-		Parts = FParts();
+		Parts.Reset();
 	};
 	// The lists can grow while they are read: what is reached is taken out of its island.
 	for (int32 At = 0; At < LooseRooms.Num(); ++At)
@@ -2062,7 +2157,7 @@ void FAAHeatWorld::FRooms::FindIslands()
 	for (int32 At = 0; At < Lone.Num();)
 	{
 		const int32 Place = Lone[At].Key;
-		Parts = FParts();
+		Parts.Reset();
 		for (; At < Lone.Num() && Lone[At].Key == Place; ++At)
 		{
 			Parts.Walls.Add(Lone[At].Value);

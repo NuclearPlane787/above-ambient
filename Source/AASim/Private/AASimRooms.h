@@ -197,6 +197,7 @@ private:
 	struct FWall
 	{
 		FIntVector Cell = FIntVector::ZeroValue;  // it stands on the low face of this cell
+		FRef Place;  // the same cell: its site stays while the wall stands
 		uint8 Axis = 0;
 		uint8 Type = 0;
 		bool bAlive = false;
@@ -360,6 +361,13 @@ private:
 	{
 		TArray<int32> Rooms, Machines, Walls;
 		TArray<FRef> Slabs;
+		void Reset()
+		{
+			Rooms.Reset();
+			Machines.Reset();
+			Walls.Reset();
+			Slabs.Reset();
+		}
 	};
 
 	/** What stands on both sides of a wall, and how well it is joined to the wall. */
@@ -398,6 +406,8 @@ private:
 	/** The cell, or Site -1 if there is no site. */
 	FRef Find(const FIntVector& Cell) const;
 	FRef Make(const FIntVector& Cell);
+	/** The site of a cell that is in one. It is asked for every face of every cell, so the index is not checked. */
+	FSite& SiteOf(const FRef& Ref) const { return *Sites.GetData()[Ref.Site]; }
 	/** The cell on the other side of a face (0 .. 5: -X, +X, -Y, +Y, -Z, +Z). */
 	FRef Next(const FRef& Ref, int32 Face) const;
 	/** The wall on a face of a cell, or -1. */
@@ -515,7 +525,9 @@ private:
 	int32 SlabMaterial = -1;
 	double SlabC = 1.0;
 	double SlabHalf = Never;
+	double SlabG = 0.0;       // foundation to foundation, W/K
 	double GroundG = 0.0;
+	TArray<double> BodyHalf;  // m2 K/W, half a cell of each material
 	double WattsPerFlow = 0.0;  // W/K that 1 m3/s of air of 1 K carries, times the kelvin: see FindFlows
 	TArray<FWallCoef> WallCoef;
 	double BestAirG = 0.0;    // through any face of an air cell, for what stands
@@ -528,6 +540,7 @@ private:
 	uint32 AmbientRevision = 0;
 
 	TArray<FRef> Stack, Region;  // scratch of the searches
+	FParts Reached;              // scratch of FindIslands
 	TArray<int32> Active;        // scratch of Step
 	FAARoom NoRoom;
 	FAAOpening NoOpening;
@@ -542,7 +555,7 @@ FORCEINLINE FAAHeatWorld::FRooms::FRef FAAHeatWorld::FRooms::Next(const FRef& Re
 	{
 		return FRef{ Ref.Site, Ref.Cell + StepOf[Face] };
 	}
-	return FRef{ Sites[Ref.Site]->Neighbor[Face], Ref.Cell - 15 * StepOf[Face] };
+	return FRef{ SiteOf(Ref).Neighbor[Face], Ref.Cell - 15 * StepOf[Face] };
 }
 
 FORCEINLINE int32 FAAHeatWorld::FRooms::WallOn(const FRef& Ref, int32 Face) const
@@ -553,13 +566,13 @@ FORCEINLINE int32 FAAHeatWorld::FRooms::WallOn(const FRef& Ref, int32 Face) cons
 	{
 		return -1;
 	}
-	const FSite& Site = *Sites[Owner.Site];
+	const FSite& Site = SiteOf(Owner);
 	return (Site.WallBits[Owner.Cell] >> Axis) & 1 ? Site.Wall[Axis][Owner.Cell] : -1;
 }
 
 FORCEINLINE bool FAAHeatWorld::FRooms::IsNode(const FRef& Ref) const
 {
-	return Ref.Site >= 0 && (Sites[Ref.Site]->Kind[Ref.Cell] != Air || Sites[Ref.Site]->Room[Ref.Cell] >= 0);
+	return Ref.Site >= 0 && (SiteOf(Ref).Kind[Ref.Cell] != Air || SiteOf(Ref).Room[Ref.Cell] >= 0);
 }
 
 FORCEINLINE double FAAHeatWorld::FRooms::Pass(double Resistance) const
