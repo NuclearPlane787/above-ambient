@@ -1,6 +1,6 @@
 # Makes the pictures of the spec 003b report (docs/reports/003b/) again, each through capture.ps1:
 # offscreen, no window, 1280x720 and then shrunk until the file is at most 500 KB. 11 pictures here;
-# the twelfth, first-night.png, is made by first-night.ps1 -Sheet docs\reports\003b\first-night.png.
+# the twelfth, first-night.png, came from the scripted night of 003b, which evenings.ps1 has replaced.
 #   captures-003b.ps1
 #   captures-003b.ps1 -Only heat-spread       only the pictures whose name contains this
 # Caps: 11 runs, each with capture.ps1's own time cap (-TimeoutSec per run).
