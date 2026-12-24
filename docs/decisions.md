@@ -28,3 +28,21 @@
 - 2026-12-24 — Era 1 sizes in cells, width x depth x height: stove 1x1x1, bloomery 2x2x3, crusher 2x3x2, kiln 3x3x3, press 2x2x3, assembler 3x3x2, generator 2x3x2, crate 1x1x1, bin 2x2x2, controls 1x1x2. Only a flue or mast may rise up to 1 m above that, so everything fits under a 4 m wall.
 - 2026-12-24 — Pipe ports: the pipe's axis is at 0.5 m, in the middle of a cell's edge, like belts. A belt and a pipe never share an edge of a cell.
 - 2026-12-24 — Sizes of Era 2 and 3 machines: the tables in spec A02. Eras 4 to 8 follow from its drafts.
+
+The lead's answers to the questions of A01 and A02 (24 December 2026). All of them can still be changed.
+
+- Heads: the head of a lift counts like a flue or mast. It may stand up to 1 m above the machine's cells.
+- Ports: every port has a list of items it takes. A belt that brings anything else stops there and says why.
+- Power: in Era 1 the starter generator feeds every machine near it, and the game draws those wires itself. From Era 2 on, players lay wires.
+- Writing: no words on models, since the game ships in at least two languages. Numbers on gauges are fine.
+- Climbing: players can climb machines that have stairs or ladders. This comes after the first playable build and needs slopes for collision boxes.
+- Heat-traced pipe: one wire feeds a whole connected run, and it uses power. The wire port goes on the traced valve piece.
+- Water: coke ovens and rolling mill get a water port. The mill gives its water back warm.
+- Blast furnace: cold air from the blower works. Air that any heat exchanger has warmed saves coke. It needs no stove of its own.
+- Slag has uses: crushed for concrete and paving, spun into wool for insulated walls and pipes.
+- Pipes: add a straight length without stands, 2 m up, 1 m and 4 m long.
+- Small parts travel on belts as bundles: rods, bars, plates, wire.
+- Aircraft: engines under the wing. The drafted layout is too close to a real type. Floor counts only where it touches the ground; people and belts pass under the wings. The takeoff strip belongs to the airfield.
+- Later, with their eras: ports for ducts, busbars and fuel; space that must stay clear; how an engine reaches its test stand; wagons whose trucks swivel, which needs moving parts that carry other moving parts.
+- The game ships with a frame-rate limit switched on. It removes the slow frames A02 found.
+- The machines' Unreal assets (about 40 MB) are built from `Art/machines/` with `build.ps1 -Unreal` and stay out of Git for now.
