@@ -275,7 +275,22 @@ bool FAAViewRoomTest::RunTest(const FString& /*Parameters*/)
 	Room = Game.Room(Inside);
 	AddInfo(FString::Printf(TEXT("At 03:00, shut: %.1f C, machines %.1f, walls %.1f, floor %.1f, openings %.2f kW"), Room.Celsius, Room.FromMachines, Room.ThroughWalls, Room.ThroughFloor, Room.ThroughOpenings));
 	TestTrue(TEXT("Warm, and heat goes out through the walls and into the floor"), Room.Celsius > 10.0 && Room.FromMachines > 5.0 && Room.ThroughWalls < -1.0 && Room.ThroughFloor < 0.0);
-	TestTrue(TEXT("Nothing goes through a shut door"), Room.ThroughOpenings == 0.0 && Room.AirPerSecond == 0.0);
+	TestTrue(TEXT("Nothing goes through a shut door"), Room.ThroughOpenings == 0.0 && Room.AirPerSecond == 0.0 && !Room.bNoDraught);
+
+	// The vent in the roof alone: open, and nothing passes. The view says why, and the sim agrees.
+	const int32 Vent = Game.Find(EAAPieceType::RoofVent);
+	TestTrue(TEXT("The vent opens"), Game.Build->SetDoorOpen(Vent, true));
+	Game.Heat->AdvanceSim(1.0, true);
+	Room = Game.Room(Inside);
+	TestTrue(TEXT("Open, and no draught"), Room.OpeningsOpen == 1 && Room.bNoDraught && Room.AirPerSecond == 0.0 && Room.ThroughOpenings == 0.0);
+	Game.Build->SetDoorOpen(Game.Find(EAAPieceType::DoorWall), true);
+	TestFalse(TEXT("With the door there will be one: said before the next step"), Game.Room(Inside).bNoDraught);
+	Game.Heat->AdvanceSim(0.1, true);
+	TestTrue(TEXT("and there is"), Game.Room(Inside).AirPerSecond > 0.5 && !Game.Room(Inside).bNoDraught);
+	Game.Build->SetDoorOpen(Vent, false);
+	Game.Build->SetDoorOpen(Game.Find(EAAPieceType::DoorWall), false);
+	Game.Heat->AdvanceSim(20.0, true);
+	Room = Game.Room(Inside);
 	TestTrue(TEXT("The door opens"), Game.Build->SetDoorOpen(Game.Find(EAAPieceType::DoorWall), true));
 	Game.Heat->AdvanceSim(1.0, true);
 	const FAARoomView Open = Game.Room(Inside);

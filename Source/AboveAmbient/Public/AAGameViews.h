@@ -121,6 +121,7 @@ struct FAARoomView
 	double AirPerSecond = 0.0;     // m3/s of outdoor air
 	int32 Openings = 0;
 	int32 OpeningsOpen = 0;
+	bool bNoDraught = false;       // some are open, but lie flat at one height, as a roof vent alone does: no air passes them
 
 	/** UnderRoof: grid cells from here to the open air, and the middle of the gap they leave through (grid metres). */
 	TArray<FIntVector> WayOut;

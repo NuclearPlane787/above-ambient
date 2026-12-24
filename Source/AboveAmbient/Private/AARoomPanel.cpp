@@ -130,7 +130,9 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 			Flows.Add({ NSLOCTEXT("AboveAmbient", "Room_Openings", "Doors and vents"), View.ThroughOpenings });
 		}
 	}
-	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + (View.Openings > 0 ? 24.0 : 0.0) + 8.0 : 0.0);
+	constexpr double SmallHeight = 24.0;
+	const int32 SmallPrint = bRoom && View.Openings > 0 ? (View.bNoDraught ? 2 : 1) : 0;
+	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + SmallHeight * SmallPrint + 8.0 : 0.0);
 	const double X = Painter.Width() - 20.0 - W;
 	constexpr double Y = 20.0;
 	Painter.Box(X, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
@@ -192,6 +194,10 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	{
 		Painter.TextIn(Left, Top + 1.0, W - 36.0, FText::Format(NSLOCTEXT("AboveAmbient", "Room_OpeningsOpen", "{0} of {1} open"), FText::AsNumber(View.OpeningsOpen), FText::AsNumber(View.Openings)),
 			16.0, View.OpeningsOpen > 0 ? FAAHudPainter::Accent() : FAAHudPainter::Dim());
+		if (View.bNoDraught)
+		{
+			Painter.TextIn(Left, Top + 1.0 + SmallHeight, W - 36.0, NSLOCTEXT("AboveAmbient", "Room_NoDraught", "No draught: nothing is open lower down."), 16.0, FAAHudPainter::Ink());
+		}
 	}
 	return FBox2D(FVector2D(X, Y), FVector2D(X + W, Y + H));
 }

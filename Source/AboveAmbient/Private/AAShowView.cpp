@@ -265,7 +265,7 @@ namespace AAShowViewParts
 
 	const TArray<FString>& Rooms()
 	{
-		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("Outdoors"), TEXT("UnderRoof") };
+		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("UnderRoof") };
 		return All;
 	}
 }
@@ -365,6 +365,13 @@ bool AAShowView::MakeRoom(const FString& Name, const FIntVector& Cell, FAARoomVi
 	if (Name == TEXT("RoomHall"))
 	{
 		return Set(FAARoomView::EKind::Room, 38.0, 12288.0, 1240.0, -212.0, -38.5, -986.0, 14, 11);
+	}
+	if (Name == TEXT("RoomVent"))
+	{
+		// Only the vent in the roof is open.
+		Set(FAARoomView::EKind::Room, 71.0, 256.0, 52.0, -43.6, -8.4, 0.0, 3, 1);
+		Out.bNoDraught = true;
+		return true;
 	}
 	if (Name == TEXT("Outdoors"))
 	{

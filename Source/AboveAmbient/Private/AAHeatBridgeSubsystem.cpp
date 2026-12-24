@@ -1309,10 +1309,23 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 		Out.ThroughOpenings = Room.WattsThroughOpenings / 1000.0;
 		Out.AirPerSecond = Room.OutdoorAir;
 		Out.Openings = Room.Openings.Num();
-		for (const int32 Opening : Room.Openings)
+		// Warm air leaves high up and cold air comes in for it lower down: openings that all lie at one height let none
+		// pass. A door to another room does without: it takes as much back as it gives.
+		double Lowest = TNumericLimits<double>::Max();
+		double Highest = TNumericLimits<double>::Lowest();
+		bool bToRoom = false;
+		for (const int32 Index : Room.Openings)
 		{
-			Out.OpeningsOpen += Heat.GetOpening(Opening).bOpen ? 1 : 0;
+			const FAAOpening& Opening = Heat.GetOpening(Index);
+			if (Opening.bOpen)
+			{
+				++Out.OpeningsOpen;
+				bToRoom |= Opening.RoomLow >= 0 && Opening.RoomHigh >= 0;
+				Lowest = FMath::Min(Lowest, Opening.Middle - 0.5 * Opening.Height);
+				Highest = FMath::Max(Highest, Opening.Middle + 0.5 * Opening.Height);
+			}
 		}
+		Out.bNoDraught = Out.OpeningsOpen > 0 && !bToRoom && Highest - Lowest < 1.0e-6;
 		return true;
 	}
 

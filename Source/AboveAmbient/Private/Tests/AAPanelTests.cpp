@@ -622,7 +622,7 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	using namespace AAPanelTests;
 	for (const FIntPoint& Screen : Screens)
 	{
-		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("Outdoors"), TEXT("UnderRoof") })
+		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("UnderRoof") })
 		{
 			FAARoomView View;
 			TestTrue(TEXT("a view of that name"), AAShowView::MakeRoom(Name, FIntVector(0, 0, 0), View));
@@ -646,7 +646,12 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	DrawRoom(Painter, View, 0.0);
 	TestTrue(TEXT("the air"), Shows(Painter, TEXT("128 m³ of air")));
 	TestTrue(TEXT("the numbers"), Shows(Painter, TEXT("+12 kW")) && Shows(Painter, TEXT("-6.1 kW")) && Shows(Painter, TEXT("-1.2 kW")) && Shows(Painter, TEXT("-3.0 kW")));
-	TestTrue(TEXT("the openings"), Shows(Painter, TEXT("1 of 2 open")));
+	TestTrue(TEXT("the openings"), Shows(Painter, TEXT("1 of 2 open")) && !Shows(Painter, TEXT("draught")));
+	FAARoomView Vent;
+	AAShowView::MakeRoom(TEXT("RoomVent"), FIntVector::ZeroValue, Vent);
+	FAAHudPainter Still(1920.0, 1080.0);
+	DrawRoom(Still, Vent, 0.0);
+	TestTrue(TEXT("a vent in the roof alone: open, and why nothing goes through"), Shows(Still, TEXT("1 of 3 open")) && Shows(Still, TEXT("0.0 kW")) && Shows(Still, TEXT("No draught: nothing is open lower down.")));
 	// The bars: one to the right for the machines, three to the left, as long as their numbers.
 	TArray<FBox2D> Bars;
 	for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
