@@ -1,5 +1,6 @@
 # Makes the game into a program that runs without the editor, and checks it.
 #   package.ps1                the game is then Saved\Package\AboveAmbient.exe
+#   package.ps1 -Machines      builds Content/Machines again first, not only if it is empty (6 to 10 minutes)
 #   package.ps1 -Fresh         cooks everything again, not only what changed (after an engine update, or if
 #                              something looks stale)
 #   package.ps1 -SkipCheck     does not run the game: it is put in place unchecked
@@ -19,6 +20,7 @@
 # Time cap: -TimeoutSec for cooking and staging; the scripts it calls have their own.
 # Exit code 0 only if the game is in place and passed.
 param(
+    [switch]$Machines,
     [switch]$Fresh,
     [switch]$SkipCheck,
     [ValidateRange(300, 14400)][int]$TimeoutSec = 5400
@@ -28,7 +30,7 @@ param(
 
 $clock    = [System.Diagnostics.Stopwatch]::StartNew()
 $content  = Join-Path $AARepoRoot 'Content'
-$machines = Join-Path $content 'Machines'
+$meshDir  = Join-Path $content 'Machines'
 $nextGame = Join-Path $AAPackageNextDir 'Windows'     # 'Windows' is the engine's own name for the platform
 $oldGame  = Join-Path $AAPackageNextDir 'Old'         # the one before, while the new one is checked
 $times    = New-Object System.Collections.Specialized.OrderedDictionary
@@ -86,18 +88,24 @@ if (-not (Test-Path $AAPackageNextDir)) { New-Item -ItemType Directory -Path $AA
 if (Test-Path $oldGame) { Write-Host "The last run was stopped in the middle. $(Restore-AAOldGame)" }
 
 # ---- 1. The machines: built content that is not in the repository ----
-$meshes = @(Get-ChildItem $machines -Recurse -Filter *.uasset -ErrorAction SilentlyContinue)
-$plain  = @(Get-ChildItem (Join-Path $machines 'Json') -Filter *.json -ErrorAction SilentlyContinue)
-if ($meshes.Count -eq 0 -or $plain.Count -eq 0) {
-    Write-Host "Content/Machines has $($meshes.Count) assets and $($plain.Count) descriptions, so it is built now; that takes minutes."
+$meshes = @(Get-ChildItem $meshDir -Recurse -Filter *.uasset -ErrorAction SilentlyContinue)
+$plain  = @(Get-ChildItem (Join-Path $meshDir 'Json') -Filter *.json -ErrorAction SilentlyContinue)
+if ($Machines -or $meshes.Count -eq 0 -or $plain.Count -eq 0) {
+    Write-Host "Content/Machines has $($meshes.Count) assets and $($plain.Count) descriptions. It is built now, which takes minutes."
     Invoke-AAStep 'Building the machines' (Join-Path $AARepoRoot 'Art\machines\build.ps1') @('-Unreal') '^(BUILD OK|IMPORT|\d+ files built)'
-    $meshes = @(Get-ChildItem $machines -Recurse -Filter *.uasset -ErrorAction SilentlyContinue)
-    $plain  = @(Get-ChildItem (Join-Path $machines 'Json') -Filter *.json -ErrorAction SilentlyContinue)
-    if ($meshes.Count -eq 0) { Stop-AAHarness "Art/machines/build.ps1 -Unreal left no assets in $machines" }
-    if ($plain.Count -eq 0)  { Stop-AAHarness "Art/machines/build.ps1 -Unreal left no descriptions in $machines\Json" }
+    $meshes = @(Get-ChildItem $meshDir -Recurse -Filter *.uasset -ErrorAction SilentlyContinue)
+    $plain  = @(Get-ChildItem (Join-Path $meshDir 'Json') -Filter *.json -ErrorAction SilentlyContinue)
+    if ($meshes.Count -eq 0) { Stop-AAHarness "Art/machines/build.ps1 -Unreal left no assets in $meshDir" }
+    if ($plain.Count -eq 0)  { Stop-AAHarness "Art/machines/build.ps1 -Unreal left no descriptions in $meshDir\Json" }
 }
 $built = ($meshes | Measure-Object -Property LastWriteTime -Maximum).Maximum
 Write-Host "Machines: $($meshes.Count) assets, $($plain.Count) descriptions, built $(Get-Date $built -Format 'yyyy-MM-dd HH:mm')."
+$newer = @(Get-ChildItem (Join-Path $AARepoRoot 'Art\machines') -Recurse -File -Include *.py, *.ps1, *.hlsl |
+    Where-Object { $_.LastWriteTime -gt $built -and $_.FullName -notmatch '\\(out|export|drafts)\\' } | Sort-Object LastWriteTime -Descending)
+if ($newer.Count -gt 0) {
+    $old = "WARNING: Content/Machines is older than its code ($($newer.Count) file(s), the last one $($newer[0].Name)). package.ps1 -Machines builds it again."
+    Write-Host $old
+}
 
 # ---- 2. The code: the editor cooks with the same classes that the game then runs ----
 $build = Join-Path $AAHarnessDir 'build.ps1'
@@ -148,6 +156,7 @@ if ($SkipCheck) {
     # and whatever the code loads by path from the engine.
     $list = New-Object System.Collections.Generic.List[string]
     foreach ($file in Get-ChildItem $content -Recurse -File) {
+        if ($file.FullName -like '*\Content\Developers\*') { continue }   # a person's own trials: never cooked
         $package = '/Game' + $file.FullName.Substring($content.Length, $file.FullName.Length - $content.Length - $file.Extension.Length).Replace('\', '/')
         if ($file.Extension -eq '.umap')   { $list.Add("has $package") }
         if ($file.Extension -eq '.uasset') { $list.Add("load $package.$($file.BaseName)") }
@@ -179,6 +188,7 @@ $size = (Get-ChildItem $AAPackageDir -Recurse -File | Measure-Object -Property L
 Write-Host ''
 foreach ($name in $times.Keys) { Write-Host ('  {0,-24} {1,8:N1} s' -f $name, $times[$name]) }
 Write-Host ('  {0,-24} {1,8:N0} MB' -f 'Size', ($size / 1MB))
+if ($newer.Count -gt 0) { Write-Host $old }
 Write-Host "PACKAGE OK in $([math]::Round($clock.Elapsed.TotalSeconds, 1)) s"
 Write-Host "The game: $exe"
 exit 0
