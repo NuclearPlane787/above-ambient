@@ -45,8 +45,12 @@ def cake(k, at, w, hot, turn=0.0, rot=None):
 
 def build(k):
     r_ = k.dice("converter").uniform; rx = lambda deg: Matrix.Rotation(math.radians(deg), 3, "X"); ry = lambda deg: Matrix.Rotation(math.radians(deg), 3, "Y"); low = lambda p: max(0, .5 - p.z * .5)
-    # 1. base: a plinth under the stands, a lower slab under the casting place
-    k.box((3.56, 2.14, .16), "concrete", at=(2, 2.53, 0), bevel=.018, soot=lambda p: .35 if 1.2 < p.x < 2.8 else .1); k.box((2.62, 1.28, .10), "concrete", at=(1.73, .835, 0), bevel=.014, soot=.2)
+    # 1. base: dressed stones under the stands, a lower course under the casting place
+    for x0, y0, w, d, h, rows, soot in ((.22, 1.46, 3.56, 2.14, .16, 5, lambda p: .35 if 1.2 < p.x < 2.8 else .1), (.42, .195, 2.62, 1.265, .10, 3, .2)):
+        k.box((w - .06, d - .05, h - .017), "mortar", at=(x0 + w / 2, y0 + d / 2, 0), bevel=0, tone=.4, soot=.3); n = round(w / .60)
+        for j in range(rows):
+            cuts = [0] + [(i + (.5 if j % 2 else 1)) * w / n + k.dice("stone", h, i, j).uniform(-.05, .05) for i in range(n if j % 2 else n - 1)] + [w]; cuts = [c for i, c in enumerate(cuts) if i in (0, len(cuts) - 1) or .24 < c < w - .24]
+            for a, b in zip(cuts, cuts[1:]): k.box((b - a - .012, d / rows - .012, h), "stone", at=(x0 + (a + b) / 2, y0 + d / rows * (j + .5), 0), bevel=.014, soot=soot)
     # 2. stands: two cast A-frames with a bearing on top of each
     A = [(-.80, .20), (-.44, .20), (-.17, 1.86), (-.07, 2.04), (.07, 2.04), (.17, 1.86), (.44, .20), (.80, .20), (.34, 2.46), (.34, 2.71), (-.34, 2.71), (-.34, 2.46)]
     for x in (.58, 3.42):

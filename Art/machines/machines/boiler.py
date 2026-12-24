@@ -125,7 +125,9 @@ def build(k):
         with k.face((0, 0, 0), -Y): k.rod((0, -.150, .070), (0, .035, .070), .0125, "water", n=10, bevel=0); k.rod((0, .035, .070), (0, .150, .070), .0125, "porcelain", n=10, bevel=0)          # the kit's glass is not clear: so the water shows dark and the steam above it white, as in a real one with a ribbed glass
     k.rod((1.995, F + .01, 1.755), (1.995, F - .115, 1.755), .020, "brass", n=8, bevel=0); k.gauge((1.995, F - .125, 1.755), -Y, .105, name="pressure"); n = Vector((0, -.864, -.504)); k.nameplate(Vector((1.501, .391, 1.646)) + n * .0115, n, .19)          # the plate sits on the front of the hopper, at the height of the eyes
     # 9. brick setting: the side walls run through to front and back, the front wall is cut round the shell; coping, plinth, corner irons
-    k.box((L1 - L0 + .20, B1 - B0 + .14, .070), "concrete", at=((L0 + L1) / 2, (B0 + B1) / 2 + .03, 0), bevel=.012); h = TOP - .07
+    x0, x1, y0, y1, h = L0 - .106, L1 + .106, B0 - .046, B1 + .106, TOP - .07; k.box((x1 - x0 - .08, y1 - y0 - .08, .054), "mortar", at=((x0 + x1) / 2, (y0 + y1) / 2, 0), bevel=0, tone=.4)          # a course of dressed stones under it, right through at the sides
+    for x, *cuts in ((x0 + .12, y0, 1.683, 2.15, 2.617, 3.083, 3.55, 4.017, 4.483, y1), (x1 - .12, y0, 1.683, 2.27, 2.867, 3.333, 4.017, 4.483, y1)): [k.box((.228, b - a - .012, .070), "stone", at=(x, (a + b) / 2, 0), bevel=.014) for a, b in zip(cuts, cuts[1:])]      # the irons stand on whole ones
+    for i in range(3): w = (x1 - x0 - .48) / 3; [k.box((w - .012, .228, .070), "stone", at=(x0 + .24 + w * (i + .5), y, 0), bevel=.014) for y in (y0 + .12, y1 - .12)]
     def brick(x0, x1, y0, y1, o, e=.015): k.add([(x, y, h) for g, h in ((0, -e), (e, o)) for x, y in ((x0 + g, y0 + g), (x1 - g, y0 + g), (x1 - g, y1 - g), (x0 + g, y1 - g))], [[4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], "firebrick", back=False)
     def wall(p, q, z, rows, c, n=0):
         """A brick face from p to q (x, y), its outside to the right of that way. Its bricks are faces with slanting edges before a sheet of mortar: a third of the kit's triangles."""

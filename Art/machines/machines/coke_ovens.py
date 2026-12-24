@@ -24,9 +24,9 @@ def lump(k, at, q, hot=-.2, **o):
 def pour(k, name, spot, rise, area, size, grid, hot=None, gap=.58, crust=1.0):
     """Coke as it falls: large and small lumps without any order, in a heap that runs out unevenly. spot(a, b, h): a place, h above the floor; rise(a, b): how high the heap is there, below 0 outside it; area: a from, to, b from, to; hot: how hot the brightest are at a place; crust: how fast they darken where they stand out."""
     r = k.dice(name).uniform; a0, a1, b0, b1 = area; up = (spot(a0, b0, 1) - spot(a0, b0, 0)).normalized(); lie, H, P = [], [], []; n, m = grid; bed = lambda a, b: max(-.02, rise(a, b) - size * .42); lie_on = up.to_track_quat("Z", "Y").to_matrix()
-    for i in range(1400):                                                                                # the large ones first, then smaller ones in the gaps
-        q = size * (1.5 - .95 * i / 1400) * r(.9, 1.1); a, b = r(a0 + q * .32, a1 - q * .32), r(b0 + q * .25, b1 - q * .25); h = rise(a, b)
-        if h < (-.03 if i > 900 and r(0, 1) < .12 else 0) or any(math.hypot(a - c, b - d) < gap * (q + e) / 2 for c, d, e in lie): continue
+    for i in range(2000):                                                                                # the large ones first, then smaller ones in the gaps
+        q = size * (1.5 - .95 * i / 2000) * r(.9, 1.1); a, b = r(a0 + q * .32, a1 - q * .32), r(b0 + q * .25, b1 - q * .25); h = rise(a, b)
+        if h < (-.03 if i > 1300 and r(0, 1) < .12 else 0) or any(math.hypot(a - c, b - d) < gap * (q + e) / 2 for c, d, e in lie): continue
         lie.append((a, b, q)); c = spot(a, b, max(0, bed(a, b)) + q * r(.22, .34)); way = lie_on @ Matrix.Rotation(r(0, math.tau), 3, "Z") @ Matrix.Rotation(r(-.6, .6), 3, "X")
         if not hot: lump(k, c, q, turn=way); continue
         e, t = hot(c) * r(.88, 1), r(0, 1); t = crust * (13 if t < .35 else 7 if t < .7 else 3) * .08 / size; lump(k, c, q, lambda p: max(.24, e - t * max(0, (p - c).dot(up) + size * .07)), turn=way)
@@ -34,6 +34,16 @@ def pour(k, name, spot, rise, area, size, grid, hot=None, gap=.58, crust=1.0):
         for j in range(m + 1): a, b = a0 + (a1 - a0) * i / n, b0 + (b1 - b0) * j / m; H.append(max(-.02, bed(a, b) + r(-.18, .12) * size) if 0 < i < n and 0 < j < m else -.02); P.append(spot(a, b, H[-1]))
     F = [[c, c + m + 1, c + m + 2, c + 1] for i in range(n) for j in range(m) for c in [i * (m + 1) + j] if max(H[c], H[c + 1], H[c + m + 1], H[c + m + 2]) > 0]; flip = (P[m + 1] - P[0]).cross(P[1] - P[0]).dot(up) < 0
     k.add(P, [f[::-1] for f in F] if flip else F, "scale", heat=(lambda p: max(.3, min(.66, hot(p) * 1.35 - .33)) * r(.88, 1)) if hot else .2, soot=.6, tone=.2, loose=True, back=False)
+
+def course(k, path, cuts, z0, top, deep=.20, b=.012, **q):
+    """Dressed stones along a path of places (x, y), their outside to the right of that way, so that a stone can go round a corner. cuts: where along it their joints are; top(x, y): how high the course reaches there."""
+    P = [Vector((*p, 0)) for p in path]; D = [(e - a).normalized() for a, e in zip(P, P[1:])]; N = [Z.cross(d) for d in D]; at = [0]
+    for a, e in zip(P, P[1:]): at.append(at[-1] + (e - a).length)
+    def spot(s, o): i = max(j for j in range(len(D)) if j == 0 or at[j] <= s); return P[i] + D[i] * (s - at[i]) + N[i] * o
+    def turns(s0, s1, o): return [P[i] + (N[i - 1] + N[i]) / (1 + N[i - 1].dot(N[i])) * o for i in range(1, len(D)) if s0 < at[i] < s1]
+    for s0, s1 in zip([c + .003 for c in cuts], [c - .003 for c in cuts[1:]]):
+        def outline(d): e = .4 * d; return [spot(s0 + d, b + e), spot(s0 + b + e, d), *turns(s0, s1, d), spot(s1 - b - e, d), spot(s1 - d, b + e), spot(s1 - d, deep), *turns(s0, s1, deep)[::-1], spot(s0 + d, deep)]
+        k.loft([[Vector((p.x, p.y, (top(p.x, p.y) if up else z0) + dz)) for p in outline(d)] for d, up, dz in ((b, 0, 0), (0, 0, b), (0, 1, -b), (b, 1, 0))], "stone", smooth=False, **q)
 
 def leak(k):
     """The joint round a closed door. Fire finds its way out here and there, bright in one place, a dull red in the next, nowhere the same."""
@@ -98,7 +108,7 @@ def build(k):
     for x in (x3 - .276, x3 + .276): [k.box((.036, .19, 1.72), "mortar", at=(x, y, S - .05), bevel=0, tone=.4) for y in (F + .127, B - .127)]      # closes the gap between lining and piers
     for i in range(48): e = lit(.80, 1.0); k.box((.018, .168, .196), "firebrick", at=(x3 + (-1) ** i * .204, 2.505 + .173 * (i // 2 % 3), S + .003 + .2 * (i // 6)), bevel=0, heat=lambda p: deep(p) * e, frost=.7)      # its bricks, where one looks in from behind
     k.box((.40, 1.29, 1.42), "scale", at=(x3, 1.715, S + .005), bevel=0, heat=.70); k.box((.40, .30, .16), "scale", at=(x3, 1.75, 2.52), bevel=0, heat=.80)
-    pour(k, "cake", lambda a, b, h: Vector((x3 + a, 1.058 - h, S + .006 + b)), lambda a, b: .078 + .024 * math.sin(5 * b + 1) * math.cos(8 * a + 2) + .016 * math.sin(14 * b + 19 * a) + .05 * max(0, 1 - b / .45) if b < 1.44 + .05 * math.sin(16 * a + 1) else -1, (-.212, .212, 0, 1.52), .098, (5, 13), lambda p: .74, .53, .42)
+    pour(k, "cake", lambda a, b, h: Vector((x3 + a, 1.058 - h, S + .006 + b)), lambda a, b: .078 + .024 * math.sin(5 * b + 1) * math.cos(8 * a + 2) + .016 * math.sin(14 * b + 19 * a) + .05 * max(0, 1 - b / .45) if b < 1.44 + .05 * math.sin(16 * a + 1) else -1, (-.212, .212, 0, 1.52), .080, (5, 13), lambda p: .74, .53, .42)
     # 3. the frames and doors, front and back
     for i, x in enumerate(OVENS):
         for y, turn in ((F, 0), (B, 180)):
@@ -113,10 +123,13 @@ def build(k):
     for x, e in ((L, -1), (R, 1)):                                                                   # and along it, from end to end
         for y in (1.36, 2.62):
             for z in (.95, 2.55): k.rod((x - e * .02, y, z), (x + e * .022, y, z), .085, "cast_iron", n=14, bevel=.006); k.bolt((x + e * .022, y, z), (e, 0, 0), .024)
-    # 5. the wharf: a concrete ledge along the wall that carries the beams too, before it a bench with iron plates, straps over their joints; cheeks lead the coke of the outer ovens past the belt's guards
-    k.box((4.42, .20, 1.045), "concrete", at=(2.65, 1.0, 0), bevel=.01, heat=.12); k.box((4.44, .17, .07), "cast_iron", at=(2.65, 1.008, 1.012), bevel=.008, heat=.25)
-    x0, x1, x2, xe = .68, 1.09, 4.585, 4.78; lie = Matrix.Rotation(TILT, 3, "X"); hot = lambda p: max(.12, .30 - .5 * max(0, abs(p.x - x3) - .3)); q = [(.93, 0), (.93, 1.040), (.46, .802), (.46, 0)]      # its ends: at the ledge from x0 to xe, at its foot from x1 to x2
-    k.add([(x + d * (.93 - y) / .47, y, z) for x, d in ((x0 + .012, x1 - x0), (xe - .012, x2 - xe)) for y, z in q], [[0, 1, 2, 3], [7, 6, 5, 4]] + [[i, 4 + i, 4 + (i + 1) % 4, (i + 1) % 4] for i in range(4)], "concrete", heat=.12)
+    # 5. the wharf: a ledge of dressed stones along the wall that carries the beams too, before it a bench of the same stones with iron plates, straps over their joints; cheeks lead the coke of the outer ovens past the belt's guards
+    k.box((3.60, .19, 1.040), "mortar", at=(2.65, 1.0, 0), bevel=0, heat=.12); [k.box((w, .20, z1 - z0 - .006), "stone", at=(.44 + w / 2, 1.0, z0), bevel=.012, heat=.12, soot=.1) for z0, z1, w in ((0, .37, .52), (.37, .71, .66), (.71, 1.051, .52))]
+    [k.box((w, .20, z1 - z0 - .006), "stone", at=(4.86 - w / 2, 1.0, z0), bevel=.012, heat=.12, soot=.1) for z0, z1, w in ((0, .37, .52), (.37, .71, .66), (.71, 1.051, .52))]; k.box((4.44, .17, .07), "cast_iron", at=(2.65, 1.008, 1.012), bevel=.008, heat=.25)
+    x0, x1, x2, xe = .68, 1.09, 4.585, 4.78; lie = Matrix.Rotation(TILT, 3, "X"); hot = lambda p: max(.12, .30 - .5 * max(0, abs(p.x - x3) - .3)); q = [(.93, 0), (.93, 1.032), (.477, .803), (.477, 0)]      # its ends: at the ledge from x0 to xe, at its foot from x1 to x2
+    k.add([(x + d * (.93 - y) / .47, y, z) for x, d in ((x0 + .040, x1 - x0), (xe - .036, x2 - xe)) for y, z in q], [[0, 1, 2, 3], [7, 6, 5, 4]] + [[i, 4 + i, 4 + (i + 1) % 4, (i + 1) % 4] for i in range(4)], "mortar", heat=.12)
+    foot = [(x0 + .012, .93), (x1 + .012, .46), (x2 - .012, .46), (xe - .012, .93)]; under = lambda x, y: .797 + max(0, y - .46) * .506
+    course(k, foot, (0, .34, 1.02, 1.59, 2.16, 2.73, 3.30, 3.86, 4.35, 4.604), 0, lambda x, y: .394, heat=.12, soot=.2); course(k, foot, (0, .19, .50, 1.30, 1.87, 2.44, 3.01, 3.58, 4.24, 4.604), .40, under, heat=.12, soot=.2)
     with k.place(wharf(0, 0), rot=lie):                                                                  # here x runs along it, y up its slope, z off its plates
         for i in range(10):
             w = (xe - x0) / 10; a, b = x0 + w * i + .002, x0 + w * (i + 1) - .002
@@ -129,8 +142,8 @@ def build(k):
     def mound(x, s, rx, rs, high, way):
         def rise(a, b): u, v = (a - x) / rx, (b - s) / rs; t = math.atan2(v, u); return high * (1 - (math.hypot(u, v) / (1 + .17 * math.sin(2 * t + way) + .12 * math.sin(3 * t + 2 * way) + .07 * math.sin(5 * t))) ** 1.5)
         return rise
-    pour(k, "glowing", lambda a, b, h: wharf(a, b, h) if b < LONG else Vector((a, .92 + b - LONG, 1.085 + h)), tongue, (x3 - .45, x3 + .47, .085, LONG + .11), .105, (9, 8), lambda p: .76 - .50 * max(0, .92 - p.y) - .30 * max(0, abs(p.x - x3) - .18), .56, .8)
-    big = mound(3.47, .27, .33, .34, .16, .6); pour(k, "quenched", wharf, lambda a, b: big(a, b) * min(1, .25 + 5 * (b - .085)), (3.10, 3.90, .085, LONG - .02), .105, (8, 6)); pour(k, "rest", wharf, mound(4.20, .17, .21, .17, .085, 2.2), (3.965, 4.52, .085, .46), .085, (6, 4))
+    pour(k, "glowing", lambda a, b, h: wharf(a, b, h) if b < LONG else Vector((a, .92 + b - LONG, 1.085 + h)), tongue, (x3 - .45, x3 + .47, .085, LONG + .11), .082, (9, 8), lambda p: .76 - .50 * max(0, .92 - p.y) - .30 * max(0, abs(p.x - x3) - .18), .56, .8)
+    big = mound(3.47, .27, .33, .34, .16, .6); pour(k, "quenched", wharf, lambda a, b: big(a, b) * min(1, .25 + 5 * (b - .085)), (3.10, 3.90, .085, LONG - .02), .082, (8, 6)); pour(k, "rest", wharf, mound(4.20, .17, .21, .17, .085, 2.2), (3.965, 4.52, .085, .46), .074, (6, 4))
     # 7. gates at its foot, each with a lever; one is open
     for i in range(5):
         a, b = max(x1 + .04, STAYS[i] + .03), min(x2 - .045, STAYS[i + 1] - .03); up = .040; c = wharf(0, up, .016); lean = 76 if i == 3 else 26; grip = b - (.06 if i == 0 else .10)

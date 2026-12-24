@@ -6,7 +6,7 @@ A bend with a foot carries that pipe; from there the water goes out at the back.
 Before the first start somebody fills the casing through the funnel until water comes from the small tap beside it: a pump full of air lifts nothing. A valve at the far end of the suction pipe, under the ice, holds the water.
 Behind the casing: the stuffing box with its gland, which has to drip a little (the rim of the bed catches it), a disc that throws the drops off the shaft, two bearings with oil cups, the coupling under a cage.
 Before the rising pipe hang two dials, each on its own copper pipe: above, the vacuum in the cone before the pump; below, the pressure in the neck behind it. In front on the right is the starter; its wire goes on in a steel pipe to the motor, which draws its air through the ribbed ring at its rear end."""
-CELLS, FAMILY, TRIANGLES = (2, 3, 2), "move", 22500
+CELLS, FAMILY, TRIANGLES = (2, 3, 2), "move", 23500
 import math
 from mathutils import Matrix, Vector
 from kit import motion
@@ -15,7 +15,7 @@ from kit.shared import onto
 def build(k):
     X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)); tau = math.tau; way = lambda i, n, r, a=0.0: (math.cos((i + a) * tau / n) * r, math.sin((i + a) * tau / n) * r)
     R, H, S, OUT = .125, .5, Vector((.5, 1.2, .5)), 1.5                                 # radius of the pipes, height of ports and shaft, middle of the pump's wheel, where the pipe falls and leaves
-    base, top, bed = .06, .16, .248                                                      # tops of the slab, of the plinth, of the bed inside its rim
+    base, top, bed = .06, .16, .248                                                      # tops of the lower course of stones, of the upper one, of the bed inside its rim
     def turned(at, axis, line, mat="paint", n=24, **q):
         with k.face(at, axis): k.lathe(line, mat, n=n, cap=False, **q)
     def head(at, axis, r=.016): k.lathe([(r, 0), (r, r * .85)], "steel", at=at, rot=onto(axis), n=6, smooth=False, back=False)                                 # a nut or the head of a bolt, half the triangles of the kit's
@@ -29,10 +29,14 @@ def build(k):
     def web(at, out, line): t = Vector(out).cross(Z) * .007; k.extrude(line, Vector(at) - t, Vector(at) + t, "cast_iron", up=Z, edge=0)                  # a rib cast on a body, along `out`; line: (how far out, how high)
     def plug(at, axis, a, b, r=.036): turned(at, axis, [(r, a), (r, b - .006), (r - .006, b), (0, b)], "cast_iron", 10, back=False); q = Vector(axis); head(Vector(at) + q * (b - .001), q, .019)      # a boss with a screwed plug
 
-    # 1. concrete: a slab, a plinth on it, and in the plinth a well where the belly of the casing hangs
-    ring = lambda x0, y0, x1, y1, z: [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]; well = (.186, S.y - .126, .89, S.y + .126)
-    rings = [ring(.012, .02, 1.988, 2.98, 0), ring(.012, .02, 1.988, 2.98, base - .014), ring(.026, .034, 1.974, 2.966, base), ring(.034, .046, 1.08, 2.92, base), ring(.034, .046, 1.08, 2.92, top - .016), ring(.050, .062, 1.064, 2.904, top), ring(*well, top), ring(*well, .006)]
-    k.add([p for r in rings for p in r], [[i * 4 + j, i * 4 + (j + 1) % 4, i * 4 + 4 + (j + 1) % 4, i * 4 + 4 + j] for i in range(len(rings) - 1) for j in range(4)] + [[28, 29, 30, 31]], "concrete")
+    # 1. dressed stones in two courses; in the upper one a well where the belly of the casing hangs. The cuts leave whatever stands on them on whole stones
+    def course(rows, z, h):
+        for y0, y1, *cuts in rows: [k.box((x1 - x0 - .012, y1 - y0 - .012, h), "stone", at=((x0 + x1) / 2, (y0 + y1) / 2, z), bevel=.014) for x0, x1 in zip(cuts, cuts[1:]) if (x0, x1) != (.192, .884)]
+    course(((.014, .52, .006, .56, 1.12, 1.66, 1.994), (.52, 1.02, .006, .40, .92, 1.46, 1.994), (1.02, 1.42, .006, .192, .884, 1.25, 1.75, 1.994), (1.42, 1.94, .006, .56, 1.10, 1.60, 1.994), (1.94, 2.46, .006, .40, .90, 1.38, 1.994), (2.46, 2.986, .006, .62, 1.28, 1.994)), 0, base)
+    course(((.040, .56, .028, .66, 1.086), (.56, 1.068, .028, .42, 1.086), (1.068, 1.332, .028, .192, .884, 1.086), (1.332, 1.86, .028, .62, 1.086), (1.86, 2.36, .028, .45, 1.086), (2.36, 2.926, .028, .66, 1.086)), base - .002, top - base + .002)
+    ring = lambda x0, y0, x1, y1, z: [(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)]; well = (.182, S.y - .130, .894, S.y + .130)                      # what fills their joints, and the floor of the well
+    rings = [ring(.045, .055, 1.955, 2.945, 0), ring(.045, .055, 1.955, 2.945, base - .017), ring(.075, .085, 1.045, 2.88, base - .017), ring(.075, .085, 1.045, 2.88, top - .017), ring(*well, top - .017), ring(*well, .006)]
+    k.add([p for r in rings for p in r], [[i * 4 + j, i * 4 + (j + 1) % 4, i * 4 + 4 + (j + 1) % 4, i * 4 + 4 + j] for i in range(len(rings) - 1) for j in range(4)] + [[20, 21, 22, 23]], "mortar", tone=.4)
 
     # 2. ports
     k.pipe_port("-y", 0, "water in", "in", deep=.34, stand=False); k.pipe_port("+y", 0, "water out", "out", deep=3 - 1.50, stand=False)
