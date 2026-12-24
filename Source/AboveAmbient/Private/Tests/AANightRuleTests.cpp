@@ -159,7 +159,7 @@ namespace AANightRuleTests
 		{
 			TestEqual(TEXT("Slots, all at full speed"), CountSlots(Strip, [](float Speed) { return Speed == 1.0f; }), AANight::Slots);
 		}
-		TestEqual(TEXT("What the board says"), LinesOf(Night), TEXT("Iron all night, and no machine below 80 %."));
+		TestEqual(TEXT("What the board says"), LinesOf(Night), TEXT("Iron all night, 7 frames, and no machine below 80 %."));
 
 		// The next two nights are nights of their own.
 		TestEqual(TEXT("Two more nights end"), Play(Book, 32.0, 80.0, Nothing), 2);
@@ -185,12 +185,12 @@ namespace AANightRuleTests
 		const FAANightResult Small = WithGap(At(22, 10), 280);  // 2 % of 14,000 steps
 		TestTrue(TEXT("A gap of 2 % passes"), Small.bPassed);
 		TestNearlyEqual(TEXT("98 %"), Small.IronShare, 0.98, 1.0e-6);
-		TestEqual(TEXT("The board doesn't say it was all night"), LinesOf(Small), TEXT("Iron for 98 % of the night, and no machine below 80 %."));
+		TestEqual(TEXT("The board doesn't say it was all night"), LinesOf(Small), TEXT("Iron for 98 % of the night, 7 frames, and no machine below 80 %."));
 
 		// Nor when it is only three minutes: the numbers beside the line say 99 %.
 		const FAANightResult Least = WithGap(At(22, 10), 50);
 		TestEqual(TEXT("The number on the board"), AANight::PercentText(Least.IronShare).ToString(), TEXT("99 %"));
-		TestEqual(TEXT("And what it says"), LinesOf(Least), TEXT("Iron for 99 % of the night, and no machine below 80 %."));
+		TestEqual(TEXT("And what it says"), LinesOf(Least), TEXT("Iron for 99 % of the night, 7 frames, and no machine below 80 %."));
 
 		const FAANightResult Large = WithGap(At(22, 10), 560);
 		TestFalse(TEXT("A gap of 4 % fails"), Large.bPassed);

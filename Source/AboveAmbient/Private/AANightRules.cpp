@@ -626,10 +626,11 @@ void AANight::Judge(FAANightResult& Night)
 	Night.bPassed = bIron && bFrames && !Night.Strips.ContainsByPredicate([](const FAANightStrip& Strip) { return Strip.bWasSlow; });
 	if (Night.bPassed)
 	{
-		// "All night" only beside a share that reads 100 %.
+		// All three things that were asked for. "All night" only beside a share that reads 100 %.
+		const FText Frames = FText::AsNumber(Night.Frames);
 		Night.Lines.Add(PercentText(Night.IronShare).EqualTo(PercentText(1.0))
-			? FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWell", "Iron all night, and no machine below {0}."), PercentText(LeastSpeed))
-			: FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWellNearly", "Iron for {0} of the night, and no machine below {1}."), PercentText(Night.IronShare), PercentText(LeastSpeed)));
+			? FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWell", "Iron all night, {1} frames, and no machine below {0}."), PercentText(LeastSpeed), Frames)
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Night_AllWellNearly", "Iron for {0} of the night, {2} frames, and no machine below {1}."), PercentText(Night.IronShare), PercentText(LeastSpeed), Frames));
 		return;
 	}
 

@@ -172,7 +172,7 @@ namespace AABoardTests
 		TestTrue(TEXT("It opens with the last night that is over"), Says(Drawn, TEXT("Last night (Night 2)")) && Says(Drawn, TEXT("Not passed")));
 		TestTrue(TEXT("It counts the nights"), Says(Drawn, TEXT("1 of 2 passed")));
 		TestTrue(TEXT("A click on the first night"), ClickOn(TEXT("Night 1")));
-		TestTrue(TEXT("shows that"), Says(Drawn, TEXT("Night 1, from 17:30 to 07:30")) && Says(Drawn, TEXT("Iron for 98 % of the night, and no machine below 80 %.")));
+		TestTrue(TEXT("shows that"), Says(Drawn, TEXT("Night 1, from 17:30 to 07:30")) && Says(Drawn, TEXT("Iron for 98 % of the night, 4 frames, and no machine below 80 %.")));
 		TestTrue(TEXT("A click on tonight"), ClickOn(TEXT("Tonight")));
 		TestTrue(TEXT("shows how it stands"), Says(Drawn, TEXT("Under way")) && Says(Drawn, TEXT("It is 01:12: 6 h 18 min to go.")));
 
