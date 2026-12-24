@@ -8,9 +8,9 @@
 # -Machines places that many machines (all kinds, at most 100) and full stores among them south of the hut, and
 # the sim runs them. What they cost is the difference to a run with the same view and -Machines 0.
 # The game measures -Frames frames with the visor off, then -Frames frames with it on; the visor's
-# GPU cost is the difference of the two mean GPU frame times. The station has 8 pieces; -ExtraPieces
-# adds rooms east of it (33 makes 41 in all). The sim is run -SimAdvance seconds ahead first, so
-# the stoves are warm. Results: Tools/harness/out/perf.json; a picture of the measured scene with
+# GPU cost is the difference of the two mean GPU frame times. The field station has 8 pieces; -ExtraPieces
+# adds rooms east of it (33 makes 41 in all), with stoves that don't burn. The sim is run -SimAdvance seconds
+# ahead first, so that -Machines are warm. Results: Tools/harness/out/perf.json; a picture of the measured scene with
 # the visor on: out/perf.png. Caps: the frame counts and -TimeoutSec.
 # Run it twice on a fresh PC: the first run compiles the visor's shader while it measures.
 param(
