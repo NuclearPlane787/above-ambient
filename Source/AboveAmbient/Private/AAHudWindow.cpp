@@ -69,16 +69,16 @@ void FAAWindows::Draw(FAAHudPainter& Painter)
 	}
 	Window->Draw(Painter, Cursor);
 
-	// The cursor: an arrow of three lines, dark under light.
-	const FVector2D Tip = Cursor;
-	const FVector2D Down = Cursor + FVector2D(0.0, 22.0);
-	const FVector2D Side = Cursor + FVector2D(15.0, 15.0);
-	for (int32 Pass = 0; Pass < 2; ++Pass)
+	// The cursor: a light arrow with a dark edge. At the edge of the screen it is cut off, as any cursor.
+	auto Arrow = [&Painter, this](double Grow, const FLinearColor& Color)
 	{
-		const FLinearColor Color = Pass == 0 ? FLinearColor(0.0f, 0.0f, 0.0f, 0.9f) : FLinearColor::White;
-		const double Thickness = Pass == 0 ? 6.0 : 2.5;
-		Painter.Line(Tip, Down, Thickness, Color);
-		Painter.Line(Tip, Side, Thickness, Color);
-		Painter.Line(Down, Side, Thickness, Color);
-	}
+		const FVector2D Tip = Cursor + FVector2D(-Grow * 0.8, -Grow * 2.0);
+		const FVector2D Down = Cursor + FVector2D(-Grow * 0.8, 23.0 + Grow * 1.6);
+		const FVector2D Notch = Cursor + FVector2D(5.0, 18.0 + Grow);
+		const FVector2D Side = Cursor + FVector2D(16.0 + Grow * 1.8, 16.0 + Grow * 0.8);
+		Painter.Triangle(Tip, Notch, Down, Color);
+		Painter.Triangle(Tip, Side, Notch, Color);
+	};
+	Arrow(1.7, FLinearColor(0.02f, 0.02f, 0.02f, 1.0f));
+	Arrow(0.0, FLinearColor::White);
 }
