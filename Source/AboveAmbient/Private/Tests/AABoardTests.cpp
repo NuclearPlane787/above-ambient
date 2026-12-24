@@ -126,6 +126,7 @@ namespace AABoardTests
 				TArray<FDrawn> Drawn = DrawBlind(Screen, [&Board](FAAHudPainter& Painter) { Board->Draw(Painter, FVector2D(900.0, 300.0)); });
 				TestEqual(TEXT("Board, ") + Where, FaultsOf(Drawn, Screen), FString());
 				TestTrue(TEXT("It has the order"), Says(Drawn, TEXT("The survey's order")));
+				TestTrue(TEXT("It says how to close it"), Says(Drawn, TEXT("Close")));
 				Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); });
 				TestEqual(TEXT("Status panel, ") + Where, FaultsOf(Drawn, Screen), FString());
 				TestTrue(TEXT("It has the air outside"), Says(Drawn, TEXT("outdoors")));

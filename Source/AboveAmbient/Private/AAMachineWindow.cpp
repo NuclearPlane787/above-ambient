@@ -349,12 +349,8 @@ namespace AAMachineWindowParts
 	/** The bottom line: something in small print on the left, how to close it on the right. */
 	void DrawFoot(FAAHudPainter& Painter, double X, double Y, double Width, const FText& Left)
 	{
-		const FText Close = NSLOCTEXT("AboveAmbient", "Window_Close", "Close");
-		const double CloseWide = Painter.Measure(Close, 16.0).X;
-		Painter.Text(X + Width - Pad, Y, Close, 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
-		const FText Key = FText::FromString(TEXT("E"));
-		Painter.KeyCap(X + Width - Pad - CloseWide - 8.0 - Painter.KeyCapWidth(Key, 16.0), Y, Key, 16.0);
-		Painter.TextIn(X + Pad, Y, Width - 2.0 * Pad - CloseWide - 70.0, Left, 16.0, FAAHudPainter::Dim());
+		const double CloseWide = AAPanels::DrawClose(Painter, X + Width - Pad, Y);
+		Painter.TextIn(X + Pad, Y, Width - 2.0 * Pad - CloseWide - 38.0, Left, 16.0, FAAHudPainter::Dim());
 	}
 
 	void DrawPlate(FAAHudPainter& Painter, double X, double Y, double W, double H)
@@ -387,6 +383,15 @@ namespace AAMachineWindowParts
 			Tri(PX - Size * 0.19, PY - Size * 0.10, PX + Size * 0.19, PY - Size * 0.10, PX, PY - Size * 0.55, Inner);
 		}
 	};
+}
+
+double AAPanels::DrawClose(FAAHudPainter& Painter, double Right, double Y, const TCHAR* Key)
+{
+	const double WordWide = Painter.Text(Right, Y, NSLOCTEXT("AboveAmbient", "Window_Close", "Close"), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+	const FText KeyText = FText::FromString(Key);
+	const double Wide = WordWide + 8.0 + Painter.KeyCapWidth(KeyText, 16.0);
+	Painter.KeyCap(Right - Wide, Y, KeyText, 16.0);
+	return Wide;
 }
 
 void AAPanels::DrawSign(FAAHudPainter& Painter, EAAPieceType Type, double X, double Y, double Size)

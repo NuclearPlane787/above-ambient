@@ -4,6 +4,7 @@
 #include "AAHudWindow.h"
 #include "AANightPanel.h"
 #include "AANightSubsystem.h"
+#include "AAPanels.h"
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Engine/World.h"
@@ -101,6 +102,7 @@ namespace
 			const double Half = Inner * 0.46;
 			DrawOrder(Painter, *Source, Left, Y, Half);
 			DrawSaid(Painter, *Source, Left + Half + 50.0, Y, Inner - Half - 50.0);
+			AAPanels::DrawClose(Painter, Left + Inner, Area.Max.Y - 28.0);
 		}
 
 		virtual bool Click(const FVector2D& At) override

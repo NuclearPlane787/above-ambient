@@ -106,9 +106,7 @@ FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 	Painter.Box(X, Y, W, H, FAAHudPainter::Panel());
 	Painter.Frame(X, Y, W, H, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.22));
 	Painter.Text(Left, Y + 16.0, NSLOCTEXT("AboveAmbient", "Keys_Title", "Keys"), 30.0, FAAHudPainter::Ink(), EAAAlign::Left, true);
-	const double CloseWide = Painter.Text(Right, Y + 25.0, NSLOCTEXT("AboveAmbient", "Window_Close", "Close"), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
-	const FText CloseKey = AAHudParts::KeyText(TEXT("H"));
-	Painter.KeyCap(Right - CloseWide - 8.0 - Painter.KeyCapWidth(CloseKey, 16.0), Y + 25.0, CloseKey, 16.0);
+	DrawClose(Painter, Right, Y + 25.0, TEXT("H"));
 	Y += 62.0;
 	for (const FKeyLine& Line : Lines)
 	{

@@ -115,6 +115,8 @@ namespace AAPanels
 	/** Draw a window in the middle of the screen. They return the area it covers and add its buttons. */
 	FBox2D DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene, const FVector2D& Cursor, TArray<FButton>& OutButtons);
 	FBox2D DrawStore(FAAHudPainter& Painter, const FStoreScene& Scene);
+	/** "E Close" at the right edge of a window. Returns how wide it is. */
+	double DrawClose(FAAHudPainter& Painter, double Right, double Y, const TCHAR* Key = TEXT("E"));
 	/** A plain picture of what a machine does, in a square of this size. */
 	void DrawSign(FAAHudPainter& Painter, EAAPieceType Type, double X, double Y, double Size);
 
