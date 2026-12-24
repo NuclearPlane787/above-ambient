@@ -178,6 +178,28 @@ class Shared:
         for f in b.faces: e = r(-wild, wild) - sum(c * min(1, max(0, f.normal.dot(p) - .7) * 6) for p, c in crust); vs += [v.co.copy() for v in f.verts]; hs += [min(1, max(.2, warm(v.co) + .8 * (1 - w[v]) - .08 * f.normal.z + e)) for v in f.verts]
         b.free(); each = iter(hs); self.add(vs, [[i, i + 1, i + 2] for i in range(0, len(vs), 3)], mat, heat=lambda p: next(each), loose=True, back=False, **{"frost": .1, **k})
 
+    def coal(self, at, size, hot, top=.24, mat="scale", **k):
+        """A coal that has burnt for a while: worn round, 80 triangles, for a fire one stands close to. At its foot it is as hot as `hot`, a number or a function of the place; upwards it goes over into a crust, `top`. size: three numbers. A bed of ember() is rougher and costs a third."""
+        b = bmesh.new(); r = self.dice("coal", at, size).uniform; bmesh.ops.create_icosphere(b, subdivisions=2, radius=.5); at = Vector(at); m = Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.4, .4), 3, "X"); warm = hot if callable(hot) else lambda p: hot
+        dents = [(Vector((r(-1, 1), r(-1, 1), r(-1, 1))).normalized(), r(-.34, .18)) for _ in range(7)]; vs = [at + m @ Vector([c * s * (1 + sum(h * max(0, v.co.normalized().dot(d)) ** 3 for d, h in dents)) for c, s in zip(v.co, size)]) for v in b.verts]; lo, hi = min(p.z for p in vs), max(p.z for p in vs)
+        hs = [warm(p) + (min(top, warm(p)) - warm(p)) * min(1, max(0, ((p.z - lo) / (hi - lo) + r(-.05, .05) - .20) / .55)) ** .8 for p in vs]; fs = [[v.index for v in f.verts] for f in b.faces]; b.free(); each = iter(hs); self.add(vs, fs, mat, heat=lambda p: next(each), smooth=True, loose=True, back=False, **{"frost": .1, **k})
+
+    def billet(self, a, b, r, hot=1.0, mat="timber", sides=9, plates=4, gap=.0045, **k):
+        """A log in the fire: charred, its skin cracked into plates along the grain, and in the cracks it glows, most on its underside. a, b: the middles of its ends; r: its radius; hot: how hot the deepest cracks are. About 600 triangles, less what nobody sees."""
+        a, b = Vector(a), Vector(b); L = (b - a).length; d = (b - a) / L; e = d.cross(Z).normalized(); f = e.cross(d); w = self.dice("billet", a, b).uniform; k = {"frost": .1, "loose": True, **k}; way = lambda t: e * math.cos(t) + f * math.sin(t); bent = [w(.88, 1.10) for _ in range(sides)]; n = sides * 2
+        wave = [(w(60, 110), w(0, tau), w(.10, .24)) for _ in range(sides)]; line = lambda i, x: (i + wave[i % sides][2] * math.sin(wave[i % sides][0] * x + wave[i % sides][1])) / sides; under = lambda p: .5 - .5 * (p - a - d * (p - a).dot(d)).normalized().dot(f)          # line: where a crack runs along it, in turns; under: 0 on its back, 1 below
+        self.add([a + d * x + way(tau * i / n) * r * .88 * bent[i // 2] for x in (.004, L - .004) for i in range(n)], [[n + i, n + (i + 1) % n, (i + 1) % n, i] for i in range(n)] + [list(range(n)), list(range(n, 2 * n))[::-1]], "dark", heat=lambda p: hot * (.52 + .48 * under(p)), smooth=True, tone=0, back=False, **k)
+        for x, s in ((-.001, 1), (L + .001, -1)):                                                                           # its ends: black too, with a ring of a crack
+            for q0, q1 in ((0, .44), (.52, .84)): c = [a + d * x + way(tau * i / n) * r * q * bent[i // 2] for q in (q0, q1) for i in range(n)]; self.add([*c[n:], c[0]] if not q0 else c, [[i, (i + 1) % n, n][::s] for i in range(n)] if not q0 else [[i, n + i, n + (i + 1) % n, (i + 1) % n][::s] for i in range(n)], mat, heat=w(.24, .32), soot=.80, back=False, **k)
+        for i in range(sides):
+            cut_ = [0] + [(j + .5 * (i % 2) + w(-.34, .34)) / plates * L for j in range(1 - i % 2, plates)] + [L]
+            for x0, x1 in zip(cut_, cut_[1:]):
+                if x1 - x0 < .012: continue
+                x0, x1, g, h = x0 + gap / 2 * (x0 > 0), x1 - gap / 2 * (x1 < L), gap * w(.6, 1.2) / (tau * r) / 2, w(.95, 1.06); u, v, s, t = line(i, x0) + g, line(i, x1) + g, line(i + 1, x1) - g + (i + 1 == sides), line(i + 1, x0) - g + (i + 1 == sides); u, v = line(i, x0) + g, line(i, x1) + g
+                if i + 1 == sides: s, t = 1 + line(0, x1) - g, 1 + line(0, x0) - g
+                vs = [a + d * x + way(tau * q) * r * c * bent[i] for c in (.86, h) for x, q in ((x0 + w(0, .004), u), (x1 - w(0, .004), v), (x1, (v + s) / 2), (x1 - w(0, .004), s), (x0 + w(0, .004), t), (x0, (u + t) / 2))]; o = w(-.04, .04)
+                self.add(vs, [[6, 7, 8, 11], [11, 8, 9, 10]] + [[q, (q + 1) % 6, 6 + (q + 1) % 6, 6 + q] for q in range(6)], mat, heat=lambda p, o=o, lim=r * .90 * bent[i]: .22 + .40 * hot * under(p) ** 1.6 + o if (p - a - d * (p - a).dot(d)).length > lim else hot * (.40 + .5 * under(p)), soot=.82, back=False, **k)
+
     def embers(self, spot, rise, grid=(6, 4), size=None, hot=.84, mat="dark", **k):
         """A bed of glowing coals on any floor. Some are black where they stand out of the bed, some dull red, a few bright; below and between them it glows. spot, rise and grid as in rubble(); size: of a coal, else as large as the grid asks for; hot: how hot the brightest are, a number or a function of the place. About 25 triangles a coal."""
         nu, nv = grid; r = self.dice("embers", Vector(spot(0, 0, 0)), Vector(spot(1, 1, 0)), nu, nv).uniform; k = {"frost": .1, **k}; place = lambda u, v, h: Vector(spot(u, v, h)); warm = hot if callable(hot) else lambda p: hot; up = (place(.5, .5, 1) - place(.5, .5, 0)).normalized()
