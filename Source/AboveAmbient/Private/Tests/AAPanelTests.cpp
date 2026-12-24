@@ -1,0 +1,969 @@
+#include "AATestWorld.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AABuildSubsystem.h"
+#include "AAFastTime.h"
+#include "AAGameSettings.h"
+#include "AAGameWindows.h"
+#include "AAHeatBridgeSubsystem.h"
+#include "AAHudPainter.h"
+#include "AAHudWindow.h"
+#include "AAPanels.h"
+#include "AAPlayerCharacter.h"
+#include "AAPlayerController.h"
+#include "AAShowView.h"
+#include "AATimeOfDaySubsystem.h"
+#include "InputKeyEventArgs.h"
+
+#include <limits>
+
+// The machine and store windows, the room panel and fast time. What a panel says is tested as text; how it
+// is laid out with a painter that writes down what it is asked to draw, on four shapes of screen.
+
+namespace AAPanelTests
+{
+	using namespace AAPanels;
+
+	const FIntPoint Screens[] = { FIntPoint(1280, 720), FIntPoint(1920, 1080), FIntPoint(2560, 1440), FIntPoint(3440, 1440) };
+
+	/** A machine with the temperatures of Data/machines.json. */
+	FAAMachineView View(EAAPieceType Type, EAAWork Work, double Felt = 10.0, double Speed = 1.0)
+	{
+		FAAMachineView Result;
+		Result.Type = Type;
+		Result.Work = Work;
+		Result.FeltCelsius = Felt;
+		Result.Speed = Speed;
+		Result.bHasLimits = FuelsOf(Type).Num() == 0;
+		if (Result.bHasLimits)
+		{
+			Result.SlowColdCelsius = -5.0;
+			Result.StopColdCelsius = -20.0;
+			Result.RestartColdCelsius = -15.0;
+			Result.SlowHotCelsius = 70.0;
+			Result.StopHotCelsius = 90.0;
+			Result.RestartHotCelsius = 50.0;
+		}
+		return Result;
+	}
+
+	/** Checks what a painter was asked to draw: all of it on the screen, no text too small, no text over another. */
+	void CheckMarks(FAutomationTestBase& Test, const FAAHudPainter& Painter, const FString& What)
+	{
+		const TArray<FAAHudPainter::FMark>& Marks = Painter.GetMarks();
+		const FBox2D Screen(FVector2D(0.0, 0.0), FVector2D(Painter.Width(), Painter.Height()));
+		TArray<const FAAHudPainter::FMark*> Texts;
+		int32 Wrong = 0;
+		for (const FAAHudPainter::FMark& Mark : Marks)
+		{
+			const bool bInside = Mark.Area.Min.X >= -0.51 && Mark.Area.Min.Y >= -0.51 && Mark.Area.Max.X <= Screen.Max.X + 0.51 && Mark.Area.Max.Y <= Screen.Max.Y + 0.51;
+			if (!bInside && ++Wrong < 5)
+			{
+				Test.AddError(FString::Printf(TEXT("%s: outside the screen: '%s' at %s"), *What, *Mark.Text, *Mark.Area.ToString()));
+			}
+			if (Mark.Text.IsEmpty())
+			{
+				continue;
+			}
+			// A key's letter stands on a drawing of the key and is told apart by that; everything else is 15 and up.
+			if (Mark.TextSize < 15.0 && Mark.Text.Len() > 5 && ++Wrong < 5)
+			{
+				Test.AddError(FString::Printf(TEXT("%s: text below 15: '%s' is %.1f"), *What, *Mark.Text, Mark.TextSize));
+			}
+			for (const FAAHudPainter::FMark* Other : Texts)
+			{
+				// A line of text reaches a little above and below its letters: only the middles must keep apart.
+				const FBox2D A(Mark.Area.Min + FVector2D(1.0, Mark.Area.GetSize().Y * 0.22), Mark.Area.Max - FVector2D(1.0, Mark.Area.GetSize().Y * 0.22));
+				const FBox2D B(Other->Area.Min + FVector2D(1.0, Other->Area.GetSize().Y * 0.22), Other->Area.Max - FVector2D(1.0, Other->Area.GetSize().Y * 0.22));
+				if (A.Intersect(B) && ++Wrong < 5)
+				{
+					Test.AddError(FString::Printf(TEXT("%s: '%s' lies over '%s'"), *What, *Mark.Text, *Other->Text));
+				}
+			}
+			Texts.Add(&Mark);
+		}
+		Test.TestEqual(What + TEXT(": nothing outside, too small or over another"), Wrong, 0);
+	}
+
+	/** Where a text was drawn; the middle of its area. */
+	bool FindText(const FAAHudPainter& Painter, const FString& Text, FVector2D& OutMiddle)
+	{
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			if (Mark.Text == Text)
+			{
+				OutMiddle = Mark.Area.GetCenter();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	bool Shows(const FAAHudPainter& Painter, const FString& Text)
+	{
+		return Painter.GetMarks().ContainsByPredicate([&Text](const FAAHudPainter::FMark& Mark) { return Mark.Text.Contains(Text); });
+	}
+
+	/** A world with a floor and a player who stands at the origin and looks along +X. */
+	struct FStage
+	{
+		AATests::FTestWorld World;
+		AAAPlayerController* Player = nullptr;
+		AAAPlayerCharacter* Avatar = nullptr;
+		UAABuildSubsystem* Build = nullptr;
+		UAAHeatBridgeSubsystem* Heat = nullptr;
+
+		bool Begin(FAutomationTestBase& Test)
+		{
+			FString Error;
+			Player = Cast<AAAPlayerController>(World.LogInPlayer(Error));
+			Avatar = Player ? Cast<AAAPlayerCharacter>(Player->GetPawn()) : nullptr;
+			Build = World->GetSubsystem<UAABuildSubsystem>();
+			Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+			if (!Test.TestTrue(TEXT("a player, the build system and the bridge ") + Error, Player && Avatar && Build && Heat))
+			{
+				return false;
+			}
+			Avatar->SetActorLocation(FVector(0.0, 0.0, 95.0));
+			Player->SetControlRotation(FRotator::ZeroRotator);
+			World.Tick(30);
+			return true;
+		}
+
+		int32 Place(EAAPieceType Type, const FIntVector& At) { return Build->PlacePiece(FAAPiece(Type, At)); }
+		void Press(const FKey& Key)
+		{
+			Player->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.0f));
+			World.Tick(2);
+			Player->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.0f));
+			World.Tick(2);
+		}
+		/** Draws the open window, as the HUD does every frame. */
+		FAAHudPainter Draw()
+		{
+			FAAHudPainter Painter(1920.0, 1080.0);
+			Player->GetWindows().Draw(Painter);
+			return Painter;
+		}
+		TArray<FName> RecipesOfMachine(int32 Id) const
+		{
+			FAAMachineView Seen;
+			Heat->GetMachineView(Id, Seen);
+			return Seen.Recipes;
+		}
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelNumbersTest, "AboveAmbient.Panels.NumbersRead", AATests::Flags)
+bool FAAPanelNumbersTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanels;
+	TestEqual(TEXT("cold"), Degrees(-14.4).ToString(), FString(TEXT("-14 °C")));
+	TestEqual(TEXT("thousands"), Degrees(1150.0).ToString(), FString(TEXT("1,150 °C")));
+	TestEqual(TEXT("never -0"), Degrees(-0.3).ToString(), FString(TEXT("0 °C")));
+	TestEqual(TEXT("far from the limit: whole degrees"), DegreesShortOf(-14.4, -20.0).ToString(), FString(TEXT("-14 °C")));
+	TestEqual(TEXT("not there yet, and it says so"), DegreesShortOf(-19.7, -20.0).ToString(), FString(TEXT("-19.7 °C")));
+	TestEqual(TEXT("a hair short is still short"), DegreesShortOf(-19.998, -20.0).ToString(), FString(TEXT("-19.9 °C")));
+	TestEqual(TEXT("the same from below"), DegreesShortOf(89.996, 90.0).ToString(), FString(TEXT("89.9 °C")));
+	TestEqual(TEXT("at the limit"), DegreesShortOf(90.0, 90.0).ToString(), FString(TEXT("90 °C")));
+	TestEqual(TEXT("rounded down"), Percent(0.799).ToString(), FString(TEXT("79 %")));
+	TestEqual(TEXT("all of it"), Percent(1.0).ToString(), FString(TEXT("100 %")));
+	TestEqual(TEXT("0.58 is 58 and not 57"), Percent(0.58).ToString(), FString(TEXT("58 %")));
+	TestEqual(TEXT("a little is not nothing"), Percent(0.002).ToString(), FString(TEXT("1 %")));
+	TestEqual(TEXT("nothing"), Percent(0.0).ToString(), FString(TEXT("0 %")));
+	TestEqual(TEXT("no number"), Percent(std::numeric_limits<double>::quiet_NaN()).ToString(), FString(TEXT("0 %")));
+	TestEqual(TEXT("a minute and a half"), Duration(90.0).ToString(), FString(TEXT("1:30")));
+	TestEqual(TEXT("rounded up: no 0:00 while it runs"), Duration(0.2).ToString(), FString(TEXT("0:01")));
+	TestEqual(TEXT("hours"), Duration(3900.0).ToString(), FString(TEXT("1 h 05 min")));
+	TestEqual(TEXT("endless"), Duration(std::numeric_limits<double>::infinity()).ToString(), FString(TEXT("0:00")));
+	TestEqual(TEXT("small power"), Kilowatts(0.84).ToString(), FString(TEXT("0.8 kW")));
+	TestEqual(TEXT("power"), Kilowatts(34.4).ToString(), FString(TEXT("34 kW")));
+	TestEqual(TEXT("just under ten"), Kilowatts(9.96).ToString(), FString(TEXT("10 kW")));
+	TestEqual(TEXT("in"), Kilowatts(3.0, true).ToString(), FString(TEXT("+3.0 kW")));
+	TestEqual(TEXT("out"), Kilowatts(-12.6, true).ToString(), FString(TEXT("-13 kW")));
+	TestEqual(TEXT("neither"), Kilowatts(-0.01, true).ToString(), FString(TEXT("0.0 kW")));
+	TestEqual(TEXT("clock over midnight"), ClockText(25.5).ToString(), FString(TEXT("01:30")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelReasonsTest, "AboveAmbient.Panels.ReasonLineNamesTheNumber", AATests::Flags)
+bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	auto Says = [this](const FAAMachineView& View, const TCHAR* Line)
+	{
+		TestEqual(Line, WorkLine(View).ToString(), FString(Line));
+	};
+	Says(View(EAAPieceType::Press, EAAWork::Working), TEXT("Works at full speed."));
+	Says(View(EAAPieceType::Press, EAAWork::Working, -14.0, 0.4), TEXT("Too cold: -14 °C. Stops at -20 °C."));
+	Says(View(EAAPieceType::Press, EAAWork::Working, -19.8, 0.013), TEXT("Too cold: -19.8 °C. Stops at -20 °C."));
+	Says(View(EAAPieceType::Assembler, EAAWork::Working, 78.0, 0.6), TEXT("Too hot: 78 °C. Stops at 90 °C."));
+	Says(View(EAAPieceType::Press, EAAWork::TooCold, -21.0, 0.0), TEXT("Stopped by the cold at -21 °C. Runs again at -15 °C."));
+	Says(View(EAAPieceType::Press, EAAWork::TooCold, -15.2, 0.0), TEXT("Stopped by the cold at -15.2 °C. Runs again at -15 °C."));
+	Says(View(EAAPieceType::Press, EAAWork::TooHot, 92.0, 0.0), TEXT("Stopped by the heat at 92 °C. Runs again at 50 °C."));
+	Says(View(EAAPieceType::Bloomery, EAAWork::NoFuel), TEXT("No charcoal."));
+	Says(View(EAAPieceType::Kiln, EAAWork::NoFuel), TEXT("No timber, charcoal or coal."));
+	Says(View(EAAPieceType::Stove, EAAWork::NoFuel), TEXT("No timber, charcoal or coal."));
+	Says(View(EAAPieceType::Crusher, EAAWork::NoStore), TEXT("No store within 40 m."));
+	Says(View(EAAPieceType::Kiln, EAAWork::NoRecipe), TEXT("Nothing chosen to make."));
+	Says(View(EAAPieceType::Stove, EAAWork::Off), TEXT("Switched off."));
+
+	FAAMachineView Waits = View(EAAPieceType::Bloomery, EAAWork::WaitingForGoods);
+	Waits.Missing = { { TEXT("crushed_hematite"), 4.0 } };
+	Says(Waits, TEXT("Waits for 4 kg crushed ore."));
+	Waits.Missing.Add(TEXT("charcoal"), 12.0);
+	Says(Waits, TEXT("Waits for 4 kg crushed ore, 12 kg charcoal."));
+	Waits.Missing = FAAGoods();
+	Says(Waits, TEXT("Waits for goods."));
+
+	FAAMachineView Heats = View(EAAPieceType::Bloomery, EAAWork::HeatingUp);
+	Heats.HearthCelsius = 640.0;
+	Heats.WindowLowCelsius = 1150.0;
+	Heats.WindowHighCelsius = 1500.0;
+	Says(Heats, TEXT("Heats up: 640 °C of 1,150 °C."));
+	Heats.HearthCelsius = 1149.9;
+	Says(Heats, TEXT("Heats up: 1,149.9 °C of 1,150 °C."));
+	Heats.HearthCelsius = 1600.0;
+	Says(Heats, TEXT("Cools down: 1,600 °C. Works below 1,500 °C."));
+
+	FAAMachineView Stove = View(EAAPieceType::Stove, EAAWork::Working);
+	Stove.FireKilowatts = 10.0;
+	Says(Stove, TEXT("Burns at 10 kW."));
+
+	// Every state has a line of its own and none is empty, whatever the machine.
+	for (uint8 Type = 0; Type < static_cast<uint8>(EAAPieceType::Count); ++Type)
+	{
+		if (AABuild::IsMachine(static_cast<EAAPieceType>(Type)))
+		{
+			TSet<FString> Lines;
+			for (uint8 Work = 0; Work <= static_cast<uint8>(EAAWork::Off); ++Work)
+			{
+				Lines.Add(WorkLine(View(static_cast<EAAPieceType>(Type), static_cast<EAAWork>(Work))).ToString());
+			}
+			TestEqual(FString(AABuild::TypeId(static_cast<EAAPieceType>(Type))) + TEXT(": nine states, nine lines"), Lines.Num(), 9);
+			TestFalse(TEXT("a purpose"), Purpose(static_cast<EAAPieceType>(Type)).IsEmpty());
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelFuelTest, "AboveAmbient.Panels.HowLongTheFuelLasts", AATests::Flags)
+bool FAAPanelFuelTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanels;
+	auto Fire = [](double Megajoules) { FFuelUse Use; Use.Burns = FuelsOf(EAAPieceType::Stove); Use.FireMegajoules = Megajoules; return Use; };
+	const FAAGoods Store = { { TEXT("timber"), 100.0 }, { TEXT("charcoal"), 30.0 } };
+
+	// 15 MJ a minute: 1 kg of timber, then half a kilogram of charcoal.
+	TArray<FFuelUse> Fires = { Fire(15.0) };
+	TestEqual(TEXT("timber first, then charcoal"), FuelLastsMinutes(Store, Fires, 0), 160.0, 1.0e-6);
+	Fires.Add(Fire(15.0));
+	TestEqual(TEXT("two fires: half as long"), FuelLastsMinutes(Store, Fires, 0), 80.0, 1.0e-6);
+
+	// Nothing burning: no number at all, and no division by nothing.
+	Fires = { Fire(0.0) };
+	TestEqual(TEXT("no use"), FuelLastsMinutes(Store, Fires, 0), -1.0);
+	TestTrue(TEXT("and no text"), LastsText(-1.0, 12.0).IsEmpty());
+	TestEqual(TEXT("nobody asked"), FuelLastsMinutes(Store, TArrayView<const FFuelUse>(), 0), -1.0);
+	Fires = { Fire(15.0) };
+	TestEqual(TEXT("an empty store"), FuelLastsMinutes(FAAGoods(), Fires, 0), 0.0);
+
+	// A bloomery takes charcoal as goods: 20 kg in four minutes. A stove beside it burns the timber first.
+	FFuelUse Bloomery;
+	Bloomery.Burns = FuelsOf(EAAPieceType::Bloomery);
+	Bloomery.Takes = TEXT("charcoal");
+	Bloomery.TakesKg = 5.0;
+	Fires = { Bloomery, Fire(15.0) };
+	TestEqual(TEXT("its charcoal is gone while the stove still has timber"), FuelLastsMinutes(Store, Fires, 0), 6.0, 1.0e-6);
+	TestEqual(TEXT("and the stove goes on with its timber"), FuelLastsMinutes(Store, Fires, 1), 100.0, 1.0e-6);
+
+	// From a view: what it burns by the minute, and what its recipe takes.
+	FAAMachineView View;
+	View.Type = EAAPieceType::Bloomery;
+	View.Work = EAAWork::Working;
+	View.Recipe = TEXT("iron_bloom");
+	FAARecipeView Recipe;
+	Recipe.Id = TEXT("iron_bloom");
+	Recipe.In = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
+	Recipe.BatchSeconds = 240.0;
+	const FFuelUse Use = FuelUseOf(View, { Recipe });
+	TestTrue(TEXT("20 kg in 240 s"), Use.Takes == TEXT("charcoal") && FMath::IsNearlyEqual(Use.TakesKg, 5.0));
+	View.Work = EAAWork::WaitingForGoods;
+	TestTrue(TEXT("nothing while it waits"), FuelUseOf(View, { Recipe }).IsNothing());
+	View.Type = EAAPieceType::Press;
+	View.Work = EAAWork::Working;
+	View.FuelKgPerMinute = 3.0;
+	TestTrue(TEXT("a press has no fire"), FuelUseOf(View, { Recipe }).IsNothing());
+
+	TestEqual(TEXT("minutes and the clock"), LastsText(12.5, 23.0).ToString(), FString(TEXT("Fuel lasts 12 min, until 06:30.")));
+	TestEqual(TEXT("several fires"), LastsText(12.5, 23.0, 3).ToString(), FString(TEXT("Fuel for all 3 fires lasts 12 min, until 06:30.")));
+	TestEqual(TEXT("seconds"), LastsText(0.5, 12.0).ToString(), FString(TEXT("Fuel lasts less than a minute, until 12:18.")));
+	TestEqual(TEXT("days"), LastsText(100.0, 12.0).ToString(), FString(TEXT("Fuel lasts 2.5 days.")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelLayoutTest, "AboveAmbient.Panels.EveryViewFitsEveryScreen", AATests::Flags)
+bool FAAPanelLayoutTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	AATests::FTestWorld World(false);
+	for (const FString& Name : AAShowView::Names())
+	{
+		for (const FIntPoint& Screen : Screens)
+		{
+			FAAHudPainter Painter(Screen.X, Screen.Y);
+			FMachineScene Machine;
+			FStoreScene Store;
+			TArray<FButton> Buttons;
+			FBox2D Area(ForceInit);
+			if (AAShowView::MakeMachine(*World.Get(), Name, Machine))
+			{
+				Area = DrawMachine(Painter, Machine, FVector2D(960.0, 600.0), Buttons);
+				TestEqual(Name + TEXT(": a button for each choice and one for the switch"), Buttons.Num(), ChoicesOf(Machine).Num() + 1);
+				TestTrue(Name + TEXT(": says what it does"), Shows(Painter, WorkLine(Machine.View).ToString()));
+			}
+			else if (AAShowView::MakeStore(*World.Get(), Name, Store))
+			{
+				Area = DrawStore(Painter, Store);
+			}
+			else
+			{
+				continue;  // a room: see RoomShowsWhereTheHeatGoes
+			}
+			const FString What = FString::Printf(TEXT("%s at %d x %d"), *Name, Screen.X, Screen.Y);
+			TestTrue(What + TEXT(": something is drawn"), Painter.GetMarks().Num() > 10);
+			CheckMarks(*this, Painter, What);
+			for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+			{
+				if (!Area.ExpandBy(0.76).IsInside(Mark.Area))
+				{
+					AddError(FString::Printf(TEXT("%s: '%s' sticks out of the window"), *What, *Mark.Text));
+				}
+			}
+			// The night's panel is top left, the room top right, the tools at the bottom.
+			TestTrue(What + TEXT(": leaves room above and below"), Area.Min.Y >= 40.0 && Area.Max.Y <= 960.0);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelChoiceTest, "AboveAmbient.Panels.ClicksAndKeysChooseRecipes", AATests::Flags)
+bool FAAPanelChoiceTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	const int32 Press = Stage.Place(EAAPieceType::Press, FIntVector(3, -1, 0));
+	if (!TestTrue(TEXT("a press in front of the player"), Press != 0))
+	{
+		return false;
+	}
+	const TArray<FName> Itself = OwnHabit(EAAPieceType::Press);
+	Stage.Heat->SetRecipes(Press, Itself);
+
+	Stage.Press(EKeys::E);
+	FAAWindows& Windows = Stage.Player->GetWindows();
+	if (!TestTrue(TEXT("E opens its window"), Windows.IsOpen(TEXT("Machine"))))
+	{
+		return false;
+	}
+	FAAHudPainter Painter = Stage.Draw();
+	TestTrue(TEXT("its name"), Shows(Painter, TEXT("Press")));
+
+	// The rows: by itself, then the three recipes in the order of the data.
+	auto Expect = [&](const TCHAR* What, const TArray<FName>& List) { TestTrue(What, Stage.RecipesOfMachine(Press) == List); };
+	Stage.Press(EKeys::Two);
+	Expect(TEXT("2: iron bars and nothing else"), { TEXT("wrought_iron") });
+	TestEqual(TEXT("the number did not reach the build tool"), Stage.Player->GetBuildTool() != nullptr, true);
+	Stage.Press(EKeys::NumPadFour);
+	Expect(TEXT("4 on the number pad: copper wire"), { TEXT("copper_wire") });
+	Stage.Press(EKeys::Nine);
+	Expect(TEXT("9: there is no such row"), { TEXT("copper_wire") });
+	Stage.Press(EKeys::One);
+	Expect(TEXT("1: by itself again, plates before bars before wire"), Itself);
+
+	// The same with the mouse.
+	FVector2D At;
+	Painter = Stage.Draw();
+	if (TestTrue(TEXT("a row for the bars"), FindText(Painter, TEXT("Iron bars"), At)))
+	{
+		Windows.SetCursor(At);
+		Stage.Press(EKeys::LeftMouseButton);
+		Expect(TEXT("a click on the bars"), { TEXT("wrought_iron") });
+		TestTrue(TEXT("and the window stays"), Windows.IsOpen(TEXT("Machine")));
+	}
+
+	// The switch, by key and by mouse.
+	auto IsOn = [&]() { FAAMachineView View; Stage.Heat->GetMachineView(Press, View); return View.bOn; };
+	TestTrue(TEXT("on at first"), IsOn());
+	Stage.Press(EKeys::X);
+	TestFalse(TEXT("X switches it off"), IsOn());
+	Painter = Stage.Draw();
+	if (TestTrue(TEXT("the switch says so"), FindText(Painter, TEXT("Off"), At)))
+	{
+		Windows.SetCursor(At);
+		Stage.Press(EKeys::LeftMouseButton);
+		TestTrue(TEXT("a click switches it on"), IsOn());
+	}
+
+	// A click on the window beside the buttons does nothing; one beside the window closes it.
+	Painter = Stage.Draw();
+	FindText(Painter, TEXT("What it makes"), At);
+	Windows.SetCursor(At);
+	Stage.Press(EKeys::LeftMouseButton);
+	TestTrue(TEXT("a click between the buttons"), Windows.IsOpen(TEXT("Machine")));
+	Expect(TEXT("changes nothing"), { TEXT("wrought_iron") });
+	Windows.SetCursor(FVector2D(30.0, 500.0));
+	Stage.Press(EKeys::LeftMouseButton);
+	TestFalse(TEXT("a click beside the window closes it"), Windows.IsOpen());
+
+	// Closed: the numbers go to the build tool again and the machine keeps what it was told.
+	Stage.Press(EKeys::One);
+	Expect(TEXT("nothing reaches a closed window"), { TEXT("wrought_iron") });
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelClosesTest, "AboveAmbient.Panels.WindowClosesWhenItsMachineIsGone", AATests::Flags)
+bool FAAPanelClosesTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Stage.Player->GetWindows();
+	const int32 Crusher = Stage.Place(EAAPieceType::Crusher, FIntVector(3, -1, 0));
+	Stage.Press(EKeys::E);
+	Stage.Draw();
+	TestTrue(TEXT("open"), Windows.IsOpen(TEXT("Machine")));
+	Stage.Build->RemovePiece(Crusher);
+	// Between the removal and the next frame a key and a click still arrive.
+	Stage.Press(EKeys::One);
+	Windows.Click();
+	Stage.Draw();
+	TestFalse(TEXT("closed with its machine"), Windows.IsOpen());
+
+	// Walking away: open at 5 m, closed past 6 m.
+	const int32 Press = Stage.Place(EAAPieceType::Press, FIntVector(4, -1, 0));
+	Stage.Press(EKeys::E);
+	Stage.Draw();
+	TestTrue(TEXT("open from 4 m"), Windows.IsOpen(TEXT("Machine")));
+	Stage.Avatar->SetActorLocation(FVector(-150.0, 0.0, 95.0));
+	Stage.Draw();
+	TestTrue(TEXT("still open from 5.5 m"), Windows.IsOpen(TEXT("Machine")));
+	Stage.Avatar->SetActorLocation(FVector(-260.0, 0.0, 95.0));
+	Stage.Draw();
+	TestFalse(TEXT("closed from 6.6 m"), Windows.IsOpen());
+
+	// Several of a kind: the second one says so.
+	const int32 Second = Stage.Place(EAAPieceType::Press, FIntVector(4, 5, 0));
+	TestEqual(TEXT("the first"), MachineName(*Stage.World.Get(), Press).ToString(), FString(TEXT("Press")));
+	TestEqual(TEXT("the second"), MachineName(*Stage.World.Get(), Second).ToString(), FString(TEXT("Press 2")));
+	TestTrue(TEXT("one that never was"), MachineName(*Stage.World.Get(), 9999).IsEmpty());
+	FMachineScene Scene;
+	TestFalse(TEXT("and it has no window to show"), GatherMachine(*Stage.World.Get(), 9999, Scene));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelStoreTest, "AboveAmbient.Panels.StoreShowsItsGoods", AATests::Flags)
+bool FAAPanelStoreTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(3, -1, 0));
+	Stage.Press(EKeys::E);
+	FAAHudPainter Painter = Stage.Draw();
+	TestTrue(TEXT("E opens a store"), Stage.Player->GetWindows().IsOpen(TEXT("Machine")));
+	TestTrue(TEXT("empty: none of each kind"), Shows(Painter, TEXT("none")));
+	TestTrue(TEXT("a store may hold goods"), Stage.Heat->PutGoods(Store, { { TEXT("clay"), 400.0 }, { TEXT("brick"), 27.0 }, { TEXT("coal"), 0.5 } }));
+	Painter = Stage.Draw();
+	TestTrue(TEXT("400 kg clay"), Shows(Painter, TEXT("400 kg")) && Shows(Painter, TEXT("clay")));
+	TestTrue(TEXT("27 bricks"), Shows(Painter, TEXT("27")) && Shows(Painter, TEXT("bricks")));
+	TestTrue(TEXT("half a kilogram of coal"), Shows(Painter, TEXT("0.5 kg")));
+	FStoreScene Scene;
+	TestFalse(TEXT("a machine is no store"), GatherStore(*Stage.World.Get(), Stage.Place(EAAPieceType::Stove, FIntVector(8, 8, 0)), Scene));
+	Stage.Build->RemovePiece(Store);
+	Stage.Draw();
+	TestFalse(TEXT("removed: closed"), Stage.Player->GetWindows().IsOpen());
+	return true;
+}
+
+namespace AAPanelTests
+{
+	/** A camera at this place (grid metres) that looks along +X, or back along -X; 90 degrees wide. */
+	void SetCamera(FAAHudPainter& Painter, const FVector& Eye, bool bBack = false)
+	{
+		const double Half = Painter.Width() * 0.5;
+		Painter.SetProjection([Eye, bBack, Half](const FVector& WorldCm, FVector2D& Out)
+		{
+			FVector Local = AABuild::WorldToGrid(WorldCm) - Eye;
+			if (bBack)
+			{
+				Local.X = -Local.X;
+				Local.Y = -Local.Y;
+			}
+			if (Local.X < 0.01)
+			{
+				return false;
+			}
+			Out = FVector2D(Half + Half * Local.Y / Local.X, 540.0 - Half * Local.Z / Local.X);
+			return true;
+		});
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelRoomTest, "AboveAmbient.Panels.RoomShowsWhereTheHeatGoes", AATests::Flags)
+bool FAAPanelRoomTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	for (const FIntPoint& Screen : Screens)
+	{
+		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("Outdoors"), TEXT("UnderRoof") })
+		{
+			FAARoomView View;
+			TestTrue(TEXT("a view of that name"), AAShowView::MakeRoom(Name, FIntVector(0, 0, 0), View));
+			FAAHudPainter Painter(Screen.X, Screen.Y);
+			const FBox2D Area = DrawRoom(Painter, View, 3.4);
+			const FString What = FString::Printf(TEXT("%s at %d x %d"), Name, Screen.X, Screen.Y);
+			CheckMarks(*this, Painter, What);
+			for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+			{
+				TestTrue(What + TEXT(": inside its panel: ") + Mark.Text, Area.ExpandBy(0.76).IsInside(Mark.Area));
+			}
+			// 440 on either side is what the messages in the top middle leave free.
+			TestTrue(What + TEXT(": at the right edge and clear of the visor's scale"), Area.Max.X <= Painter.Width() && Area.Min.X >= Painter.Width() - 440.0 && Area.Max.Y <= 320.0);
+			TestTrue(What + TEXT(": the temperature"), Shows(Painter, Degrees(View.Celsius).ToString()));
+		}
+	}
+
+	FAARoomView View;
+	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
+	FAAHudPainter Painter(1920.0, 1080.0);
+	DrawRoom(Painter, View, 0.0);
+	TestTrue(TEXT("the air"), Shows(Painter, TEXT("128 m³ of air")));
+	TestTrue(TEXT("the numbers"), Shows(Painter, TEXT("+12 kW")) && Shows(Painter, TEXT("-6.1 kW")) && Shows(Painter, TEXT("-1.2 kW")) && Shows(Painter, TEXT("-3.0 kW")));
+	TestTrue(TEXT("the openings"), Shows(Painter, TEXT("1 of 2 open")));
+	// The bars: one to the right for the machines, three to the left, as long as their numbers.
+	TArray<FBox2D> Bars;
+	for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+	{
+		if (Mark.Text.IsEmpty() && FMath::IsNearlyEqual(Mark.Area.GetSize().Y, 13.0, 0.01))
+		{
+			Bars.Add(Mark.Area);
+		}
+	}
+	if (TestEqual(TEXT("four bars"), Bars.Num(), 4))
+	{
+		TestTrue(TEXT("gain to the right, losses to the left of it"), Bars[0].Min.X > Bars[1].Max.X && Bars[0].Min.X > Bars[2].Max.X && Bars[0].Min.X > Bars[3].Max.X);
+		TestEqual(TEXT("half the number, half the bar"), Bars[1].GetSize().X / Bars[0].GetSize().X, 6.1 / 12.4, 0.01);
+	}
+
+	// Outdoors there is nothing to lose, and under an open roof it says so.
+	AAShowView::MakeRoom(TEXT("Outdoors"), FIntVector::ZeroValue, View);
+	FAAHudPainter Outside(1920.0, 1080.0);
+	DrawRoom(Outside, View, 0.0);
+	TestTrue(TEXT("Outdoors"), Shows(Outside, TEXT("Outdoors")) && !Shows(Outside, TEXT("kW")));
+	AAShowView::MakeRoom(TEXT("UnderRoof"), FIntVector::ZeroValue, View);
+	FAAHudPainter Under(1920.0, 1080.0);
+	DrawRoom(Under, View, 3.4);
+	TestTrue(TEXT("Not closed in"), Shows(Under, TEXT("Not closed in")) && Shows(Under, TEXT("gap 3 m away")));
+
+	// Numbers a broken sim might give draw something, and nothing outside.
+	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
+	View.ThroughWalls = -std::numeric_limits<double>::infinity();
+	View.ThroughFloor = std::numeric_limits<double>::quiet_NaN();
+	FAAHudPainter Broken(1920.0, 1080.0);
+	DrawRoom(Broken, View, 0.0);
+	CheckMarks(*this, Broken, TEXT("no numbers at all"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelGapTest, "AboveAmbient.Panels.GapIsMarkedInTheWorld", AATests::Flags)
+bool FAAPanelGapTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FAARoomView View;
+	AAShowView::MakeRoom(TEXT("UnderRoof"), FIntVector::ZeroValue, View);
+	const FVector Eye(0.2, 0.5, 1.6);
+	for (const FIntPoint& Screen : Screens)
+	{
+		const FString What = FString::Printf(TEXT("%d x %d"), Screen.X, Screen.Y);
+		// Ahead of the player: dots, and four edges with their shadow.
+		FAAHudPainter Ahead(Screen.X, Screen.Y);
+		SetCamera(Ahead, Eye);
+		DrawWayOut(Ahead, View, AABuild::GridToWorld(Eye), FRotator::ZeroRotator);
+		TestTrue(What + TEXT(": the way and the gap"), Ahead.GetMarks().Num() > 12);
+		CheckMarks(*this, Ahead, What + TEXT(" ahead"));
+		// Behind the player: a pointer and nothing else.
+		FAAHudPainter Behind(Screen.X, Screen.Y);
+		SetCamera(Behind, Eye, /*bBack*/ true);
+		DrawWayOut(Behind, View, AABuild::GridToWorld(Eye), FRotator(0.0, 180.0, 0.0));
+		TestEqual(What + TEXT(": a pointer to what is behind"), Behind.GetMarks().Num(), 2);
+		CheckMarks(*this, Behind, What + TEXT(" behind"));
+		if (Behind.GetMarks().Num() == 2)
+		{
+			// The gap is at +Y, which is to the left when looking back.
+			TestTrue(What + TEXT(": to the left"), Behind.GetMarks()[1].Area.GetCenter().X < Behind.Width() * 0.5);
+		}
+	}
+	// Right in the gap, cut by the camera's plane: still nothing outside the screen.
+	FAAHudPainter Inside(1920.0, 1080.0);
+	const FVector InGap(3.4, 2.9, 0.6);
+	SetCamera(Inside, InGap);
+	DrawWayOut(Inside, View, AABuild::GridToWorld(InGap), FRotator::ZeroRotator);
+	CheckMarks(*this, Inside, TEXT("in the gap"));
+
+	// No way known, a room, outdoors: nothing is marked.
+	View.WayOut.Reset();
+	FAAHudPainter Nothing(1920.0, 1080.0);
+	SetCamera(Nothing, Eye);
+	DrawWayOut(Nothing, View, AABuild::GridToWorld(Eye), FRotator::ZeroRotator);
+	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
+	DrawWayOut(Nothing, View, AABuild::GridToWorld(Eye), FRotator::ZeroRotator);
+	TestEqual(TEXT("nothing to mark"), Nothing.GetMarks().Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelRoomWatchTest, "AboveAmbient.Panels.RoomIsAskedForFourTimesASecond", AATests::Flags)
+bool FAAPanelRoomWatchTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	if (!TestNotNull(TEXT("build system"), Build))
+	{
+		return false;
+	}
+	AAPanels::FRoomWatch Watch;
+	double Now = 100.0;
+	for (int32 Frame = 0; Frame < 120; ++Frame, Now += 1.0 / 60.0)
+	{
+		Watch.Look(*World.Get(), FVector(0.0, 0.0, 90.0), Now);
+	}
+	TestTrue(FString::Printf(TEXT("two seconds of frames: asked %d times"), Watch.GetTimesAsked()), Watch.GetTimesAsked() >= 7 && Watch.GetTimesAsked() <= 9);
+	const int32 Before = Watch.GetTimesAsked();
+	Watch.Look(*World.Get(), FVector::ZeroVector, Now);
+	const int32 Settled = Watch.GetTimesAsked();
+	TestTrue(TEXT("not again in the same moment"), Settled <= Before + 1);
+	Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(0, 0, 0)));
+	Watch.Look(*World.Get(), FVector::ZeroVector, Now);
+	TestEqual(TEXT("at once when a piece was placed"), Watch.GetTimesAsked(), Settled + 1);
+	Watch.Look(*World.Get(), FVector::ZeroVector, Now);
+	TestEqual(TEXT("and then not again"), Watch.GetTimesAsked(), Settled + 1);
+	return true;
+}
+
+namespace AAPanelTests
+{
+	/** Fast time on a stage, with machines that the test makes up. */
+	struct FFastStage : FStage
+	{
+		UAAFastTimeComponent* Fast = nullptr;
+		UAATimeOfDaySubsystem* Clock = nullptr;
+		TArray<FAAMachineView> Machines;
+
+		bool BeginFast(FAutomationTestBase& Test)
+		{
+			if (!Begin(Test))
+			{
+				return false;
+			}
+			Fast = Player->GetFastTime();
+			Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
+			if (!Test.TestTrue(TEXT("fast time and the clock"), Fast && Clock))
+			{
+				return false;
+			}
+			Fast->SetMachineSource([this](TArray<FAAMachineView>& Out) { Out = Machines; });
+			return true;
+		}
+		FAAMachineView& Add(int32 Id, EAAPieceType Type, EAAWork Work)
+		{
+			FAAMachineView& View = Machines.Add_GetRef(AAPanelTests::View(Type, Work));
+			View.PieceId = Id;
+			View.StorePieceId = 100;
+			View.Recipes = OwnHabit(Type);
+			return View;
+		}
+		void KeyDown() { Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Pressed, 1.0f)); World.Tick(1); }
+		void KeyUp() { Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.0f)); World.Tick(1); }
+		double Speed() const { return Clock->GetGameSpeed(); }
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeRisesTest, "AboveAmbient.FastTime.RisesInASecondAndFallsAtOnce", AATests::Flags)
+bool FAAFastTimeRisesTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this))
+	{
+		return false;
+	}
+	TestEqual(TEXT("normal at first"), Stage.Speed(), 1.0);
+	Stage.KeyDown();
+	Stage.World.Tick(30);
+	TestTrue(FString::Printf(TEXT("half way after half a second: %.1f"), Stage.Speed()), Stage.Speed() > 3.5 && Stage.Speed() < 5.5);
+	Stage.World.Tick(33);
+	TestEqual(TEXT("8 times after a second"), Stage.Speed(), 8.0);
+	TestTrue(TEXT("and it says so"), Stage.Fast->IsFast());
+	Stage.World.Tick(90);
+	TestTrue(FString::Printf(TEXT("the sim keeps up, or it says how far: %.1f"), Stage.Fast->GetRealSpeed()), Stage.Fast->GetRealSpeed() > 0.5 && Stage.Fast->GetRealSpeed() <= 8.0);
+	Stage.KeyUp();
+	TestEqual(TEXT("let go: normal at once"), Stage.Speed(), 1.0);
+	TestFalse(TEXT("no longer fast"), Stage.Fast->IsFast());
+
+	// Eight times whatever the game ran at, and back to that.
+	Stage.Clock->SetGameSpeed(0.5);
+	Stage.KeyDown();
+	Stage.World.Tick(90);
+	TestEqual(TEXT("8 times half speed"), Stage.Speed(), 4.0);
+	Stage.KeyUp();
+	TestEqual(TEXT("back to half speed"), Stage.Speed(), 0.5);
+	// A clock that stands still, or that somebody else sets meanwhile, is left alone.
+	Stage.Clock->SetGameSpeed(0.0);
+	Stage.KeyDown();
+	Stage.World.Tick(90);
+	TestTrue(TEXT("a clock that stands still"), Stage.Speed() == 0.0 && !Stage.Fast->IsFast());
+	Stage.KeyUp();
+	Stage.Clock->SetGameSpeed(1.0);
+	Stage.KeyDown();
+	Stage.World.Tick(20);
+	Stage.Clock->SetGameSpeed(3.0);
+	Stage.World.Tick(20);
+	Stage.KeyUp();
+	TestEqual(TEXT("a speed set by somebody else stays"), Stage.Speed(), 3.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeMeasuredTest, "AboveAmbient.FastTime.SaysHowFastItReallyIs", AATests::Flags)
+bool FAAFastTimeMeasuredTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this) || !Stage.Heat->IsReady())
+	{
+		return false;
+	}
+	// A PC that manages one step of the sim in a frame.
+	UAAGameSettings* Settings = GetMutableDefault<UAAGameSettings>();
+	TGuardValue<decltype(Settings->SimBudgetMsPerFrame)> Budget(Settings->SimBudgetMsPerFrame, 0);
+	const double OneStepAFrame = Stage.Heat->GetStepSeconds() * 60.0;
+	Stage.KeyDown();
+	Stage.World.Tick(240);
+	AddInfo(FString::Printf(TEXT("asked for 8, a step a frame gives %.2f, measured %.2f"), OneStepAFrame, Stage.Fast->GetRealSpeed()));
+	TestTrue(TEXT("this PC is too slow for 8"), OneStepAFrame < 7.5 && Stage.Fast->GetAskedSpeed() == 8.0);
+	TestEqual(TEXT("it says what it manages"), Stage.Fast->GetRealSpeed(), OneStepAFrame, 0.2);
+	Stage.KeyUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeStopsTest, "AboveAmbient.FastTime.LetsGoOnceWhenAMachineStops", AATests::Flags)
+bool FAAFastTimeStopsTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this))
+	{
+		return false;
+	}
+	Stage.Add(1, EAAPieceType::Stove, EAAWork::Working);
+	Stage.Add(2, EAAPieceType::Press, EAAWork::TooCold).FeltCelsius = -22.0;
+
+	// A stove that goes out ends it, with its name and the reason.
+	Stage.KeyDown();
+	Stage.World.Tick(90);
+	TestEqual(TEXT("a machine that stood still before does not matter"), Stage.Speed(), 8.0);
+	Stage.Machines[0].Work = EAAWork::NoFuel;
+	Stage.World.Tick(1);
+	TestEqual(TEXT("the stove is out: normal at once"), Stage.Speed(), 1.0);
+	TestEqual(TEXT("and why"), Stage.Player->GetNotice(), FString(TEXT("Stove: No timber, charcoal or coal.")));
+	TestEqual(TEXT("as long as the key is down"), Stage.Fast->GetStopText().ToString(), FString(TEXT("Stove: No timber, charcoal or coal.")));
+
+	// Once: with the key still down nothing starts again and nothing is said again.
+	Stage.Player->SetNotice(TEXT("something else"));
+	Stage.World.Tick(120);
+	TestTrue(TEXT("the key must come up first"), Stage.Speed() == 1.0 && !Stage.Fast->IsFast());
+	TestEqual(TEXT("told once"), Stage.Player->GetNotice(), FString(TEXT("something else")));
+	Stage.KeyUp();
+	TestTrue(TEXT("let go: no reason any more"), Stage.Fast->GetStopText().IsEmpty());
+	Stage.KeyDown();
+	Stage.World.Tick(90);
+	TestEqual(TEXT("pressed again it runs, though the stove is still out"), Stage.Speed(), 8.0);
+
+	// Lit and out again while time runs fast: that is a new stop.
+	Stage.Machines[0].Work = EAAWork::Working;
+	Stage.World.Tick(5);
+	Stage.Machines[0].Work = EAAWork::NoFuel;
+	Stage.World.Tick(1);
+	TestEqual(TEXT("out again: let go again"), Stage.Speed(), 1.0);
+	Stage.KeyUp();
+
+	// By cold, by heat, without a store. Several at once: the first, and how many more.
+	for (const EAAWork Reason : { EAAWork::TooCold, EAAWork::TooHot, EAAWork::NoStore })
+	{
+		Stage.Machines.Reset();
+		Stage.Add(5, EAAPieceType::Press, EAAWork::Working);
+		Stage.Add(6, EAAPieceType::Crusher, EAAWork::Working);
+		Stage.KeyDown();
+		Stage.World.Tick(70);
+		Stage.Machines[0].Work = Stage.Machines[1].Work = Reason;
+		Stage.Machines[0].FeltCelsius = Reason == EAAWork::TooCold ? -20.4 : 91.0;
+		Stage.World.Tick(1);
+		TestEqual(TEXT("both stop: let go"), Stage.Speed(), 1.0);
+		TestEqual(TEXT("both are told"), Stage.Player->GetNotice(), FString(TEXT("Press: ")) + WorkLine(Stage.Machines[0]).ToString() + TEXT(" And 1 more."));
+		Stage.KeyUp();
+	}
+
+	// What the player did himself is no stop: switched off, nothing chosen, taken away.
+	Stage.Machines.Reset();
+	Stage.Add(7, EAAPieceType::Press, EAAWork::Working);
+	Stage.Add(8, EAAPieceType::Kiln, EAAWork::HeatingUp);
+	Stage.Add(9, EAAPieceType::Crusher, EAAWork::Working);
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	Stage.Machines[0].Work = EAAWork::Off;
+	Stage.Machines[1].Work = EAAWork::NoRecipe;
+	Stage.World.Tick(2);
+	Stage.Machines.RemoveAt(2);
+	Stage.World.Tick(30);
+	TestEqual(TEXT("switched off, nothing chosen, taken away: goes on"), Stage.Speed(), 8.0);
+	Stage.KeyUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeGoodsTest, "AboveAmbient.FastTime.GoodsOnTheirWayAreNoStop", AATests::Flags)
+bool FAAFastTimeGoodsTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this))
+	{
+		return false;
+	}
+	enum { Bloomery, Press, Assembler, Crusher };
+	Stage.Add(1, EAAPieceType::Bloomery, EAAWork::Working).Recipe = TEXT("iron_bloom");
+	Stage.Add(2, EAAPieceType::Press, EAAWork::Working).Recipe = TEXT("wrought_iron");
+	Stage.Add(3, EAAPieceType::Assembler, EAAWork::Working).Recipe = TEXT("frame");
+	Stage.Add(4, EAAPieceType::Crusher, EAAWork::Working).Recipe = TEXT("crushed_ore");
+	auto Wait = [&Stage](int32 Machine, const FAAGoods& Missing)
+	{
+		Stage.Machines[Machine].Work = EAAWork::WaitingForGoods;
+		Stage.Machines[Machine].Recipe = NAME_None;
+		Stage.Machines[Machine].Missing = Missing;
+	};
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+
+	// The press waits for bars that it makes itself from the bloom in the bloomery; the assembler for plates from those bars.
+	Wait(Press, { { TEXT("wrought_iron_bar"), 1.0 } });
+	Stage.World.Tick(5);
+	Wait(Assembler, { { TEXT("iron_plate"), 2.0 }, { TEXT("iron_rod"), 4.0 } });
+	Stage.World.Tick(5);
+	TestEqual(TEXT("the next bloom is on its way: goes on"), Stage.Speed(), 8.0);
+
+	// But the cold stops a press that waits, too.
+	Stage.Machines[Press].Work = EAAWork::TooCold;
+	Stage.World.Tick(1);
+	TestEqual(TEXT("frozen while it waited: let go"), Stage.Speed(), 1.0);
+	Stage.KeyUp();
+
+	// Ore comes from no machine: a crusher without it has stopped.
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	Wait(Crusher, { { TEXT("hematite_ore"), 38.0 } });
+	Stage.World.Tick(1);
+	TestEqual(TEXT("no ore"), Stage.Player->GetNotice(), FString(TEXT("Crusher: Waits for 38 kg ore.")));
+	Stage.KeyUp();
+
+	// The bloomery out of charcoal: it is told, once, and not the assembler that has waited for it.
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	Stage.Machines[Bloomery].Work = EAAWork::NoFuel;
+	Stage.World.Tick(1);
+	TestEqual(TEXT("let go"), Stage.Speed(), 1.0);
+	TestTrue(TEXT("the bloomery is named: ") + Stage.Player->GetNotice(), Stage.Player->GetNotice().StartsWith(TEXT("Bloomery: No charcoal.")));
+	Stage.KeyUp();
+
+	// Another store: what is made there does not help here.
+	Stage.Machines.Reset();
+	Stage.Add(1, EAAPieceType::Bloomery, EAAWork::Working).Recipe = TEXT("iron_bloom");
+	Stage.Machines[0].StorePieceId = 200;
+	Stage.Add(2, EAAPieceType::Press, EAAWork::Working).Recipe = TEXT("wrought_iron");
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	Wait(Press, { { TEXT("iron_bloom"), 1.0 } });
+	Stage.World.Tick(1);
+	TestEqual(TEXT("a bloom in another store: let go"), Stage.Speed(), 1.0);
+	Stage.KeyUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeKeyTest, "AboveAmbient.FastTime.KeyNeverSticks", AATests::Flags)
+bool FAAFastTimeKeyTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this))
+	{
+		return false;
+	}
+	const int32 Press = Stage.Place(EAAPieceType::Press, FIntVector(3, -1, 0));
+	TestTrue(TEXT("a machine to look at"), Press != 0);
+
+	// The game loses the focus: every key comes up.
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	TestEqual(TEXT("fast"), Stage.Speed(), 8.0);
+	Stage.Player->FlushPressedKeys();
+	Stage.World.Tick(2);
+	TestTrue(TEXT("focus lost: normal"), Stage.Speed() == 1.0 && !Stage.Fast->IsFast());
+
+	// A window that opens and closes meanwhile.
+	Stage.KeyDown();
+	Stage.Press(EKeys::E);
+	Stage.Draw();
+	TestTrue(TEXT("a window is open and time runs fast"), Stage.Player->GetWindows().IsOpen() && Stage.Fast->IsFast());
+	Stage.Press(EKeys::Escape);
+	TestFalse(TEXT("closed"), Stage.Player->GetWindows().IsOpen());
+	Stage.KeyUp();
+	TestTrue(TEXT("let go: normal"), Stage.Speed() == 1.0 && !Stage.Fast->IsFast());
+	Stage.Press(EKeys::E);
+	Stage.KeyDown();
+	Stage.World.Tick(5);
+	TestTrue(TEXT("pressed with a window open it runs, too"), Stage.Fast->IsFast());
+	Stage.KeyUp();
+	TestFalse(TEXT("and comes up with it open"), Stage.Fast->IsFast());
+	Stage.Press(EKeys::Escape);
+
+	// Paused while it is held, and let go in the pause.
+	Stage.KeyDown();
+	Stage.World.Tick(20);
+	Stage.World->GetWorldSettings()->SetPauserPlayerState(Stage.Player->PlayerState);
+	TestTrue(TEXT("paused"), Stage.World->IsPaused());
+	Stage.World.Tick(2);
+	Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.0f));
+	Stage.World.Tick(2);
+	Stage.World->GetWorldSettings()->SetPauserPlayerState(nullptr);
+	Stage.World.Tick(5);
+	TestTrue(TEXT("after the pause: normal"), Stage.Speed() == 1.0 && !Stage.Fast->IsFast());
+	Stage.KeyDown();
+	Stage.World.Tick(5);
+	TestTrue(TEXT("and the key works again"), Stage.Fast->IsFast());
+
+	// The player goes while it is held: the clock is not left running.
+	Stage.Player->Destroy();
+	Stage.World.Tick(1);
+	TestEqual(TEXT("no player: normal"), Stage.Speed(), 1.0);
+	return true;
+}
+
+#endif
