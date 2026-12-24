@@ -5,17 +5,21 @@
 class UWorld;
 
 /**
- * Harness support for Tools/harness/input-check.ps1: presses keys and moves the mouse in the
- * running game and writes down what the player did.
+ * Harness support for Tools/harness/input-check.ps1: presses every key of the running game, moves the
+ * mouse and clicks, and writes down whether each did its job.
  *
  *   -AAInputProbeOut=<path to .json>   turns it on
  *
- * The events go in where the game viewport hands them to the player controller
- * (APlayerController::InputKey), so everything after that is the real thing: the engine's own
- * loop, Enhanced Input's mapping context, the actions and what they are bound to. Only the step
- * from the operating system to the viewport is left out. It holds W for a second, moves the mouse,
- * taps 2, Q and V (twice) and jumps. The capture runner calls Tick once a frame after its warm-up.
- * Time cap: 10 s for the whole sequence.
+ * The keys are pressed with FAAFingers (AAHands.h): the events go in where the messages of Windows do, and
+ * all that comes after is the real thing: Slate, the game viewport, the engine's own loop, Enhanced
+ * Input's mapping context, the actions and what they are bound to. What a key did is read from the
+ * subsystems and the player. It puts the player where he can reach things and turns his view to them;
+ * everything else he does with keys. The pieces he tries E on are placed for him, away from the station.
+ *
+ * What is not checked yet stands in StillToCheck, in the .cpp. A key of the game that is neither pressed
+ * nor listed there is a failure, so none is forgotten.
+ *
+ * The capture runner calls Tick once a frame after its warm-up. Time cap: 90 s for the whole sequence.
  */
 class FAAInputProbe
 {

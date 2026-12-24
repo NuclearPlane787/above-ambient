@@ -1,16 +1,18 @@
-# Checks in the running game (offscreen, no window) that keys and the mouse drive the player.
+# Checks in the running game (offscreen, no window) that every key and the mouse do their job.
 #   input-check.ps1
 #   input-check.ps1 -Exe C:\...\Saved\Package\AboveAmbient.exe     the same in a packaged game
-# The game presses W for a second, moves the mouse, taps 2, Q and V (twice) and jumps; then, in
-# front of the hut, it places a stove (5, left mouse), removes it (7, left mouse), opens and shuts
-# the door (E), saves (F6), places another stove and loads (F7). It writes
-# down what the player did. The events go in where the game viewport hands them to the player
-# controller, so the engine's loop, Enhanced Input, the key mapping and the bindings are the real
-# ones; only the step from the operating system to the viewport is left out.
-# It also checks that the engine keeps to the frame-rate limit of the settings. -GameArgs: more switches.
+# The game presses its own keys (AAInputProbe.cpp) and says what each did, one line for each:
+#   walking (W, S, A, D, Shift), looking, jumping, the visor (V), the tools (1 to 7, R, click, Q);
+#   the build menu (B), closed by B, Escape, Q and a click beside, and with it open W still walks and the mouse
+#   moves only its cursor; E at a door, a wall's vent, a roof's vent, a press, a store and the notice board;
+#   F held and let go; F6, changes, F7 and everything stands as before; H, if the game has it.
+# The events go in where the messages of Windows do, so Slate, the viewport, the engine's loop, Enhanced Input, the
+# key mapping and the bindings are the real ones; nothing reaches the desktop. It also checks that the engine keeps
+# to the frame-rate limit of the settings. A key of the game that the check doesn't know makes it fail; what is known
+# to have no check yet is listed at the end. -GameArgs: more switches.
 # Result: Tools/harness/out/input.json. Exit code 0 only if every key did its job. The quick save
 # of this run goes to Tools/harness/out/input-quicksave.json, not to the player's own file.
-# Caps: the game's sequence stops after 10 s; 20,000 frames; -TimeoutSec.
+# Caps: the game's sequence stops after 90 s; 20,000 frames; -TimeoutSec.
 param(
     [string]$Map = 'Valley',
     [string]$Exe = '',
@@ -29,23 +31,26 @@ $capture = Join-Path $AAHarnessDir 'capture.ps1'
 $which = @(if ($Exe) { '-Exe'; $Exe })
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $capture -Map $Map -WarmupFrames 240 -MaxFrames 20000 @which `
     -TimeoutSec $TimeoutSec -Out (Join-Path $AAOutDir 'input-check.png') -GameArgs ('-AAInputProbeOut=' + $json.Replace('\', '/') + ' -AAQuickSave=' + $quickSave.Replace('\', '/') + $(if ($GameArgs) { ' ' + $GameArgs }))
-if ($LASTEXITCODE -ne 0) { Stop-AAHarness "the game run failed with $LASTEXITCODE" }
-if (-not (Test-Path $json)) { Stop-AAHarness "no result was written (log: $(Join-Path $AAOutDir 'capture-ue.log'))" }
+$gameCode = $LASTEXITCODE
+if (-not (Test-Path $json)) {
+    if ($gameCode -ne 0) { Stop-AAHarness "the game run failed with $gameCode" }
+    Stop-AAHarness "no result was written (log: $(Join-Path $AAOutDir 'capture-ue.log'))"
+}
 
-$result = Get-Content -Raw $json | ConvertFrom-Json
+$result = [System.IO.File]::ReadAllText($json) | ConvertFrom-Json
 Write-Host ''
-Write-Host ("W held for 1 s:        {0:N0} cm forward, {1:N0} cm sideways, {2:N1} cm more after release" -f $result.w_forward_cm, $result.w_sideways_cm, $result.drift_after_release_cm)
-Write-Host ("Mouse {0} right, {1} forward: yaw {2:N1} degrees, pitch {3:N1} degrees (up is positive)" -f $result.mouse_counts_right, $result.mouse_counts_forward, $result.yaw_degrees, $result.pitch_degrees)
-Write-Host ("2 then Q:              build slot {0}, then {1}" -f $result.slot_after_2, $result.slot_after_q)
-Write-Host ("V, then V again:       visor {0} -> {1} -> {2}" -f $result.visor_at_start, $result.visor_after_v, $result.visor_after_second_v)
-Write-Host ("Space:                 jumped {0:N0} cm" -f $result.jump_cm)
-Write-Host ("5 and left mouse:      {0} pieces -> {1} (the stove fits: {2})" -f $result.pieces_at_start, $result.pieces_after_5_and_click, $result.stove_fits)
-Write-Host ("7 and left mouse:      -> {0} pieces" -f $result.pieces_after_7_and_click)
-Write-Host ("E, then E again:       door open {0} -> {1} -> {2}" -f $result.door_open_at_start, $result.door_open_after_e, $result.door_open_after_second_e)
-Write-Host ("F6:                    file written: {0}; the HUD says '{1}'" -f $result.save_file_written, $result.save_notice)
-Write-Host ("one more stove, F7:    {0} pieces -> {1}; the HUD says '{2}'" -f $result.pieces_before_load, $result.pieces_after_load, $result.load_notice)
-Write-Host ("Engine view mode:      {0} before, {1} after (a change means a game key is also an engine debug key)" -f $result.view_mode_at_start, $result.view_mode_at_end)
+foreach ($check in $result.checks) {
+    Write-Host ('{0,-5} {1,-42} {2}' -f $(if ($check.ok) { 'ok' } else { 'FAIL' }), $check.name, $check.saw)
+}
+if (@($result.still_to_check).Count -gt 0) {
+    Write-Host 'Not checked yet:'
+    foreach ($line in $result.still_to_check) { Write-Host "  - $line" }
+}
 Write-Host ("Frame rate:            {0:N0} a second, limit {1:N0} (0 = none)" -f $result.frames_per_second, $result.frame_rate_limit)
-if (-not $result.ok) { Stop-AAHarness "a key or the mouse did not do its job, or a setting does not hold: $($result.problem) (see $json)" }
+if (-not $result.ok) {
+    $failed = @($result.checks | Where-Object { -not $_.ok }).Count
+    Stop-AAHarness "$(if ($result.problem) { $result.problem } else { "$failed of $(@($result.checks).Count) checks failed, see above" }) (see $json)"
+}
+if ($gameCode -ne 0) { Stop-AAHarness "the keys do their job, but the game run failed with $gameCode, see above" }
 Write-Host "INPUT OK"
 exit 0
