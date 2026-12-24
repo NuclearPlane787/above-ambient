@@ -1089,6 +1089,7 @@ bool UAABuildToolComponent::PrimaryAction()
 	}
 	const FAAPiece* Replaced = Build->FindPiece(Payment.ReplacedId);
 	const EAAPieceType GaveWay = Replaced ? Replaced->Type : EAAPieceType::Count;
+	const FAAPayment Paid = Payment;
 	if (!IsCandidateValid() || !PlaceCandidate())
 	{
 		return false;
@@ -1101,9 +1102,13 @@ bool UAABuildToolComponent::PrimaryAction()
 		bRowOnFoundation = Selected != EAAPieceType::Foundation && AAPlacing::HasFoundation(Build->GetPieces(), Candidate);
 		return true;
 	}
-	// Nothing left for another one: an empty hand shows what was just placed, a red ghost would cover it.
+	// Nothing left for another one: an empty hand shows what was just placed, a red ghost would cover it. In place
+	// of a wall or a roof one costs only the difference, so it is enough if that is there once more.
 	const UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
-	if (Economy && !Economy->PlanPayment(Selected, UAAEconomySubsystem::FootprintMiddle(Candidate)).bPossible)
+	const UAAHeatBridgeSubsystem* Heat = GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>();
+	FAAGoods Left;
+	const bool bSameAgain = GaveWay != EAAPieceType::Count && Heat && Heat->GetStoreGoods(Paid.StoreId, Left) && Left.Lacks(Paid.Price).IsEmpty();
+	if (!bSameAgain && Economy && !Economy->PlanPayment(Selected, UAAEconomySubsystem::FootprintMiddle(Candidate)).bPossible)
 	{
 		PutAway();
 	}

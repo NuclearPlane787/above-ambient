@@ -1192,6 +1192,34 @@ bool FAAToolGhostInBricksTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolStaysTest, "AboveAmbient.Tool.ItStaysInTheHandForTheNextWall", AATests::Flags)
+bool FAAToolStaysTest::RunTest(const FString& Parameters)
+{
+	// Vents for walls: each costs 5 kg of timber and a rod more than the wall gives back. A new one would cost 53 kg.
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 4 * 48.0 + 50.0 }, { TEXT("iron_rod"), 3.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	for (int32 X = -8; X < 8; X += 4)
+	{
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(X, 0, 0)));
+		TestTrue(TEXT("A wall that was paid for"), Rig.Economy->Build(FAAPiece(EAAPieceType::Wall, FIntVector(X, 0, 0), 3)) != 0);
+	}
+	Rig.WalkTo(0.0, -6.0);
+	Rig.Tool->SelectPiece(EAAPieceType::WallVent);
+	for (const double X : { -6.0, -2.0, 2.0 })
+	{
+		Rig.LookAt(X, 0.0, 1.5);
+		TestTrue(FString::Printf(TEXT("At %.0f m, with %s: a vent is in the hand and fits"), X, *Rig.Stock()), !Rig.Tool->IsAway() && Rig.Tool->IsGhostGreen());
+		Rig.Click();
+	}
+	TestEqual(TEXT("Three vents"), Rig.Build->CountPieces(EAAPieceType::WallVent), 3);
+	TestEqual(TEXT("What is left"), Rig.Stock(), FString(TEXT("35 kg timber")));
+	TestTrue(TEXT("Without another rod the hand is empty"), Rig.Tool->IsAway());
+	return true;
+}
+
 }
 
 #endif
