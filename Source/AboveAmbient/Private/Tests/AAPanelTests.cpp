@@ -3,9 +3,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AABuildSubsystem.h"
+#include "AABuildToolComponent.h"
 #include "AAFastTime.h"
 #include "AAGameSettings.h"
 #include "AAGameWindows.h"
+#include "AAHUD.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
@@ -13,13 +15,16 @@
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAShowView.h"
+#include "AAThermalVisorComponent.h"
 #include "AATimeOfDaySubsystem.h"
+#include "InputAction.h"
 #include "InputKeyEventArgs.h"
+#include "InputMappingContext.h"
 
 #include <limits>
 
-// The machine and store windows, the room panel and fast time. What a panel says is tested as text; how it
-// is laid out with a painter that writes down what it is asked to draw, on four shapes of screen.
+// The machine and store windows, the room panel, fast time and the HUD as a whole. What a panel says is tested
+// as text; how it is laid out with a painter that writes down what it is asked to draw, on four shapes of screen.
 
 namespace AAPanelTests
 {
@@ -66,8 +71,7 @@ namespace AAPanelTests
 			{
 				continue;
 			}
-			// A key's letter stands on a drawing of the key and is told apart by that; everything else is 15 and up.
-			if (Mark.TextSize < 15.0 && Mark.Text.Len() > 5 && ++Wrong < 5)
+			if (Mark.TextSize < 15.0 && ++Wrong < 5)
 			{
 				Test.AddError(FString::Printf(TEXT("%s: text below 15: '%s' is %.1f"), *What, *Mark.Text, Mark.TextSize));
 			}
@@ -132,6 +136,15 @@ namespace AAPanelTests
 		}
 
 		int32 Place(EAAPieceType Type, const FIntVector& At) { return Build->PlacePiece(FAAPiece(Type, At)); }
+		/** Turns the player's eyes to a place, in grid metres. */
+		void LookAt(const FVector& Place)
+		{
+			FVector Eye;
+			FVector Unused;
+			Avatar->GetAim(Eye, Unused);
+			Player->SetControlRotation((AABuild::GridToWorld(Place) - Eye).Rotation());
+			World.Tick(3);
+		}
 		void Press(const FKey& Key)
 		{
 			Player->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.0f));
@@ -207,6 +220,7 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 	Says(View(EAAPieceType::Stove, EAAWork::NoFuel), TEXT("No timber, charcoal or coal."));
 	Says(View(EAAPieceType::Crusher, EAAWork::NoStore), TEXT("No store within 40 m."));
 	Says(View(EAAPieceType::Kiln, EAAWork::NoRecipe), TEXT("Nothing chosen to make."));
+	Says(View(EAAPieceType::Stove, EAAWork::NoRecipe), TEXT("Not burning."));
 	Says(View(EAAPieceType::Stove, EAAWork::Off), TEXT("Switched off."));
 
 	FAAMachineView Waits = View(EAAPieceType::Bloomery, EAAWork::WaitingForGoods);
@@ -963,6 +977,244 @@ bool FAAFastTimeKeyTest::RunTest(const FString& Parameters)
 	Stage.Player->Destroy();
 	Stage.World.Tick(1);
 	TestEqual(TEXT("no player: normal"), Stage.Speed(), 1.0);
+	return true;
+}
+
+namespace AAPanelTests
+{
+	/** The whole screen, as the HUD draws it every frame. */
+	FAAHudPainter DrawHud(const FStage& Stage, const FIntPoint& Screen = FIntPoint(1920, 1080))
+	{
+		FAAHudPainter Painter(Screen.X, Screen.Y);
+		SetCamera(Painter, FVector(0.0, 0.0, 1.6));
+		if (AAAHUD* Hud = Cast<AAAHUD>(Stage.Player->GetHUD()))
+		{
+			Hud->DrawAll(Painter);
+		}
+		return Painter;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudFitsTest, "AboveAmbient.Hud.FitsEveryScreen", AATests::Flags)
+bool FAAHudFitsTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	AAAHUD* Hud = Cast<AAAHUD>(Stage.Player->GetHUD());
+	if (!TestNotNull(TEXT("the HUD"), Hud))
+	{
+		return false;
+	}
+	// Everything there is at once: the visor and its scale, a piece in the hand, the developers' box, a gap that is
+	// marked, fast time on a slow PC, and a message far too long.
+	Hud->ToggleDeveloperBox();
+	Stage.Player->GetVisor()->SetVisorEnabled(true);
+	Stage.Player->GetBuildTool()->SelectSlot(2);
+	Stage.LookAt(FVector(4.0, 0.0, 0.0));
+	TestTrue(TEXT("a wall in the hand"), Stage.Player->GetBuildTool()->HasCandidate());
+	TestTrue(TEXT("a gap"), AAShowView::Show(*Stage.Player, TEXT("UnderRoof")));
+	Hud->PretendFast(8.0, 6.1, FText::FromString(FString(TEXT("Assembler 12: Waits for ")) + FString::ChrN(200, TEXT('w'))));
+	for (const FIntPoint& Screen : Screens)
+	{
+		for (const TCHAR* Window : { TEXT(""), TEXT("Keys"), TEXT("Press"), TEXT("Bloomery"), TEXT("StoreFull") })
+		{
+			Stage.Player->GetWindows().Close();
+			TestTrue(TEXT("a window of that name"), *Window == 0 || AAShowView::Show(*Stage.Player, Window));
+			const FString What = FString::Printf(TEXT("%d x %d, window '%s'"), Screen.X, Screen.Y, Window);
+			const FAAHudPainter Painter = DrawHud(Stage, Screen);
+			CheckMarks(*this, Painter, What);
+			TestTrue(What + TEXT(": fast time"), Shows(Painter, TEXT("6.1x")) && Shows(Painter, TEXT("of 8x")));
+			TestTrue(What + TEXT(": the message, cut short"), Shows(Painter, TEXT("Assembler 12")) && Shows(Painter, TEXT("ww...")));
+			TestTrue(What + TEXT(": the developers' box"), Shows(Painter, TEXT("frame")) && Shows(Painter, TEXT("ms/tick")));
+			TestTrue(What + TEXT(": the visor's scale"), Shows(Painter, TEXT("-30")));
+			TestTrue(What + TEXT(": the room"), Shows(Painter, TEXT("Not closed in")));
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudHintTest, "AboveAmbient.Hud.HintSaysWhatEDoes", AATests::Flags)
+bool FAAHudHintTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	const AAAHUD* Hud = Cast<AAAHUD>(Stage.Player->GetHUD());
+	if (!TestNotNull(TEXT("the HUD"), Hud))
+	{
+		return false;
+	}
+	auto Hint = [Hud]() { return Hud->GetUseHint().ToString(); };
+	TestEqual(TEXT("nothing in front"), Hint(), FString());
+	TestFalse(TEXT("E does nothing"), Stage.Player->Interact());
+
+	// What opens a window: its name.
+	struct FThing { EAAPieceType Type; const TCHAR* Name; const TCHAR* Window; };
+	for (const FThing& Thing : { FThing{ EAAPieceType::Bloomery, TEXT("Bloomery"), TEXT("Machine") }, FThing{ EAAPieceType::Store, TEXT("Store"), TEXT("Machine") }, FThing{ EAAPieceType::Board, TEXT("Notice board"), TEXT("Board") } })
+	{
+		const int32 Id = Stage.Place(Thing.Type, FIntVector(3, 0, 0));
+		const FAAPiece* Piece = Stage.Build->FindPiece(Id);
+		if (!TestNotNull(Thing.Name, Piece))
+		{
+			continue;
+		}
+		const FAAGridBox Cells = AABuild::GetCells(*Piece);
+		Stage.LookAt((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		TestEqual(TEXT("the hint names it"), Hint(), FString(Thing.Name));
+		TestTrue(TEXT("beside the crosshair"), Shows(DrawHud(Stage), Thing.Name));
+		Stage.Press(EKeys::E);
+		TestTrue(FString(Thing.Name) + TEXT(": E opens its window"), Stage.Player->GetWindows().IsOpen(Thing.Window));
+		Stage.Press(EKeys::E);
+		TestFalse(FString(Thing.Name) + TEXT(": and closes it"), Stage.Player->GetWindows().IsOpen());
+
+		// From too far away neither the hint nor the key does anything.
+		const FVector Here = Stage.Avatar->GetActorLocation();
+		Stage.Avatar->SetActorLocation(Here - FVector(1500.0, 0.0, 0.0));
+		Stage.LookAt((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		TestEqual(TEXT("out of reach"), Hint(), FString());
+		TestFalse(TEXT("nor does E reach it"), Stage.Player->Interact());
+		Stage.Avatar->SetActorLocation(Here);
+		Stage.Build->RemovePiece(Id);
+		Stage.World.Tick(2);
+	}
+
+	// Doors and vents: what E would do now.
+	for (const EAAPieceType Type : { EAAPieceType::DoorWall, EAAPieceType::WallVent })
+	{
+		const int32 Id = Stage.Build->PlacePiece(FAAPiece(Type, FIntVector(3, -2, 0), 2));
+		const FAAPiece* Piece = Stage.Build->FindPiece(Id);
+		if (!TestNotNull(TEXT("a wall with an opening"), Piece))
+		{
+			continue;
+		}
+		const FAAGridBox Cells = AABuild::GetOpeningCells(*Piece);
+		Stage.LookAt((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		const FString Name = AABuild::TypeId(Type);
+		TestEqual(Name + TEXT(" shut"), Hint(), FString(TEXT("Open")));
+		Stage.Press(EKeys::E);
+		TestTrue(Name + TEXT(": E opens it"), Stage.Build->FindPiece(Id)->bDoorOpen);
+		TestEqual(Name + TEXT(" open"), Hint(), FString(TEXT("Shut")));
+		Stage.Press(EKeys::E);
+		TestFalse(Name + TEXT(": E shuts it"), Stage.Build->FindPiece(Id)->bDoorOpen);
+		Stage.Build->RemovePiece(Id);
+		Stage.World.Tick(2);
+	}
+
+	// A plain wall is good for nothing.
+	Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(3, -2, 0), 2));
+	Stage.LookAt(FVector(3.0, 0.0, 1.5));
+	TestEqual(TEXT("a wall"), Hint(), FString());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudKeysTest, "AboveAmbient.Hud.KeysAndMessages", AATests::Flags)
+bool FAAHudKeysTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	const AAAHUD* Hud = Cast<AAAHUD>(Stage.Player->GetHUD());
+	if (!TestNotNull(TEXT("the HUD"), Hud))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Stage.Player->GetWindows();
+
+	// After the start: the first keys to know. A message goes before them.
+	const FString LastOfLine = TEXT("All keys");
+	TestTrue(TEXT("the first keys"), Shows(DrawHud(Stage), LastOfLine));
+	Stage.Player->SetNotice(TEXT("Saved 17 pieces"));
+	FAAHudPainter Painter = DrawHud(Stage);
+	TestTrue(TEXT("a message"), Shows(Painter, TEXT("Saved 17 pieces")));
+	TestFalse(TEXT("alone"), Shows(Painter, LastOfLine));
+	Stage.Player->SetNotice(FString());
+	TestTrue(TEXT("and then the keys again"), Shows(DrawHud(Stage), LastOfLine));
+
+	// H, and every way to close the list.
+	for (const FKey& Closes : { EKeys::H, EKeys::E, EKeys::Q, EKeys::Escape })
+	{
+		Stage.Press(EKeys::H);
+		TestTrue(TEXT("H opens the list"), Windows.IsOpen(TEXT("Keys")));
+		Painter = DrawHud(Stage);
+		TestTrue(TEXT("with what every key does"), Shows(Painter, TEXT("All pieces and machines")) && Shows(Painter, TEXT("Load what F6 saved")));
+		Stage.Press(Closes);
+		TestFalse(Closes.ToString() + TEXT(" closes it"), Windows.IsOpen());
+	}
+	TestFalse(TEXT("who has seen the list needs no line"), Shows(DrawHud(Stage), LastOfLine));
+	Stage.Press(EKeys::H);
+	DrawHud(Stage);
+	Windows.SetCursor(FVector2D(960.0, 540.0));
+	Stage.Press(EKeys::LeftMouseButton);
+	TestTrue(TEXT("a click on it"), Windows.IsOpen(TEXT("Keys")));
+	Windows.SetCursor(FVector2D(100.0, 540.0));
+	Stage.Press(EKeys::LeftMouseButton);
+	TestFalse(TEXT("a click beside it"), Windows.IsOpen());
+
+	// F3: hidden from players until asked for.
+	TestTrue(TEXT("no developers' box"), !Hud->ShowsDeveloperBox() && !Shows(DrawHud(Stage), TEXT("ms/tick")));
+	Stage.Press(EKeys::F3);
+	TestTrue(TEXT("F3 shows it"), Hud->ShowsDeveloperBox() && Shows(DrawHud(Stage), TEXT("ms/tick")));
+	Stage.Press(EKeys::F3);
+	TestTrue(TEXT("and hides it"), !Hud->ShowsDeveloperBox() && !Shows(DrawHud(Stage), TEXT("ms/tick")));
+
+	// Fast time as it is: the speed that is asked for while it rises, and nothing once it is over.
+	Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Pressed, 1.0f));
+	Stage.World.Tick(30);
+	Painter = DrawHud(Stage);
+	TestTrue(TEXT("rising: no word of a limit yet"), !Shows(Painter, TEXT("of ")) && (Shows(Painter, TEXT("4x")) || Shows(Painter, TEXT("5x"))));
+	Stage.Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.0f));
+	Stage.World.Tick(2);
+	Painter = DrawHud(Stage);
+	TestFalse(TEXT("over"), Shows(Painter, TEXT("4x")) || Shows(Painter, TEXT("5x")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudKeyListTest, "AboveAmbient.Hud.EveryKeyIsInTheList", AATests::Flags)
+bool FAAHudKeyListTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(false);
+	AAAPlayerController* Player = World->SpawnActor<AAAPlayerController>();
+	const UInputMappingContext* Context = Player ? Player->GetMappingContext() : nullptr;
+	if (!TestNotNull(TEXT("the key mapping"), Context))
+	{
+		return false;
+	}
+	TSet<FString> Listed;
+	for (const AAPanels::FKeyLine& Line : AAPanels::AllKeys())
+	{
+		for (const FText& Key : Line.Keys)
+		{
+			Listed.Add(Key.ToString());
+		}
+		TestFalse(TEXT("every line says something"), Line.Does.IsEmpty());
+	}
+	const TMap<FKey, FString> Names = {
+		{ EKeys::Mouse2D, TEXT("Mouse") }, { EKeys::LeftMouseButton, TEXT("Left mouse") }, { EKeys::LeftShift, TEXT("Shift") }, { EKeys::SpaceBar, TEXT("Space") },
+		{ EKeys::One, TEXT("1") }, { EKeys::Two, TEXT("1") }, { EKeys::Three, TEXT("1") }, { EKeys::Four, TEXT("1") }, { EKeys::Five, TEXT("1") }, { EKeys::Six, TEXT("1") }, { EKeys::Seven, TEXT("7") },  // "1 to 7"
+	};
+	TMap<FKey, FString> Actions;
+	for (const FEnhancedActionKeyMapping& Mapping : Context->GetMappings())
+	{
+		const FString* Name = Names.Find(Mapping.Key);
+		const FString Cap = Name ? *Name : Mapping.Key.ToString();
+		TestTrue(Mapping.Key.ToString() + TEXT(" is in the list"), Listed.Contains(Cap));
+		TestFalse(Mapping.Key.ToString() + TEXT(" does one thing"), Actions.Contains(Mapping.Key));
+		Actions.Add(Mapping.Key, Mapping.Action ? Mapping.Action->GetName() : FString());
+	}
+	TestEqual(TEXT("H"), Actions.FindRef(EKeys::H), FString(TEXT("IA_KeyList")));
+	TestEqual(TEXT("F3"), Actions.FindRef(EKeys::F3), FString(TEXT("IA_DeveloperBox")));
+	TestEqual(TEXT("B"), Actions.FindRef(EKeys::B), FString(TEXT("IA_BuildMenu")));
+	TestEqual(TEXT("F"), Actions.FindRef(EKeys::F), FString(TEXT("IA_Fast")));
 	return true;
 }
 

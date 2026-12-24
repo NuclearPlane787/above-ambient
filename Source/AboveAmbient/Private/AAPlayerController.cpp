@@ -5,6 +5,8 @@
 #include "AAFastTime.h"
 #include "AAGameSettings.h"
 #include "AAGameWindows.h"
+#include "AAHUD.h"
+#include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAThermalVisorComponent.h"
 #include "AboveAmbient.h"
@@ -99,6 +101,9 @@ void AAAPlayerController::BuildInputAssets()
 	// (F5 switches to the shader complexity view), and F8 leaves the player in Play-in-editor.
 	QuickSaveAction = MakeKeyAction(TEXT("IA_QuickSave"), EKeys::F6);
 	QuickLoadAction = MakeKeyAction(TEXT("IA_QuickLoad"), EKeys::F7);
+	KeyListAction = MakeKeyAction(TEXT("IA_KeyList"), EKeys::H);
+	// The engine's own F3 sets the lit view, which is the one that is on anyway.
+	DeveloperBoxAction = MakeKeyAction(TEXT("IA_DeveloperBox"), EKeys::F3);
 }
 
 const UInputMappingContext* AAAPlayerController::GetMappingContext()
@@ -135,6 +140,8 @@ void AAAPlayerController::SetupInputComponent()
 	Input->BindAction(InteractAction, ETriggerEvent::Started, this, &AAAPlayerController::OnInteract);
 	Input->BindAction(VisorAction, ETriggerEvent::Started, this, &AAAPlayerController::OnVisor);
 	Input->BindAction(BuildMenuAction, ETriggerEvent::Started, this, &AAAPlayerController::OnBuildMenu);
+	Input->BindAction(KeyListAction, ETriggerEvent::Started, this, &AAAPlayerController::OnKeyList);
+	Input->BindAction(DeveloperBoxAction, ETriggerEvent::Started, this, &AAAPlayerController::OnDeveloperBox);
 	Input->BindAction(FastAction, ETriggerEvent::Started, this, &AAAPlayerController::OnFastStarted);
 	Input->BindAction(FastAction, ETriggerEvent::Completed, this, &AAAPlayerController::OnFastCompleted);
 	Input->BindAction(QuickSaveAction, ETriggerEvent::Started, this, &AAAPlayerController::OnQuickSave);
@@ -282,39 +289,64 @@ void AAAPlayerController::OnInteract(const FInputActionValue& /*Value*/)
 	Interact();
 }
 
-bool AAAPlayerController::Interact()
+const FAAPiece* AAAPlayerController::PickForUse() const
 {
-	if (Windows.IsOpen(TEXT("Machine")) || Windows.IsOpen(TEXT("Board")))
-	{
-		Windows.Close();  // E again: enough seen
-		return true;
-	}
 	const AAAPlayerCharacter* Avatar = Cast<AAAPlayerCharacter>(GetPawn());
 	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
 	if (Avatar == nullptr || Build == nullptr)
 	{
-		return false;
+		return nullptr;
 	}
 	FVector Start;
 	FVector Direction;
 	Avatar->GetAim(Start, Direction);
 	const int32 Id = Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5, nullptr, /*bDoorwaysCount*/ true);
 	const FAAPiece* Piece = Id != 0 ? Build->FindPiece(Id) : nullptr;
+	const bool bUse = Piece && (AABuild::IsMachine(Piece->Type) || Piece->Type == EAAPieceType::Store || Piece->Type == EAAPieceType::Board || AABuild::HasOpening(Piece->Type));
+	return bUse ? Piece : nullptr;
+}
+
+bool AAAPlayerController::Interact()
+{
+	if (Windows.IsOpen())
+	{
+		Windows.Close();  // E again: enough seen
+		return true;
+	}
+	const FAAPiece* Piece = PickForUse();
 	if (Piece == nullptr)
 	{
 		return false;
 	}
-	if (AABuild::IsMachine(Piece->Type) || Piece->Type == EAAPieceType::Store)
+	if (AABuild::HasOpening(Piece->Type))
 	{
-		Windows.Open(AAGameWindows::MakeMachineWindow(*this, Id));
-		return true;
+		return GetWorld()->GetSubsystem<UAABuildSubsystem>()->SetDoorOpen(Piece->Id, !Piece->bDoorOpen);
 	}
-	if (Piece->Type == EAAPieceType::Board)
+	Windows.Open(Piece->Type == EAAPieceType::Board ? AAGameWindows::MakeBoardWindow(*this) : AAGameWindows::MakeMachineWindow(*this, Piece->Id));
+	return true;
+}
+
+void AAAPlayerController::ToggleKeyList()
+{
+	if (Windows.IsOpen(TEXT("Keys")))
 	{
-		Windows.Open(AAGameWindows::MakeBoardWindow(*this));
-		return true;
+		Windows.Close();
+		return;
 	}
-	return BuildTool->Interact(Start, Direction);  // doors and vents
+	Windows.Open(AAPanels::MakeKeyList());
+}
+
+void AAAPlayerController::OnKeyList(const FInputActionValue& /*Value*/)
+{
+	ToggleKeyList();
+}
+
+void AAAPlayerController::OnDeveloperBox(const FInputActionValue& /*Value*/)
+{
+	if (AAAHUD* Hud = Cast<AAAHUD>(GetHUD()))
+	{
+		Hud->ToggleDeveloperBox();
+	}
 }
 
 void AAAPlayerController::ToggleBuildMenu()

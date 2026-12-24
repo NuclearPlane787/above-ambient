@@ -161,7 +161,9 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoStore", "No store within {0} m."), FText::AsNumber(FMath::RoundToInt32(UAAEconomySubsystem::StoreReachMetres)));
 
 	case EAAWork::NoRecipe:
-		return NSLOCTEXT("AboveAmbient", "Work_NoRecipe", "Nothing chosen to make.");
+		return View.Type == EAAPieceType::Stove
+			? NSLOCTEXT("AboveAmbient", "Work_StoveOut", "Not burning.")  // it makes nothing but heat
+			: NSLOCTEXT("AboveAmbient", "Work_NoRecipe", "Nothing chosen to make.");
 
 	case EAAWork::Off:
 	default:

@@ -42,8 +42,8 @@ namespace
 		return FVector2D(Text.ToString().Len() * Pixels * 0.52, Pixels * 1.2);
 	}
 
-	/** Text on a key is a little smaller than the text beside it. */
-	constexpr double KeyTextShare = 0.86;
+	/** Text on a key is a little smaller than the text beside it, but never below 15. */
+	double KeyTextSize(double Size) { return FMath::Max(15.0, Size * 0.86); }
 
 	/**
 	 * The canvas takes a colour as linear light and makes a display colour of it (0.45 comes out as 0.70).
@@ -232,7 +232,7 @@ FVector2D FAAHudPainter::Measure(const FText& InText, double Size, bool bBold) c
 
 double FAAHudPainter::KeyCapWidth(const FText& Key, double Size) const
 {
-	return FMath::Max(Size * 1.45, Measure(Key, Size * KeyTextShare, true).X + Size * 0.8);
+	return FMath::Max(Size * 1.45, Measure(Key, KeyTextSize(Size), true).X + Size * 0.8);
 }
 
 double FAAHudPainter::KeyCap(double X, double Y, const FText& Key, double Size)
@@ -242,7 +242,7 @@ double FAAHudPainter::KeyCap(double X, double Y, const FText& Key, double Size)
 	const double Top = Y - Size * 0.13;
 	Box(X, Top, W, H, FLinearColor(0.80f, 0.81f, 0.80f, 1.0f));
 	Box(X, Top + H - Size * 0.16, W, Size * 0.16, FLinearColor(0.50f, 0.51f, 0.52f, 1.0f));  // the key's front edge
-	Text(X + W * 0.5, Top + Size * 0.16, Key, Size * KeyTextShare, FLinearColor(0.06f, 0.07f, 0.08f, 1.0f), EAAAlign::Center, true);
+	Text(X + W * 0.5, Top + Size * 0.66 - KeyTextSize(Size) * 0.6, Key, KeyTextSize(Size), FLinearColor(0.06f, 0.07f, 0.08f, 1.0f), EAAAlign::Center, true);
 	return W;
 }
 

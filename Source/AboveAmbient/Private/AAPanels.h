@@ -134,6 +134,8 @@ namespace AAPanels
 
 	/** The panel in the top right corner. Returns the area it covers. */
 	FBox2D DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres);
+	/** A line between two places in the world (grid metres), light with a dark edge, over whatever stands before it. */
+	void DrawWorldLine(FAAHudPainter& Painter, const FVector& From, const FVector& To, double Thickness, const FLinearColor& Color);
 	/** The gap of a place under a roof that is not closed in: its outline, and a dotted way there. Seen through walls. */
 	void DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const FVector& EyeCm, const FRotator& Looking);
 
@@ -164,7 +166,21 @@ namespace AAPanels
 
 	// ---- The rest of the HUD (AAHUD.cpp) ----
 
-	/** One key and what it does. */
+	/** What stands in the top middle: how fast time runs, and a message or the first keys to know. */
+	struct FTopScene
+	{
+		bool bFast = false;
+		double Asked = 1.0;     // times normal speed
+		double Real = 1.0;      // what the PC manages
+		FText Message;
+		bool bKeys = false;     // shown only when there is no message
+	};
+	/** Units on either side that the top middle leaves to the corners. */
+	constexpr double TopMargin = 440.0;
+	/** Returns the area it covers; not valid if there is nothing to say. */
+	FBox2D DrawTop(FAAHudPainter& Painter, const FTopScene& Scene);
+
+	/** Keys and what they do. A line without keys is a heading. */
 	struct FKeyLine
 	{
 		TArray<FText> Keys;
@@ -172,4 +188,8 @@ namespace AAPanels
 	};
 	/** Every key of the game, for the list that H shows. */
 	const TArray<FKeyLine>& AllKeys();
+	/** Draws that list in the middle of the screen. Returns the area it covers. */
+	FBox2D DrawKeyList(FAAHudPainter& Painter);
+	/** The window with it. */
+	TSharedRef<FAAHudWindow> MakeKeyList();
 }

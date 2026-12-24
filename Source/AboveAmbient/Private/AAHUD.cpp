@@ -1,22 +1,206 @@
 #include "AAHUD.h"
 
+#include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAFastTime.h"
 #include "AAGameSettings.h"
 #include "AAGameWindows.h"
-#include "AAHudPainter.h"
 #include "AAHeatBridgeSubsystem.h"
-#include "AAPlayerController.h"
+#include "AAHudPainter.h"
+#include "AAHudWindow.h"
+#include "AAPanels.h"
 #include "AAPlayerCharacter.h"
+#include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Engine/Canvas.h"
-#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+
+namespace AAHudParts
+{
+	/** Real seconds the line of keys stays after the start. */
+	constexpr double KeysStaySeconds = 25.0;
+
+	FText KeyText(const TCHAR* Key) { return FText::FromString(Key); }
+
+	/** The list of all keys, in the middle of the screen. The controller closes it: H, E, Q or Escape. */
+	class FKeyListWindow final : public FAAHudWindow
+	{
+	public:
+		virtual FName GetId() const override { return TEXT("Keys"); }
+		virtual void Draw(FAAHudPainter& Painter, const FVector2D& /*Cursor*/) override { Area = AAPanels::DrawKeyList(Painter); }
+		virtual bool Click(const FVector2D& At) override { return Area.bIsValid && Area.IsInside(At); }
+
+	private:
+		FBox2D Area = FBox2D(ForceInit);
+	};
+}
+
+const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
+{
+	using AAHudParts::KeyText;
+	static const TArray<FKeyLine> Lines = {
+		{ {}, NSLOCTEXT("AboveAmbient", "Keys_OnFoot", "On foot") },
+		{ { KeyText(TEXT("W")), KeyText(TEXT("A")), KeyText(TEXT("S")), KeyText(TEXT("D")) }, NSLOCTEXT("AboveAmbient", "Keys_Walk", "Walk") },
+		{ { NSLOCTEXT("AboveAmbient", "Key_Mouse", "Mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Look", "Look round; in a window, move its cursor") },
+		{ { NSLOCTEXT("AboveAmbient", "Key_Shift", "Shift") }, NSLOCTEXT("AboveAmbient", "Keys_Run", "Held: run") },
+		{ { NSLOCTEXT("AboveAmbient", "Key_Space", "Space") }, NSLOCTEXT("AboveAmbient", "Keys_Jump", "Jump") },
+		{ { KeyText(TEXT("E")) }, NSLOCTEXT("AboveAmbient", "Keys_Use", "Use a machine, a store, the notice board, a door, a vent") },
+		{ { KeyText(TEXT("V")) }, NSLOCTEXT("AboveAmbient", "Keys_Visor", "See heat instead of light, and back") },
+		{ { KeyText(TEXT("F")) }, NSLOCTEXT("AboveAmbient", "Keys_Fast", "Held: time runs up to 8 times as fast") },
+		{ {}, NSLOCTEXT("AboveAmbient", "Keys_Building", "Building") },
+		{ { KeyText(TEXT("B")) }, NSLOCTEXT("AboveAmbient", "Keys_Menu", "All pieces and machines, with their prices") },
+		{ { KeyText(TEXT("1")), KeyText(TEXT("7")) }, NSLOCTEXT("AboveAmbient", "Keys_Slots", "Take the piece with that number; 7 removes") },
+		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Place", "Place the piece, or remove the one under the crosshair") },
+		{ { KeyText(TEXT("R")) }, NSLOCTEXT("AboveAmbient", "Keys_Turn", "Turn the piece") },
+		{ { KeyText(TEXT("Q")) }, NSLOCTEXT("AboveAmbient", "Keys_Away", "Put the piece away") },
+		{ {}, NSLOCTEXT("AboveAmbient", "Keys_Game", "The game") },
+		{ { KeyText(TEXT("F6")) }, NSLOCTEXT("AboveAmbient", "Keys_Save", "Save") },
+		{ { KeyText(TEXT("F7")) }, NSLOCTEXT("AboveAmbient", "Keys_Load", "Load what F6 saved") },
+		{ { NSLOCTEXT("AboveAmbient", "Key_Escape", "Esc") }, NSLOCTEXT("AboveAmbient", "Keys_Close", "Close a window") },
+		{ { KeyText(TEXT("H")) }, NSLOCTEXT("AboveAmbient", "Keys_List", "This list") },
+		{ { KeyText(TEXT("F3")) }, NSLOCTEXT("AboveAmbient", "Keys_Developer", "Frame and sim times, for developers") },
+	};
+	return Lines;
+}
+
+FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
+{
+	const TArray<FKeyLine>& Lines = AllKeys();
+	constexpr double RowHeight = 33.0;
+	constexpr double HeadingHeight = 44.0;
+	double H = 84.0;
+	for (const FKeyLine& Line : Lines)
+	{
+		H += Line.Keys.Num() == 0 ? HeadingHeight : RowHeight;
+	}
+	constexpr double W = 760.0;
+	constexpr double KeyColumn = 176.0;
+	const double X = (Painter.Width() - W) * 0.5;
+	const double Left = X + 28.0;
+	const double Right = X + W - 28.0;
+	double Y = (Painter.Height() - H) * 0.5;
+	const FBox2D Area(FVector2D(X, Y), FVector2D(X + W, Y + H));
+	Painter.Box(X, Y, W, H, FAAHudPainter::Panel());
+	Painter.Frame(X, Y, W, H, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.22));
+	Painter.Text(Left, Y + 16.0, NSLOCTEXT("AboveAmbient", "Keys_Title", "Keys"), 30.0, FAAHudPainter::Ink(), EAAAlign::Left, true);
+	const double CloseWide = Painter.Text(Right, Y + 25.0, NSLOCTEXT("AboveAmbient", "Window_Close", "Close"), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+	const FText CloseKey = AAHudParts::KeyText(TEXT("H"));
+	Painter.KeyCap(Right - CloseWide - 8.0 - Painter.KeyCapWidth(CloseKey, 16.0), Y + 25.0, CloseKey, 16.0);
+	Y += 62.0;
+	for (const FKeyLine& Line : Lines)
+	{
+		if (Line.Keys.Num() == 0)
+		{
+			Painter.Box(Left, Y + 8.0, Right - Left, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.16));
+			Painter.Text(Left, Y + 15.0, Line.Does, 18.0, FAAHudPainter::Dim(), EAAAlign::Left, true);
+			Y += HeadingHeight;
+			continue;
+		}
+		double At = Left;
+		for (int32 Index = 0; Index < Line.Keys.Num(); ++Index)
+		{
+			// Two keys are the ends of a row on the keyboard: "1 to 7".
+			if (Index == 1 && Line.Keys.Num() == 2)
+			{
+				At += Painter.Text(At + 2.0, Y + 4.0, NSLOCTEXT("AboveAmbient", "Keys_To", "to"), 16.0, FAAHudPainter::Dim()) + 10.0;
+			}
+			At += Painter.KeyCap(At, Y + 4.0, Line.Keys[Index], 16.0) + 6.0;
+		}
+		Painter.TextIn(Left + KeyColumn, Y + 2.0, Right - Left - KeyColumn, Line.Does, 18.0, FAAHudPainter::Ink());
+		Y += RowHeight;
+	}
+	return Area;
+}
+
+FBox2D AAPanels::DrawTop(FAAHudPainter& Painter, const FTopScene& Scene)
+{
+	const double Middle = Painter.Width() * 0.5;
+	const double Room = FMath::Min(1000.0, Painter.Width() - 2.0 * TopMargin);  // the corners belong to others
+	constexpr double Padding = 18.0;
+	double Y = 20.0;
+	FBox2D Area(ForceInit);
+	auto Plate = [&](double W, double H)
+	{
+		Painter.Box(Middle - W * 0.5, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
+		Area += FBox2D(FVector2D(Middle - W * 0.5, Y), FVector2D(Middle + W * 0.5, Y + H));
+	};
+
+	// How fast time runs: what the PC really manages, and what was asked for if that is more.
+	if (Scene.bFast)
+	{
+		const bool bKeepsUp = Scene.Real >= Scene.Asked * 0.97;
+		FNumberFormattingOptions OneDigit;
+		OneDigit.MinimumFractionalDigits = OneDigit.MaximumFractionalDigits = 1;
+		const FText Asked = FText::AsNumber(FMath::RoundToInt32(Scene.Asked));
+		const FText Number = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Times", "{0}x"), bKeepsUp ? Asked : FText::AsNumber(Scene.Real, &OneDigit));
+		const FText Of = bKeepsUp ? FText::GetEmpty() : FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Of", "of {0}x: this PC's limit"), Asked);
+		constexpr double Arrows = 48.0;
+		const double NumberWide = Painter.Measure(Number, 30.0, true).X;
+		const double W = Padding + Arrows + NumberWide + (Of.IsEmpty() ? 0.0 : 12.0 + Painter.Measure(Of, 18.0).X) + Padding;
+		Plate(W, 46.0);
+		const double X = Middle - W * 0.5 + Padding;
+		for (const double Arrow : { X, X + 18.0 })
+		{
+			Painter.Triangle(FVector2D(Arrow, Y + 13.0), FVector2D(Arrow + 17.0, Y + 23.0), FVector2D(Arrow, Y + 33.0), FAAHudPainter::Accent());
+		}
+		Painter.Text(X + Arrows, Y + 4.0, Number, 30.0, FAAHudPainter::Accent(), EAAAlign::Left, true);
+		Painter.Text(X + Arrows + NumberWide + 12.0, Y + 14.0, Of, 18.0, FAAHudPainter::Ink());
+		Y += 54.0;
+	}
+
+	if (!Scene.Message.IsEmpty())
+	{
+		const double Wide = FMath::Min(Room - 2.0 * Padding, Painter.Measure(Scene.Message, 20.0).X);
+		Plate(Wide + 2.0 * Padding, 42.0);
+		Painter.TextIn(Middle, Y + 8.0, Wide + 1.0, Scene.Message, 20.0, FAAHudPainter::Ink(), EAAAlign::Center);
+	}
+	else if (Scene.bKeys && !Scene.bFast)
+	{
+		// The first keys to know.
+		const TPair<const TCHAR*, FText> Keys[] = {
+			{ TEXT("B"), NSLOCTEXT("AboveAmbient", "Start_Build", "Build") },
+			{ TEXT("E"), NSLOCTEXT("AboveAmbient", "Start_Use", "Use") },
+			{ TEXT("F"), NSLOCTEXT("AboveAmbient", "Start_Fast", "Fast time") },
+			{ TEXT("V"), NSLOCTEXT("AboveAmbient", "Start_Visor", "See heat") },
+			{ TEXT("F6"), NSLOCTEXT("AboveAmbient", "Start_Save", "Save") },
+			{ TEXT("F7"), NSLOCTEXT("AboveAmbient", "Start_Load", "Load") },
+			{ TEXT("H"), NSLOCTEXT("AboveAmbient", "Start_List", "All keys") },
+		};
+		constexpr double Between = 26.0;
+		double W = 2.0 * Padding - Between;
+		for (const TPair<const TCHAR*, FText>& Key : Keys)
+		{
+			W += Painter.KeyCapWidth(FText::FromString(Key.Key), 18.0) + 8.0 + Painter.Measure(Key.Value, 18.0).X + Between;
+		}
+		Plate(W, 42.0);
+		double X = Middle - W * 0.5 + Padding;
+		for (const TPair<const TCHAR*, FText>& Key : Keys)
+		{
+			X += Painter.KeyCap(X, Y + 10.0, FText::FromString(Key.Key), 18.0) + 8.0;
+			X += Painter.Text(X, Y + 9.0, Key.Value, 18.0, FAAHudPainter::Ink()) + Between;
+		}
+	}
+	return Area;
+}
+
+TSharedRef<FAAHudWindow> AAPanels::MakeKeyList()
+{
+	return MakeShared<AAHudParts::FKeyListWindow>();
+}
 
 AAAHUD::AAAHUD()
 {
 	PrimaryActorTick.bCanEverTick = true;
+}
+
+void AAAHUD::BeginPlay()
+{
+	Super::BeginPlay();
+	bDeveloperBox = FParse::Param(FCommandLine::Get(), TEXT("AADevHud"));
 }
 
 FString AAAHUD::FormatClock(double Hours)
@@ -103,193 +287,193 @@ void AAAHUD::BuildReadout(TArray<FString>& OutLines)
 	}
 }
 
+FText AAAHUD::GetUseHint() const
+{
+	const AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
+	const FAAPiece* Piece = Controller ? Controller->PickForUse() : nullptr;
+	if (Piece == nullptr)
+	{
+		return FText::GetEmpty();
+	}
+	if (AABuild::HasOpening(Piece->Type))
+	{
+		return Piece->bDoorOpen ? NSLOCTEXT("AboveAmbient", "Hint_Shut", "Shut") : NSLOCTEXT("AboveAmbient", "Hint_Open", "Open");
+	}
+	return AABuild::IsMachine(Piece->Type) ? AAPanels::MachineName(*GetWorld(), Piece->Id) : AABuild::DisplayName(Piece->Type);
+}
+
+void AAAHUD::PretendFast(double Asked, double Real, const FText& Message)
+{
+	bPretend = true;
+	PretendAsked = Asked;
+	PretendReal = Real;
+	PretendMessage = Message;
+}
+
 void AAAHUD::DrawHUD()
 {
 	Super::DrawHUD();
-	if (Canvas == nullptr)
-	{
-		return;
-	}
-
-	const float CenterX = Canvas->ClipX * 0.5f;
-	const float CenterY = Canvas->ClipY * 0.5f;
-	const float UiScale = FMath::Max(1.0f, Canvas->ClipY / 1080.0f);
-
-	// Crosshair: four short bars with a gap, a dark outline under a light line.
-	const float Gap = 4.0f * UiScale;
-	const float Length = 8.0f * UiScale;
-	const FLinearColor Dark(0.0f, 0.0f, 0.0f, 0.6f);
-	const FLinearColor Light(1.0f, 1.0f, 1.0f, 0.9f);
-	const float Thick = 4.0f * UiScale;
-	const float Thin = 2.0f * UiScale;
-	for (int32 Pass = 0; Pass < 2; ++Pass)
-	{
-		const FLinearColor& Color = Pass == 0 ? Dark : Light;
-		const float Width = Pass == 0 ? Thick : Thin;
-		const float Extra = Pass == 0 ? UiScale : 0.0f;
-		DrawRect(Color, CenterX - Gap - Length - Extra, CenterY - Width * 0.5f, Length + 2.0f * Extra, Width);
-		DrawRect(Color, CenterX + Gap - Extra, CenterY - Width * 0.5f, Length + 2.0f * Extra, Width);
-		DrawRect(Color, CenterX - Width * 0.5f, CenterY - Gap - Length - Extra, Width, Length + 2.0f * Extra);
-		DrawRect(Color, CenterX - Width * 0.5f, CenterY + Gap - Extra, Width, Length + 2.0f * Extra);
-	}
-
-	// Readout, top left.
-	TArray<FString> Lines;
-	BuildReadout(Lines);
-	UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
-	const float TextScale = 1.25f * UiScale;
-	const float LineHeight = 18.0f * UiScale;
-	const float Left = 16.0f * UiScale;
-	const float Top = 14.0f * UiScale;
-	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.45f), Left - 8.0f * UiScale, Top - 6.0f * UiScale,
-		170.0f * UiScale, LineHeight * Lines.Num() + 12.0f * UiScale);
-	for (int32 Index = 0; Index < Lines.Num(); ++Index)
-	{
-		DrawText(Lines[Index], FLinearColor::White, Left, Top + LineHeight * Index, Font, TextScale);
-	}
-
-	// A short notice under the readout: "Saved 17 pieces".
-	if (const AAAPlayerController* NoticeOwner = Cast<AAAPlayerController>(GetOwningPlayerController()))
-	{
-		const FString NoticeText = NoticeOwner->GetNotice();
-		if (!NoticeText.IsEmpty())
-		{
-			const float NoticeTop = Top + LineHeight * Lines.Num() + 14.0f * UiScale;
-			DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.45f), Left - 8.0f * UiScale, NoticeTop - 6.0f * UiScale,
-				(16.0f + 8.5f * NoticeText.Len()) * UiScale, LineHeight + 12.0f * UiScale);
-			DrawText(NoticeText, FLinearColor::White, Left, NoticeTop, Font, TextScale);
-		}
-	}
-
-	DrawBuildMenu(UiScale);
-	DrawVisorLegend(UiScale);
-	DrawVisorGhostOutline(UiScale);
-
-	// The game's panels and windows, each in a file of its own (AAGameWindows.h).
-	if (AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController()))
+	if (Canvas)
 	{
 		FAAHudPainter Painter(*Canvas);
-		AAGameWindows::DrawStatusPanel(*Controller, Painter);
-		AAGameWindows::DrawRoomPanel(*Controller, Painter);
-		AAGameWindows::DrawToolLine(*Controller, Painter);
-		Controller->GetWindows().Draw(Painter);
+		DrawAll(Painter);
 	}
 }
 
-void AAAHUD::DrawBuildMenu(float UiScale)
+void AAAHUD::DrawAll(FAAHudPainter& Painter)
 {
-	const AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
-	const UAABuildToolComponent* Tool = Controller ? Controller->GetBuildTool() : nullptr;
-	if (Tool == nullptr)
+	AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
+	if (Controller == nullptr)
 	{
 		return;
 	}
-	UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
-	const float TextScale = 1.15f * UiScale;
-	const float SlotWidth = 128.0f * UiScale;
-	const float SlotHeight = 28.0f * UiScale;
-	const float Gap = 6.0f * UiScale;
-	const int32 Count = UAABuildToolComponent::NumSlots;
-	const float Total = Count * SlotWidth + (Count - 1) * Gap;
-	const float Left = (Canvas->ClipX - Total) * 0.5f;
-	const float Top = Canvas->ClipY - 52.0f * UiScale;
+	if (FirstDrawn < 0.0)
+	{
+		FirstDrawn = GetWorld()->GetRealTimeSeconds();
+	}
+	const bool bWindow = Controller->GetWindows().IsOpen();
+	bKeysSeen |= Controller->GetWindows().IsOpen(TEXT("Keys"));
 
-	// One box per slot, the selected one light.
-	for (int32 Slot = 1; Slot <= Count; ++Slot)
+	// What is marked in the world comes first and lies under everything else.
+	DrawVisorGhost(Painter, *Controller);
+	AAGameWindows::DrawRoomPanel(*Controller, Painter);
+	if (!bWindow)
 	{
-		const bool bSelected = Tool->GetSlot() == Slot;
-		const float X = Left + (Slot - 1) * (SlotWidth + Gap);
-		DrawRect(bSelected ? FLinearColor(0.92f, 0.92f, 0.92f, 0.9f) : FLinearColor(0.0f, 0.0f, 0.0f, 0.45f), X, Top, SlotWidth, SlotHeight);
-		DrawText(FString::Printf(TEXT("%d  %s"), Slot, UAABuildToolComponent::SlotName(Slot)),
-			bSelected ? FLinearColor::Black : FLinearColor::White, X + 8.0f * UiScale, Top + 6.0f * UiScale, Font, TextScale);
+		DrawCrosshair(Painter);
 	}
+	DrawVisorScale(Painter, *Controller);
+	AAGameWindows::DrawStatusPanel(*Controller, Painter);
+	AAGameWindows::DrawToolLine(*Controller, Painter);
+	DrawTopMiddle(Painter, *Controller);
+	if (bDeveloperBox)
+	{
+		DrawDeveloperBox(Painter);
+	}
+	Controller->GetWindows().Draw(Painter);
+}
 
-	// A line of help above the menu while a slot is selected.
-	FString Hint;
-	FLinearColor HintColor = FLinearColor::White;
-	if (Tool->GetSlot() == UAABuildToolComponent::RemoveSlot)
+void AAAHUD::DrawCrosshair(FAAHudPainter& Painter)
+{
+	// Four short bars round a gap, light with a dark edge. In whole pixels round the middle of the screen, so that
+	// both halves are the same at every size.
+	const double Scale = Painter.GetScale();
+	const double MiddleX = FMath::RoundToDouble(Painter.Width() * 0.5 * Scale);
+	const double MiddleY = FMath::RoundToDouble(540.0 * Scale);
+	const double Half = FMath::Max(1.0, FMath::RoundToDouble(Scale));
+	const double Edge = FMath::Max(1.0, FMath::RoundToDouble(Scale * 0.8));
+	const double Gap = FMath::RoundToDouble(4.0 * Scale) + 1.0;
+	const double Length = FMath::RoundToDouble(8.0 * Scale);
+	auto Bars = [&](double Grow, const FLinearColor& Color)
 	{
-		Hint = Tool->GetRemoveTargetId() != 0 ? TEXT("Left mouse: remove     Q: put away") : TEXT("Aim at a piece to remove it     Q: put away");
-	}
-	else if (Tool->GetSlot() != 0)
-	{
-		if (!Tool->HasCandidate())
-		{
-			Hint = TEXT("Aim at the ground or at a piece within reach     Q: put away");
-		}
-		else if (Tool->IsCandidateValid())
-		{
-			Hint = TEXT("Left mouse: place     R: rotate     Q: put away");
-		}
-		else
-		{
-			Hint = FString::Printf(TEXT("Blocked: %s"), *Tool->GetBlockedReason());
-			HintColor = FLinearColor(1.0f, 0.45f, 0.35f);
-		}
-	}
+		const double Thick = (Half + Grow) * 2.0;
+		const double Long = Length + Grow * 2.0;
+		auto Box = [&](double X, double Y, double W, double H) { Painter.Box(X / Scale, Y / Scale, W / Scale, H / Scale, Color); };
+		Box(MiddleX - Gap - Length - Grow, MiddleY - Half - Grow, Long, Thick);
+		Box(MiddleX + Gap - Grow, MiddleY - Half - Grow, Long, Thick);
+		Box(MiddleX - Half - Grow, MiddleY - Gap - Length - Grow, Thick, Long);
+		Box(MiddleX - Half - Grow, MiddleY + Gap - Grow, Thick, Long);
+	};
+	Bars(Edge, FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
+	Bars(0.0, FLinearColor(1.0f, 1.0f, 1.0f, 0.95f));
+
+	// What E does with the thing in view.
+	const FText Hint = GetUseHint();
 	if (!Hint.IsEmpty())
 	{
-		DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.45f), Left, Top - 30.0f * UiScale, Total, 24.0f * UiScale);
-		DrawText(Hint, HintColor, Left + 8.0f * UiScale, Top - 26.0f * UiScale, Font, TextScale);
+		const FText Key = FText::FromString(TEXT("E"));
+		const double KeyWide = Painter.KeyCapWidth(Key, 18.0);
+		const double W = 8.0 + KeyWide + 9.0 + Painter.Measure(Hint, 18.0).X + 12.0;
+		const double X = (Painter.Width() - W) * 0.5;
+		constexpr double Y = 574.0;
+		Painter.Box(X, Y, W, 36.0, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.62));
+		Painter.KeyCap(X + 8.0, Y + 7.0, Key, 18.0);
+		Painter.Text(X + 8.0 + KeyWide + 9.0, Y + 6.0, Hint, 18.0, FAAHudPainter::Ink());
 	}
 }
 
-void AAAHUD::DrawVisorLegend(float UiScale)
+void AAAHUD::DrawTopMiddle(FAAHudPainter& Painter, AAAPlayerController& Controller)
 {
-	const AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
-	const UAAThermalVisorComponent* Visor = Controller ? Controller->GetVisor() : nullptr;
+	const UAAFastTimeComponent* Fast = Controller.GetFastTime();
+	AAPanels::FTopScene Scene;
+	Scene.bFast = Fast && Fast->IsFast();
+	Scene.Asked = Fast ? Fast->GetAskedSpeed() : 1.0;
+	Scene.Real = Fast ? Fast->GetRealSpeed() : 1.0;
+	// Why time let go by itself stays as long as the key is down; everything else for a few seconds.
+	Scene.Message = Fast && !Fast->GetStopText().IsEmpty() ? Fast->GetStopText() : FText::FromString(Controller.GetNotice());
+	Scene.bKeys = !bKeysSeen && !Controller.GetWindows().IsOpen() && GetWorld()->GetRealTimeSeconds() - FirstDrawn < AAHudParts::KeysStaySeconds;
+	if (bPretend)
+	{
+		Scene.bFast = PretendAsked > 1.0;
+		Scene.Asked = PretendAsked;
+		Scene.Real = PretendReal;
+		Scene.Message = PretendMessage;
+	}
+	AAPanels::DrawTop(Painter, Scene);
+}
+
+void AAAHUD::DrawDeveloperBox(FAAHudPainter& Painter)
+{
+	TArray<FString> Lines;
+	BuildReadout(Lines);
+	constexpr double RowHeight = 21.0;
+	const double H = RowHeight * Lines.Num() + 16.0;
+	const double Y = 1080.0 - 24.0 - H;
+	Painter.Box(24.0, Y, 200.0, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		Painter.TextIn(36.0, Y + 8.0 + RowHeight * Index, 178.0, FText::FromString(Lines[Index]), 15.0, FAAHudPainter::Ink());
+	}
+}
+
+void AAAHUD::DrawVisorScale(FAAHudPainter& Painter, const AAAPlayerController& Controller)
+{
+	const UAAThermalVisorComponent* Visor = Controller.GetVisor();
 	if (Visor == nullptr || !Visor->IsVisorEnabled())
 	{
 		return;
 	}
-	const UAAGameSettings& Settings = UAAGameSettings::Get();
-	UFont* Font = GEngine ? GEngine->GetSmallFont() : nullptr;
-	const float TextScale = 1.15f * UiScale;
-
-	// A vertical bar on the right: the palette from the coldest to the hottest temperature shown.
-	const float BarWidth = 18.0f * UiScale;
-	const float BarHeight = 300.0f * UiScale;
-	const float BarLeft = Canvas->ClipX - 86.0f * UiScale;
-	const float BarTop = (Canvas->ClipY - BarHeight) * 0.5f;
-	DrawRect(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), BarLeft - 10.0f * UiScale, BarTop - 30.0f * UiScale, 88.0f * UiScale, BarHeight + 44.0f * UiScale);
-	DrawText(TEXT("deg C"), FLinearColor::White, BarLeft - 2.0f * UiScale, BarTop - 26.0f * UiScale, Font, TextScale);
-	constexpr int32 Segments = 60;
+	// The visor's colours from the coldest to the hottest it tells apart, and where the thing under the crosshair stands.
+	constexpr double W = 166.0;
+	constexpr double BarHeight = 300.0;
+	constexpr double BarWidth = 22.0;
+	const double X = Painter.Width() - 24.0 - W;
+	constexpr double Top = 540.0 - BarHeight * 0.5;
+	const double BarX = X + 88.0;
+	Painter.Box(X, Top - 18.0, W, BarHeight + 36.0, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
+	constexpr int32 Segments = 100;
 	for (int32 Index = 0; Index < Segments; ++Index)
 	{
-		// The palette's colours are display colours, and the canvas draws a colour as it is given.
-		const FLinearColor Display = UAAThermalVisorComponent::PaletteDisplayColor((Index + 0.5) / Segments);
-		const float Y = BarTop + BarHeight * (1.0f - static_cast<float>(Index + 1) / Segments);
-		DrawRect(Display, BarLeft, Y, BarWidth, BarHeight / Segments + 1.0f);
+		// The visor's own display colours, so that the scale and the picture match.
+		Painter.Box(BarX, Top + BarHeight * (1.0 - static_cast<double>(Index + 1) / Segments), BarWidth, BarHeight / Segments,
+			UAAThermalVisorComponent::PaletteDisplayColor((Index + 0.5) / Segments));
 	}
+	Painter.Frame(BarX - 1.0, Top - 1.0, BarWidth + 2.0, BarHeight + 2.0, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.5));
 
-	// A label every 30 degrees, and at both ends.
-	const double MinC = Settings.VisorMinCelsius;
-	const double MaxC = Settings.VisorMaxCelsius;
-	for (double Label = MinC; Label <= MaxC + 0.5; Label += 30.0)
+	// A label every 30 degrees from the lower end.
+	const UAAGameSettings& Settings = UAAGameSettings::Get();
+	auto PlaceOf = [&](double Celsius) { return Top + BarHeight * (1.0 - UAAThermalVisorComponent::ScaleOfCelsius(Celsius)); };
+	for (double Label = Settings.VisorMinCelsius; Label <= Settings.VisorMaxCelsius + 0.5; Label += 30.0)
 	{
-		const float Y = BarTop + BarHeight * static_cast<float>(1.0 - UAAThermalVisorComponent::ScaleOfCelsius(Label));
-		DrawRect(FLinearColor::White, BarLeft + BarWidth, Y - 1.0f, 5.0f * UiScale, 2.0f);
-		DrawText(FString::Printf(TEXT("%+.0f"), Label), FLinearColor::White, BarLeft + BarWidth + 8.0f * UiScale, Y - 8.0f * UiScale, Font, TextScale);
+		Painter.Box(BarX + BarWidth, PlaceOf(Label) - 0.75, 6.0, 1.5, FAAHudPainter::Ink());
+		Painter.Text(BarX + BarWidth + 10.0, PlaceOf(Label) - 10.0, FText::AsNumber(FMath::RoundToInt32(Label)), 16.0, FAAHudPainter::Ink());
 	}
-
-	// A marker at the temperature under the crosshair.
 	double Celsius = 0.0;
 	if (GetCrosshairCelsius(Celsius))
 	{
-		const float Y = BarTop + BarHeight * static_cast<float>(1.0 - UAAThermalVisorComponent::ScaleOfCelsius(Celsius));
-		DrawRect(FLinearColor::White, BarLeft - 8.0f * UiScale, Y - 1.5f * UiScale, 8.0f * UiScale + BarWidth, 3.0f * UiScale);
+		const double Y = PlaceOf(Celsius);
+		Painter.Triangle(FVector2D(BarX - 12.0, Y - 7.0), FVector2D(BarX - 2.0, Y), FVector2D(BarX - 12.0, Y + 7.0), FAAHudPainter::Ink());
+		Painter.TextIn(BarX - 16.0, Y - 12.0, 70.0, AAPanels::Degrees(Celsius), 18.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
 	}
 }
 
-void AAAHUD::DrawVisorGhostOutline(float UiScale)
+void AAAHUD::DrawVisorGhost(FAAHudPainter& Painter, const AAAPlayerController& Controller)
 {
 	// The visor replaces the whole picture, the translucent build preview included. While it is on,
 	// the preview is drawn here instead, as the outlines of its boxes: green fits, red is blocked or
 	// marked for removal. The outlines are not hidden by what stands in front of them.
-	const AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
-	const UAAThermalVisorComponent* Visor = Controller ? Controller->GetVisor() : nullptr;
-	const UAABuildToolComponent* Tool = Controller ? Controller->GetBuildTool() : nullptr;
-	if (Canvas == nullptr || Visor == nullptr || Tool == nullptr || !Visor->IsVisorEnabled() || Tool->GetSlot() == 0)
+	const UAAThermalVisorComponent* Visor = Controller.GetVisor();
+	const UAABuildToolComponent* Tool = Controller.GetBuildTool();
+	if (Visor == nullptr || Tool == nullptr || !Visor->IsVisorEnabled() || Tool->GetSlot() == 0)
 	{
 		return;
 	}
@@ -316,10 +500,8 @@ void AAAHUD::DrawVisorGhostOutline(float UiScale)
 		bFits = Tool->IsCandidateValid();
 	}
 
-	// PLACEHOLDER colours, as display colours: the ghost's green and red, made light enough to stand
-	// out from the visor's palette.
+	// PLACEHOLDER colours: the ghost's green and red, made light enough to stand out from the visor's palette.
 	const FLinearColor Color = bFits ? FLinearColor(0.25f, 1.0f, 0.35f, 1.0f) : FLinearColor(1.0f, 0.3f, 0.25f, 1.0f);
-	const float Thickness = 2.0f * UiScale;
 	static const int32 Edges[12][2] = {
 		{0, 1}, {1, 3}, {3, 2}, {2, 0},   // bottom
 		{4, 5}, {5, 7}, {7, 6}, {6, 4},   // top
@@ -327,21 +509,13 @@ void AAAHUD::DrawVisorGhostOutline(float UiScale)
 	};
 	for (const FAAPiecePart& Part : Parts)
 	{
-		FVector Screen[8];
-		bool bInFront[8];
-		for (int32 Corner = 0; Corner < 8; ++Corner)
+		auto Corner = [&Part](int32 Index)
 		{
-			const FVector Metres((Corner & 1) ? Part.Max.X : Part.Min.X, (Corner & 2) ? Part.Max.Y : Part.Min.Y, (Corner & 4) ? Part.Max.Z : Part.Min.Z);
-			Screen[Corner] = Canvas->Project(AABuild::GridToWorld(Metres), /*bClampToNearPlane*/ false);
-			bInFront[Corner] = Screen[Corner].Z > 0.0;
-		}
+			return FVector((Index & 1) ? Part.Max.X : Part.Min.X, (Index & 2) ? Part.Max.Y : Part.Min.Y, (Index & 4) ? Part.Max.Z : Part.Min.Z);
+		};
 		for (const int32* Edge : Edges)
 		{
-			// An edge with an end behind the camera is left out: its projection means nothing.
-			if (bInFront[Edge[0]] && bInFront[Edge[1]])
-			{
-				DrawLine(Screen[Edge[0]].X, Screen[Edge[0]].Y, Screen[Edge[1]].X, Screen[Edge[1]].Y, Color, Thickness);
-			}
+			AAPanels::DrawWorldLine(Painter, Corner(Edge[0]), Corner(Edge[1]), 2.0, Color);
 		}
 	}
 }

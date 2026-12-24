@@ -1,5 +1,6 @@
 #include "AAShowView.h"
 
+#include "AAHUD.h"
 #include "AAHudWindow.h"
 #include "AAPlayerController.h"
 #include "AboveAmbient.h"
@@ -268,6 +269,7 @@ const TArray<FString>& AAShowView::Names()
 		}
 		Result.Append(AAShowViewParts::Stores());
 		Result.Append(AAShowViewParts::Rooms());
+		Result.Append({ TEXT("Fast"), TEXT("FastSlow"), TEXT("FastStopped"), TEXT("Keys") });
 		return Result;
 	}();
 	return All;
@@ -392,6 +394,27 @@ bool AAShowView::Show(AAAPlayerController& Player, const FString& Name)
 	if (MakeRoom(Name, AABuild::WorldToCell(Player.GetPawn() ? Player.GetPawn()->GetActorLocation() : FVector::ZeroVector), Room))
 	{
 		AAPanels::RoomWatchOf(Player).Pretend(Room);
+		return true;
+	}
+	if (Name == TEXT("Keys"))
+	{
+		Player.GetWindows().Open(AAPanels::MakeKeyList());
+		return true;
+	}
+	AAAHUD* Hud = Cast<AAAHUD>(Player.GetHUD());
+	if (Hud == nullptr || !Name.StartsWith(TEXT("Fast")))
+	{
+		return false;
+	}
+	if (Name == TEXT("Fast") || Name == TEXT("FastSlow"))
+	{
+		Hud->PretendFast(8.0, Name == TEXT("Fast") ? 8.0 : 6.1, FText::GetEmpty());
+		return true;
+	}
+	if (Name == TEXT("FastStopped") && MakeMachine(*World, TEXT("PressCold"), Machine))
+	{
+		// As UAAFastTimeComponent says it.
+		Hud->PretendFast(1.0, 1.0, FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Machine.Name, AAPanels::WorkLine(Machine.View)));
 		return true;
 	}
 	return false;

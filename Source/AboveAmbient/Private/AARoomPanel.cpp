@@ -62,37 +62,6 @@ namespace AARoomPanelParts
 		return true;
 	}
 
-	/** A line in the world (grid metres), dark under light. What lies behind the camera or off the screen is cut away. */
-	void WorldLine(FAAHudPainter& Painter, FVector From, FVector To, double Thickness, const FLinearColor& Color)
-	{
-		FVector2D A;
-		FVector2D B;
-		const bool bFrom = Painter.Project(AABuild::GridToWorld(From), A);
-		const bool bTo = Painter.Project(AABuild::GridToWorld(To), B);
-		if (!bFrom && !bTo)
-		{
-			return;
-		}
-		if (bFrom != bTo)
-		{
-			// One end is behind the camera: bring it to just in front.
-			FVector Front = bFrom ? From : To;
-			FVector Behind = bFrom ? To : From;
-			for (int32 Step = 0; Step < 10; ++Step)
-			{
-				const FVector Middle = (Front + Behind) * 0.5;
-				FVector2D Unused;
-				(Painter.Project(AABuild::GridToWorld(Middle), Unused) ? Front : Behind) = Middle;
-			}
-			Painter.Project(AABuild::GridToWorld(Front), bFrom ? B : A);
-		}
-		if (ClipToScreen(Painter, A, B))
-		{
-			Painter.Line(A, B, Thickness + 3.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
-			Painter.Line(A, B, Thickness, Color);
-		}
-	}
-
 	FVector MiddleOf(const FIntVector& Cell) { return FVector(Cell) + FVector(0.5); }
 
 	/** The two cells of the way between which the gap lies, by where their shared face is. INDEX_NONE if none is near. */
@@ -110,6 +79,36 @@ namespace AARoomPanelParts
 			}
 		}
 		return Best;
+	}
+}
+
+void AAPanels::DrawWorldLine(FAAHudPainter& Painter, const FVector& From, const FVector& To, double Thickness, const FLinearColor& Color)
+{
+	FVector2D A;
+	FVector2D B;
+	const bool bFrom = Painter.Project(AABuild::GridToWorld(From), A);
+	const bool bTo = Painter.Project(AABuild::GridToWorld(To), B);
+	if (!bFrom && !bTo)
+	{
+		return;
+	}
+	if (bFrom != bTo)
+	{
+		// One end is behind the camera: bring it to just in front.
+		FVector Front = bFrom ? From : To;
+		FVector Behind = bFrom ? To : From;
+		for (int32 Step = 0; Step < 10; ++Step)
+		{
+			const FVector Middle = (Front + Behind) * 0.5;
+			FVector2D Unused;
+			(Painter.Project(AABuild::GridToWorld(Middle), Unused) ? Front : Behind) = Middle;
+		}
+		Painter.Project(AABuild::GridToWorld(Front), bFrom ? B : A);
+	}
+	if (AARoomPanelParts::ClipToScreen(Painter, A, B))
+	{
+		Painter.Line(A, B, Thickness + 3.0, FLinearColor(0.0f, 0.0f, 0.0f, 0.55f));
+		Painter.Line(A, B, Thickness, Color);
 	}
 }
 
@@ -251,7 +250,7 @@ void AAPanels::DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const
 	const FVector Corners[] = { View.Gap - (Side + Up) * 0.5, View.Gap + (Side - Up) * 0.5, View.Gap + (Side + Up) * 0.5, View.Gap + (Up - Side) * 0.5 };
 	for (int32 Corner = 0; Corner < 4; ++Corner)
 	{
-		WorldLine(Painter, Corners[Corner], Corners[(Corner + 1) % 4], 3.0, Color);
+		DrawWorldLine(Painter, Corners[Corner], Corners[(Corner + 1) % 4], 3.0, Color);
 	}
 
 	// Out of sight: a pointer near the middle of the screen shows which way to turn.

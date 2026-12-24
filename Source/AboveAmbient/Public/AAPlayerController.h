@@ -10,6 +10,7 @@ class UAAFastTimeComponent;
 class UAAThermalVisorComponent;
 class UInputAction;
 class UInputMappingContext;
+struct FAAPiece;
 struct FInputActionValue;
 struct FKey;
 
@@ -29,6 +30,7 @@ struct FKey;
  *   Escape       close a window
  *   V            thermal visor on and off
  *   F6           save the placed pieces       F7   load them again
+ *   H            the list of all keys         F3   frame and sim times, for developers
  *
  * While a window is open the mouse moves its cursor, and keys go to the window first.
  */
@@ -51,8 +53,12 @@ public:
 	FAAWindows& GetWindows() { return Windows; }
 	/** B: opens the build menu, or closes it. */
 	void ToggleBuildMenu();
-	/** E: does what the thing under the crosshair is for. False if there is nothing to do. */
+	/** E: does what the thing under the crosshair is for, or closes the window that is open. False if there is nothing to do. */
 	bool Interact();
+	/** The piece that E would use now: a machine, a store, the board, a door or a vent within reach. Null if there is none. */
+	const FAAPiece* PickForUse() const;
+	/** H: opens the list of all keys, or closes it. */
+	void ToggleKeyList();
 
 	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 
@@ -89,6 +95,8 @@ private:
 	void OnInteract(const FInputActionValue& Value);
 	void OnVisor(const FInputActionValue& Value);
 	void OnBuildMenu(const FInputActionValue& Value);
+	void OnKeyList(const FInputActionValue& Value);
+	void OnDeveloperBox(const FInputActionValue& Value);
 	void OnFastStarted(const FInputActionValue& Value);
 	void OnFastCompleted(const FInputActionValue& Value);
 	void OnQuickSave(const FInputActionValue& Value);
@@ -143,6 +151,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> BuildMenuAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> KeyListAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> DeveloperBoxAction;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> FastAction;
