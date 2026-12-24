@@ -113,8 +113,10 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 
 	// What the visor shows against what the sim holds, at cells spread over the whole box. Outdoors it shows
 	// the clock's temperature. Anywhere else it shows on each axis a wall, a roof or a floor that is seen
-	// from the cell, or, where there is none, what is in the cell.
+	// from the cell, or, where there is none, what is in the cell. In a machine's cell the same, and beside it
+	// the machine's own temperature.
 	int32 Outdoors = 0;
+	int32 OfMachines = 0;
 	auto ErrorAt = [&](const FIntVector& Cell)
 	{
 		if (Visor->GetShownZone(Cell) == 0)
@@ -132,18 +134,24 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 			{
 				FIntVector FaceCell = Cell;
 				FaceCell[Axis] += Side > 0.5 ? 1 : 0;
-				if (Heat->GetWallTypeName(FaceCell, static_cast<uint8>(Axis)).IsEmpty() && !(Axis == 2 && Side < 0.5 && Heat->IsFoundationCell(Cell - FIntVector(0, 0, 1)) && Visor->GetShownZone(Cell) < 128))
+				if (Heat->GetWallTypeName(FaceCell, static_cast<uint8>(Axis)).IsEmpty() && !(Axis == 2 && Side < 0.5 && Heat->IsFoundationCell(Cell - FIntVector(0, 0, 1))))
 				{
 					continue;
 				}
 				FVector On = FVector(Cell) + FVector(0.5);
-				On[Axis] = Cell[Axis] + Side;
+				// A wall is 12 cm thick. The underside of a roof and the top of a floor lie on the border.
+				On[Axis] = Cell[Axis] + Side + (Axis == 2 ? 0.0 : Side > 0.5 ? -0.06 : 0.06);
 				FVector Normal = FVector::ZeroVector;
 				Normal[Axis] = Side > 0.5 ? -1.0 : 1.0;
 				Wanted += Heat->GetSurfaceCelsius(AABuild::GridToWorld(On), Normal);
 				++Found;
 			}
-			Largest = FMath::Max(Largest, FMath::Abs(Visor->GetShownCelsius(Cell, Axis) - (Found > 0 && Heat->IsAirCell(Cell) ? Wanted / Found : Heat->GetCellCelsius(Cell))));
+			Largest = FMath::Max(Largest, FMath::Abs(Visor->GetShownCelsius(Cell, Axis) - (Found > 0 ? Wanted / Found : Heat->GetCellCelsius(Cell))));
+		}
+		if (UAAHeatBridgeSubsystem::IsMachineZone(Visor->GetShownZone(Cell)))
+		{
+			++OfMachines;
+			Largest = FMath::Max(Largest, FMath::Abs(Visor->GetShownCelsius(Cell, INDEX_NONE) - Heat->GetCellCelsius(Cell)) - 0.0625);  // sent in steps of an eighth
 		}
 		return Largest;
 	};
@@ -184,7 +192,9 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("...and uploads the four that hold a part of the hut: the rest is outdoors, as the texture is made"), Visor->GetStats().LastPassChunks, 4);
 	TestTrue(FString::Printf(TEXT("After the first pass the texture matches the sim (largest error %.4f K)"), LargestError()), LargestError() <= 0.021);
 	TestTrue(FString::Printf(TEXT("Most cells are outdoors (%d of 4,600 looked at)"), Outdoors), Outdoors > 3500);
-	TestEqual(TEXT("The stove is hot in the texture"), Visor->GetShownCelsius(FIntVector(1, -2, 0), 0), Heat->GetCellCelsius(FIntVector(1, -2, 0)), 0.021);
+	TestEqual(TEXT("The stove is hot in the texture"), Visor->GetShownCelsius(FIntVector(1, -2, 0), INDEX_NONE), Heat->GetCellCelsius(FIntVector(1, -2, 0)), 0.021 + 0.0625);
+	TestTrue(TEXT("The floor under it is hot too, but not as hot"), Visor->GetShownCelsius(FIntVector(1, -2, 0), 2) > Heat->GetCellCelsius(FIntVector(0, 0, 0)) && Visor->GetShownCelsius(FIntVector(1, -2, 0), 2) < Heat->GetCellCelsius(FIntVector(1, -2, 0)) - 5.0);
+	TestTrue(TEXT("The stove was looked at"), OfMachines > 0);
 	// Seen from inside a wall is colder than the room, from outside warmer than the clock.
 	const double Room = Heat->GetCellCelsius(FIntVector(0, 0, 1));
 	const double WallInside = Visor->GetShownCelsius(FIntVector(3, 0, 1), 0);
@@ -203,7 +213,8 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Zone beside a wall, outdoors"), Visor->GetShownZone(FIntVector(4, 0, 1)), UAAHeatBridgeSubsystem::OutsideOfWallZone);
 	TestEqual(TEXT("Zone a metre further"), Visor->GetShownZone(FIntVector(5, 0, 1)), 0);
 	TestTrue(TEXT("The room is not outdoors"), Visor->GetShownZone(FIntVector(0, 0, 1)) != 0);
-	TestTrue(TEXT("The stove is a zone of its own"), Visor->GetShownZone(FIntVector(1, -2, 0)) != 0 && Visor->GetShownZone(FIntVector(1, -2, 0)) != Visor->GetShownZone(FIntVector(0, 0, 1)));
+	TestTrue(TEXT("The stove is a zone of its own"), UAAHeatBridgeSubsystem::IsMachineZone(Visor->GetShownZone(FIntVector(1, -2, 0))) && !UAAHeatBridgeSubsystem::IsMachineZone(Visor->GetShownZone(FIntVector(0, 0, 1))));
+	TestEqual(TEXT("...that knows the room it stands in: the floor goes on under it"), Visor->GetShownZone(FIntVector(1, -2, 0)) % UAAHeatBridgeSubsystem::MachineZones, Visor->GetShownZone(FIntVector(0, 0, 1)));
 	TestEqual(TEXT("Far outside the box: the clock's temperature"), Visor->GetShownCelsius(FIntVector(5000, 0, 0), 0), Clock->GetAmbientCelsius(), 1.0e-4);
 	TestTrue(TEXT("The stove is far above ambient"), Heat->GetCellCelsius(FIntVector(1, -2, 0)) > 50.0);
 

@@ -196,25 +196,38 @@ def make_ghost():
 # up in the code), HeatVolume (per sim cell what a surface across x, across y and across z shows when seen
 # from there, in kelvin, and the zone), and the parameters.
 VISOR_HLSL = r"""
+float3 ToEye = normalize(ResolvedView.TranslatedWorldCameraOrigin - GetTranslatedWorldPosition(Parameters));
 float3 N = Normal.xyz;
 float NLength = length(N);
-bool bSky = NLength <= 0.5;
-N = bSky ? float3(0.0, 0.0, 1.0) : N / NLength;
+// The sky has no normal, and neither has what gives light of its own, a lamp or a fire: there the buffer holds
+// zeros, which are read as this slanting one. A lamp is taken to face the player.
+bool bNone = NLength <= 0.5 || all(abs(N / NLength + 0.57735) < 0.004);
+bool bSky = bNone && Depth.r > 20000.0;
+N = bSky ? float3(0.0, 0.0, 1.0) : bNone ? ToEye : N / NLength;
 
 // UAAHeatBridgeSubsystem::GetSurfaceCelsius does the same. A machine 5 cm behind the surface shows its own
 // temperature. Walls, roofs and floors are thinner than a cell: what they show is kept in the cell one
 // looks from, 10 cm in front, or 45 cm for what faces down, because the lid of a roof vent lies that high.
+// That may be a cell of a machine: one sees the wall behind it past it.
 float3 A = abs(N);
 float3 Pick = (A.x >= A.y && A.x >= A.z) ? float3(1.0, 0.0, 0.0) : (A.y >= A.z ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0));
-float3 Place = LWCToFloat(GetWorldPosition(Parameters)) - BoxMin.xyz;
+float3 Place = (LWCToFloat(GetWorldPosition(Parameters)) - BoxMin.xyz) / CellSize;
 float3 Dims = BoxSize.xyz / CellSize;
-float3 Behind = (Place - N * 5.0) / CellSize;
-float3 Cell = (Place + N * (N.z < -0.5 ? 45.0 : 10.0)) / CellSize;
-if (!bSky && all(Behind >= 0.0) && all(Behind < Dims))
+float3 Behind = Place - N * 0.05;
+float3 Cell = Place + N * (N.z < -0.5 ? 0.45 : 0.10);
+// The zones are those of the bridge: from 64 on a machine, 64 for each and beyond that the zone it stands in.
+bool bMachine = !bSky && all(Behind >= 0.0) && all(Behind < Dims) && HeatVolume.Load(int4(int3(Behind), 0)).a >= 64.0;
+// A wall stands on the border between two cells, 6 or 10 cm thick on either side: a machine right against it,
+// on this side or the other, must not be taken for it. Only a machine itself is on both sides of a border.
+float Toward = dot(N, Pick) < 0.0 ? -1.0 : 1.0;
+float Off = (dot(Place, Pick) - round(dot(Place, Pick))) * Toward;
+if (bMachine && abs(dot(N, Pick)) > 0.8 && Off > 0.03 && Off < 0.13)
 {
-    float Zone = HeatVolume.Load(int4(int3(Behind), 0)).a;
-    Cell = Zone > 127.5 && Zone < 249.5 ? Behind : Cell;
+    float Here = HeatVolume.Load(int4(int3(clamp(Place, 0.0, Dims - 1.0)), 0)).a;
+    float There = HeatVolume.Load(int4(int3(clamp(Place - Pick * Toward * 0.16, 0.0, Dims - 1.0)), 0)).a;
+    bMachine = floor(Here / 64.0) == floor(There / 64.0);
 }
+Cell = bMachine ? Behind : Cell;
 
 // Outdoors, beyond the sim's box and in the sky: the clock's temperature.
 float Kelvin = AmbientKelvin;
@@ -225,6 +238,7 @@ if (!bSky && all(Cell >= 0.0) && all(Cell < Dims))
     {
         // Exactly one cell deep along the axis the surface faces, smooth across the other two. Only cells
         // of the same zone run into each other: no warmth seems to go through a wall or out of a machine.
+        // But a wall goes on behind a machine, and a floor under it.
         float3 Flat = 1.0 - Pick;
         float3 Corner = floor(Cell - 0.5 * Flat);
         float3 Part = (Cell - 0.5 * Flat - Corner) * Flat;
@@ -236,11 +250,13 @@ if (!bSky && all(Cell >= 0.0) && all(Cell < Dims))
             float3 Shares = lerp(1.0 - Part, Part, Side);
             float Share = Shares.x * Shares.y * Shares.z;
             float4 There = HeatVolume.Load(int4(int3(clamp(Corner + Side, 0.0, Dims - 1.0)), 0));
-            Share *= abs(There.a - Own.a) < 0.5 ? 1.0 : 0.0;
-            Sum += dot(There.rgb, Pick) * Share;
+            bool bSame = bMachine ? floor(There.a / 64.0) == floor(Own.a / 64.0) : There.a > 0.5 && fmod(floor(There.a), 64.0) == fmod(floor(Own.a), 64.0);
+            Share *= bSame ? 1.0 : 0.0;
+            // The temperature of a machine is what its number has beyond the zone: KelvinPerZone in the bridge.
+            Sum += (bMachine ? frac(There.a) * 1024.0 : dot(There.rgb, Pick)) * Share;
             Weight += Share;
         }
-        Kelvin = Weight > 0.0001 ? Sum / Weight : dot(Own.rgb, Pick);
+        Kelvin = Weight > 0.0001 ? Sum / Weight : bMachine ? frac(Own.a) * 1024.0 : dot(Own.rgb, Pick);
     }
 }
 
@@ -289,7 +305,6 @@ float Mean = dot(Lights, 0.25) + 0.03;
 float Drawn = smoothstep(0.08, 0.50, (abs(Lights.x - Lights.y) + abs(Lights.z - Lights.w)) / Mean);
 // Far off, a thing is made of nothing but edges: they get fainter with the distance. And boards end where
 // a pixel covers more than a few centimetres of them, by the distance or because they are seen from the side.
-float3 ToEye = normalize(ResolvedView.TranslatedWorldCameraOrigin - GetTranslatedWorldPosition(Parameters));
 float Covered = Depth.r * 2.0 * GetSceneTextureViewSize(DepthId).z / max(abs(dot(N, ToEye)), 0.05);  // cm, for a view about 90 degrees wide
 float Close = saturate(1.4 - Covered / 3.0);
 float Away = lerp(0.45, 1.0, saturate(1.25 - Depth.r / 24000.0));

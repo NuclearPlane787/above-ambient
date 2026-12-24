@@ -1132,25 +1132,45 @@ float UAAHeatBridgeSubsystem::GetShownKelvin(const FIntVector& SimCell, int32 Ax
 	{
 		return Kelvin;
 	}
-	const float Air = Heat.GetTemperature(SimCell);
+	const float Here = Heat.GetTemperature(SimCell);
 	const FIntVector Below = SimCell - FIntVector(0, 0, 1);
-	if (Axis == 2 && !bHigh && Heat.IsFoundation(Below) && Heat.GetRoomAt(SimCell) >= 0)
+	const bool bMachine = IsMachineCell(SimCell - SimOffset);
+	if (Axis == 2 && !bHigh && Heat.IsFoundation(Below) && (bMachine || Heat.GetRoomAt(SimCell) >= 0))
 	{
-		// The top of a floor: between the slab and the air it is as far down as half a cell of air and the
-		// film of still air on the boards take of the whole way.
+		// The top of a floor: between the slab and what is above it, it is as far down as half that cell takes
+		// of the whole way, and on air the film of still air on the boards too.
 		const FAAHeatParams& Params = Heat.GetParams();
-		const double OfTheWay = Heat.GetFaceConductance(SimCell, EAAAxis::Z) * (0.5 * Params.CellSize / Params.AirConductivity + Params.IndoorFilm);
-		return static_cast<float>(Air - FMath::Clamp(OfTheWay, 0.0, 1.0) * (Air - Heat.GetTemperature(Below)));
+		const double Half = bMachine ? 0.5 * Params.CellSize / FMath::Max(Heat.GetMaterials()[Heat.GetMaterial(SimCell)].Conductivity, UE_SMALL_NUMBER)
+			: 0.5 * Params.CellSize / Params.AirConductivity + Params.IndoorFilm;
+		return static_cast<float>(Here - FMath::Clamp(Heat.GetFaceConductance(SimCell, EAAAxis::Z) * Half, 0.0, 1.0) * (Here - Heat.GetTemperature(Below)));
 	}
-	return Air;
+	if (bMachine && Axis == 2 && !bHigh && !IsMachineCell(Below - SimOffset))
+	{
+		return Heat.GetParams().AmbientTemperature;  // the snow a machine stands on
+	}
+	return Here;
 }
 
 double UAAHeatBridgeSubsystem::GetSurfaceCelsius(const FVector& WorldCm, const FVector& Normal) const
 {
 	// The visor's material does the same (VISOR_HLSL in Tools/harness/make_materials.py).
 	const FVector N = Normal.GetSafeNormal();
-	const FIntVector Behind = AABuild::WorldToCell(WorldCm - N * 5.0);
-	if (IsMachineCell(Behind))
+	const FVector A = N.GetAbs();
+	const int32 Axis = A.X >= A.Y && A.X >= A.Z ? 0 : A.Y >= A.Z ? 1 : 2;
+
+	// A machine shows its own temperature. A wall stands on the border between two cells, 6 or 10 cm thick on
+	// either side: a machine right against it, on this side or the other, must not be taken for it.
+	const FVector Grid = AABuild::WorldToGrid(WorldCm);
+	const double Off = (Grid[Axis] - FMath::RoundToDouble(Grid[Axis])) * FMath::Sign(N[Axis]);
+	FIntVector Behind = AABuild::WorldToCell(WorldCm - N * 5.0);
+	bool bMachine = IsMachineZone(GetZone(Behind));
+	if (A[Axis] > 0.8 && Off > 0.03 && Off < 0.13)
+	{
+		FVector Across = Grid;
+		Across[Axis] -= 0.16 * FMath::Sign(N[Axis]);
+		bMachine = bMachine && GetZone(AABuild::WorldToCell(WorldCm)) / MachineZones == GetZone(AABuild::WorldToCell(AABuild::GridToWorld(Across))) / MachineZones;
+	}
+	if (bMachine)
 	{
 		return GetCellCelsius(Behind);
 	}
@@ -1160,8 +1180,6 @@ double UAAHeatBridgeSubsystem::GetSurfaceCelsius(const FVector& WorldCm, const F
 	{
 		return GetAmbientCelsius();
 	}
-	const FVector A = N.GetAbs();
-	const int32 Axis = A.X >= A.Y && A.X >= A.Z ? 0 : A.Y >= A.Z ? 1 : 2;
 	return GetShownKelvin(Front + SimOffset, Axis, N[Axis] < 0.0) - KelvinOffset;
 }
 
@@ -1387,7 +1405,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 	if (Watch.BuildNumber != BuildNumber)
 	{
 		Watch.BuildNumber = BuildNumber;
-		TArray<uint8> Zones;
+		TArray<uint16> Zones;
 		TArray<FSeenFace> Faces;
 		if (PiecesInChunk[Index].Num() + RoomsInChunk[Index].Num() > 0)
 		{
@@ -1398,10 +1416,10 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 			{
 				return (Cell.X - Low.X) + ChunkCells * ((Cell.Y - Low.Y) + ChunkCells * (Cell.Z - Low.Z));
 			};
-			auto Fill = [&](const FAACellBox& Box, uint8 Zone)
+			auto Add = [&](const FAACellBox& Box, int32 Zone)
 			{
 				const FAAGridBox Part = Clip(FAAGridBox(Box.Min, Box.Max), InHere);
-				ForEachCell(Part.Min, Part.Max, [&](const FIntVector& Cell) { Zones[PlaceOf(Cell)] = Zone; });
+				ForEachCell(Part.Min, Part.Max, [&](const FIntVector& Cell) { Zones[PlaceOf(Cell)] += static_cast<uint16>(Zone); });
 			};
 
 			for (const int32 Room : RoomsInChunk[Index])
@@ -1412,7 +1430,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 				{
 					if (Heat.GetRoomAt(Cell) == Room)
 					{
-						Zones[PlaceOf(Cell)] = static_cast<uint8>(FirstRoomZone + Room % NumRoomZones);
+						Zones[PlaceOf(Cell)] = static_cast<uint16>(FirstRoomZone + Room % NumRoomZones);
 					}
 				});
 			}
@@ -1424,28 +1442,28 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 				const FAAPiece& Piece = Pieces[Which];
 				if (Piece.Type == EAAPieceType::Foundation)
 				{
-					Fill(ToSim(AABuild::GetCells(Piece)), FoundationZone);
+					Add(ToSim(AABuild::GetCells(Piece)), FoundationZone);
 				}
 				else if (const int32 Machine = FindMachine(Piece.Id); Machine >= 0)
 				{
-					Fill(ToSim(AABuild::GetCells(Piece)), static_cast<uint8>(FirstMachineZone + Machine % NumMachineZones));
+					Add(ToSim(AABuild::GetCells(Piece)), MachineZones * (1 + Machine % NumMachineZones));
 				}
 			}
 
-			// The surfaces, each noted at the cells it is seen from.
-			auto IsRoomZone = [](uint8 Zone) { return Zone >= FirstRoomZone && Zone < FirstRoomZone + NumRoomZones; };
+			// The surfaces, each noted at the cells it is seen from. That may be a machine's: one sees past it.
+			auto IsRoomZone = [](int32 Zone) { return Zone >= FirstRoomZone && Zone < FirstRoomZone + NumRoomZones; };
 			auto See = [&](const FIntVector& Cell, int32 Axis, bool bHigh, bool bFloor)
 			{
 				if (!InHere.ContainsCell(Cell))
 				{
 					return;
 				}
-				uint8& Zone = Zones[PlaceOf(Cell)];
-				if (Zone == OutdoorZone && !bFloor)
+				uint16& Zone = Zones[PlaceOf(Cell)];
+				if (Zone % MachineZones == OutdoorZone && !bFloor)
 				{
-					Zone = OutsideOfWallZone;
+					Zone += OutsideOfWallZone;
 				}
-				if (IsRoomZone(Zone) || (Zone == OutsideOfWallZone && !bFloor))
+				if (IsRoomZone(Zone) || IsMachineZone(Zone) || (Zone == OutsideOfWallZone && !bFloor))
 				{
 					FSeenFace& Face = Faces.AddDefaulted_GetRef();
 					Face.Cell = static_cast<uint16>(PlaceOf(Cell));
@@ -1463,6 +1481,18 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 					ForEachCell(FIntVector(Box.Min.X, Box.Min.Y, Box.Max.Z), FIntVector(Box.Max.X, Box.Max.Y, Box.Max.Z + 1),
 						[&](const FIntVector& Above) { See(Above, 2, /*bHigh*/ false, /*bFloor*/ true); });
 				}
+				else if (AABuild::IsMachine(Piece.Type))
+				{
+					// What it stands on, also if that is snow.
+					const FAACellBox Box = ToSim(AABuild::GetCells(Piece));
+					ForEachCell(Box.Min, FIntVector(Box.Max.X, Box.Max.Y, Box.Min.Z + 1), [&](const FIntVector& Lowest)
+					{
+						if (!Heat.IsFoundation(Lowest - FIntVector(0, 0, 1)))
+						{
+							See(Lowest, 2, /*bHigh*/ false, /*bFloor*/ true);
+						}
+					});
+				}
 				else if (const FAAFaceBox Wall = AABuild::GetFaces(Piece); !Wall.IsEmpty())
 				{
 					const FAACellBox Box = ToSim(Wall.Cells);
@@ -1477,7 +1507,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 			{
 				return A.Cell != B.Cell ? A.Cell < B.Cell : A.Axis != B.Axis ? A.Axis < B.Axis : A.bHigh < B.bHigh;
 			});
-			if (!Zones.ContainsByPredicate([](uint8 Zone) { return Zone != OutdoorZone; }))
+			if (!Zones.ContainsByPredicate([](int32 Zone) { return Zone != OutdoorZone; }))
 			{
 				Zones.Empty();
 			}
@@ -1490,6 +1520,19 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 		}
 	}
 	return Watch;
+}
+
+int32 UAAHeatBridgeSubsystem::GetZone(const FIntVector& GridCell) const
+{
+	const FIntVector Cell = GridCell + SimOffset;
+	if (!bReady || !GetSimBox().ContainsCell(GridCell))
+	{
+		return OutdoorZone;
+	}
+	const FIntVector Chunk(Cell.X / ChunkCells, Cell.Y / ChunkCells, Cell.Z / ChunkCells);
+	const FIntVector Place = Cell - Chunk * ChunkCells;
+	const FChunkWatch& Watch = LookAt(Chunk);
+	return Watch.Zones.Num() > 0 ? Watch.Zones[Place.X + ChunkCells * (Place.Y + ChunkCells * Place.Z)] : OutdoorZone;
 }
 
 uint32 UAAHeatBridgeSubsystem::GetChunkRevision(const FIntVector& Chunk) const
@@ -1535,7 +1578,8 @@ bool UAAHeatBridgeSubsystem::CopyChunk(const FIntVector& Chunk, TArrayView<FVect
 	Sim->Heat.CopyChunk(Chunk, Kelvin);
 	for (int32 Index = 0; Index < CellsPerChunk; ++Index)
 	{
-		Out[Index] = FVector4f(Kelvin[Index], Kelvin[Index], Kelvin[Index], Watch.Zones[Index]);
+		const int32 Zone = Watch.Zones[Index];
+		Out[Index] = FVector4f(Kelvin[Index], Kelvin[Index], Kelvin[Index], IsMachineZone(Zone) ? Zone + FMath::Clamp(Kelvin[Index], 0.0f, MostMachineKelvin) / KelvinPerZone : Zone);
 	}
 	// Where a cell has a wall on both sides, what is seen on that axis is the mean of the two.
 	const FIntVector Low = Chunk * ChunkCells;

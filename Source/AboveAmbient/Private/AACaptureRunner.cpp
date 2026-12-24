@@ -23,6 +23,11 @@
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
 
+#if WITH_EDITOR
+#include "HAL/PlatformProcess.h"
+#include "ShaderCompiler.h"
+#endif
+
 namespace
 {
 	struct FAACaptureState
@@ -135,6 +140,17 @@ namespace
 			Finish(false, FString::Printf(TEXT("no frame captured after %d frames"), State.FramesSeen));
 			return false;
 		}
+
+#if WITH_EDITOR
+		// A material that was made anew is compiled while the game runs, and drawn with the default material until
+		// then. A picture taken too early shows that, and the next one again: the work is lost with the process.
+		if (!State.bRequested && State.FramesSeen >= State.WarmupFrames && GShaderCompilingManager && GShaderCompilingManager->IsCompiling())
+		{
+			State.WarmupFrames = State.FramesSeen + 10;
+			FPlatformProcess::Sleep(0.05f);
+			return true;
+		}
+#endif
 
 		if (!State.bRequested && State.FramesSeen >= State.WarmupFrames)
 		{

@@ -85,7 +85,9 @@ double UAAThermalVisorComponent::GetShownCelsius(const FIntVector& GridCell, int
 	const int32 Index = IndexOfCell(GridCell);
 	if (Uploaded.IsValidIndex(Index) && Uploaded[Index].W > 0.0f)
 	{
-		return Uploaded[Index][FMath::Clamp(Axis, 0, 2)] - 273.15;
+		const FVector4f& Cell = Uploaded[Index];
+		const bool bMachineItself = Axis < 0 && UAAHeatBridgeSubsystem::IsMachineZone(FMath::FloorToInt32(Cell.W));
+		return (bMachineItself ? FMath::Frac(Cell.W) * UAAHeatBridgeSubsystem::KelvinPerZone : Cell[FMath::Clamp(Axis, 0, 2)]) - 273.15;
 	}
 	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
 	return Heat ? Heat->GetAmbientCelsius() : 0.0;
@@ -94,7 +96,7 @@ double UAAThermalVisorComponent::GetShownCelsius(const FIntVector& GridCell, int
 int32 UAAThermalVisorComponent::GetShownZone(const FIntVector& GridCell) const
 {
 	const int32 Index = IndexOfCell(GridCell);
-	return Uploaded.IsValidIndex(Index) ? FMath::RoundToInt32(Uploaded[Index].W) : 0;
+	return Uploaded.IsValidIndex(Index) ? FMath::FloorToInt32(Uploaded[Index].W) : 0;
 }
 
 void UAAThermalVisorComponent::SetVisorEnabled(bool bEnabled)
@@ -206,6 +208,7 @@ void UAAThermalVisorComponent::RefreshChunk(const UAAHeatBridgeSubsystem& Heat, 
 	{
 		const FVector4f& Old = Held[Index];
 		const FVector4f& New = Scratch[Index];
+		// W is the zone and, in what it has beyond that, a machine's temperature, in steps of an eighth of a kelvin.
 		bDifferent = Old.W != New.W || (New.W > 0.0f && (FMath::Abs(Old.X - New.X) > ChangeThresholdKelvin
 			|| FMath::Abs(Old.Y - New.Y) > ChangeThresholdKelvin || FMath::Abs(Old.Z - New.Z) > ChangeThresholdKelvin));
 	}

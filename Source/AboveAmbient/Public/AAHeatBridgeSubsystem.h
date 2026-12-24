@@ -123,20 +123,29 @@ public:
 
 	// Zones. Cells of one zone run into each other in the picture; between two zones stands something.
 	static constexpr int32 OutdoorZone = 0;           // the clock's temperature, whatever the numbers say
-	static constexpr int32 FirstRoomZone = 1;         // to 120: the air of a room
-	static constexpr int32 NumRoomZones = 120;
-	static constexpr int32 FirstMachineZone = 128;    // to 227: a machine
-	static constexpr int32 NumMachineZones = 100;
-	static constexpr int32 FoundationZone = 250;
-	static constexpr int32 OutsideOfWallZone = 251;   // outdoors, with a wall or a roof beside it that is seen from here
+	static constexpr int32 FirstRoomZone = 1;         // to 60: the air of a room
+	static constexpr int32 NumRoomZones = 60;
+	static constexpr int32 FoundationZone = 62;
+	static constexpr int32 OutsideOfWallZone = 63;    // outdoors, with a wall or a roof beside it that is seen from here
+	// From here on a machine: 64 for each, and the zone it stands in, because a wall goes on behind it and a floor under it.
+	static constexpr int32 MachineZones = 64;
+	static constexpr int32 NumMachineZones = 31;
+	static constexpr bool IsMachineZone(int32 Zone) { return Zone >= MachineZones; }
+	/** A machine's own temperature is what W has beyond its zone, times this. */
+	static constexpr float KelvinPerZone = 1024.0f;
+	static constexpr float MostMachineKelvin = 1000.0f;
 
 	/**
 	 * Copies what the visor shows in a chunk, x innermost, then y, then z, four numbers a cell. X, Y and Z:
 	 * the kelvin that a surface shows which is seen from this cell and is square to that axis (three
-	 * because two walls and a floor meet in a corner's cell). W: the cell's zone. False, and nothing is
-	 * written, for a chunk outside the box or an array that doesn't hold CellsPerChunk values.
+	 * because two walls and a floor meet in a corner's cell). W: the cell's zone; for a machine's cell a
+	 * little more, by which one knows the kelvin of the machine itself: X, Y and Z are there what is behind
+	 * and under it. False, and nothing is written, for a chunk outside the box or an array that doesn't
+	 * hold CellsPerChunk values.
 	 */
 	bool CopyChunk(const FIntVector& Chunk, TArrayView<FVector4f> Out) const;
+	/** The zone of a grid cell; outdoors outside the box. */
+	int32 GetZone(const FIntVector& GridCell) const;
 	/**
 	 * A number that goes up when something in the chunk has moved by 0.02 K since it last went up, when
 	 * its zones change and when a game is loaded. The same number twice means that an earlier copy is
@@ -294,7 +303,7 @@ private:
 		uint32 Given = 1;         // the revision the visor is told
 		uint32 Seen = 0;          // the sim's own when it was last looked at
 		uint64 BuildNumber = 0;   // what the zones and faces go by
-		TArray<uint8> Zones;      // one for each cell; empty if everything in the chunk is outdoors
+		TArray<uint16> Zones;     // one for each cell; empty if everything in the chunk is outdoors
 		TArray<FSeenFace> Faces;  // by cell, then axis
 	};
 	/** The pieces and rooms that reach into each chunk, worked out once for every BuildNumber. */

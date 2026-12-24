@@ -68,7 +68,7 @@ public:
 	/**
 	 * What the visor shows of a surface across an axis (0 = x, 1 = y, 2 = z) that one looks at from a grid
 	 * cell, in degrees Celsius, by the values last uploaded: the clock's temperature for zone 0 and outside
-	 * the sim box. For a cell of a machine it is the machine's, whichever the axis.
+	 * the sim box. With INDEX_NONE for the axis, in a machine's cell: the machine itself.
 	 */
 	double GetShownCelsius(const FIntVector& GridCell, int32 Axis) const;
 	/** The zone of a grid cell as last uploaded; 0 outside the sim box. */
