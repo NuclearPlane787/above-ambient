@@ -2,6 +2,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAGameUserSettings.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
@@ -52,6 +53,10 @@ namespace
 		FRotator StartView = FRotator::ZeroRotator;
 		bool bVisorAtStart = false;
 		double FloorZ = 0.0;
+
+		// The frame-rate limit in force, and the frames a second while W is held.
+		float FrameRateLimit = 0.0f;
+		double FramesPerSecond = 0.0;
 
 		double WForwardCm = 0.0;
 		double WSidewaysCm = 0.0;
@@ -115,6 +120,15 @@ namespace
 	void Finish(FAAInputState& State, const TCHAR* Problem)
 	{
 		State.ViewModeAtEnd = CurrentViewMode();
+		// The limit of the settings must be the one that the engine keeps to.
+		UAAGameUserSettings* Settings = GEngine ? Cast<UAAGameUserSettings>(GEngine->GetGameUserSettings()) : nullptr;
+		State.FrameRateLimit = GEngine ? GEngine->GetMaxFPS() : 0.0f;
+		const bool bLimitOk = Settings && State.FrameRateLimit == Settings->GetEffectiveFrameRateLimit()
+			&& (State.FrameRateLimit <= 0.0f || State.FramesPerSecond < State.FrameRateLimit * 1.05);
+		if (Problem == nullptr && !bLimitOk)
+		{
+			Problem = TEXT("the frame-rate limit of the settings does not hold");
+		}
 		const bool bOk = Problem == nullptr
 			&& State.WForwardCm > 150.0 && FMath::Abs(State.WSidewaysCm) < 20.0 && State.DriftAfterReleaseCm < 5.0
 			&& State.YawDegrees > 2.0 && State.PitchDegrees > 1.0
@@ -127,13 +141,13 @@ namespace
 			// No key of the game may also be one of the engine's debug keys (F5 would switch the view mode).
 			&& State.ViewModeAtEnd == State.ViewModeAtStart;
 		const FString Json = FString::Printf(
-			TEXT("{\n  \"ok\": %s,\n  \"problem\": \"%s\",\n  \"w_forward_cm\": %.1f,\n  \"w_sideways_cm\": %.1f,\n  \"drift_after_release_cm\": %.1f,\n")
+			TEXT("{\n  \"ok\": %s,\n  \"problem\": \"%s\",\n  \"frame_rate_limit\": %.1f,\n  \"frames_per_second\": %.1f,\n  \"w_forward_cm\": %.1f,\n  \"w_sideways_cm\": %.1f,\n  \"drift_after_release_cm\": %.1f,\n")
 			TEXT("  \"mouse_counts_right\": %d,\n  \"mouse_counts_forward\": %d,\n  \"yaw_degrees\": %.2f,\n  \"pitch_degrees\": %.2f,\n")
 			TEXT("  \"slot_after_2\": %d,\n  \"slot_after_q\": %d,\n  \"visor_at_start\": %s,\n  \"visor_after_v\": %s,\n  \"visor_after_second_v\": %s,\n  \"jump_cm\": %.1f,\n")
 			TEXT("  \"pieces_at_start\": %d,\n  \"stove_fits\": %s,\n  \"pieces_after_5_and_click\": %d,\n  \"pieces_after_7_and_click\": %d,\n")
 			TEXT("  \"door_open_at_start\": %s,\n  \"door_open_after_e\": %s,\n  \"door_open_after_second_e\": %s,\n")
 			TEXT("  \"save_file_written\": %s,\n  \"save_notice\": \"%s\",\n  \"pieces_before_load\": %d,\n  \"pieces_after_load\": %d,\n  \"load_notice\": \"%s\",\n  \"view_mode_at_start\": %d,\n  \"view_mode_at_end\": %d\n}\n"),
-			bOk ? TEXT("true") : TEXT("false"), Problem ? Problem : TEXT(""), State.WForwardCm, State.WSidewaysCm, State.DriftAfterReleaseCm,
+			bOk ? TEXT("true") : TEXT("false"), Problem ? Problem : TEXT(""), State.FrameRateLimit, State.FramesPerSecond, State.WForwardCm, State.WSidewaysCm, State.DriftAfterReleaseCm,
 			InputProbeMouseFrames * 10, InputProbeMouseFrames * 5, State.YawDegrees, State.PitchDegrees, State.SlotAfter2, State.SlotAfterQ,
 			State.bVisorAtStart ? TEXT("true") : TEXT("false"), State.bVisorAfterV ? TEXT("true") : TEXT("false"),
 			State.bVisorAfterSecondV ? TEXT("true") : TEXT("false"), State.JumpCm,
@@ -332,6 +346,7 @@ bool FAAInputProbe::Tick(UWorld* World)
 	case EAAInputStep::HoldW:
 		if (StepSeconds >= 1.0)
 		{
+			State.FramesPerSecond = State.StepFrames / StepSeconds;
 			Send(Controller, EKeys::W, IE_Released, 0.0f);
 			Next(State, EAAInputStep::RestAfterW);
 		}

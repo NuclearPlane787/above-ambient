@@ -17,6 +17,17 @@ class ABOVEAMBIENT_API UAAGameSettings : public UObject
 public:
 	static const UAAGameSettings& Get() { return *GetDefault<UAAGameSettings>(); }
 
+	// ---- Drawing ----
+
+	/**
+	 * The most frames a second the game draws; 0 is no limit. Without a limit this scene gives groups of
+	 * 20 to 35 ms frames among the short ones, because the processor runs ahead and then waits for the
+	 * graphics card. A player's own value goes into the Game.ini of his own Saved/Config/Windows folder,
+	 * under this same section and name. UAAGameUserSettings applies it; the switch -AAFrameLimit=N beats it.
+	 */
+	UPROPERTY(Config)
+	float FrameRateLimit = 120.0f;
+
 	// ---- Player (placeholders) ----
 
 	/** Walking speed, cm/s. */

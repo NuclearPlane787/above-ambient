@@ -1,5 +1,6 @@
 #include "AACaptureRunner.h"
 
+#include "AAContentProbe.h"
 #include "AAFirstNight.h"
 #include "AAHarnessScenario.h"
 #include "AAInputProbe.h"
@@ -111,6 +112,12 @@ namespace
 		}
 
 		++State.FramesSeen;
+		if (State.FramesSeen == 3)
+		{
+			// The game thread is at most a frame ahead, so the first picture has been drawn by now. The harness
+			// reads the time of this line: from there back to the start of the process is the start-up time.
+			UE_LOG(LogAboveAmbient, Display, TEXT("AACapture: first picture"));
+		}
 
 		// Scene set-up from the command line (-AAView and friends), once the player is in the world.
 		if (!State.bScenarioApplied && State.FramesSeen >= 5)
@@ -143,6 +150,7 @@ namespace
 			{
 				return true;
 			}
+			FAAContentProbe::RunIfRequested();
 			State.bRequested = true;
 			State.CapturedHandle = UGameViewportClient::OnScreenshotCaptured().AddStatic(&OnCaptured);
 			// The file name is unused (the delegate above receives the pixels) but must not be empty.

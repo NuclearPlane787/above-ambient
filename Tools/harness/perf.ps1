@@ -1,6 +1,9 @@
 # Measures frame, sim and thermal-visor times in the running game (offscreen, no window) and prints them.
 #   perf.ps1                             Valley at 1920x1080 with 50 placed pieces, 300 frames per half
 #   perf.ps1 -ExtraPieces 183 -Frames 600
+#   perf.ps1 -Exe C:\...\Saved\Package\AboveAmbient.exe     the same in a packaged game
+# -FrameLimit is the most frames a second; 0, no limit, is what measurements want and the default here. The
+# game itself has a limit (FrameRateLimit in Config/DefaultGame.ini): -FrameLimit 120 shows what players get.
 # The game measures -Frames frames with the visor off, then -Frames frames with it on; the visor's
 # GPU cost is the difference of the two mean GPU frame times. The hut has 17 pieces; -ExtraPieces
 # adds rooms east of it (33 makes 50 in all). The sim is run -SimAdvance seconds ahead first, so
@@ -15,6 +18,8 @@ param(
     [ValidateRange(0, 300)][int]$ExtraPieces = 33,
     [ValidateRange(0, 3600)][int]$SimAdvance = 120,
     [string]$View = '-16,-14,0,-6,35',
+    [string]$Exe = '',
+    [ValidateRange(0, 1000)][int]$FrameLimit = 0,
     [ValidateRange(60, 3600)][int]$TimeoutSec = 900
 )
 
@@ -27,11 +32,12 @@ $png  = (Join-Path $AAOutDir 'perf.png')
 if (Test-Path $json) { Remove-Item -Force $json }
 
 $gameArgs = '-AAPerfOut=' + $json.Replace('\', '/') + ' -AAPerfFrames=' + $Frames +
-    ' -AAExtraPieces=' + $ExtraPieces + ' -AASimAdvance=' + $SimAdvance + ' -AAView=' + $View + ' -AAVisor=1'
+    ' -AAExtraPieces=' + $ExtraPieces + ' -AASimAdvance=' + $SimAdvance + ' -AAView=' + $View + ' -AAVisor=1 -AAFrameLimit=' + $FrameLimit
 
 # capture.ps1 does the launching, the time cap and the checks; the game measures before it takes the picture.
 $capture = Join-Path $AAHarnessDir 'capture.ps1'
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $capture -Map $Map -Width $Width -Height $Height `
+$which = @(if ($Exe) { '-Exe'; $Exe })
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $capture -Map $Map -Width $Width -Height $Height @which `
     -WarmupFrames 120 -MaxFrames (120 + 2 * $Frames + 1000) -TimeoutSec $TimeoutSec -Out $png -GameArgs $gameArgs
 if ($LASTEXITCODE -ne 0) { Stop-AAHarness "the capture run failed with $LASTEXITCODE" }
 if (-not (Test-Path $json)) { Stop-AAHarness "no measurements were written (log: $(Join-Path $AAOutDir 'capture-ue.log'))" }

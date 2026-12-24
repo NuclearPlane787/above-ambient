@@ -150,21 +150,25 @@ function Start-AAProcess {
 }
 
 # Runs a program hidden, with stdout and stderr in $LogFile, and kills it (by PID) after $TimeoutSec.
-# An Unreal run takes one of the slots above.
+# An Unreal run takes one of the slots above: the editor, and with -UnrealRun also a program whose name does
+# not say it (the packaged game, or a tool that starts the editor).
 # $Arguments is one string; quote paths inside it yourself.
-# Returns an object with ExitCode, TimedOut and Seconds.
+# Returns an object with ExitCode, TimedOut, Seconds and Started (UTC, after the wait for a slot).
 function Invoke-AAProcess {
     param(
         [Parameter(Mandatory = $true)][string]$FilePath,
         [string]$Arguments = '',
         [Parameter(Mandatory = $true)][string]$LogFile,
         [Parameter(Mandatory = $true)][int]$TimeoutSec,
-        [switch]$Echo
+        [switch]$Echo,
+        [switch]$UnrealRun
     )
 
     $slot = -1
-    if ([System.IO.Path]::GetFileName($FilePath) -like 'UnrealEditor*') { $slot = Wait-AAEditorSlot }
+    if ($UnrealRun -or [System.IO.Path]::GetFileName($FilePath) -like 'UnrealEditor*') { $slot = Wait-AAEditorSlot }
 
+    Remove-AAOldLog $LogFile   # it may wait a little, which is not the run's time
+    $started = [System.DateTime]::UtcNow
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $proc = Start-AAProcess -FilePath $FilePath -Arguments $Arguments -LogFile $LogFile
 
@@ -206,8 +210,75 @@ function Invoke-AAProcess {
         ExitCode = $exitCode
         TimedOut = $timedOut
         Seconds  = [math]::Round($watch.Elapsed.TotalSeconds, 1)
+        Started  = $started
     }
 }
 
 # The usual switches for a headless editor run: no window, no dialogs, no sound.
 $AAHeadlessArgs = '-unattended -nullrhi -nosplash -nopause -nosound'
+
+# ---- The packaged game (package.ps1) ----
+
+$AAPackageDir      = Join-Path $AARepoRoot 'Saved\Package'        # the game that people start: AboveAmbient.exe
+$AAPackageNextDir  = Join-Path $AARepoRoot 'Saved\PackageNext'    # where package.ps1 makes the next one
+$AAPackageLockFile = Join-Path $AARepoRoot 'Saved\Package.lock'
+
+# Guards both folders. package.ps1 holds the lock alone (-Alone); harness runs of the packaged game share it.
+# So no package is replaced under a run, and no run starts on a half-made one. The lock is an open file:
+# Windows gives it back by itself if its holder dies. Returns the open file, or $null if it is taken; keep it
+# in a variable and Dispose it, or let the script end.
+function Enter-AAPackageLock {
+    param([switch]$Alone)
+    $folder = Split-Path -Parent $AAPackageLockFile
+    if (-not (Test-Path $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
+    try {
+        if (-not $Alone) {
+            if (-not (Test-Path $AAPackageLockFile)) { [System.IO.File]::Open($AAPackageLockFile, 'OpenOrCreate', 'ReadWrite', 'Read').Dispose() }
+            return [System.IO.File]::Open($AAPackageLockFile, 'Open', 'Read', 'Read')
+        }
+        $file = [System.IO.File]::Open($AAPackageLockFile, 'OpenOrCreate', 'ReadWrite', 'Read')
+        $text = [System.Text.Encoding]::ASCII.GetBytes("process $PID, since $(Get-Date -Format 'HH:mm:ss')")
+        $file.SetLength(0)
+        $file.Write($text, 0, $text.Length)
+        $file.Flush()
+        return $file
+    } catch [System.IO.IOException] { return $null }
+}
+
+# Who has the lock, for a message.
+function Get-AAPackageLockHolder {
+    $shared = Enter-AAPackageLock
+    if ($shared) { $shared.Dispose(); return 'the harness is running the packaged game (capture.ps1, input-check.ps1 or perf.ps1 with -Exe)' }
+    try {
+        $file = [System.IO.File]::Open($AAPackageLockFile, 'Open', 'Read', 'ReadWrite')
+        try { $text = (New-Object System.IO.StreamReader($file)).ReadToEnd() } finally { $file.Dispose() }
+    } catch { $text = 'it has just ended' }
+    return "another package.ps1 is at work here ($text)"
+}
+
+# The games that run from a folder, no matter who started them.
+function Get-AAGamesRunningFrom {
+    param([string[]]$Folders)
+    $games = @(Get-CimInstance Win32_Process -Filter "Name LIKE 'AboveAmbient%'" -Property ProcessId, Name, ExecutablePath)
+    foreach ($folder in $Folders) {
+        $prefix = [System.IO.Path]::GetFullPath($folder).TrimEnd('\') + '\'
+        $games | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) }
+    }
+}
+
+# What the log of a packaged game says about things that are broken or not there: errors of any kind, files and
+# assets that did not load, default materials, warnings of the game's own code. One line each, without repeats.
+# The search is wide on purpose, so these harmless lines of the engine are left out by name: tools of other
+# makers that it looks for on every PC, a list of profiler commands, a file of prepared pipeline states that this
+# project does not make, the second look into the shader library, and the settings of devices that are no PC.
+function Get-AAGameLogProblems {
+    param([string]$LogFile)
+    $bad = ': (Error|Fatal): |Fatal error|Assertion failed|Ensure condition failed|Unhandled Exception|LogAboveAmbient: Warning' +
+        '|default material will be used|failed to (load|find|open|read|compile)|SkipPackage|uncooked' +
+        '|(could not|couldn.t|cannot|can.t|unable to) (be )?(find|found|load|open|read)|does not exist|not found|missing'
+    $harmless = '(aqProf|VtuneApi|VtuneApi32e|WinPixGpuCapturer)\.dll|LogToolsetRegistry: |LogDeviceProfileManager: Display: ' +
+        '|FPipelineCacheFile: .*\.stable\.upipelinecache|FShaderMaterializationTableRegistry: |Tried to open again shader library'
+    if (-not (Test-Path $LogFile)) { return 'the game wrote no log' }
+    Get-Content $LogFile | Where-Object { $_ -match $bad -and $_ -notmatch $harmless } |
+        ForEach-Object { $_ -replace '^\[[^\]]*\]\[[^\]]*\]', '' } | Select-Object -Unique
+}

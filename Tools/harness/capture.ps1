@@ -3,6 +3,10 @@
 #   capture.ps1 -Map Sandbox -Out C:\temp\shot.png -Width 1920 -Height 1080
 # -Map is a name under /Game/Maps, or a full package path such as /Game/Maps/Sandbox.
 # -GameArgs passes extra switches to the game, such as '-AAHour=0' (start at midnight); see the README.
+# -Exe runs a packaged game (package.ps1: Saved\Package\AboveAmbient.exe) instead of the editor, with the same
+# switches and checks. There its log must also be free of errors, of files or assets that did not load, and of
+# default materials, and a picture in one flat colour is a failure. Such a run keeps its saves and settings in
+# Tools/harness/out/packaged-user, away from those of the player.
 # -MaxKB 500 shrinks the picture (keeping its shape) until the file is at most that many KB, for reports.
 # Caps: -WarmupFrames (frames rendered before the capture), -MaxFrames (frames in all; 0 means
 # the warm-up and 2000 more) and -TimeoutSec.
@@ -15,6 +19,7 @@ param(
     [ValidateRange(1, 10000)][int]$WarmupFrames = 90,
     [ValidateRange(60, 3600)][int]$TimeoutSec = 600,
     [string]$GameArgs = '',
+    [string]$Exe = '',
     [ValidateRange(0, 100000)][int]$MaxKB = 0,
     [ValidateRange(0, 200000)][int]$MaxFrames = 0
 )
@@ -35,22 +40,50 @@ if (-not $Out) { $Out = Join-Path $AAOutDir "capture-$mapName.png" }
 $Out = [System.IO.Path]::GetFullPath($Out)
 if (Test-Path $Out) { Remove-Item -Force $Out }
 
-$editor = Get-AAEditorCmd
 $log    = Join-Path $AAOutDir 'capture.log'
+$gameLog = Join-Path $AAOutDir 'capture-ue.log'
+
+# What to run: the editor as a game, or a packaged game.
+if ($Exe) {
+    $Exe = [System.IO.Path]::GetFullPath($Exe)
+    if (-not (Test-Path $Exe)) { Stop-AAHarness "no such program: $Exe (package.ps1 makes Saved\Package\AboveAmbient.exe)" }
+    # Nobody may replace the package while it runs; package.ps1 itself holds the lock for the runs it starts.
+    if ($env:AA_PACKAGE_LOCK -ne $AARepoRoot -and $Exe.StartsWith($AAPackageDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+        $packageLock = Enter-AAPackageLock
+        if (-not $packageLock) { Stop-AAHarness "$(Get-AAPackageLockHolder). Wait until it has finished." }
+    }
+    $program = $Exe
+    $start   = $mapPath + ' -UserDir="' + (Join-Path $AAOutDir 'packaged-user').Replace('\', '/') + '/"'
+} else {
+    $program = Get-AAEditorCmd
+    $start   = '"' + $AAProjectFile + '" ' + $mapPath + ' -game'
+}
+Remove-AAOldLog $gameLog
 
 # The game gives up by itself a little before the script would kill it.
 $gameSeconds = [math]::Max(30, $TimeoutSec - 30)
 $maxFrames   = if ($MaxFrames -gt 0) { [math]::Max($MaxFrames, $WarmupFrames + 1) } else { $WarmupFrames + 2000 }
 
-$arguments = '"' + $AAProjectFile + '" ' + $mapPath + ' -game -RenderOffScreen -windowed' +
+$arguments = $start + ' -RenderOffScreen -windowed' +
     ' -ResX=' + $Width + ' -ResY=' + $Height + ' -ForceRes' +
     ' -unattended -nosplash -nopause -nosound -NoLoadingScreen' +
     ' -AACapture="' + $Out + '" -AACaptureWarmupFrames=' + $WarmupFrames +
     ' -AACaptureMaxFrames=' + $maxFrames + ' -AACaptureMaxSeconds=' + $gameSeconds +
-    ' -abslog="' + (Join-Path $AAOutDir 'capture-ue.log') + '"' + $(if ($GameArgs) { ' ' + $GameArgs } else { '' })
+    ' -abslog="' + $gameLog + '"' + $(if ($GameArgs) { ' ' + $GameArgs } else { '' })
 
-Write-Host "Capturing $mapPath at ${Width}x${Height} after $WarmupFrames frames (offscreen, time cap $TimeoutSec s)..."
-$run = Invoke-AAProcess -FilePath $editor -Arguments $arguments -LogFile $log -TimeoutSec $TimeoutSec
+Write-Host "Capturing $mapPath at ${Width}x${Height} after $WarmupFrames frames (offscreen$(if ($Exe) { ', packaged game' }), time cap $TimeoutSec s)..."
+$run = Invoke-AAProcess -FilePath $program -Arguments $arguments -LogFile $log -TimeoutSec $TimeoutSec -UnrealRun
+if ($Exe) { $log = $gameLog }   # a packaged game writes nothing to the console
+
+# How long it took from the start of the program to the first picture; the game writes a line then.
+$first = Select-String -Path $gameLog -Pattern '^\[([0-9.:-]+)\].*AACapture: first picture' -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($first) {
+    $then = [System.DateTime]::ParseExact($first.Matches[0].Groups[1].Value, 'yyyy.MM.dd-HH.mm.ss:fff', [System.Globalization.CultureInfo]::InvariantCulture)
+    Write-Host ('First picture {0:N1} s after the start' -f ($then - $run.Started).TotalSeconds)
+}
+
+$problems = @(if ($Exe) { Get-AAGameLogProblems $gameLog })
+$problems | Select-Object -First 25 | ForEach-Object { Write-Host "  LOG: $_" }
 
 if ($run.TimedOut)         { Stop-AAHarness "capture timed out after $TimeoutSec s (log: $log)" }
 if (-not (Test-Path $Out)) { Stop-AAHarness "no PNG was written; exit code $($run.ExitCode) (log: $log)" }
@@ -84,12 +117,16 @@ try {
 } catch { }
 
 Write-Host "Wrote $Out (${pngWidth}x${pngHeight}, $($bytes.Length) bytes, $distinct distinct colours in a 16x16 sample) in $($run.Seconds) s"
-if ($distinct -eq 1) { Write-Host 'WARNING: the frame is one flat colour. The map may be empty or unlit.' }
+if ($distinct -eq 1) {
+    if ($Exe) { Stop-AAHarness "the packaged game shows nothing: the frame is one flat colour (log: $log)" }
+    Write-Host 'WARNING: the frame is one flat colour. The map may be empty or unlit.'
+}
 
 if ($pngWidth -ne $Width -or $pngHeight -ne $Height) {
     Stop-AAHarness "PNG is ${pngWidth}x${pngHeight}, expected ${Width}x${Height}"
 }
 if ($run.ExitCode -ne 0) { Stop-AAHarness "game exited with $($run.ExitCode) (log: $log)" }
+if ($problems.Count -gt 0) { Stop-AAHarness "the packaged game's log has $($problems.Count) error(s) or missing thing(s), see above (log: $log)" }
 
 # Shrink for a report: scale the picture down until the file fits. Count cap: 8 rounds.
 if ($MaxKB -gt 0) {
