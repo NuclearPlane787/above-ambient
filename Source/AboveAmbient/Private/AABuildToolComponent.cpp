@@ -420,6 +420,26 @@ namespace AAPlacing
 		}
 	}
 
+	/** What a machine or store stands on, if that is not the floor alone: where a wall must go, a machine that hangs over the floor's edge is in the way. */
+	FText GroundText(const FPieces& Pieces, const FAAPiece& Machine)
+	{
+		const FAAGridBox Cells = AABuild::GetCells(Machine);
+		auto CellsOf = [](const FIntVector& Min, const FIntVector& Max) { return FMath::Max(0, Max.X - Min.X) * FMath::Max(0, Max.Y - Min.Y); };
+		int32 OnFloor = 0;
+		for (const FAAPiece& Slab : Pieces)
+		{
+			if (Slab.Type == EAAPieceType::Foundation && Slab.Origin.Z == Machine.Origin.Z)
+			{
+				const FAAGridBox Floor = AABuild::GetCells(Slab);
+				OnFloor += CellsOf(FIntVector(FMath::Max(Cells.Min.X, Floor.Min.X), FMath::Max(Cells.Min.Y, Floor.Min.Y), 0),
+					FIntVector(FMath::Min(Cells.Max.X, Floor.Max.X), FMath::Min(Cells.Max.Y, Floor.Max.Y), 0));
+			}
+		}
+		return OnFloor == 0 ? NSLOCTEXT("AboveAmbient", "Tool_OnTheSnow", "on the snow")
+			: OnFloor < CellsOf(Cells.Min, Cells.Max) ? NSLOCTEXT("AboveAmbient", "Tool_OverTheEdge", "over the edge of the floor")
+			: FText::GetEmpty();
+	}
+
 	/** Whether a foundation lies under all of a roof, or at the foot of all of a wall. */
 	bool HasFoundation(const FPieces& Pieces, const FAAPiece& Piece)
 	{
@@ -841,6 +861,10 @@ void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised
 	BlockedReason.Reset();
 	if (Build->CanPlace(Candidate, &BlockedReason))
 	{
+		if (AAPlacing::HasFront(Candidate.Type))
+		{
+			Remark = AAPlacing::GroundText(Build->GetPieces(), Candidate);
+		}
 		BlockedReason = OverlapsPlayer(Candidate) ? NSLOCTEXT("AboveAmbient", "Tool_StandingThere", "You are standing there").ToString() : Payment.Why.ToString();
 	}
 	bCandidateValid = BlockedReason.IsEmpty() && Payment.bPossible;

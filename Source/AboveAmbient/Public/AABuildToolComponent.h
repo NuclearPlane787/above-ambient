@@ -111,7 +111,7 @@ public:
 	const FAAPayment& GetPayment() const { return Payment; }
 	/** What the row costs all together, or without a row the piece in the hand. */
 	const FAAPayment& GetCost() const { return Row.Num() > 0 ? RowCost : Payment; }
-	/** What is worth knowing about the place though it stops nobody: "in place of the timber wall". Empty if there is nothing. */
+	/** What is worth knowing about the place though it stops nobody: "in place of the timber wall", "on the snow". Empty if there is nothing. */
 	const FText& GetRemark() const { return Remark; }
 
 	/** Id of the piece the remover points at, or 0. */

@@ -156,6 +156,92 @@ bool FAAJustPlacedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWhatItStandsOnTest, "AboveAmbient.Tool.SaysWhatAMachineStandsOn", AATests::Flags)
+bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	StockEverything(Rig);
+	// An L of three foundations.
+	TSet<FIntVector> Floor;
+	for (const FIntVector& Slab : { FIntVector(0, 0, 0), FIntVector(4, 0, 0), FIntVector(0, 4, 0) })
+	{
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, Slab));
+		for (int32 X = 0; X < 4; ++X)
+		{
+			for (int32 Y = 0; Y < 4; ++Y)
+			{
+				Floor.Add(Slab + FIntVector(X, Y, 0));
+			}
+		}
+	}
+
+	// Every machine and the store, turned every way, wherever one looks: the cells are counted one by one.
+	FRandomStream Random(99);
+	TMap<FString, int32> Said;
+	int32 Faults = 0;
+	for (const EAAPieceType Type : { EAAPieceType::Stove, EAAPieceType::Bloomery, EAAPieceType::Kiln, EAAPieceType::Crusher, EAAPieceType::Press, EAAPieceType::Assembler, EAAPieceType::Store })
+	{
+		Rig.Tool->SelectPiece(Type);
+		for (int32 Look = 0; Look < 200 && Faults < 10; ++Look)
+		{
+			if (Random.RandRange(0, 3) == 0)
+			{
+				Rig.Tool->Rotate();
+			}
+			const FVector Eye(Random.FRandRange(-4.0, 11.0), Random.FRandRange(-4.0, 11.0), 2.5);
+			const FVector At(Random.FRandRange(-3.0, 10.0), Random.FRandRange(-3.0, 10.0), 0.0);
+			Rig.Tool->UpdateAim(AABuild::GridToWorld(Eye), (At - Eye).GetSafeNormal());
+			if (!Rig.Tool->HasCandidate() || !Rig.Build->CanPlace(Rig.Tool->GetCandidate()))
+			{
+				continue;
+			}
+			const FAAGridBox Cells = AABuild::GetCells(Rig.Tool->GetCandidate());
+			int32 OnFloor = 0;
+			int32 All = 0;
+			for (int32 X = Cells.Min.X; X < Cells.Max.X; ++X)
+			{
+				for (int32 Y = Cells.Min.Y; Y < Cells.Max.Y; ++Y)
+				{
+					++All;
+					OnFloor += Floor.Contains(FIntVector(X, Y, 0)) ? 1 : 0;
+				}
+			}
+			const FString Expected = OnFloor == All ? TEXT("") : OnFloor == 0 ? TEXT("on the snow") : TEXT("over the edge of the floor");
+			++Said.FindOrAdd(Expected);
+			const FString What = FString::Printf(TEXT("%s, %d of %d cells on the floor"), *ToText(Rig.Tool->GetCandidate()), OnFloor, All);
+			const FString Line = ToolLine(Rig);
+			const bool bRight = Rig.Tool->GetRemark().ToString() == Expected
+				&& Line.Contains(TEXT("on the snow")) == (OnFloor == 0) && Line.Contains(TEXT("over the edge of the floor")) == (OnFloor > 0 && OnFloor < All);
+			Faults += bRight ? 0 : 1;
+			TestTrue(What + TEXT(": ") + Rig.Tool->GetRemark().ToString(), bRight);
+		}
+	}
+	for (const TPair<FString, int32>& Text : Said)
+	{
+		AddInfo(FString::Printf(TEXT("'%s': %d times"), *Text.Key, Text.Value));
+		TestTrue(TEXT("Often enough: ") + Text.Key, Text.Value > 50);
+	}
+	TestEqual(TEXT("All three were met"), Said.Num(), 3);
+
+	// It stops nobody, and where it can't stand, that alone is said.
+	Rig.Tool->SelectPiece(EAAPieceType::Stove);
+	Rig.WalkTo(-6.0, 2.0);
+	Rig.LookAt(-3.0, 2.0, 0.0);
+	TestTrue(TEXT("On the snow: allowed"), Rig.Tool->IsCandidateValid() && Rig.Tool->GetRemark().ToString() == TEXT("on the snow"));
+	Rig.Click();
+	TestEqual(TEXT("It stands"), Rig.Build->CountPieces(EAAPieceType::Stove), 1);
+	Rig.LookAt(-3.0, -40.0, 0.0);
+	TestTrue(TEXT("Out of reach: nothing about the ground"), !Rig.Tool->HasCandidate() && Rig.Tool->GetRemark().IsEmpty());
+	Rig.Tool->SelectPiece(EAAPieceType::Foundation);
+	Rig.LookAt(-4.0, -4.0, 0.0);
+	TestTrue(TEXT("Nor for a foundation"), Rig.Tool->HasCandidate() && Rig.Tool->GetRemark().IsEmpty());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWallBeforeAFloorTest, "AboveAmbient.Tool.BeforeAFloorAWallGoesToItsEdge", AATests::Flags)
 bool FAAWallBeforeAFloorTest::RunTest(const FString& Parameters)
 {
