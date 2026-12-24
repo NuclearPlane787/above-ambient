@@ -8,6 +8,7 @@
 #include "AAGoods.h"
 
 class AAAPlayerController;
+class FAAHudPainter;
 class FAASimWorld;
 class UAABuildSubsystem;
 class UAAEconomySubsystem;
@@ -128,6 +129,8 @@ namespace AARandom
 		};
 		TMap<FIntVector, FCopy> Copies;
 	};
+	/** What a painter without a canvas was asked to write: on the screen, large enough, none over another, and no number gone wrong. */
+	FString CheckScreen(const FAAHudPainter& Painter);
 	/** Whether two games are the same to the last bit, and if not, what differs. Where the player stands does not count. */
 	FString CompareGames(const FGame& A, const FGame& B);
 

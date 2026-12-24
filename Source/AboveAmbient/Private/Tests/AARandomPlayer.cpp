@@ -974,6 +974,53 @@ namespace AARandom
 		}
 	}
 
+	FString CheckScreen(const FAAHudPainter& Painter)
+	{
+		TArray<const FAAHudPainter::FMark*> Texts;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			if (Mark.Text.IsEmpty())
+			{
+				continue;
+			}
+			if (Mark.Area.Min.X < -0.51 || Mark.Area.Min.Y < -0.51 || Mark.Area.Max.X > Painter.Width() + 0.51 || Mark.Area.Max.Y > Painter.Height() + 0.51)
+			{
+				return FString::Printf(TEXT("outside the screen: '%s' at %s"), *Mark.Text, *Mark.Area.ToString());
+			}
+			if (Mark.TextSize < 14.99)
+			{
+				return FString::Printf(TEXT("too small to read: '%s' at %.1f"), *Mark.Text, Mark.TextSize);
+			}
+			// What a number or a text that went wrong looks like.
+			TArray<FString> Words;
+			Mark.Text.ParseIntoArrayWS(Words, TEXT(","));
+			bool bOdd = false;
+			for (int32 Index = 0; Index < Words.Num(); ++Index)
+			{
+				const FString& Word = Words[Index];
+				bOdd |= Word.Contains(TEXT("nan(")) || Word == TEXT("nan") || Word == TEXT("-nan") || Word == TEXT("inf") || Word == TEXT("-inf");
+				// A name that is none, printed ("None stands." is a sentence, and right).
+				bOdd |= Word.Equals(TEXT("None"), ESearchCase::CaseSensitive) && (Index > 0 || Words.Num() == 1);
+			}
+			if (bOdd || Mark.Text.Contains(TEXT("{")) || Mark.Text.Contains(TEXT("}")) || Mark.Text.Contains(TEXT("<MISSING")))
+			{
+				return FString::Printf(TEXT("this is on the screen: '%s'"), *Mark.Text);
+			}
+			for (const FAAHudPainter::FMark* Other : Texts)
+			{
+				// A line of text reaches a little above and below its letters: only the middles must keep apart.
+				const FBox2D A(Mark.Area.Min + FVector2D(1.0, Mark.Area.GetSize().Y * 0.22), Mark.Area.Max - FVector2D(1.0, Mark.Area.GetSize().Y * 0.22));
+				const FBox2D B(Other->Area.Min + FVector2D(1.0, Other->Area.GetSize().Y * 0.22), Other->Area.Max - FVector2D(1.0, Other->Area.GetSize().Y * 0.22));
+				if (A.Intersect(B))
+				{
+					return FString::Printf(TEXT("on the screen (%.0f wide) '%s' lies over '%s'"), Painter.Width(), *Mark.Text, *Other->Text);
+				}
+			}
+			Texts.Add(&Mark);
+		}
+		return FString();
+	}
+
 	FString CompareGames(const FGame& A, const FGame& B)
 	{
 		const FString Texts[2] = { A.Saves->SaveToString(), B.Saves->SaveToString() };
@@ -1076,7 +1123,7 @@ namespace AARandom
 				case EDo::Switch: return FString::Printf(TEXT("switch %d %s"), Id, bOn ? TEXT("on") : TEXT("off"));
 				case EDo::Tool: return FString::Printf(TEXT("%s, from (%.2f, %.2f, %.2f) at (%.2f, %.2f, %.2f), on to (%.2f, %.2f, %.2f)"),
 					bOn ? TEXT("remover") : *FString::Printf(TEXT("build tool: %s turned %d"), NameOf(Piece.Type), static_cast<int32>(Piece.Rotation)), Eye.X, Eye.Y, Eye.Z, Aim.X, Aim.Y, Aim.Z, Then.X, Then.Y, Then.Z);
-				case EDo::Window: return FString::Printf(TEXT("window of %d, from (%.1f, %.1f), keys %d"), Id, Eye.X, Eye.Y, Seed);
+				case EDo::Window: return FString::Printf(TEXT("%s %d, from (%.1f, %.1f), keys %d"), bOn ? TEXT("look at") : TEXT("window of"), Id, Eye.X, Eye.Y, Seed);
 				case EDo::Fast: return FString::Printf(TEXT("hold F for %.1f s, frames %d"), Seconds, Seed);
 				case EDo::Time: return FString::Printf(TEXT("wait %.1f s of the sim"), Seconds);
 				case EDo::Give: return FString::Printf(TEXT("give store %d %s"), Id, *Goods.ToText().ToString());
@@ -1139,6 +1186,8 @@ namespace AARandom
 			int32 Roll(int32 Below) { return Random.RandHelper(Below); }
 			EAAPieceType SomeType();
 			FAAPiece SomePiece(const FGame& Game);
+			/** Every fifth player builds towers, the others no more than a second storey. */
+			int32 Storey() { return Seed % 5 == 0 ? F * (1 + Roll(7)) : F; }
 			/** The id of a random piece that will do, or 0. */
 			template <typename FuncType>
 			int32 Pick(const FGame& Game, FuncType&& Will)
@@ -1204,12 +1253,12 @@ namespace AARandom
 			if (AABuild::IsWall(Type))
 			{
 				// On an edge of the floor, facing outwards; now and then a storey higher, or beside the lines.
-				const FIntVector Edge(Turn == 0 ? F : 0, Turn == 1 ? F : 0, Chance(0.12) ? F : 0);
+				const FIntVector Edge(Turn == 0 ? F : 0, Turn == 1 ? F : 0, Chance(0.12) ? Storey() : 0);
 				return FAAPiece(Type, At + Edge + (Chance(0.05) ? FIntVector(Roll(3), Roll(3), Roll(2)) : FIntVector::ZeroValue), Turn);
 			}
 			if (AABuild::IsRoof(Type))
 			{
-				return FAAPiece(Type, At + FIntVector(0, 0, Chance(0.85) ? F : Chance(0.6) ? 2 * F : 1 + Roll(3)));
+				return FAAPiece(Type, At + FIntVector(0, 0, Chance(0.85) ? F : Chance(0.6) ? F + Storey() : 1 + Roll(3)));
 			}
 			return FAAPiece(Type, At + FIntVector(Roll(F), Roll(F), 0), Turn);
 		}
@@ -1279,6 +1328,17 @@ namespace AARandom
 			}
 			default:
 				OutKind = TEXT("rubble");
+				if (Seed % 16 == 12)
+				{
+					// A hut out where the station's store does not reach, with a store of its own. (No player can carry goods there yet.)
+					OutKind = TEXT("far out");
+					const FAAGoods There = { { TEXT("timber"), 3000.0 }, { TEXT("brick"), 100.0 }, { TEXT("clay"), 150.0 }, { TEXT("iron_rod"), 60.0 }, { TEXT("iron_plate"), 10.0 }, { TEXT("frame"), 12.0 }, { TEXT("coil"), 6.0 },
+						{ TEXT("hematite_ore"), 400.0 }, { TEXT("charcoal"), 300.0 } };
+					const int32 Outpost = Put(EAAPieceType::Store, FIntVector(26, 20, 0));
+					bAll &= Outpost != 0 && Game.Heat->PutGoods(Outpost, There);
+					Books.Given(There);
+					bAll &= BuildEveningHut(Game, FIntVector(33, 24, 0));
+				}
 				break;
 			}
 			OutKind += bRich ? TEXT(", rich") : TEXT("");
@@ -1372,11 +1432,18 @@ namespace AARandom
 			{
 				Act.Piece = SomePiece(Game);
 				Act.bOn = Chance(0.2);  // the remover
-				const FVector Middle = AABuild::GetFootprintMiddle(Act.Piece);
+				FVector Middle = AABuild::GetFootprintMiddle(Act.Piece);
+				if (const FAAPiece* Target = Act.bOn ? Game.Build->FindPiece(Pick(Game, [](const FAAPiece&) { return true; })) : nullptr)
+				{
+					const FAAGridBox Box = AABuild::GetCells(*Target);
+					Middle = (FVector(Box.Min) + FVector(Box.Max)) * 0.5;
+				}
 				const double Angle = Random.FRand() * 2.0 * PI;
 				Act.Eye = Middle + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * (1.0 + 7.0 * Random.FRand());
 				Act.Eye.Z = 1.6;
-				Act.Aim = Middle + FVector(Random.FRandRange(-1.5f, 1.5f), Random.FRandRange(-1.5f, 1.5f), Random.FRandRange(0.0f, 2.0f));
+				// The ground and the floors are what one aims at to build, now and then something above them.
+				Act.Aim = Middle + FVector(Random.FRandRange(-1.5f, 1.5f), Random.FRandRange(-1.5f, 1.5f), 0.0);
+				Act.Aim.Z = Act.bOn ? Middle.Z : Chance(0.75) ? 0.0 : Random.FRandRange(0.0f, 4.0f);
 				Act.Then = Act.Aim + FVector(Random.FRandRange(-12.0f, 12.0f), Random.FRandRange(-12.0f, 12.0f), 0.0);
 				break;
 			}
@@ -1386,6 +1453,19 @@ namespace AARandom
 				Act.Id = Which < 6 ? Pick(Game, Machine) : Which < 7 ? Pick(Game, [](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Store; }) : Which < 8 ? 0 : Which < 9 ? -1 : -2;
 				const FAAPiece* Piece = Game.Build->FindPiece(Act.Id > 0 ? Act.Id : Pick(Game, [](const FAAPiece&) { return true; }));
 				Act.Eye = (Piece ? AABuild::GetFootprintMiddle(*Piece) : FVector::ZeroVector) + FVector(Random.FRandRange(-2.5f, 2.5f), Random.FRandRange(-2.5f, 2.5f), 0.0);
+				if (Chance(0.5))
+				{
+					// He looks at something and presses E: a machine, a store, the board, a door.
+					Act.bOn = true;
+					Act.Id = Pick(Game, [this](const FAAPiece& Each) { return !AABuild::IsRoof(Each.Type) && Each.Type != EAAPieceType::Foundation; });
+					if (const FAAPiece* Target = Game.Build->FindPiece(Act.Id))
+					{
+						const FAAGridBox Box = AABuild::GetCells(*Target);
+						Act.Aim = (FVector(Box.Min) + FVector(Box.Max)) * 0.5;
+						const double Angle = Random.FRand() * 2.0 * PI;
+						Act.Eye = Act.Aim + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * Random.FRandRange(1.0f, 4.0f);
+					}
+				}
 				break;
 			}
 			case EDo::Fast:
@@ -1416,6 +1496,18 @@ namespace AARandom
 		{
 			FRandomStream Own(Act.Seed);
 			auto Ray = [](const FVector& From, const FVector& To) { return (AABuild::GridToWorld(To) - AABuild::GridToWorld(From)).GetSafeNormal(); };
+			// The whole screen as it is drawn every frame, and whether it can be read.
+			auto Draw = [&Game, &OutFault](const FIntPoint& Screen)
+			{
+				FAAHudPainter Painter(Screen.X, Screen.Y);
+				if (AAAHUD* Hud = Cast<AAAHUD>(Game.Player->GetHUD()))
+				{
+					Hud->DrawAll(Painter);
+				}
+				const FString Wrong = Painter.GetMarks().Num() > 0 ? CheckScreen(Painter) : TEXT("the screen is empty");
+				OutFault = OutFault.IsEmpty() ? Wrong : OutFault;
+			};
+			static const FIntPoint Screens[] = { { 1280, 720 }, { 1920, 1080 }, { 2560, 1600 }, { 3440, 1440 }, { 1280, 800 } };
 			switch (Act.Do)
 			{
 			case EDo::Place:
@@ -1525,6 +1617,7 @@ namespace AARandom
 				Tool->UpdateAim(Eye, Ray(Act.Eye, Act.Aim));
 				const bool bShown = Act.bOn ? Tool->GetRemoveTargetId() != 0 && Tool->GetRefund().bPossible : Tool->IsCandidateValid();
 				OutWhy = Tool->GetBlockedReason();
+				Draw(Screens[Own.RandHelper(UE_ARRAY_COUNT(Screens))]);
 				const bool bDone = Tool->PrimaryAction();
 				if (bDone != bShown)
 				{
@@ -1550,7 +1643,15 @@ namespace AARandom
 				Body->SetActorLocation(AABuild::GridToWorld(FVector(Act.Eye.X, Act.Eye.Y, 0.98)), false, nullptr, ETeleportType::TeleportPhysics);
 				FAAWindows& Windows = Game.Player->GetWindows();
 				const FAAPiece* Piece = Game.Build->FindPiece(Act.Id);
-				if (Act.Id > 0 && Piece)
+				if (Act.bOn)
+				{
+					Game.Player->SetControlRotation(Ray(FVector(Act.Eye.X, Act.Eye.Y, 1.6), Act.Aim).Rotation());
+					const AATests::FSimBudget Budget(1000.0f);
+					Game.World.Tick(2);
+					Draw(Screens[Own.RandHelper(UE_ARRAY_COUNT(Screens))]);
+					Game.Player->Interact();
+				}
+				else if (Act.Id > 0 && Piece)
 				{
 					Windows.Open(AAGameWindows::MakeMachineWindow(*Game.Player, Act.Id));
 				}
@@ -1566,15 +1667,10 @@ namespace AARandom
 				{
 					Game.Player->ToggleBuildMenu();
 				}
-				AAAHUD* Hud = Cast<AAAHUD>(Game.Player->GetHUD());
 				static const FKey Keys[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::X, EKeys::B, EKeys::K, EKeys::P, EKeys::R };
 				for (int32 Turn = 1 + Own.RandHelper(4); Turn > 0; --Turn)
 				{
-					FAAHudPainter Painter(1920.0, 1080.0);
-					if (Hud)
-					{
-						Hud->DrawAll(Painter);
-					}
+					Draw(Screens[Own.RandHelper(UE_ARRAY_COUNT(Screens))]);
 					if (Own.FRand() < 0.6f)
 					{
 						Windows.Key(Keys[Own.RandHelper(UE_ARRAY_COUNT(Keys))]);
@@ -1585,14 +1681,10 @@ namespace AARandom
 						Windows.Click();
 					}
 				}
-				FAAHudPainter Last(1280.0, 720.0);
-				if (Hud)
-				{
-					Hud->DrawAll(Last);
-				}
+				Draw(Screens[Own.RandHelper(UE_ARRAY_COUNT(Screens))]);
 				Windows.Close();
 				Game.Player->GetBuildTool()->PutAway();
-				return Hud != nullptr;
+				return true;
 			}
 			case EDo::Fast:
 			{
