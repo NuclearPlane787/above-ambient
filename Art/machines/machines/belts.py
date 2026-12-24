@@ -1,7 +1,7 @@
 """Flat belts on rollers: a set of pieces on the 1 m grid. Everything in them runs from the back (+y) to the front (-y), the way the cream arrows point.
 How it works: an endless belt of canvas and rubber lies on steel rollers between two side rails. Its upper half carries, its lower half comes back underneath. Cream guides on both sides keep things on it;
 they go on in one line into the cream cheeks of every machine's port. Rails, guides and the ribs of the belt meet from piece to piece without a gap.
-At both ends of a piece the belt goes round a drum in two bearings on the rails (the brass caps are for grease), so a line may end anywhere; its upper half lies flat right up to the edge, so things pass on to the next piece without a gap.
+At both ends of a piece the belt goes round a drum in two bearings on the rails (the brass caps are for grease), so a line may end anywhere; its upper half lies flat to 2.4 cm before the edge and turns down there in a small round, so that things still pass on to the next piece.
   belt_1, belt_4      straight, 1 m and 4 m
   belt_left, _right   a quarter turn on rollers that stand like the spokes of a wheel
   belt_slope, _down   climbs one cell in four metres; belt_slope_down is the same piece the other way round
