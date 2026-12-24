@@ -510,44 +510,37 @@ void AAAHUD::DrawVisorGhost(FAAHudPainter& Painter, const AAAPlayerController& C
 		return;
 	}
 
-	TArray<FAAPiecePart> Parts;
-	bool bFits = false;
-	if (Tool->GetSlot() == UAABuildToolComponent::RemoveSlot)
-	{
-		const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-		const FAAPiece* Target = Build ? Build->FindPiece(Tool->GetRemoveTargetId()) : nullptr;
-		if (Target == nullptr)
-		{
-			return;
-		}
-		AABuild::GetParts(*Target, Parts);
-	}
-	else
-	{
-		if (!Tool->HasCandidate())
-		{
-			return;
-		}
-		AABuild::GetParts(Tool->GetCandidate(), Parts);
-		bFits = Tool->IsCandidateValid();
-	}
-
-	// PLACEHOLDER colours: the ghost's green and red, made light enough to stand out from the visor's palette.
-	const FLinearColor Color = bFits ? FLinearColor(0.25f, 1.0f, 0.35f, 1.0f) : FLinearColor(1.0f, 0.3f, 0.25f, 1.0f);
+	TArray<FAAPiece> Green;
+	TArray<FAAPiece> Red;
+	Tool->GetGhost(Green, Red);
 	static const int32 Edges[12][2] = {
 		{0, 1}, {1, 3}, {3, 2}, {2, 0},   // bottom
 		{4, 5}, {5, 7}, {7, 6}, {6, 4},   // top
 		{0, 4}, {1, 5}, {2, 6}, {3, 7},   // uprights
 	};
-	for (const FAAPiecePart& Part : Parts)
+	TArray<FAAPiecePart> Parts;
+	auto Outline = [&](const FAAPiece& Piece, const FLinearColor& Color)
 	{
-		auto Corner = [&Part](int32 Index)
+		AABuild::GetParts(Piece, Parts);
+		for (const FAAPiecePart& Part : Parts)
 		{
-			return FVector((Index & 1) ? Part.Max.X : Part.Min.X, (Index & 2) ? Part.Max.Y : Part.Min.Y, (Index & 4) ? Part.Max.Z : Part.Min.Z);
-		};
-		for (const int32* Edge : Edges)
-		{
-			AAPanels::DrawWorldLine(Painter, Corner(Edge[0]), Corner(Edge[1]), 2.0, Color);
+			auto Corner = [&Part](int32 Index)
+			{
+				return FVector((Index & 1) ? Part.Max.X : Part.Min.X, (Index & 2) ? Part.Max.Y : Part.Min.Y, (Index & 4) ? Part.Max.Z : Part.Min.Z);
+			};
+			for (const int32* Edge : Edges)
+			{
+				AAPanels::DrawWorldLine(Painter, Corner(Edge[0]), Corner(Edge[1]), 2.0, Color);
+			}
 		}
+	};
+	// PLACEHOLDER colours: the ghost's green and red, made light enough to stand out from the visor's palette.
+	for (const FAAPiece& Piece : Green)
+	{
+		Outline(Piece, FLinearColor(0.25f, 1.0f, 0.35f, 1.0f));
+	}
+	for (const FAAPiece& Piece : Red)
+	{
+		Outline(Piece, FLinearColor(1.0f, 0.3f, 0.25f, 1.0f));
 	}
 }

@@ -1079,28 +1079,32 @@ UStaticMeshComponent* UAABuildToolComponent::GetGhostComponent(TArray<TObjectPtr
 	return List[Index];
 }
 
-void UAABuildToolComponent::UpdateGhost()
+void UAABuildToolComponent::GetGhost(TArray<FAAPiece>& OutGreen, TArray<FAAPiece>& OutRed) const
 {
-	// What to show: the candidate piece, the row that is being laid, or in red the piece that would be removed.
 	// Nothing over the piece just placed, and nothing over one that can't be removed.
-	TArray<FAAPiece, TInlineAllocator<4>> Green;
-	TArray<FAAPiece, TInlineAllocator<4>> Red;
+	OutGreen.Reset();
+	OutRed.Reset();
 	if (bRemoving)
 	{
 		const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
 		if (const FAAPiece* Target = Build && Refund.bPossible ? Build->FindPiece(RemoveTargetId) : nullptr)
 		{
-			Red.Add(*Target);
+			OutRed.Add(*Target);
 		}
+		return;
 	}
-	else
+	OutGreen = Row;
+	if (bHasCandidate && !IsOnLastPlaced() && !(bCandidateValid && Row.Num() > 0))
 	{
-		Green.Append(Row);
-		if (bHasCandidate && !IsOnLastPlaced() && !(bCandidateValid && Row.Num() > 0))
-		{
-			(bCandidateValid ? Green : Red).Add(Candidate);
-		}
+		(bCandidateValid ? OutGreen : OutRed).Add(Candidate);
 	}
+}
+
+void UAABuildToolComponent::UpdateGhost()
+{
+	TArray<FAAPiece> Green;
+	TArray<FAAPiece> Red;
+	GetGhost(Green, Red);
 	bGhostGreen = Green.Num() > 0 && Red.Num() == 0;
 	if (Green.Num() + Red.Num() == 0)
 	{

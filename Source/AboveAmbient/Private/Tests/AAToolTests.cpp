@@ -7,10 +7,13 @@
 #include "AAEconomySubsystem.h"
 #include "AAGameSettings.h"
 #include "AAGoods.h"
+#include "AAHUD.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAHudPainter.h"
 #include "AAMachineModels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
+#include "AAThermalVisorComponent.h"
 
 #include <limits>
 
@@ -926,6 +929,71 @@ bool FAAToolGhostTest::RunTest(const FString& Parameters)
 		AABuild::GetParts(*Door, Parts);
 		TestEqual(TEXT("All of it is marked"), Tool->GetVisibleGhostParts(), Parts.Num());
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolVisorTest, "AboveAmbient.Tool.TheVisorShowsTheSame", AATests::Flags)
+bool FAAToolVisorTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 500.0 } }));
+	AAAHUD* Hud = Rig.IsReady() ? Cast<AAAHUD>(Rig.Controller->GetHUD()) : nullptr;
+	if (!TestNotNull(TEXT("A player with a build tool and a HUD"), Hud))
+	{
+		return false;
+	}
+	UAABuildToolComponent* Tool = Rig.Tool;
+	Rig.Controller->GetVisor()->SetVisorEnabled(true);
+	// The outlines come before everything else on the screen, and each line twice: its dark edge and itself.
+	auto Outlined = [&Rig, Hud]()
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		Painter.SetProjection([&Rig](const FVector& WorldCm, FVector2D& Out)
+		{
+			FVector Eye;
+			FVector Direction;
+			Rig.Player->GetAim(Eye, Direction);
+			const FVector Local = Direction.Rotation().UnrotateVector(WorldCm - Eye);
+			Out = FVector2D(960.0 + 960.0 * Local.Y / Local.X, 540.0 - 960.0 * Local.Z / Local.X);
+			return Local.X > 1.0;
+		});
+		Hud->DrawAll(Painter);
+		const TArray<FAAHudPainter::FMark>& Marks = Painter.GetMarks();
+		int32 Lines = 0;
+		while (Marks.IsValidIndex(2 * Lines + 1) && Marks[2 * Lines].Text.IsEmpty() && Marks[2 * Lines].Area == Marks[2 * Lines + 1].Area)
+		{
+			++Lines;
+		}
+		return Lines;
+	};
+	TestEqual(TEXT("Nothing in the hand, no outline"), Outlined(), 0);
+
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(0, 0, 0)));
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(4, 0, 0)));
+	Rig.WalkTo(3.0, -6.0);
+	Rig.Tap(EKeys::Two);
+	Rig.LookAt(2.0, 0.3, 0.05);
+	const int32 One = Outlined();
+	TestTrue(TEXT("A wall that fits"), Tool->IsCandidateValid() && One > 0);
+
+	// A row: all of it.
+	Rig.Press(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	TestEqual(TEXT("Nothing over the wall that has just been built"), Outlined(), 0);
+	TestEqual(TEXT("as without the visor"), Tool->GetVisibleGhostParts(), 0);
+	Rig.LookAt(6.0, 0.3, 0.05);
+	TestTrue(TEXT("The rest of the row"), Tool->GetRow().Num() == 1 && Outlined() > 0);
+	Rig.Release(EKeys::LeftMouseButton);
+	Rig.Wait(0.05);
+	TestEqual(TEXT("Two walls"), Rig.Build->CountPieces(EAAPieceType::Wall), 2);
+
+	// What can be removed, and the station's store, which can't.
+	Rig.Tap(EKeys::Seven);
+	Rig.LookAt(2.0, 0.0, 2.0);
+	TestTrue(TEXT("A wall that would be removed"), Tool->GetRefund().bPossible && Outlined() > 0);
+	Rig.WalkTo(8.0, 5.0);
+	Rig.LookAt(12.5, 5.0, 0.8);
+	TestEqual(TEXT("The station's store"), Tool->GetRemoveTargetId(), Rig.StoreId);
+	TestTrue(TEXT("is not marked"), Tool->GetVisibleGhostParts() == 0 && Outlined() == 0);
 	return true;
 }
 

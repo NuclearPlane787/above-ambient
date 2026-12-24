@@ -112,6 +112,11 @@ public:
 	/** What removing that piece would give back. */
 	const FAARefund& GetRefund() const { return Refund; }
 
+	/**
+	 * What the tool shows in the world: in green the piece in the hand where it fits, or the row that is
+	 * being laid; in red the piece in the hand where it doesn't, or the one that would be removed.
+	 */
+	void GetGhost(TArray<FAAPiece>& OutGreen, TArray<FAAPiece>& OutRed) const;
 	/** Ghost parts shown right now. */
 	int32 GetVisibleGhostParts() const;
 	/** True if the ghost is shown in the "fits" colour. */
