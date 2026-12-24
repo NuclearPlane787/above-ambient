@@ -1207,6 +1207,49 @@ namespace AARandom
 			int32 Seed = 0;
 		};
 
+		/** The air on both sides of a wall or a roof that another kind takes the place of. Nobody in there may notice. */
+		class FBothSides
+		{
+		public:
+			/** Before the player does what he does. */
+			FBothSides(const FGame& InGame, const FAct& Act) : Game(InGame)
+			{
+				if (Act.Do != EDo::Place || Game.Build->FindReplaced(Act.Piece) == nullptr)
+				{
+					return;
+				}
+				const FAAFaceBox Faces = AABuild::GetFaces(Act.Piece);
+				for (int32 Side = 0; Side < 2; ++Side)
+				{
+					FVector At = (FVector(Faces.Cells.Min) + FVector(Faces.Cells.Max)) * 0.5;
+					At[Faces.Axis] = Faces.Cells.Min[Faces.Axis] + (Side == 0 ? -0.5 : 0.5);
+					Places.Add(AABuild::GridToWorld(At));
+					Game.Heat->GetRoomView(Places[Side], Before[Side]);
+				}
+			}
+			/** After the step that follows. Empty if all is well. */
+			FString Check() const
+			{
+				for (int32 Side = 0; Side < Places.Num(); ++Side)
+				{
+					FAARoomView After;
+					Game.Heat->GetRoomView(Places[Side], After);
+					const FAARoomView& Was = Before[Side];
+					if (After.Kind != Was.Kind || (Was.Kind == FAARoomView::EKind::Room && FMath::Abs(After.Celsius - Was.Celsius) > 1.0))
+					{
+						return FString::Printf(TEXT("the air beside it was %.2f C (kind %d), and a step after another wall or roof took its place it is %.2f C (kind %d)"),
+							Was.Celsius, static_cast<int32>(Was.Kind), After.Celsius, static_cast<int32>(After.Kind));
+					}
+				}
+				return FString();
+			}
+
+		private:
+			const FGame& Game;
+			TArray<FVector> Places;
+			FAARoomView Before[2];
+		};
+
 		EAAPieceType FPlayer::SomeType()
 		{
 			static const TPair<EAAPieceType, int32> Weights[] = { { EAAPieceType::Foundation, 12 }, { EAAPieceType::Wall, 22 }, { EAAPieceType::DoorWall, 6 }, { EAAPieceType::WallVent, 6 },
@@ -1371,6 +1414,14 @@ namespace AARandom
 					Act.Piece = Gone[Index];
 					Act.Piece.Id = 0;
 					Gone.RemoveAt(Index);
+				}
+				else if (const FAAPiece* Old = Chance(0.2) ? Game.Build->FindPiece(Pick(Game, [](const FAAPiece& Piece) { return AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type); })) : nullptr)
+				{
+					// In the place of a wall or a roof that stands. Now and then it is the same kind again.
+					static const EAAPieceType Walls[] = { EAAPieceType::Wall, EAAPieceType::DoorWall, EAAPieceType::WallVent, EAAPieceType::BrickWall };
+					static const EAAPieceType Roofs[] = { EAAPieceType::Roof, EAAPieceType::RoofVent };
+					const bool bWall = AABuild::IsWall(Old->Type);
+					Act.Piece = FAAPiece(bWall ? Walls[Roll(4)] : Roofs[Roll(2)], Old->Origin, static_cast<uint8>((Old->Rotation + (bWall && Chance(0.3) ? 2 : 0)) % 4));
 				}
 				else
 				{
@@ -1839,6 +1890,7 @@ namespace AARandom
 			}
 			else
 			{
+				const FBothSides Air(Game, Act);
 				bDone = Player.Do(Game, Act, Fault, Why);
 				if (Act.Do == EDo::Give && bDone)
 				{
@@ -1854,15 +1906,19 @@ namespace AARandom
 						Run.WorstActMs = Ms;
 						Run.WorstAct = FString::Printf(TEXT("%d: %s"), Number, *Act.ToString());
 					}
+					Fault = Fault.IsEmpty() ? Air.Check() : Fault;
 				}
 				if (Copy)
 				{
 					FString CopyFault;
 					FString CopyWhy;
+					// It is asked the same things as the first: see below at CheckPieces.
+					const FBothSides CopyAir(*Copy, Act);
 					const bool bCopyDone = Player.Do(*Copy, Act, CopyFault, CopyWhy);
 					if (Act.Do == EDo::Place || Act.Do == EDo::Remove)
 					{
 						Copy->Heat->AdvanceSim(Copy->Heat->GetStepSeconds(), true);
+						CopyFault = CopyFault.IsEmpty() ? CopyAir.Check() : CopyFault;
 					}
 					if (Fault.IsEmpty() && (bCopyDone != bDone || CopyWhy != Why))
 					{

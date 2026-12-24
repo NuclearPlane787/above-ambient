@@ -400,9 +400,26 @@ bool FAAToolLineTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A wall that nobody paid for"), Rig.Tool->GetRemoveTargetId(), Free);
 	Says(TEXT("Remove a free wall"), Look(TEXT("Remove a free wall")), { TEXT("gives nothing back") });
 
+	// Another kind in its place: what gives way, what it costs, what comes back.
+	Rig.Heat->PutGoods(Rig.StoreId, FAAGoods({ { TEXT("brick"), 10.0 }, { TEXT("quicklime"), 20.0 } }));
+	Rig.Tool->SelectPiece(EAAPieceType::BrickWall);
+	Rig.Look(0.0, 0.0);
+	All = Look(TEXT("Bricks for a free wall"));
+	Says(TEXT("Bricks for a free wall"), All, { TEXT("Brick wall"), TEXT("in place of the timber wall"), TEXT("4 of 10 bricks"), TEXT("6.4 of 20 kg quicklime") });
+	TestFalse(TEXT("Nobody paid for it, so nothing comes back"), All.Contains(TEXT("gives back")));
+	Rig.Tap(EKeys::LeftMouseButton);
+	Rig.Tool->SelectPiece(EAAPieceType::Wall);
+	Rig.Look(0.0, 0.0);
+	Says(TEXT("Timber for bricks"), Look(TEXT("Timber for bricks")), { TEXT("Timber wall"), TEXT("in place of the brick wall"), TEXT("48 of 952 kg timber"), TEXT("gives back 4 bricks, 6.4 kg quicklime") });
+	const FAAPiece* Bricks = Rig.Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::BrickWall; });
+	TestTrue(TEXT("The bricks have taken the free wall's place"), Bricks && Rig.Build->FindPiece(Free) == nullptr);
+
 	// Without any store, and with the menu open, which says all of it.
 	Rig.Build->RemovePiece(Rig.StoreId);
+	Rig.Build->RemovePiece(Bricks ? Bricks->Id : 0);
+	Rig.Tool->PutAway();
 	Rig.Tap(EKeys::Two);
+	Rig.Look(-30.0, 0.0);
 	Says(TEXT("No store"), Look(TEXT("No store")), { TEXT("48 kg timber"), TEXT("No store within 40 m") });
 	Rig.Tap(EKeys::B);
 	TestTrue(TEXT("Nothing below the menu"), Look(TEXT("Menu open")).IsEmpty());

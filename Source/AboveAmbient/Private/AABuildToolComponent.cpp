@@ -283,6 +283,12 @@ namespace AAPlacing
 			}
 		}
 		const bool bAtWall = Under && AABuild::IsWall(Under->Type);
+		const bool bAtRoof = Under && AABuild::IsRoof(Under->Type);
+		if (bAtRoof && !(bOnTop && Foundation))
+		{
+			Out.Origin = Under->Origin;  // its own place; from above it may be the floor of the storey that is to get one
+			return true;
+		}
 		if (Foundation)
 		{
 			Out.Origin = FIntVector(Foundation->Origin.X, Foundation->Origin.Y,
@@ -303,12 +309,18 @@ namespace AAPlacing
 
 	bool PlaceWall(const FPieces& Pieces, const FAAPiece* Under, const FVector& P, int32 Level, bool bOnTop, FAAPiece& Out)
 	{
-		// On top of a wall: exactly on it. Aimed at the side of one that stands in the open: its place is taken.
-		if (Under && AABuild::IsWall(Under->Type) && (bOnTop || FindSlab(Pieces, P, Level, EdgeSnapReach, /*bRoofs*/ true) == nullptr))
+		if (Under && AABuild::IsWall(Under->Type))
 		{
-			Out.Origin = FIntVector(Under->Origin.X, Under->Origin.Y, Level);
-			Out.Rotation = Under->Rotation;
-			return true;
+			// On top of a wall: exactly on it. At its side: in its place, where one of another kind gives way. At
+			// its narrow end one means the place beside it, if there is a floor.
+			const int32 Lengthways = AABuild::WallAlong(Under->Rotation).X != 0 ? 0 : 1;
+			const double FromEnd = P[Lengthways] - Under->Origin[Lengthways];
+			if (bOnTop || (FromEnd > 0.0 && FromEnd < AABuild::WallWidth) || FindSlab(Pieces, P, Level, EdgeSnapReach, /*bRoofs*/ true) == nullptr)
+			{
+				Out.Origin = FIntVector(Under->Origin.X, Under->Origin.Y, Level);
+				Out.Rotation = Under->Rotation;
+				return true;
+			}
 		}
 		// At a foundation, or on a roof: the nearest edge, facing outwards.
 		if (const FAAPiece* Slab = FindSlab(Pieces, P, Level, EdgeSnapReach, /*bRoofs*/ true))
@@ -410,8 +422,8 @@ namespace AAPlacing
 	}
 
 	/**
-	 * The first outer edge of a floor that a ray crosses, no farther than Until, where a wall on it would be
-	 * hit. So a wall can be put up by looking where it will stand, from inside and from outside, without
+	 * The first outer edge of a floor without a wall that a ray crosses, no farther than Until, where one on it
+	 * would be hit. So a wall can be put up by looking where it will stand, from inside and from outside, without
 	 * having to find the floor's edge on the ground.
 	 */
 	bool FindEdgeOnTheWay(const FPieces& Pieces, EAAPieceType Type, const FVector& From, const FVector& Direction, double Until, FAAPiece& Out)
@@ -444,10 +456,10 @@ namespace AAPlacing
 				{
 					continue;
 				}
-				// Not between two foundations: there the floor goes on.
+				// Not between two foundations: there the floor goes on. Nor where he looks through an open door.
 				const FVector Beyond = UAAEconomySubsystem::FootprintMiddle(Wall) + FVector(AABuild::WallNormal(Edge)) * 0.5;
 				const FAAPiece* Neighbour = FindSlab(Pieces, Beyond, Slab.Origin.Z, 0.0);
-				if (Neighbour == nullptr)
+				if (Neighbour == nullptr && !Pieces.ContainsByPredicate([&Wall](const FAAPiece& Piece) { return CoversWall(Piece, Wall); }))
 				{
 					Best = Distance;
 					Out = Wall;
@@ -652,6 +664,7 @@ void UAABuildToolComponent::ClearAim()
 	bCandidateValid = false;
 	bCanTurn = false;
 	BlockedReason.Reset();
+	Remark = FText::GetEmpty();
 	Payment = FAAPayment();
 	RemoveTargetId = 0;
 	Refund = FAARefund();
@@ -759,7 +772,8 @@ bool UAABuildToolComponent::OverlapsPlayer(const FAAPiece& Piece) const
 	}
 	const UCapsuleComponent* Capsule = Player->GetCapsuleComponent();
 	const FVector Center = AABuild::WorldToGrid(Player->GetActorLocation());
-	const double Radius = Capsule->GetScaledCapsuleRadius() / AABuild::CellCm;
+	// Bricks are a little thicker than the timber wall he may be leaning on. That much he is moved.
+	const double Radius = Capsule->GetScaledCapsuleRadius() / AABuild::CellCm - (Payment.ReplacedId != 0 ? 0.05 : 0.0);
 	const double HalfHeight = Capsule->GetScaledCapsuleHalfHeight() / AABuild::CellCm;
 	const FBox Body(Center - FVector(Radius, Radius, HalfHeight - 0.06), Center + FVector(Radius, Radius, HalfHeight));
 
@@ -779,7 +793,9 @@ void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised
 {
 	const UAABuildSubsystem* Build = GetWorld()->GetSubsystem<UAABuildSubsystem>();
 	const UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
-	Payment = Economy ? Economy->PlanPayment(Candidate.Type, UAAEconomySubsystem::FootprintMiddle(Candidate), Promised) : FAAPayment();
+	Payment = Economy ? Economy->PlanPayment(Candidate, Promised) : FAAPayment();
+	const FAAPiece* Replaced = Payment.ReplacedId != 0 ? Build->FindPiece(Payment.ReplacedId) : nullptr;
+	Remark = Replaced ? AABuild::InPlaceOfText(Replaced->Type) : FText::GetEmpty();
 	BlockedReason.Reset();
 	if (Build->CanPlace(Candidate, &BlockedReason))
 	{
@@ -868,6 +884,8 @@ bool UAABuildToolComponent::PrimaryAction()
 		RemoveTargetId = 0;
 		return bRemoved;
 	}
+	const FAAPiece* Replaced = Build->FindPiece(Payment.ReplacedId);
+	const EAAPieceType GaveWay = Replaced ? Replaced->Type : EAAPieceType::Count;
 	if (!IsCandidateValid() || !PlaceCandidate())
 	{
 		return false;
@@ -876,6 +894,7 @@ bool UAABuildToolComponent::PrimaryAction()
 	{
 		bRow = true;
 		RowFirst = Candidate;
+		RowReplaces = GaveWay;
 		bRowOnFoundation = Selected != EAAPieceType::Foundation && AAPlacing::HasFoundation(Build->GetPieces(), Candidate);
 		return true;
 	}
@@ -945,7 +964,10 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 
 	Row.Reset();
 	ClearAim();
+	RowCost = FAAPayment();
 	TMap<int32, FAAGoods> Promised;
+	FAAGoods Balance;
+	int32 GivingWay = 0;
 	for (int32 Index = 1; Index <= FMath::Min(FMath::Abs(Offset[Axis]), MaxRowPieces); ++Index)
 	{
 		FAAPiece Next = RowFirst;
@@ -953,6 +975,11 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 		if (bRowOnFoundation && !AAPlacing::HasFoundation(Build->GetPieces(), Next))
 		{
 			break;  // the floor ends here
+		}
+		const FAAPiece* Replaced = Build->FindReplaced(Next);
+		if (Replaced && Replaced->Type != RowReplaces)
+		{
+			continue;
 		}
 		Candidate = Next;
 		bHasCandidate = true;
@@ -963,14 +990,22 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 		}
 		if (bCandidateValid)
 		{
-			Promised.FindOrAdd(Payment.StoreId).Add(Payment.Price);
+			for (FAAGoods* Goods : { &Promised.FindOrAdd(Payment.StoreId), &Balance })
+			{
+				Goods->Add(Payment.Price);
+				Goods->Add(Payment.GivenBack, -1.0);
+			}
 			Row.Add(Next);
+			GivingWay += Replaced ? 1 : 0;
+			RowCost = Payment;
+			RowCost.SetBalance(Balance);
 		}
 	}
 	// The candidate is the last piece of the row; without any it is the first, which stands already.
 	Candidate = Row.Num() > 0 ? Row.Last() : RowFirst;
 	bHasCandidate = true;
 	JudgeCandidate();
+	Remark = GivingWay > 0 ? AABuild::InPlaceOfText(RowReplaces, GivingWay) : FText::GetEmpty();
 }
 
 int32 UAABuildToolComponent::FinishRow()

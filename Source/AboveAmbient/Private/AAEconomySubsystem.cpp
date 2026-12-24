@@ -271,6 +271,43 @@ FAAPayment UAAEconomySubsystem::PlanPayment(EAAPieceType Type, const FVector& Gr
 		Plan.bFromCrate = true;
 		return Plan;
 	}
+	FindPayer(Plan, GridMetres, Promised);
+	return Plan;
+}
+
+void FAAPayment::SetBalance(const FAAGoods& Rest)
+{
+	Price = FAAGoods();
+	GivenBack = FAAGoods();
+	for (const FAAGoodsLine& Line : Rest.Lines)
+	{
+		(Line.Quantity > 0.0 ? Price : GivenBack).Add(Line.Item, FMath::Abs(Line.Quantity));
+	}
+}
+
+FAAPayment UAAEconomySubsystem::PlanPayment(const FAAPiece& Piece, const TMap<int32, FAAGoods>* Promised) const
+{
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	const FAAPiece* Old = Build ? Build->FindReplaced(Piece) : nullptr;
+	if (Old == nullptr)
+	{
+		return PlanPayment(Piece.Type, FootprintMiddle(Piece), Promised);
+	}
+	// Each good once: as what is still to be paid, or as what is left over. The station's own walls give nothing.
+	FAAGoods Rest = PriceOf(Piece.Type);
+	if (const FAAGoods* Paid = PaidGoods.Find(Old->Id))
+	{
+		Rest.Add(*Paid, -1.0);
+	}
+	FAAPayment Plan;
+	Plan.ReplacedId = Old->Id;
+	Plan.SetBalance(Rest);
+	FindPayer(Plan, FootprintMiddle(Piece), Promised);
+	return Plan;
+}
+
+void UAAEconomySubsystem::FindPayer(FAAPayment& Plan, const FVector& GridMetres, const TMap<int32, FAAGoods>* Promised) const
+{
 	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
 	for (const int32 StoreId : Heat ? StoresNear(GridMetres) : TArray<int32>())
 	{
@@ -286,7 +323,7 @@ FAAPayment UAAEconomySubsystem::PlanPayment(EAAPieceType Type, const FVector& Gr
 			Plan.bPossible = true;
 			Plan.StoreId = StoreId;
 			Plan.Missing = FAAGoods();
-			return Plan;
+			return;
 		}
 		if (Plan.StoreId == 0 || Missing.Lines.Num() < Plan.Missing.Lines.Num())
 		{
@@ -297,12 +334,11 @@ FAAPayment UAAEconomySubsystem::PlanPayment(EAAPieceType Type, const FVector& Gr
 	Plan.Why = Plan.StoreId == 0
 		? NSLOCTEXT("AboveAmbient", "Pay_NoStore", "No store within 40 m")
 		: FText::Format(NSLOCTEXT("AboveAmbient", "Pay_Missing", "{0} missing"), Plan.Missing.ToText());
-	return Plan;
 }
 
 bool UAAEconomySubsystem::CanAfford(const FAAPiece& Piece, FText* OutWhy) const
 {
-	const FAAPayment Plan = PlanPayment(Piece.Type, FootprintMiddle(Piece));
+	const FAAPayment Plan = PlanPayment(Piece);
 	if (!Plan.bPossible && OutWhy)
 	{
 		*OutWhy = Plan.Why;
@@ -333,7 +369,7 @@ int32 UAAEconomySubsystem::Build(const FAAPiece& Piece, FText* OutWhy)
 	{
 		return Refuse(FText::FromString(Blocked));
 	}
-	const FAAPayment Plan = PlanPayment(Piece.Type, FootprintMiddle(Piece));
+	const FAAPayment Plan = PlanPayment(Piece);
 	if (!Plan.bPossible)
 	{
 		return Refuse(Plan.Why);
@@ -366,7 +402,15 @@ int32 UAAEconomySubsystem::Build(const FAAPiece& Piece, FText* OutWhy)
 	}
 	else
 	{
-		PaidGoods.Add(Id, Plan.Price);
+		PaidGoods.Add(Id, PriceOf(Piece.Type));
+	}
+	if (Plan.ReplacedId != 0)
+	{
+		PaidGoods.Remove(Plan.ReplacedId);
+		if (!Plan.GivenBack.IsEmpty() && !Heat->PutGoods(Plan.StoreId, Plan.GivenBack))
+		{
+			UE_LOG(LogAboveAmbient, Error, TEXT("Economy: store %d did not take back %s"), Plan.StoreId, *Plan.GivenBack.ToText().ToString());
+		}
 	}
 	return Id;
 }

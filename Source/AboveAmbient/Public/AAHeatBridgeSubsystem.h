@@ -298,6 +298,7 @@ private:
 		uint8 Axis = 0;
 		bool bHigh = false;   // on the high side of the cell
 		bool bFloor = false;  // the floor of the foundation below
+		int32 PieceId = 0;    // whose it is: a wall in the place of another is news, though all else is the same
 		bool operator==(const FSeenFace& Other) const = default;
 	};
 	struct FChunkWatch

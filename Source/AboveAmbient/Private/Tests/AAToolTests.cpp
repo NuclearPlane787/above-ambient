@@ -1132,6 +1132,140 @@ bool FAAToolRemoveTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolInPlaceOfTest, "AboveAmbient.Tool.AnotherKindInPlaceOfAWall", AATests::Flags)
+bool FAAToolInPlaceOfTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 12.0 }, { TEXT("brick"), 40.0 }, { TEXT("quicklime"), 60.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	UAABuildToolComponent* Tool = Rig.Tool;
+	// A hut of 4 x 12 m with a door in the middle of its west side, all of it paid for.
+	bool bAll = true;
+	auto Put = [&](EAAPieceType Type, const FIntVector& At, uint8 Turn = 0) { bAll &= Rig.Economy->Build(FAAPiece(Type, At, Turn)) != 0; };
+	for (int32 Y = 0; Y < 12; Y += 4)
+	{
+		Put(EAAPieceType::Foundation, FIntVector(0, Y, 0));
+		Put(Y == 4 ? EAAPieceType::DoorWall : EAAPieceType::Wall, FIntVector(0, Y, 0), 2);
+		Put(EAAPieceType::Wall, FIntVector(4, Y, 0), 0);
+		Put(EAAPieceType::Roof, FIntVector(0, Y, 4));
+	}
+	Put(EAAPieceType::Wall, FIntVector(0, 0, 0), 3);
+	Put(EAAPieceType::Wall, FIntVector(0, 12, 0), 1);
+	const int32 Pieces = Rig.Build->GetPieces().Num();
+	TestTrue(TEXT("The hut"), bAll && Pieces == 15);
+	TestEqual(TEXT("What is left"), Rig.Stock(), FString(TEXT("414 kg timber, 40 bricks, 60 kg quicklime, 10 rods")));
+
+	/** What stands on the faces of a wall's or a roof's place. */
+	auto At = [&](const FIntVector& Origin, uint8 Turn) -> FString
+	{
+		TArray<FString> There;
+		for (const FAAPiece& Piece : Rig.Build->GetPieces())
+		{
+			if ((AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type)) && Piece.Origin == Origin && ((Piece.Rotation ^ Turn) & 1) == 0)
+			{
+				There.Add(AABuild::TypeId(Piece.Type));
+			}
+		}
+		return FString::Join(There, TEXT(" and "));
+	};
+	auto Shows = [&](const TCHAR* Where, EAAPieceType Type, const FIntVector& Origin, const TCHAR* Remark, const TCHAR* Price, const TCHAR* Back)
+	{
+		const FAAPiece& Piece = Tool->GetCandidate();
+		TestTrue(FString::Printf(TEXT("%s: %s fits (%s)"), Where, *ToText(Piece), *Tool->GetBlockedReason()), Tool->IsCandidateValid() && Tool->IsGhostGreen() && Piece.Type == Type && Piece.Origin == Origin);
+		TestEqual(FString(Where) + TEXT(": in place of what"), Tool->GetRemark().ToString(), FString(Remark));
+		TestEqual(FString(Where) + TEXT(": what it costs"), Tool->GetCost().Price.ToText().ToString(), FString(Price));
+		TestEqual(FString(Where) + TEXT(": what comes back"), Tool->GetCost().GivenBack.ToText().ToString(), FString(Back));
+	};
+
+	// From inside, looking at the wall.
+	Rig.WalkTo(2.0, 6.0);
+	Tool->SelectPiece(EAAPieceType::WallVent);
+	Rig.LookAt(4.0, 2.0, 1.5);
+	Shows(TEXT("A vent from inside"), EAAPieceType::WallVent, FIntVector(4, 0, 0), TEXT("in place of the timber wall"), TEXT("5 kg timber, 1 rod"), TEXT(""));
+	Rig.Click();
+	TestEqual(TEXT("One vent for one wall"), At(FIntVector(4, 0, 0), 0), FString(TEXT("WallVent")));
+	TestEqual(TEXT("for the difference"), Rig.Stock(), FString(TEXT("409 kg timber, 40 bricks, 60 kg quicklime, 9 rods")));
+	Rig.LookAt(4.0, 6.0, 1.5);
+	Rig.LookAt(4.0, 2.0, 1.5);
+	TestTrue(TEXT("The same again: ") + Tool->GetBlockedReason(), !Tool->IsCandidateValid() && Tool->GetBlockedReason() == TEXT("A wall is already there") && Tool->GetRemark().IsEmpty());
+	Tool->SelectPiece(EAAPieceType::Wall);
+	Rig.LookAt(4.0, 2.2, 1.0);
+	Shows(TEXT("A plain wall again"), EAAPieceType::Wall, FIntVector(4, 0, 0), TEXT("in place of the timber wall with vent"), TEXT(""), TEXT("5 kg timber, 1 rod"));
+	Rig.Click();
+	TestEqual(TEXT("One wall for the vent"), At(FIntVector(4, 0, 0), 0), FString(TEXT("Wall")));
+	TestEqual(TEXT("and all is as it was"), Rig.Stock(), FString(TEXT("414 kg timber, 40 bricks, 60 kg quicklime, 10 rods")));
+
+	// Looking up at the roof.
+	Tool->SelectPiece(EAAPieceType::RoofVent);
+	Rig.LookAt(2.0, 9.0, 4.0);
+	Shows(TEXT("A roof with a vent"), EAAPieceType::RoofVent, FIntVector(0, 8, 4), TEXT("in place of the timber roof"), TEXT("8 kg timber, 2 rods"), TEXT(""));
+	Rig.Click();
+	TestEqual(TEXT("One roof for the other"), At(FIntVector(0, 8, 4), 0), FString(TEXT("RoofVent")));
+
+	// Leaning on a wall that bricks take the place of: they are a little thicker, and he is not stuck in them.
+	Rig.WalkTo(2.0, 2.0);
+	Rig.LookAt(2.0, 0.0, 1.6);
+	Rig.Press(EKeys::W);
+	Rig.Wait(1.0);
+	Rig.Release(EKeys::W);
+	Rig.Wait(0.3);
+	const double Leaning = AABuild::WorldToGrid(Rig.Player->GetActorLocation()).Y;
+	Tool->SelectPiece(EAAPieceType::BrickWall);
+	Rig.Wait(0.1);
+	Shows(TEXT("Bricks"), EAAPieceType::BrickWall, FIntVector(0, 0, 0), TEXT("in place of the timber wall"), TEXT("4 bricks, 6.4 kg quicklime"), TEXT("48 kg timber"));
+	Rig.Click();
+	TestEqual(TEXT("Bricks for timber"), At(FIntVector(0, 0, 0), 3), FString(TEXT("BrickWall")));
+	Rig.Press(EKeys::S);
+	Rig.Wait(0.5);
+	Rig.Release(EKeys::S);
+	const double Free = AABuild::WorldToGrid(Rig.Player->GetActorLocation()).Y;
+	AddInfo(FString::Printf(TEXT("He leans on the wall at %.3f m, and half a second of walking back takes him to %.3f m"), Leaning, Free));
+	TestTrue(TEXT("He leant on it, and can walk away"), Leaning < 0.6 && Free > Leaning + 1.0);
+
+	// A row along the west side from outside: the door in the middle stays.
+	Rig.WalkTo(-5.0, 6.0);
+	Tool->SelectPiece(EAAPieceType::BrickWall);
+	Rig.LookAt(0.0, 2.0, 1.5);
+	const FString Before = Rig.Stock();
+	Rig.Press(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	TestEqual(TEXT("The first gives way at once"), At(FIntVector(0, 0, 0), 2), FString(TEXT("BrickWall")));
+	Rig.LookAt(0.0, 6.0, 1.5);
+	TestEqual(TEXT("Nothing for the door"), Tool->GetRow().Num(), 0);
+	Rig.LookAt(0.0, 10.0, 1.5);
+	TestEqual(TEXT("The last of them too"), Tool->GetRow().Num(), 1);
+	Shows(TEXT("A row"), EAAPieceType::BrickWall, FIntVector(0, 8, 0), TEXT("in place of the timber wall"), TEXT("4 bricks, 6.4 kg quicklime"), TEXT("48 kg timber"));
+	Rig.Release(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	TestEqual(TEXT("West side"), At(FIntVector(0, 0, 0), 2) + TEXT(", ") + At(FIntVector(0, 4, 0), 2) + TEXT(", ") + At(FIntVector(0, 8, 0), 2), FString(TEXT("BrickWall, DoorWall, BrickWall")));
+	AddInfo(Before + TEXT(" before the row, and after it ") + Rig.Stock());
+
+	// All of the east side.
+	Rig.WalkTo(9.0, 6.0);
+	Rig.LookAt(4.0, 2.0, 1.5);
+	Rig.Press(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	Rig.LookAt(4.0, 10.0, 1.5);
+	Shows(TEXT("A longer row"), EAAPieceType::BrickWall, FIntVector(4, 8, 0), TEXT("in place of the timber walls"), TEXT("8 bricks, 13 kg quicklime"), TEXT("96 kg timber"));
+	Rig.Release(EKeys::LeftMouseButton);
+	Rig.Wait(0.1);
+	TestEqual(TEXT("East side"), At(FIntVector(4, 0, 0), 0) + TEXT(", ") + At(FIntVector(4, 4, 0), 0) + TEXT(", ") + At(FIntVector(4, 8, 0), 0), FString(TEXT("BrickWall, BrickWall, BrickWall")));
+
+	// Through the open door at the wall behind it; and at the shut door itself.
+	Rig.WalkTo(-3.0, 5.5);
+	Tool->SelectPiece(EAAPieceType::WallVent);
+	Rig.LookAt(0.0, 5.5, 1.2);
+	Shows(TEXT("The shut door"), EAAPieceType::WallVent, FIntVector(0, 4, 0), TEXT("in place of the timber wall with door"), TEXT(""), TEXT("5 kg timber, 1 rod"));
+	const FAAPiece* Door = Rig.Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
+	TestTrue(TEXT("The door opens"), Door && Rig.Build->SetDoorOpen(Door->Id, true));
+	Rig.LookAt(4.0, 5.5, 1.2);
+	Shows(TEXT("The wall behind the open door"), EAAPieceType::WallVent, FIntVector(4, 4, 0), TEXT("in place of the brick wall"), TEXT("53 kg timber, 1 rod"), TEXT("4 bricks, 6.4 kg quicklime"));
+	TestEqual(TEXT("As many pieces as at the start"), Rig.Build->GetPieces().Num(), Pieces);
+	return true;
+}
+
 }
 
 #endif

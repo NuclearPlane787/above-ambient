@@ -281,6 +281,29 @@ FAAGridBox AABuild::GetCells(const FAAPiece& Piece)
 	}
 }
 
+bool AABuild::TakesPlaceOf(const FAAPiece& New, const FAAPiece& Old)
+{
+	// A wall's origin is the low end of its foot, whichever way it looks.
+	return New.Type != Old.Type && New.Origin == Old.Origin
+		&& ((IsRoof(New.Type) && IsRoof(Old.Type)) || (IsWall(New.Type) && IsWall(Old.Type) && ((New.Rotation ^ Old.Rotation) & 1) == 0));
+}
+
+FText AABuild::InPlaceOfText(EAAPieceType Old, int32 Count)
+{
+	// Two texts each, and not one with |plural(): that goes by the locale of the PC, which need not be the text's.
+	const bool bOne = Count == 1;
+	switch (Old)
+	{
+	case EAAPieceType::Wall: return bOne ? NSLOCTEXT("AboveAmbient", "InPlaceOf_Wall", "in place of the timber wall") : NSLOCTEXT("AboveAmbient", "InPlaceOf_Walls", "in place of the timber walls");
+	case EAAPieceType::DoorWall: return bOne ? NSLOCTEXT("AboveAmbient", "InPlaceOf_DoorWall", "in place of the timber wall with door") : NSLOCTEXT("AboveAmbient", "InPlaceOf_DoorWalls", "in place of the timber walls with doors");
+	case EAAPieceType::WallVent: return bOne ? NSLOCTEXT("AboveAmbient", "InPlaceOf_WallVent", "in place of the timber wall with vent") : NSLOCTEXT("AboveAmbient", "InPlaceOf_WallVents", "in place of the timber walls with vents");
+	case EAAPieceType::BrickWall: return bOne ? NSLOCTEXT("AboveAmbient", "InPlaceOf_BrickWall", "in place of the brick wall") : NSLOCTEXT("AboveAmbient", "InPlaceOf_BrickWalls", "in place of the brick walls");
+	case EAAPieceType::Roof: return bOne ? NSLOCTEXT("AboveAmbient", "InPlaceOf_Roof", "in place of the timber roof") : NSLOCTEXT("AboveAmbient", "InPlaceOf_Roofs", "in place of the timber roofs");
+	case EAAPieceType::RoofVent: return bOne ? NSLOCTEXT("AboveAmbient", "InPlaceOf_RoofVent", "in place of the roof with vent") : NSLOCTEXT("AboveAmbient", "InPlaceOf_RoofVents", "in place of the roofs with vents");
+	default: return FText::GetEmpty();
+	}
+}
+
 FAAFaceBox AABuild::GetFaces(const FAAPiece& Piece)
 {
 	FAAFaceBox Faces;

@@ -646,4 +646,90 @@ bool FAAProofBudgetTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAProofGivesWayTest, "AboveAmbient.Proof.AWallGivesWayInAWarmHut", AATests::Flags)
+bool FAAProofGivesWayTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AABridgeProof;
+	// The same as a player does it, with the price: 45 degrees in the hut, 15 below zero outdoors, the press at
+	// work, and one wall after another gives way to one of another kind.
+	FGame Game(22.0);
+	UAAEconomySubsystem* Economy = Game.World->GetSubsystem<UAAEconomySubsystem>();
+	if (!TestTrue(TEXT("The bridge is ready"), Game.Heat->IsReady() && Economy))
+	{
+		return false;
+	}
+	for (double Hours = 22.0; Hours < 24.0 && Game.Heat->GetAmbientCelsius() > -15.0; Hours += 0.05)
+	{
+		Game.SetHours(Hours);
+	}
+	const double Outdoors = Game.Heat->GetAmbientCelsius();
+	TestEqual(TEXT("Outdoors"), Outdoors, -15.0, 0.2);
+	FAAPieceYard::PlaceWorkshop(*Game.Build, FIntVector::ZeroValue);
+	const int32 Store = Game.Find(EAAPieceType::Store);
+	const int32 Press = Game.Find(EAAPieceType::Press);
+	Game.Heat->PutGoods(Store, { { TEXT("timber"), 900.0 }, { TEXT("brick"), 40.0 }, { TEXT("quicklime"), 60.0 }, { TEXT("iron_rod"), 30.0 }, { TEXT("iron_bloom"), 60.0 } });
+	// Heat out of nowhere warms the hut up. It is off while the book is looked at, which does not know of it.
+	const FIntVector Middle(4, 6, 1);
+	auto WarmUp = [&]()
+	{
+		const int32 Heater = Game.Find(EAAPieceType::Bloomery);
+		Game.Heat->SetSteadyHeat(Heater, 60000.0);
+		for (int32 Index = 0; Index < 2000 && Game.Room(Middle).Celsius < 45.0; ++Index)
+		{
+			Game.Heat->AdvanceSim(1.0, false);
+		}
+		Game.Heat->SetSteadyHeat(Heater, 0.0);
+		Game.Heat->AdvanceSim(0.1, false);
+	};
+	WarmUp();
+	AddInfo(FString::Printf(TEXT("%.2f C in the hut, %.2f C outdoors, the press at %.0f %%"), Game.Room(Middle).Celsius, Outdoors, Game.See(Press).Speed * 100.0));
+
+	struct FSwap
+	{
+		EAAPieceType New;
+		FIntVector Origin;
+		uint8 Rotation;
+	};
+	const FSwap Swaps[] = {
+		{ EAAPieceType::WallVent, FIntVector(8, 4, 0), 0 },
+		{ EAAPieceType::BrickWall, FIntVector(8, 4, 0), 2 },
+		{ EAAPieceType::DoorWall, FIntVector(8, 4, 0), 0 },
+		{ EAAPieceType::Wall, FIntVector(8, 4, 0), 0 },
+		{ EAAPieceType::BrickWall, FIntVector(0, 4, 0), 2 },
+		{ EAAPieceType::RoofVent, FIntVector(0, 0, AABuild::WallHeight), 0 },
+		{ EAAPieceType::Roof, FIntVector(4, 4, AABuild::WallHeight), 0 },
+	};
+	const FAASimWorld& Sim = Game.Sim();
+	const int32 Pieces = Game.Build->GetPieces().Num();
+	for (const FSwap& Swap : Swaps)
+	{
+		const FAAPiece Piece(Swap.New, Swap.Origin, Swap.Rotation);
+		const FAAPiece* Old = Game.Build->FindReplaced(Piece);
+		const FString What = FString::Printf(TEXT("%s for %s"), AABuild::TypeId(Swap.New), Old ? AABuild::TypeId(Old->Type) : TEXT("nothing"));
+		const FAARoomView Before = Game.Room(Middle);
+		const FAAMachineView PressBefore = Game.See(Press);
+		TestTrue(FString::Printf(TEXT("%s: %.2f C before"), *What, Before.Celsius), Before.Kind == FAARoomView::EKind::Room && Before.Celsius > 44.0);
+		TestTrue(What + TEXT(": the press works"), PressBefore.Work == EAAWork::Working && PressBefore.Speed > 0.99);
+
+		const double InStores = Sim.Processes.GetEnergyInStores();
+		const FBooks Began(Sim);
+		FText Why;
+		TestTrue(What + TEXT(": it stands"), Old && Economy->Build(Piece, &Why) != 0 && Game.Build->GetPieces().Num() == Pieces);
+		const double Paid = Sim.Processes.GetEnergyInStores() - InStores;  // the price goes with its heat, what is left over comes with its own
+		Game.Heat->AdvanceSim(0.1, false);
+
+		const FAARoomView After = Game.Room(Middle);
+		const FAAMachineView PressAfter = Game.See(Press);
+		TestTrue(FString::Printf(TEXT("%s: %.2f C before, %.2f C a step later"), *What, Before.Celsius, After.Celsius), After.Kind == FAARoomView::EKind::Room && FMath::Abs(After.Celsius - Before.Celsius) < 1.0);
+		TestEqual(What + TEXT(": the same air"), After.AirCubicMetres, Before.AirCubicMetres);
+		TestTrue(What + TEXT(": the press works on as fast"), PressAfter.Work == EAAWork::Working && PressAfter.Speed == PressBefore.Speed && PressAfter.Progress > PressBefore.Progress);
+		const FBooks Now(Sim);
+		const double Off = FMath::Abs(Now.Joules - Began.Joules - Paid) / FMath::Abs(Sim.Heat.GetTotalEnergy());
+		TestTrue(FString::Printf(TEXT("%s: the book of heat is off by %.1e of what there is"), *What, Off), Off < 1.0e-6);
+		AddInfo(FString::Printf(TEXT("%s: %.2f C before, %.2f C a step later; the book is off by %.1e"), *What, Before.Celsius, After.Celsius, Off));
+		WarmUp();
+	}
+	return true;
+}
+
 #endif

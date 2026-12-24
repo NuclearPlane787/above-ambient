@@ -74,10 +74,15 @@ FAAGridBox UAABuildSubsystem::GetBuildArea()
 
 FText UAABuildSubsystem::GetRefusal(const FAAPiece& Piece) const
 {
-	return GetRefusalAmong(Piece, Pieces);
+	return GetRefusalAmong(Piece, Pieces, /*bGivesWay*/ true);
 }
 
-FText UAABuildSubsystem::GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others)
+const FAAPiece* UAABuildSubsystem::FindReplaced(const FAAPiece& Piece) const
+{
+	return Pieces.FindByPredicate([&Piece](const FAAPiece& Old) { return AABuild::TakesPlaceOf(Piece, Old); });
+}
+
+FText UAABuildSubsystem::GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others, bool bGivesWay)
 {
 	if (Piece.Type >= EAAPieceType::Count)
 	{
@@ -136,6 +141,10 @@ FText UAABuildSubsystem::GetRefusalAmong(const FAAPiece& Piece, const TArray<FAA
 	// Nothing in the way.
 	for (const FAAPiece& Other : Others)
 	{
+		if (bGivesWay && AABuild::TakesPlaceOf(Piece, Other))
+		{
+			continue;
+		}
 		if (Faces.SharesFaceWith(AABuild::GetFaces(Other)))
 		{
 			return bWall ? NSLOCTEXT("AboveAmbient", "Refusal_WallThere", "A wall is already there") : NSLOCTEXT("AboveAmbient", "Refusal_RoofThere", "A roof is already there");
@@ -199,10 +208,17 @@ int32 UAABuildSubsystem::PlacePiece(const FAAPiece& Piece, FString* OutReason)
 	{
 		Placed.bDoorOpen = false;
 	}
+	BeginVisualsBatch();
+	if (const FAAPiece* Old = FindReplaced(Piece))
+	{
+		// The sim takes both for one change, as long as nobody asks it about rooms or temperatures in between.
+		RemovePiece(Old->Id);
+	}
 	Pieces.Add(Placed);
 	++Revision;
 	OnPieceChanged.Broadcast(Placed, EAAPieceChange::Added);
 	RefreshVisuals();
+	EndVisualsBatch();
 	return Placed.Id;
 }
 
@@ -757,7 +773,7 @@ bool UAABuildSubsystem::ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, F
 			OutError = FString::Printf(TEXT("piece %d does not say whether it is open"), Index + 1);
 			return false;
 		}
-		const FText Refusal = GetRefusalAmong(Piece, Out.Pieces);
+		const FText Refusal = GetRefusalAmong(Piece, Out.Pieces, /*bGivesWay*/ false);
 		if (!Refusal.IsEmpty())
 		{
 			OutError = FString::Printf(TEXT("piece %d does not fit (%s)"), Index + 1, *Refusal.ToString());

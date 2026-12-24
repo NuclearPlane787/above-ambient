@@ -636,4 +636,127 @@ bool FAAEconomySavingTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEconomyGivesWayTest, "AboveAmbient.Economy.OnlyTheDifferenceIsPaid", AATests::Flags)
+bool FAAEconomyGivesWayTest::RunTest(const FString& Parameters)
+{
+	using namespace AAEconomyTest;
+	FRig Rig;
+	if (!TestTrue(TEXT("the subsystems"), Rig.IsReady()))
+	{
+		return false;
+	}
+	const FAAGoods Plenty = { { TEXT("timber"), 1000.0 }, { TEXT("brick"), 40.0 }, { TEXT("quicklime"), 60.0 }, { TEXT("iron_rod"), 20.0 } };
+	const int32 Store = Rig.AddStore(20, 0, Plenty);
+	auto Holds = [&Rig](int32 StoreId, const FAAGoods& Wanted)
+	{
+		FAAGoods There;
+		Rig.Heat->GetStoreGoods(StoreId, There);
+		return There.Lacks(Wanted).IsEmpty() && Wanted.Lacks(There).IsEmpty();
+	};
+
+	// Every kind for every other: the store has what it had, less what the piece that stands there now costs.
+	const EAAPieceType Walls[] = { EAAPieceType::Wall, EAAPieceType::DoorWall, EAAPieceType::BrickWall, EAAPieceType::WallVent };
+	const EAAPieceType Roofs[] = { EAAPieceType::Roof, EAAPieceType::RoofVent };
+	FText Why;
+	auto TryAll = [&](TConstArrayView<EAAPieceType> Types, int32 Z)
+	{
+		int32 Id = Rig.Economy->Build(Piece(Types[0], 0, 0, Z), &Why);
+		for (int32 Round = 1; Round < 24; ++Round)
+		{
+			// Through all ordered pairs, among them the same again.
+			const EAAPieceType Old = Rig.Pieces->FindPiece(Id)->Type;
+			const EAAPieceType New = Types[(Round * 7 / 3 + Round / Types.Num()) % Types.Num()];
+			const FString What = FString::Printf(TEXT("%s for %s: "), AABuild::TypeId(New), AABuild::TypeId(Old));
+			const FAAPiece Wanted = Piece(New, 0, 0, Z, static_cast<uint8>(AABuild::IsWall(New) ? Round % 2 * 2 : 0));
+			const FAAPayment Plan = Rig.Economy->PlanPayment(Wanted);
+			const FString Before = Rig.Everything();
+			const int32 NewId = Rig.Economy->Build(Wanted, &Why);
+			if (Old == New)
+			{
+				TestTrue(What + TEXT("refused, and nothing has changed"), NewId == 0 && Rig.Everything() == Before);
+				continue;
+			}
+			TestTrue(What + TEXT("built"), NewId != 0 && Plan.bPossible && Plan.ReplacedId == Id);
+			Id = NewId;
+			for (const FAAGoodsLine& Line : Plan.Price.Lines)
+			{
+				TestTrue(What + TEXT("each good is paid or given back"), Line.Quantity > 0.0 && Plan.GivenBack.Count(Line.Item) == 0.0);
+			}
+			FAAGoods Left = Plenty;
+			Left.Add(UAAEconomySubsystem::PriceOf(New), -1.0);
+			TestTrue(What + TEXT("the store has all but its price: ") + Rig.GoodsOf(Store), Holds(Store, Left));
+			TestTrue(What + TEXT("which would come back"), Rig.Economy->PlanRefund(Id).Paid.ToText().EqualTo(UAAEconomySubsystem::PriceOf(New).ToText()));
+		}
+		TestTrue(TEXT("the last one goes"), Rig.Economy->Remove(Id, &Why));
+		TestTrue(TEXT("and all is there again: ") + Rig.GoodsOf(Store), Holds(Store, Plenty));
+	};
+	TryAll(Walls, 0);
+	TryAll(Roofs, 4);
+
+	const FAAPayment VentForWall = [&]()
+	{
+		Rig.Economy->Build(Piece(EAAPieceType::Wall, 0, 0));
+		return Rig.Economy->PlanPayment(Piece(EAAPieceType::WallVent, 0, 0));
+	}();
+	TestEqual(TEXT("a vent for a wall costs 5 kg and a rod"), VentForWall.Price.ToText().ToString(), FString(TEXT("5 kg timber, 1 rod")));
+	TestTrue(TEXT("and gives nothing back"), VentForWall.GivenBack.IsEmpty());
+	const FAAPayment BricksForWall = Rig.Economy->PlanPayment(Piece(EAAPieceType::BrickWall, 0, 0));
+	TestEqual(TEXT("bricks for a wall"), BricksForWall.Price.ToText().ToString(), FString(TEXT("4 bricks, 6.4 kg quicklime")));
+	TestEqual(TEXT("give its timber back"), BricksForWall.GivenBack.ToText().ToString(), FString(TEXT("48 kg timber")));
+
+	// With nothing in the store but what comes back.
+	FRig Poor;
+	const int32 Small = Poor.AddStore(20, 0, { { TEXT("timber"), 48.0 } });
+	TestTrue(TEXT("the only wall there is timber for"), Poor.Economy->Build(Piece(EAAPieceType::Wall, 0, 0)) != 0);
+	FString Before = Poor.Everything();
+	TestTrue(TEXT("not enough: refused as a whole"), Poor.Economy->Build(Piece(EAAPieceType::DoorWall, 0, 0), &Why) == 0 && !Poor.Economy->CanAfford(Piece(EAAPieceType::DoorWall, 0, 0)));
+	TestEqual(TEXT("and why"), Why.ToString(), FString(TEXT("10 kg timber, 2 rods missing")));
+	TestEqual(TEXT("the wall stands and nothing is gone"), Poor.Everything(), Before);
+	Poor.Heat->PutGoods(Small, { { TEXT("timber"), 10.0 }, { TEXT("iron_rod"), 2.0 } });
+	TestTrue(TEXT("with just that it goes"), Poor.Economy->Build(Piece(EAAPieceType::DoorWall, 0, 0)) != 0);
+	FAAGoods Nothing;
+	Poor.Heat->GetStoreGoods(Small, Nothing);
+	TestTrue(TEXT("the store is empty"), Nothing.IsEmpty());
+	TestTrue(TEXT("back to a plain wall, from an empty store"), Poor.Economy->Build(Piece(EAAPieceType::Wall, 0, 0)) != 0);
+	TestEqual(TEXT("and the door's timber and rods are back"), Poor.GoodsOf(Small), FString(TEXT("10 kg timber, 2 rods")));
+
+	// Of two stores the near one lacks a rod: the far one pays, and has what comes back.
+	FRig Two;
+	const int32 Near = Two.AddStore(6, 0, { { TEXT("timber"), 60.0 } });
+	const int32 Far = Two.AddStore(20, 0, { { TEXT("brick"), 9.0 }, { TEXT("quicklime"), 9.0 } });
+	TestTrue(TEXT("a wall from the near one"), Two.Economy->Build(Piece(EAAPieceType::Wall, 0, 0)) != 0);
+	TestTrue(TEXT("bricks from the far one"), Two.Economy->Build(Piece(EAAPieceType::BrickWall, 0, 0)) != 0);
+	TestEqual(TEXT("the near one"), Two.GoodsOf(Near), FString(TEXT("12 kg timber")));
+	TestEqual(TEXT("the far one"), Two.GoodsOf(Far), FString(TEXT("48 kg timber, 5 bricks, 2.6 kg quicklime")));
+
+	// The station's own walls gave nobody anything: the new one costs its full price, and gives that back.
+	FRig Station;
+	Station.Pieces->PlaceFieldStation(FIntVector(-4, -4, 0));
+	const int32 Own = Station.Pieces->GetStationStore();
+	Station.Heat->PutGoods(Own, { { TEXT("timber"), 53.0 }, { TEXT("iron_rod"), 1.0 } });
+	const FAAPiece OldWall = *Station.Pieces->GetPieces().FindByPredicate([](const FAAPiece& Each) { return Each.Type == EAAPieceType::Wall; });
+	FAAPiece Vent = OldWall;
+	Vent.Type = EAAPieceType::WallVent;
+	TestEqual(TEXT("the full price"), Station.Economy->PlanPayment(Vent).Price.ToText().ToString(), FString(TEXT("53 kg timber, 1 rod")));
+	const int32 VentId = Station.Economy->Build(Vent);
+	FAAGoods Left;
+	Station.Heat->GetStoreGoods(Own, Left);
+	TestTrue(TEXT("paid, and nothing came back"), VentId != 0 && Left.IsEmpty());
+
+	// It is remembered through a save.
+	FString Error;
+	TestTrue(TEXT("saved and loaded"), Station.Saves->LoadFromString(Station.Saves->SaveToString(), Error));
+	TestEqual(TEXT("then a plain wall for it gives 5 kg and a rod back"), Station.Economy->PlanPayment(OldWall).GivenBack.ToText().ToString(), FString(TEXT("5 kg timber, 1 rod")));
+	TestTrue(TEXT("and it does"), Station.Economy->Build(OldWall) != 0 && Station.GoodsOf(Own) == TEXT("5 kg timber, 1 rod"));
+
+	// Beyond the reach of any store nothing changes hands.
+	FRig Away;
+	Away.AddStore(0, 0, Plenty);
+	Away.Pieces->PlacePiece(Piece(EAAPieceType::Wall, 50, 0));
+	Before = Away.Everything();
+	TestTrue(TEXT("no store near"), Away.Economy->Build(Piece(EAAPieceType::WallVent, 50, 0), &Why) == 0 && Why.ToString() == TEXT("No store within 40 m"));
+	TestEqual(TEXT("the wall stands"), Away.Everything(), Before);
+	return true;
+}
+
 #endif

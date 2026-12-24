@@ -211,6 +211,14 @@ namespace AABuild
 	/** Those that are never open: all without the door's or vent's, as one to four rectangles. */
 	ABOVEAMBIENT_API void GetClosedFaces(const FAAPiece& Piece, TArray<FAAFaceBox>& Out);
 
+	/**
+	 * Whether a piece goes in the place of another in one move: a wall of another kind for a wall that lies on
+	 * exactly the same faces, whichever way the two look, and a roof of another kind for a roof.
+	 */
+	ABOVEAMBIENT_API bool TakesPlaceOf(const FAAPiece& New, const FAAPiece& Old);
+	/** "in place of the timber wall", "in place of the timber walls". Empty for what never gives way. */
+	ABOVEAMBIENT_API FText InPlaceOfText(EAAPieceType Old, int32 Count = 1);
+
 	/** The hole for a door or vent, as a box in metres as thick as its wall or roof. False for a piece without one. */
 	ABOVEAMBIENT_API bool GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax);
 	/**

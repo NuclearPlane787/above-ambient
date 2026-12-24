@@ -1478,7 +1478,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 
 			// The surfaces, each noted at the cells it is seen from. That may be a machine's: one sees past it.
 			auto IsRoomZone = [](int32 Zone) { return Zone >= FirstRoomZone && Zone < FirstRoomZone + NumRoomZones; };
-			auto See = [&](const FIntVector& Cell, int32 Axis, bool bHigh, bool bFloor)
+			auto See = [&](const FIntVector& Cell, int32 Axis, bool bHigh, bool bFloor, int32 PieceId)
 			{
 				if (!InHere.ContainsCell(Cell))
 				{
@@ -1496,6 +1496,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 					Face.Axis = static_cast<uint8>(Axis);
 					Face.bHigh = bHigh;
 					Face.bFloor = bFloor;
+					Face.PieceId = PieceId;
 				}
 			};
 			for (const int32 Which : PiecesInChunk[Index])
@@ -1505,7 +1506,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 				{
 					const FAACellBox Box = ToSim(AABuild::GetCells(Piece));
 					ForEachCell(FIntVector(Box.Min.X, Box.Min.Y, Box.Max.Z), FIntVector(Box.Max.X, Box.Max.Y, Box.Max.Z + 1),
-						[&](const FIntVector& Above) { See(Above, 2, /*bHigh*/ false, /*bFloor*/ true); });
+						[&](const FIntVector& Above) { See(Above, 2, /*bHigh*/ false, /*bFloor*/ true, Piece.Id); });
 				}
 				else if (AABuild::IsMachine(Piece.Type))
 				{
@@ -1515,7 +1516,7 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 					{
 						if (!Heat.IsFoundation(Lowest - FIntVector(0, 0, 1)))
 						{
-							See(Lowest, 2, /*bHigh*/ false, /*bFloor*/ true);
+							See(Lowest, 2, /*bHigh*/ false, /*bFloor*/ true, Piece.Id);
 						}
 					});
 				}
@@ -1524,8 +1525,8 @@ const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const 
 					const FAACellBox Box = ToSim(Wall.Cells);
 					ForEachCell(Box.Min, Box.Max, [&](const FIntVector& Cell)
 					{
-						See(Cell, Wall.Axis, /*bHigh*/ false, /*bFloor*/ false);
-						See(Cell - UnitOf(Wall.Axis), Wall.Axis, /*bHigh*/ true, /*bFloor*/ false);
+						See(Cell, Wall.Axis, /*bHigh*/ false, /*bFloor*/ false, Piece.Id);
+						See(Cell - UnitOf(Wall.Axis), Wall.Axis, /*bHigh*/ true, /*bFloor*/ false, Piece.Id);
 					});
 				}
 			}

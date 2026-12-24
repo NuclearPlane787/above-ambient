@@ -58,8 +58,12 @@ public:
 	 * of a machine, a store, the board or each other (two walls may cross). A machine may stand right
 	 * against a wall on either side of it. Foundations lie on the ground, at z = 0; machines, stores and
 	 * the board stand on the ground or on foundations.
+	 *
+	 * A wall or roof of another kind in exactly the same place is not in the way: it gives way (FindReplaced).
 	 */
 	FText GetRefusal(const FAAPiece& Piece) const;
+	/** The wall or roof in whose place this piece would go, or null if the place is free or taken for good. */
+	const FAAPiece* FindReplaced(const FAAPiece& Piece) const;
 
 	/** Whether the piece may be placed. If not, OutReason (optional) gets the words of GetRefusal. */
 	bool CanPlace(const FAAPiece& Piece, FString* OutReason = nullptr) const;
@@ -70,7 +74,10 @@ public:
 	 */
 	double GetStandingHeight(const FAAPiece& Piece) const;
 
-	/** Places a piece if CanPlace allows it. Returns its id (1 and up), or 0 if it was refused. */
+	/**
+	 * Places a piece if CanPlace allows it. Returns its id (1 and up), or 0 if it was refused. A wall or roof
+	 * that gives way to it goes in the same move: the sim never sees a hole, and a warm room stays warm.
+	 */
 	int32 PlacePiece(const FAAPiece& Piece, FString* OutReason = nullptr);
 
 	bool RemovePiece(int32 Id);
@@ -189,7 +196,8 @@ private:
 	/** After each step of the sim: what it says about each machine becomes its frost, glow, speed and filling. */
 	void StepMachineLooks(double SimSeconds);
 	bool IsPieceOfType(int32 Id, EAAPieceType Type) const;
-	static FText GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others);
+	/** Without bGivesWay a wall is in the way of every other one, as in a saved game. */
+	static FText GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others, bool bGivesWay);
 	TSharedRef<FJsonObject> Save() const;
 	void Load(const FSavedPieces& Saved);
 

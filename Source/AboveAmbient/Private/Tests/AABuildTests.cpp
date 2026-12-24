@@ -4,6 +4,10 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AASaveSubsystem.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -257,7 +261,8 @@ bool FAABuildBlockedPlacementTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Wall, 4, 0, 0, 0), FString(TEXT("A wall is already there")));
 	TestFalse(TEXT("The same face, facing the other way, is blocked"), Fits(EAAPieceType::Wall, 4, 0, 0, 2));
 	TestFalse(TEXT("The same face, shifted one metre along, is blocked"), Fits(EAAPieceType::Wall, 4, 1, 0, 0));
-	TestFalse(TEXT("A door wall on the same face is blocked"), Fits(EAAPieceType::DoorWall, 4, 0, 0, 0));
+	TestTrue(TEXT("A door wall in exactly its place fits: the plain wall gives way"), Fits(EAAPieceType::DoorWall, 4, 0, 0, 0) && Fits(EAAPieceType::BrickWall, 4, 0, 0, 2));
+	TestFalse(TEXT("A door wall over a part of it is blocked"), Fits(EAAPieceType::DoorWall, 4, 1, 0, 0));
 	TestFalse(TEXT("The same face, overlapping in height, is blocked"), Fits(EAAPieceType::Wall, 4, 0, 2, 0));
 	TestTrue(TEXT("The next stretch of the same face fits"), Fits(EAAPieceType::Wall, 4, 4, 0, 0));
 	TestTrue(TEXT("Stacked on top fits"), Fits(EAAPieceType::Wall, 4, 0, 4, 0));
@@ -287,6 +292,7 @@ bool FAABuildBlockedPlacementTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("A roof through the bloomery is blocked"), Fits(EAAPieceType::Roof, 4, 0, 2));
 	TestFalse(TEXT("A second roof in the same place is blocked"), Fits(EAAPieceType::Roof, 0, 0, 4));
 	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Roof, 0, 0, 4), FString(TEXT("A roof is already there")));
+	TestTrue(TEXT("A roof with a vent in exactly its place fits: the plain roof gives way"), Fits(EAAPieceType::RoofVent, 0, 0, 4));
 	TestFalse(TEXT("A roof with a vent over part of it is blocked"), Fits(EAAPieceType::RoofVent, 3, 3, 4));
 	TestFalse(TEXT("A roof on the ground is blocked"), Fits(EAAPieceType::Roof, 20, 20, 0));
 	TestFalse(TEXT("A wall up through the middle of the roof is blocked"), Fits(EAAPieceType::Wall, 2, 0, 1, 0));
@@ -453,6 +459,113 @@ bool FAABuildToolTest::RunTest(const FString& Parameters)
 	World.Tick(2);
 	TestEqual(TEXT("Put away"), Tool->GetSlot(), 0);
 	TestEqual(TEXT("No ghost"), Tool->GetVisibleGhostParts(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABuildGivesWayTest, "AboveAmbient.Build.AWallGivesWayToAnotherKind", AATests::Flags)
+bool FAABuildGivesWayTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAASaveSubsystem* Saves = World->GetSubsystem<UAASaveSubsystem>();
+	if (!TestTrue(TEXT("Subsystems"), Build && Saves))
+	{
+		return false;
+	}
+	Build->SetVisualsEnabled(false);
+	TArray<FString> Changes;
+	Build->OnPieceChanged.AddLambda([&Changes](const FAAPiece& Piece, EAAPieceChange Change)
+	{
+		Changes.Add(FString::Printf(TEXT("%s %d"), Change == EAAPieceChange::Added ? TEXT("added") : Change == EAAPieceChange::Removed ? TEXT("removed") : TEXT("turned"), Piece.Id));
+	});
+
+	const EAAPieceType Walls[] = { EAAPieceType::Wall, EAAPieceType::DoorWall, EAAPieceType::BrickWall, EAAPieceType::WallVent };
+	const EAAPieceType Roofs[] = { EAAPieceType::Roof, EAAPieceType::RoofVent };
+	int32 Swaps = 0;
+	auto TryAll = [&](TConstArrayView<EAAPieceType> Types, const FIntVector& Origin, const FString& Refused)
+	{
+		for (const EAAPieceType Old : Types)
+		{
+			for (const EAAPieceType New : Types)
+			{
+				for (uint8 Turn = 0; Turn < 4; ++Turn)
+				{
+					const FString What = FString::Printf(TEXT("%s turned %d for %s: "), AABuild::TypeId(New), Turn, AABuild::TypeId(Old));
+					Build->RemoveAllPieces();
+					const int32 OldId = Build->PlacePiece(FAAPiece(Old, Origin, 0));
+					Build->SetDoorOpen(OldId, true);
+					const FAAPiece Piece(New, Origin, Turn);
+					const bool bWall = AABuild::IsWall(New);
+					const bool bAcross = bWall && (Turn & 1) != 0;  // another wall altogether: it meets the old one at its foot's end
+					const FAAPiece* Replaced = Build->FindReplaced(Piece);
+					Changes.Reset();
+					FString Why;
+					const int32 Id = Build->PlacePiece(Piece, &Why);
+					if (Old == New && !bAcross)
+					{
+						TestTrue(What + TEXT("the same kind is there already"), Id == 0 && Replaced == nullptr && Why == Refused && Changes.IsEmpty() && Build->FindPiece(OldId) != nullptr);
+						continue;
+					}
+					if (bAcross)
+					{
+						TestTrue(What + TEXT("stands beside it"), Id != 0 && Replaced == nullptr && Build->GetPieces().Num() == 2);
+						continue;
+					}
+					++Swaps;
+					const FAAPiece* Placed = Build->FindPiece(Id);
+					TestTrue(What + TEXT("it stands there alone, and shut"), Placed && Placed->Type == New && Placed->Origin == Origin && !Placed->bDoorOpen && Build->GetPieces().Num() == 1 && Id != OldId);
+					TestTrue(What + TEXT("in one move"), Changes == TArray<FString>({ FString::Printf(TEXT("removed %d"), OldId), FString::Printf(TEXT("added %d"), Id) }));
+					// A save holds the new one and nothing of the old.
+					FString Error;
+					TestTrue(What + TEXT("saved and loaded ") + Error, Saves->LoadFromString(Saves->SaveToString(), Error) && Build->GetPieces().Num() == 1 && Build->GetPieces()[0].Type == New);
+				}
+			}
+		}
+	};
+	TryAll(Walls, FIntVector(3, -2, 0), TEXT("A wall is already there"));
+	TryAll(Roofs, FIntVector(3, -2, 4), TEXT("A roof is already there"));
+	TestEqual(TEXT("Every pair, looking both ways"), Swaps, 4 * 3 * 2 + 2 * 4);
+
+	// Only what lies on exactly the same faces gives way, and nothing gives way to a piece that something else stops.
+	Build->RemoveAllPieces();
+	const int32 Wall = Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(0, 0, 0), 0));
+	Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(8, 0, 0), 0));
+	Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(8, 4, 0), 0));
+	for (const FIntVector& Off : { FIntVector(0, 1, 0), FIntVector(0, -3, 0), FIntVector(0, 0, 1), FIntVector(8, 2, 0) })
+	{
+		FString Why;
+		TestTrue(FString::Printf(TEXT("%s over a part of a wall"), *Off.ToString()), Build->PlacePiece(FAAPiece(EAAPieceType::BrickWall, Off, 0), &Why) == 0 && Why == TEXT("A wall is already there"));
+	}
+	TestTrue(TEXT("A door for a roof, a roof for a wall, a press for a wall: no"), Build->FindReplaced(FAAPiece(EAAPieceType::Roof, FIntVector(0, 0, 0))) == nullptr
+		&& Build->FindReplaced(FAAPiece(EAAPieceType::Press, FIntVector(0, 0, 0))) == nullptr && Build->FindReplaced(FAAPiece(EAAPieceType::Count, FIntVector(0, 0, 0))) == nullptr);
+	TestTrue(TEXT("The wall still stands"), Build->FindPiece(Wall) != nullptr && Build->GetPieces().Num() == 3);
+
+	// Two walls in one place are a damaged save, whatever their kinds.
+	Build->RemoveAllPieces();
+	Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(0, 0, 0), 0));
+	Build->PlacePiece(FAAPiece(EAAPieceType::BrickWall, FIntVector(0, 4, 0), 0));
+	const FString Good = Saves->SaveToString();
+	FString Error;
+	TSharedPtr<FJsonObject> Root;
+	FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Good), Root);
+	const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+	const TSharedPtr<FJsonObject>* Section = nullptr;
+	if (TestTrue(TEXT("The list of pieces"), Root.IsValid() && Root->TryGetObjectField(TEXT("pieces"), Section) && (*Section)->TryGetArrayField(TEXT("list"), List) && List->Num() == 2))
+	{
+		const TSharedPtr<FJsonObject> First = (*List)[0]->AsObject();
+		const TSharedPtr<FJsonObject> Second = (*List)[1]->AsObject();
+		for (const auto& Field : First->Values)
+		{
+			if (FString(Field.Key) != TEXT("id") && FString(Field.Key) != TEXT("type"))
+			{
+				Second->SetField(FString(Field.Key), Field.Value);
+			}
+		}
+		FString Text;
+		FJsonSerializer::Serialize(Root.ToSharedRef(), TJsonWriterFactory<>::Create(&Text));
+		TestTrue(TEXT("Two in one place don't load: ") + Error, !Saves->LoadFromString(Text, Error) && Error.Contains(TEXT("A wall is already there")));
+		TestTrue(TEXT("Side by side they do"), Saves->LoadFromString(Good, Error) && Build->GetPieces().Num() == 2);
+	}
 	return true;
 }
 

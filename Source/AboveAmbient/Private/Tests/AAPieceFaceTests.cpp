@@ -174,6 +174,7 @@ bool FAAPiecePlacingRulesTest::RunTest(const FString& Parameters)
 	FRandomStream Random(4004);
 	int32 Asked = 0;
 	int32 Refused = 0;
+	int32 GaveWay = 0;
 	int32 Wrong = 0;
 	for (int32 Round = 0; Round < 12; ++Round)
 	{
@@ -194,6 +195,12 @@ bool FAAPiecePlacingRulesTest::RunTest(const FString& Parameters)
 				const bool bOtherOnFaces = AABuild::IsWall(Other.Type) || AABuild::IsRoof(Other.Type);
 				if (bOnFaces && bOtherOnFaces)
 				{
+					const TSet<FFace> OtherFaces = FaceSet(AABuild::GetFaces(Other));
+					if (Piece.Type != Other.Type && Faces.Num() == OtherFaces.Num() && Faces.Includes(OtherFaces))
+					{
+						++GaveWay;
+						continue;  // one of another kind in exactly the same place gives way
+					}
 					bExpected &= Faces.Intersect(FaceSet(AABuild::GetFaces(Other))).Num() == 0;
 					if (AABuild::IsRoof(Piece.Type) != AABuild::IsRoof(Other.Type))
 					{
@@ -234,9 +241,9 @@ bool FAAPiecePlacingRulesTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
-	AddInfo(FString::Printf(TEXT("%d random pieces asked for, %d refused"), Asked, Refused));
+	AddInfo(FString::Printf(TEXT("%d random pieces asked for, %d refused, %d in the place of another"), Asked, Refused, GaveWay));
 	TestEqual(TEXT("answers that differ from the rules written out"), Wrong, 0);
-	TestTrue(TEXT("both answers came often"), Refused > 200 && Asked - Refused > 200);
+	TestTrue(TEXT("both answers came often"), Refused > 200 && Asked - Refused > 200 && GaveWay > 5);
 	return true;
 }
 

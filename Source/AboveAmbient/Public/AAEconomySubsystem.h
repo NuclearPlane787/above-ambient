@@ -17,7 +17,14 @@ struct FAAPayment
 	bool bPossible = false;
 	/** The machine waits in its crate: nothing is taken from a store. */
 	bool bFromCrate = false;
+	/** What is to be paid. Where a wall or roof gives way, what that one gives back is taken off. */
 	FAAGoods Price;
+	/** The wall or roof in whose place it goes; 0 if the place is free. */
+	int32 ReplacedId = 0;
+	/** What is left over of what that one gives back. */
+	FAAGoods GivenBack;
+	/** Sets both from one list, in which negative quantities are given back. */
+	void SetBalance(const FAAGoods& Rest);
 	/** The store that pays. If none can, the one that lacks least; 0 if none is within reach. */
 	int32 StoreId = 0;
 	/** What that store lacks. */
@@ -90,12 +97,17 @@ public:
 	 * that come before this one.
 	 */
 	FAAPayment PlanPayment(EAAPieceType Type, const FVector& GridMetres, const TMap<int32, FAAGoods>* Promised = nullptr) const;
+	/** The same for a piece in its place. If a wall or roof gives way to it there, the price is the difference. */
+	FAAPayment PlanPayment(const FAAPiece& Piece, const TMap<int32, FAAGoods>* Promised = nullptr) const;
 	/** What removing a piece would give back. Changes nothing. */
 	FAARefund PlanRefund(int32 PieceId) const;
 
 	/** Whether the piece could be paid for where it stands. If not, OutWhy says what is missing. */
 	bool CanAfford(const FAAPiece& Piece, FText* OutWhy = nullptr) const;
-	/** Pays for a piece and places it. Returns its id, or 0 (nothing paid) with the reason. */
+	/**
+	 * Pays for a piece and places it. Returns its id, or 0 (nothing paid) with the reason. A wall or roof that
+	 * gives way to it goes in the same move, and what it gives back counts towards the price.
+	 */
 	int32 Build(const FAAPiece& Piece, FText* OutWhy = nullptr);
 	/** Removes a piece and gives back what was paid and everything that was in it. False, with the reason, if that can't be done. */
 	bool Remove(int32 PieceId, FText* OutWhy = nullptr);
@@ -114,6 +126,8 @@ public:
 private:
 	/** The stores within reach of a place, nearest first. */
 	TArray<int32> StoresNear(const FVector& GridMetres, int32 ExceptId = 0) const;
+	/** Finds the store that pays the plan's price, or says what is missing. */
+	void FindPayer(FAAPayment& Plan, const FVector& GridMetres, const TMap<int32, FAAGoods>* Promised) const;
 	/** What lies inside a machine and must come back when it is removed. */
 	FAAGoods GoodsInside(int32 PieceId) const;
 

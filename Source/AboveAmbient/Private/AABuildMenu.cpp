@@ -427,8 +427,8 @@ namespace AAToolLine
 		Row.Add({ Does, FAAHudPainter::Dim(), false, false, 22.0 });
 	}
 
-	/** What a number of pieces cost, each good with what the store has of it: "48 of 1,000 kg timber"; in red "27 bricks (6 there)". */
-	void AddCost(FRow& Row, const UWorld* World, const FAAPayment& Payment, EAAPieceType Type, int32 Pieces)
+	/** What it costs, each good with what the store has of it: "48 of 1,000 kg timber"; in red "27 bricks (6 there)". Then what comes back. */
+	void AddCost(FRow& Row, const UWorld* World, const FAAPayment& Payment, EAAPieceType Type)
 	{
 		if (Payment.bFromCrate)
 		{
@@ -438,7 +438,7 @@ namespace AAToolLine
 		const UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
 		for (const FAAGoodsLine& Line : Payment.Price.Lines)
 		{
-			const double Asked = Line.Quantity * Pieces;
+			const double Asked = Line.Quantity;
 			if (Payment.StoreId == 0)
 			{
 				Row.Add({ AAGoods::AmountText(Line.Item, Asked), FAAHudPainter::Ink(), false, false, 18.0 });
@@ -454,6 +454,10 @@ namespace AAToolLine
 			{
 				Row.Add({ AAGoods::AmountOfText(Line.Item, Asked, There), FAAHudPainter::Ink(), false, false, 18.0 });
 			}
+		}
+		if (!Payment.GivenBack.IsEmpty())
+		{
+			Row.Add({ FText::Format(NSLOCTEXT("AboveAmbient", "Tool_GivesBack", "gives back {0}"), Payment.GivenBack.ToText()), FAAHudPainter::Good() });
 		}
 	}
 
@@ -525,7 +529,11 @@ namespace AAToolLine
 			const int32 More = Tool.GetRow().Num();
 			Main.Add({ More > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Tool_More", "{0} more: {1}"), More, AABuild::DisplayName(Type)) : AABuild::DisplayName(Type),
 				FAAHudPainter::Ink(), true, false, 18.0 });
-			AddCost(Main, World, Tool.GetPayment(), Type, FMath::Max(1, More));
+			if (!Tool.GetRemark().IsEmpty())
+			{
+				Main.Add({ Tool.GetRemark(), FAAHudPainter::Accent(), false, false, 18.0 });
+			}
+			AddCost(Main, World, Tool.GetCost(), Type);
 			if (More > 0)
 			{
 				Keys.Add({ More == 1 ? NSLOCTEXT("AboveAmbient", "Tool_LetGoOne", "Letting go of the button builds it") : NSLOCTEXT("AboveAmbient", "Tool_LetGo", "Letting go of the button builds them"),

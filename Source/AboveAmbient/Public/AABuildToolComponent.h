@@ -82,8 +82,9 @@ public:
 
 	/**
 	 * Works out the rest of the row that PrimaryAction began, up to where the ray points: every place in the
-	 * line that is free, as far as the goods go. TickComponent calls it while the button stays down. If the
-	 * ray points nowhere useful, the row stays as it was.
+	 * line that is free, as far as the goods go. If the first piece took the place of a wall, the row takes
+	 * that of the others of its kind too, but of no other: no door goes by the way. TickComponent calls it
+	 * while the button stays down. If the ray points nowhere useful, the row stays as it was.
 	 */
 	void ContinueRow(const FVector& Start, const FVector& Direction);
 	/** Builds the row as it was shown last. Returns the number of pieces. */
@@ -106,6 +107,10 @@ public:
 	bool IsOnLastPlaced() const { return bHasCandidate && LastPlaced.Id != 0; }
 	/** How the piece in the hand is paid for: where it would stand, or if there is no place, where the player is. */
 	const FAAPayment& GetPayment() const { return Payment; }
+	/** What the row costs all together, or without a row the piece in the hand. */
+	const FAAPayment& GetCost() const { return Row.Num() > 0 ? RowCost : Payment; }
+	/** What is worth knowing about the place though it stops nobody: "in place of the timber wall". Empty if there is nothing. */
+	const FText& GetRemark() const { return Remark; }
 
 	/** Id of the piece the remover points at, or 0. */
 	int32 GetRemoveTargetId() const { return RemoveTargetId; }
@@ -128,8 +133,8 @@ public:
 	 * Snapping: where a piece of this type goes when the crosshair hits a surface at HitPointCm with the
 	 * given normal. Everything lands on the 1 m grid. Returns false if no placement makes sense.
 	 *  - A foundation is centred on the crosshair; near another one it goes on in its rows.
-	 *  - A wall aimed at a foundation takes its nearest edge and faces outwards; elsewhere it lies on the
-	 *    nearest grid line across the direction given by Rotation.
+	 *  - A wall aimed at a foundation takes its nearest edge and faces outwards; aimed at a wall it takes that
+	 *    one's place; elsewhere it lies on the nearest grid line across the direction given by Rotation.
 	 *  - A roof goes over the foundation that is aimed at, at the top of the walls around it.
 	 *  - A machine or store stands with its middle under the crosshair, or right against the wall or
 	 *    machine that is aimed at.
@@ -174,6 +179,7 @@ private:
 	bool bCandidateValid = false;
 	FAAPiece Candidate;
 	FString BlockedReason;
+	FText Remark;
 	FAAPayment Payment;
 	/** The piece placed last, until the crosshair leaves its place. Its id is 0 if there is none. */
 	FAAPiece LastPlaced;
@@ -184,8 +190,11 @@ private:
 	bool bRow = false;
 	FAAPiece RowFirst;
 	TArray<FAAPiece> Row;
+	FAAPayment RowCost;
 	/** The first piece stands at a foundation: so must the others. */
 	bool bRowOnFoundation = false;
+	/** The kind of wall or roof whose place the first piece took: the others may too. Count if its place was free. */
+	EAAPieceType RowReplaces = EAAPieceType::Count;
 	/** How long the button has been down. */
 	double RowSeconds = 0.0;
 
