@@ -5,16 +5,17 @@
 #   package.ps1 -SkipCheck     does not run the game: it is put in place unchecked
 # What it does: builds Content/Machines if it is empty (Art/machines/build.ps1 -Unreal), builds the editor and
 # the game, cooks and stages a Development Win64 game into Saved\PackageNext with the engine's own BuildCookRun,
-# puts it in the place of the one before, and runs input-check.ps1 in it (offscreen): the keys, the picture, the
-# log, and whether every asset and plain file of the project is there. If that fails, the one before comes back
-# and the new one stays in Saved\PackageNext\Windows for a look. It is checked in its place and not before,
-# because the graphics driver keeps its compiled shaders by the program's path: so the first start by a person
-# is a quick one.
+# puts it in the place of the one before, and checks it there: input-check.ps1 (the keys, the picture, the log, and
+# whether every asset and plain file of the project is in it) and window-check.ps1 (its window, and Alt+F4). If
+# that fails, the one before comes back and the new one stays in Saved\PackageNext\Windows for a look. It is
+# checked in its place and not before, because the graphics driver keeps its compiled shaders by the program's
+# path: so the first start by a person is a quick one.
 # Which maps, folders and plain files go in: [/Script/UnrealEd.ProjectPackagingSettings] in Config/DefaultGame.ini.
 # A game that people start keeps its saves, settings and log in %LOCALAPPDATA%\AboveAmbient\Saved, so a new
 # package leaves them alone. Harness runs of it (-Exe) keep theirs in Tools/harness/out/packaged-user.
 # It refuses to run while another package.ps1 or a packaged game of this checkout is running.
-# Logs: Tools/harness/out/package.log and out/package-uat/ (cooking and staging), out/capture-ue.log (the game).
+# Logs: Tools/harness/out/package.log and out/package-uat/ (cooking and staging), out/capture-ue.log and
+# out/window-ue.log (the game).
 # Time cap: -TimeoutSec for cooking and staging; the scripts it calls have their own.
 # Exit code 0 only if the game is in place and passed.
 param(
@@ -169,6 +170,8 @@ if ($SkipCheck) {
     $looked = Select-String -Path (Join-Path $AAOutDir 'capture-ue.log') -Pattern 'AAContent: (looked for .*)' | Select-Object -First 1
     if (-not $looked) { Stop-AAHarness "the game did not look for its content. $(Restore-AAOldGame)" }
     Write-Host "  $($looked.Matches[0].Groups[1].Value)"
+    Invoke-AAStep 'Checking its window' (Join-Path $AAHarnessDir 'window-check.ps1') @('-Exe', $exe) `
+        "^(Window and map|'.* at |Alt\+F4|WINDOW OK)" { Restore-AAOldGame }
 }
 if (Test-Path $oldGame) { Move-AAFolder $oldGame $nextGame }   # the next run clears it away before it stages
 

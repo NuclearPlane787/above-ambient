@@ -248,12 +248,22 @@ function Enter-AAPackageLock {
 # Who has the lock, for a message.
 function Get-AAPackageLockHolder {
     $shared = Enter-AAPackageLock
-    if ($shared) { $shared.Dispose(); return 'the harness is running the packaged game (capture.ps1, input-check.ps1 or perf.ps1 with -Exe)' }
+    if ($shared) { $shared.Dispose(); return 'the harness is running the packaged game (window-check.ps1, or another check with -Exe)' }
     try {
         $file = [System.IO.File]::Open($AAPackageLockFile, 'Open', 'Read', 'ReadWrite')
         try { $text = (New-Object System.IO.StreamReader($file)).ReadToEnd() } finally { $file.Dispose() }
     } catch { $text = 'it has just ended' }
     return "another package.ps1 is at work here ($text)"
+}
+
+# For a harness run of a packaged game: takes the lock together with other such runs, or stops if package.ps1 is
+# at work. Keep the result in a variable. package.ps1 itself holds the lock for the runs that it starts.
+function Enter-AAPackageRun {
+    param([string]$Exe)
+    if ($env:AA_PACKAGE_LOCK -eq $AARepoRoot -or -not $Exe.StartsWith($AAPackageDir + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $null }
+    $shared = Enter-AAPackageLock
+    if (-not $shared) { Stop-AAHarness "$(Get-AAPackageLockHolder). Wait until it has finished." }
+    return $shared
 }
 
 # The games that run from a folder, no matter who started them.

@@ -47,11 +47,7 @@ $gameLog = Join-Path $AAOutDir 'capture-ue.log'
 if ($Exe) {
     $Exe = [System.IO.Path]::GetFullPath($Exe)
     if (-not (Test-Path $Exe)) { Stop-AAHarness "no such program: $Exe (package.ps1 makes Saved\Package\AboveAmbient.exe)" }
-    # Nobody may replace the package while it runs; package.ps1 itself holds the lock for the runs it starts.
-    if ($env:AA_PACKAGE_LOCK -ne $AARepoRoot -and $Exe.StartsWith($AAPackageDir, [System.StringComparison]::OrdinalIgnoreCase)) {
-        $packageLock = Enter-AAPackageLock
-        if (-not $packageLock) { Stop-AAHarness "$(Get-AAPackageLockHolder). Wait until it has finished." }
-    }
+    $packageLock = Enter-AAPackageRun $Exe   # nobody may replace the package while it runs
     $program = $Exe
     $start   = $mapPath + ' -UserDir="' + (Join-Path $AAOutDir 'packaged-user').Replace('\', '/') + '/"'
 } else {

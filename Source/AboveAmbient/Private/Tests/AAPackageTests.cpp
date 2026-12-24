@@ -206,6 +206,10 @@ bool FAAFrameRateLimitTest::RunTest(const FString& Parameters)
 
 	UAAGameUserSettings* Settings = GEngine ? Cast<UAAGameUserSettings>(GEngine->GetGameUserSettings()) : nullptr;
 	TestNotNull(TEXT("The engine uses the game's own class of user settings"), Settings);
+	if (Settings)
+	{
+		TestEqual(TEXT("The limit of this very process is in force, as in every editor and game"), GEngine->GetMaxFPS(), Settings->GetEffectiveFrameRateLimit());
+	}
 
 	// A player's own limit is in a file that the engine writes anew when it saves settings.
 	TArray<FString> KeptSections;
