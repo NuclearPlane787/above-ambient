@@ -194,8 +194,10 @@ several times within one frame. The card's own time stays the same. **With a lim
 | limit of 200 frames a second | 5.1 ms | 5.2 ms |
 | limit of 120 frames a second | 8.3 ms | 8.4 ms |
 
-So the game should have a limit or vertical sync switched on. What makes the processor need the card at those
-moments I did not find. The valley map without machines has no such frames (worst 4.5 ms).
+So the game should have a limit or vertical sync switched on. The slow frames come with Nanite: with `r.Nanite 0`
+the worst takes 4.8 ms. Without virtual shadow maps, without Lumen, or with one of five parts of Nanite off
+(streaming, async drawing and others) they stay. I did not find out more. The valley map without machines has none (worst
+4.5 ms).
 
 **RTX 3060, an estimate:** with the factor of 3 to 4 from A01's report this gives 10 to 15 ms of GPU time,
 inside 16.7 ms, but without valley, hut and field in the picture. Nobody measured it on such a card.
@@ -239,13 +241,16 @@ They show size, outline and ports; details and movements are only as far as the 
 
 ![The eighteen items](A02/items.jpg)
 
-Every item in `Data/items.json` has a model now: the seventeen A01 names, and slag. They have 42 to 470
+Every item in `Data/items.json` has a model now: the seventeen A01 names, and slag. They have 42 to 496
 triangles. A heap is what one metre of a full belt carries, 20 l; of parts it is one piece, as large as the
 simulation counts it. Each lies along the belt with the middle of its foot at the origin, so a belt can carry
-and turn it. Heat 1 is as hot as this thing ever gets: a bloom glows white, a brick dark red.
+and turn it. Heat 1 is as hot as this thing ever gets: a bloom glows yellow, a brick only orange, and timber,
+clay, frame and coil do not glow.
 
-**A fresh agent named 18 of 18 at the first guess**, 45 to 95 % sure. An earlier one had 16 of 18; it took
-charcoal for coal and slag for coke, so I made those two anew. Least sure now: bloom and slag 45 %, clay and frame 55 %.
+**A fresh agent named 18 of 18 at the first guess**, 50 to 95 % sure. It was the third one. The first had 16: it
+took charcoal for coal and slag for coke. The second had all 18, but mixed up the two ores, saw shells in the slag
+and called the bloom the worst made. Each time I repaired what it said. What the third one still minds: limestone
+looks like folded paper, and quicklime is close to it; rod and bar differ only in thickness.
 
 In Unreal, ore lies on both belts of the working line, as the picture above shows. A model of its own for each
 thing on a belt is dear for small parts: one metre of a full belt holds about 150 rods (see question 12).
