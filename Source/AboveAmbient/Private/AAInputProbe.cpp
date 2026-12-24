@@ -1,5 +1,6 @@
 #include "AAInputProbe.h"
 
+#include "AABuildMenu.h"
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
 #include "AAEconomySubsystem.h"
@@ -39,14 +40,6 @@
 // Not an unnamed namespace: several files are compiled as one, and names in it would be in each other's way.
 namespace AAInputProbeParts
 {
-	/**
-	 * What is still to be checked, and what it waits for (spec 004). input-check.ps1 shows the list. Whoever
-	 * brings one of these in writes its check here and takes the line out.
-	 */
-	const TCHAR* const StillToCheck[] = {
-		TEXT("the key of a tile and a click on a tile take that piece into the hand, and no number picks a tool behind the window (AABuildMenu.cpp)"),
-	};
-
 	constexpr double MaxProbeSeconds = 120.0;
 	/** A step that waits for something waits no longer than this. */
 	constexpr double MaxUntilSeconds = 3.0;
@@ -390,6 +383,7 @@ namespace AAInputProbeParts
 			AddWalking();
 			AddTools();
 			AddWindows();
+			AddTiles();
 			AddUsing();
 			AddMachineWindow();
 			AddRow();
@@ -602,6 +596,9 @@ namespace AAInputProbeParts
 			Tap(EKeys::Q);
 			CheckClosed(TEXT("B, then Q"));
 			Tap(EKeys::B);
+			Tap(EKeys::E);
+			CheckClosed(TEXT("B, then E"));
+			Tap(EKeys::B);
 			Mouse(FIntPoint(-4000, 0), 5);  // to the left edge of the screen
 			Tap(EKeys::LeftMouseButton);
 			CheckClosed(TEXT("B, then a click beside"));
@@ -631,6 +628,45 @@ namespace AAInputProbeParts
 				Saw = FString::Printf(TEXT("the box for developers is %s, %s, %s"), Word(bBoxBefore), Word(bBoxBetween), Word(ShowsBox()));
 				return bBoxBetween != bBoxBefore && ShowsBox() == bBoxBefore;
 			});
+		}
+
+		/** Every tile of the build menu puts its piece into the hand and closes the menu, by its key and by a click. */
+		void AddTiles()
+		{
+			FVector2D Pixels(1920.0, 1080.0);
+			GEngine->GameViewport->GetViewportSize(Pixels);
+			const FAABuildMenuLayout Layout(1080.0 * Pixels.X / FMath::Max(1.0, Pixels.Y));
+			auto Look = [this](const FAABuildMenuLayout::FTile& Tile, FString* OutTook, FString* OutWrong)
+			{
+				Do([this, Tile, OutTook, OutWrong]()
+				{
+					const bool bRemover = Tile.Type == EAAPieceType::Count;
+					const FString Name = Tile.Key.GetDisplayName(false).ToString() + TEXT(" ") + (bRemover ? FString(TEXT("remover")) : AABuild::DisplayName(Tile.Type).ToString().ToLower());
+					const bool bRight = !Windows().IsOpen() && Tool()->IsRemoving() == bRemover && (bRemover || Tool()->GetSelected() == Tile.Type);
+					FString& List = bRight ? *OutTook : *OutWrong;
+					List += (List.IsEmpty() ? TEXT("") : TEXT(", ")) + Name;
+				});
+				Tap(EKeys::Q);
+			};
+			for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+			{
+				Tap(EKeys::B);
+				Tap(Tile.Key);
+				Look(Tile, &TookByKey, &WrongByKey);
+				Tap(EKeys::B);
+				ClickAt([Middle = Tile.Box.GetCenter()](FVector2D& Out) { Out = Middle; return true; });
+				Look(Tile, &TookByClick, &WrongByClick);
+			}
+			auto CheckTiles = [this](const TCHAR* Name, const FString* Took, const FString* Wrong)
+			{
+				Check(Name, [Took, Wrong](FString& Saw)
+				{
+					Saw = (Took->IsEmpty() ? FString(TEXT("none")) : *Took) + (Wrong->IsEmpty() ? FString() : TEXT("; NOT ") + *Wrong);
+					return !Took->IsEmpty() && Wrong->IsEmpty();
+				});
+			};
+			CheckTiles(TEXT("B, then the key of each tile"), &TookByKey, &WrongByKey);
+			CheckTiles(TEXT("B, then a click on each tile"), &TookByClick, &WrongByClick);
 		}
 
 		/** Pieces to try E on, north of where the game begins, where nothing else stands. */
@@ -924,17 +960,11 @@ namespace AAInputProbeParts
 					UE_LOG(LogAboveAmbient, Error, TEXT("AAInput: FAILED %s: %s"), *Result.Name, *Result.Saw);
 				}
 			}
-			TArray<TSharedPtr<FJsonValue>> Missing;
-			for (const TCHAR* Text : StillToCheck)
-			{
-				Missing.Add(MakeShared<FJsonValueString>(Text));
-			}
 			Root->SetBoolField(TEXT("ok"), bOk);
 			Root->SetStringField(TEXT("problem"), Problem);
 			Root->SetNumberField(TEXT("frame_rate_limit"), Limit);
 			Root->SetNumberField(TEXT("frames_per_second"), FramesPerSecond);
 			Root->SetArrayField(TEXT("checks"), Checks);
-			Root->SetArrayField(TEXT("still_to_check"), Missing);
 			FString Json;
 			FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Json));
 			FFileHelper::SaveStringToFile(Json, *OutPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
@@ -998,6 +1028,10 @@ namespace AAInputProbeParts
 		TArray<TPair<FString, FString>> WholeSaved;
 		TArray<TPair<FString, FString>> WholeChanged;
 		FString TextSaved;
+		FString TookByKey;
+		FString WrongByKey;
+		FString TookByClick;
+		FString WrongByClick;
 		int32 PressId = 0;
 		int32 StoreId = 0;
 		FString WordsBetween;

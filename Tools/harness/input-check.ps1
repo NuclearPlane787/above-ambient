@@ -2,17 +2,21 @@
 #   input-check.ps1
 #   input-check.ps1 -Exe C:\...\Saved\Package\AboveAmbient.exe     the same in a packaged game
 # The game presses its own keys (AAInputProbe.cpp) and says what each did, one line for each:
-#   walking (W, S, A, D, Shift), looking, jumping, the visor (V), the tools (1 to 7, R, click, Q);
-#   the build menu (B), closed by B, Escape, Q and a click beside, and with it open W still walks and the mouse
-#   moves only its cursor; E at a door, a wall's vent, a roof's vent, a press, a store and the notice board;
-#   F held and let go; F6, changes, F7 and everything stands as before; H, if the game has it.
+#   walking (W, S, A, D, Shift), looking, jumping, the visor (V), the tools (1 to 7, R, click, Q), and a row of
+#   three foundations with the button held down;
+#   the build menu (B): each tile by its key and by a click; closed by B, E, Escape, Q and a click beside; with it
+#   open W still walks and the mouse moves only its cursor;
+#   E at a door, a wall's vent, a roof's vent, a press, a store and the notice board; what the press is to make, by
+#   key and by click, and its switch; the list of keys (H) and the box for developers (F3);
+#   F held and let go, and F held while a machine stops;
+#   F6, then every part of the game changed, then F7, and everything is as before.
 # The events go in where the messages of Windows do, so Slate, the viewport, the engine's loop, Enhanced Input, the
 # key mapping and the bindings are the real ones; nothing reaches the desktop. It also checks that the engine keeps
-# to the frame-rate limit of the settings. A key of the game that the check doesn't know makes it fail; what is known
-# to have no check yet is listed at the end. -GameArgs: more switches.
+# to the frame-rate limit of the settings. A key of the game that nobody has written a check for makes it fail.
+# -GameArgs: more switches.
 # Result: Tools/harness/out/input.json. Exit code 0 only if every key did its job. The quick save
 # of this run goes to Tools/harness/out/input-quicksave.json, not to the player's own file.
-# Caps: the game's sequence stops after 90 s; 20,000 frames; -TimeoutSec.
+# Caps: the game's sequence stops after 120 s; 20,000 frames; -TimeoutSec.
 param(
     [string]$Map = 'Valley',
     [string]$Exe = '',
@@ -41,10 +45,6 @@ $result = [System.IO.File]::ReadAllText($json) | ConvertFrom-Json
 Write-Host ''
 foreach ($check in $result.checks) {
     Write-Host ('{0,-5} {1,-42} {2}' -f $(if ($check.ok) { 'ok' } else { 'FAIL' }), $check.name, $check.saw)
-}
-if (@($result.still_to_check).Count -gt 0) {
-    Write-Host 'Not checked yet:'
-    foreach ($line in $result.still_to_check) { Write-Host "  - $line" }
 }
 Write-Host ("Frame rate:            {0:N0} a second, limit {1:N0} (0 = none)" -f $result.frames_per_second, $result.frame_rate_limit)
 if (-not $result.ok) {
