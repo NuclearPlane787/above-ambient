@@ -417,11 +417,11 @@ void AAAHUD::DrawDeveloperBox(FAAHudPainter& Painter)
 	BuildReadout(Lines);
 	constexpr double RowHeight = 21.0;
 	const double H = RowHeight * Lines.Num() + 16.0;
-	const double Y = 1080.0 - 24.0 - H;
-	Painter.Box(24.0, Y, 200.0, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
+	const double Y = Painter.Height() - 20.0 - H;
+	Painter.Box(20.0, Y, 200.0, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
 	for (int32 Index = 0; Index < Lines.Num(); ++Index)
 	{
-		Painter.TextIn(36.0, Y + 8.0 + RowHeight * Index, 178.0, FText::FromString(Lines[Index]), 15.0, FAAHudPainter::Ink());
+		Painter.TextIn(32.0, Y + 8.0 + RowHeight * Index, 178.0, FText::FromString(Lines[Index]), 15.0, FAAHudPainter::Ink());
 	}
 }
 
@@ -436,7 +436,7 @@ void AAAHUD::DrawVisorScale(FAAHudPainter& Painter, const AAAPlayerController& C
 	constexpr double W = 166.0;
 	constexpr double BarHeight = 300.0;
 	constexpr double BarWidth = 22.0;
-	const double X = Painter.Width() - 24.0 - W;
+	const double X = Painter.Width() - 20.0 - W;
 	constexpr double Top = 540.0 - BarHeight * 0.5;
 	const double BarX = X + 88.0;
 	Painter.Box(X, Top - 18.0, W, BarHeight + 36.0, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));

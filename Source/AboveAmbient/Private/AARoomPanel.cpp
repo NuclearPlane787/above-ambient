@@ -131,7 +131,7 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 		}
 	}
 	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + (View.Openings > 0 ? 24.0 : 0.0) + 8.0 : 0.0);
-	const double X = Painter.Width() - 24.0 - W;
+	const double X = Painter.Width() - 20.0 - W;
 	constexpr double Y = 20.0;
 	Painter.Box(X, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
 
