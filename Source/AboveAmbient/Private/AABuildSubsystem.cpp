@@ -263,6 +263,39 @@ int32 UAABuildSubsystem::CountPieces(EAAPieceType Type) const
 	return Count;
 }
 
+namespace
+{
+	/** Where a ray comes into a box, if it does so within MaxT: 0 for one that starts inside. */
+	bool FindRayInBox(const FVector& Start, const FVector& Direction, const FVector& Min, const FVector& Max, double MaxT, double& OutT)
+	{
+		double TNear = 0.0;
+		double TFar = MaxT;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			const double S = Start[Axis];
+			const double D = Direction[Axis];
+			if (FMath::Abs(D) < 1.0e-12)
+			{
+				if (S < Min[Axis] || S > Max[Axis])
+				{
+					return false;
+				}
+				continue;
+			}
+			const double T0 = (Min[Axis] - S) / D;
+			const double T1 = (Max[Axis] - S) / D;
+			TNear = FMath::Max(TNear, FMath::Min(T0, T1));
+			TFar = FMath::Min(TFar, FMath::Max(T0, T1));
+			if (TNear > TFar)
+			{
+				return false;
+			}
+		}
+		OutT = TNear;
+		return true;
+	}
+}
+
 int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDirection, double MaxDistance, double* OutDistance, bool bDoorwaysCount) const
 {
 	const FVector Direction = RayDirection.GetSafeNormal();
@@ -273,65 +306,59 @@ int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDi
 	const FVector Start = AABuild::WorldToGrid(RayStart);
 	const double MaxMetres = MaxDistance / AABuild::CellCm;
 
-	int32 BestId = 0;
-	double BestT = MaxMetres;
+	// What one sees, by the shapes.
+	int32 SeenId = 0;
+	double SeenT = MaxMetres;
+	bool bSeenIsThing = false;  // a machine, a store, the board, a door or a vent: not a bare wall, roof or floor
+	// And the first machine, store or board through whose cells the ray goes.
+	int32 CellsId = 0;
+	double CellsT = MaxMetres;
+
 	TArray<FAAPiecePart> Parts;
 	for (const FAAPiece& Piece : Pieces)
 	{
-		AABuild::GetParts(Piece, Parts);
-		if (bDoorwaysCount && AABuild::HasOpening(Piece.Type))
+		// This runs in every frame, and nearly every piece is nowhere near the ray: no need to work out its shape.
+		const FAAGridBox Cells = AABuild::GetCells(Piece);
+		const FVector CellsMin(Cells.Min);
+		const FVector CellsMax(Cells.Max);
+		double T = 0.0;
+		if (!FindRayInBox(Start, Direction, CellsMin - FVector(AABuild::ShapeReach), CellsMax + FVector(AABuild::ShapeReach), SeenT, T))
 		{
-			// The doorway or the hole of the vent itself, as one more box.
-			FAAPiecePart Doorway;
-			AABuild::GetOpeningHole(Piece, Doorway.Min, Doorway.Max);
-			Parts.Add(Doorway);
+			continue;
 		}
-		if (AABuild::MachineCells(Piece.Type) != FIntVector::ZeroValue)
+
+		const bool bHasCells = AABuild::MachineCells(Piece.Type) != FIntVector::ZeroValue;
+		AABuild::GetParts(Piece, Parts);
+		FAAPiecePart Opening;
+		Opening.Look = EAAPartLook::Door;
+		if ((bDoorwaysCount && AABuild::GetOpeningHole(Piece, Opening.Min, Opening.Max)) || AABuild::GetGap(Piece, Opening.Min, Opening.Max))
 		{
-			// A press is open in the middle and the board is thin: whoever looks through means the thing itself.
-			const FAAGridBox Cells = AABuild::GetCells(Piece);
-			FAAPiecePart Whole;
-			Whole.Min = FVector(Cells.Min);
-			Whole.Max = FVector(Cells.Max);
-			Parts.Add(Whole);
+			Parts.Add(Opening);
 		}
 		for (const FAAPiecePart& Part : Parts)
 		{
-			// Slab test of the ray against the part's box.
-			double TNear = 0.0;
-			double TFar = BestT;
-			bool bHit = true;
-			for (int32 Axis = 0; Axis < 3 && bHit; ++Axis)
+			if (FindRayInBox(Start, Direction, Part.Min, Part.Max, SeenT, T) && T < SeenT)
 			{
-				const double S = Start[Axis];
-				const double D = Direction[Axis];
-				if (FMath::Abs(D) < 1.0e-12)
-				{
-					bHit = S >= Part.Min[Axis] && S <= Part.Max[Axis];
-					continue;
-				}
-				double T0 = (Part.Min[Axis] - S) / D;
-				double T1 = (Part.Max[Axis] - S) / D;
-				if (T0 > T1)
-				{
-					Swap(T0, T1);
-				}
-				TNear = FMath::Max(TNear, T0);
-				TFar = FMath::Min(TFar, T1);
-				bHit = TNear <= TFar;
-			}
-			if (bHit && TNear < BestT)
-			{
-				BestT = TNear;
-				BestId = Piece.Id;
+				SeenT = T;
+				SeenId = Piece.Id;
+				bSeenIsThing = bHasCells || Part.Look == EAAPartLook::Door;
 			}
 		}
+		// Not from within its cells, as somebody stands who reads the board: it would be wherever he looks.
+		if (bHasCells && FindRayInBox(Start, Direction, CellsMin, CellsMax, CellsT, T) && T > 0.0 && T < CellsT)
+		{
+			CellsT = T;
+			CellsId = Piece.Id;
+		}
 	}
-	if (BestId != 0 && OutDistance)
+
+	const bool bByCells = CellsId != 0 && CellsT < SeenT && !bSeenIsThing;
+	const int32 Id = bByCells ? CellsId : SeenId;
+	if (Id != 0 && OutDistance)
 	{
-		*OutDistance = BestT * AABuild::CellCm;
+		*OutDistance = (bByCells ? CellsT : SeenT) * AABuild::CellCm;
 	}
-	return BestId;
+	return Id;
 }
 
 bool UAABuildSubsystem::IsPieceOfType(int32 Id, EAAPieceType Type) const

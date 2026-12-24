@@ -387,6 +387,26 @@ bool AABuild::GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& Ou
 	return true;
 }
 
+bool AABuild::GetGap(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax)
+{
+	FAAPiecePart Gap;
+	switch (Piece.Type)
+	{
+	case EAAPieceType::Press:
+		Gap = TurnedPart(Piece, EAAPartLook::Machine, FVector(0.4, 0.5, 0.9), FVector(1.6, 1.5, 2.4));
+		break;
+	case EAAPieceType::Board:
+		Gap = TurnedPart(Piece, EAAPartLook::Wall, FVector(0.14, 0.10, 0.0), FVector(0.86, 0.20, 0.85));
+		break;
+	default:
+		OutMin = OutMax = FVector::ZeroVector;
+		return false;
+	}
+	OutMin = Gap.Min;
+	OutMax = Gap.Max;
+	return true;
+}
+
 FVector AABuild::GetLanternPlace(const FAAPiece& DoorWall)
 {
 	const FAAPiecePart Lantern = WallPart(DoorWall, EAAPartLook::Lamp, LanternAlong, LanternAlong, -TimberHalf - 0.14, -TimberHalf - 0.14, LanternUp, LanternUp);

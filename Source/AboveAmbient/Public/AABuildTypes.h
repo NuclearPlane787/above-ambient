@@ -161,6 +161,8 @@ namespace AABuild
 	constexpr int32 RoofVentWidth = 2;
 	/** How far a foundation stands above the ground, metres. */
 	constexpr double FoundationLip = 0.05;
+	/** No shape reaches further past its piece's cells than this, metres. The lid of a roof's vent, when it stands open, reaches furthest. */
+	constexpr double ShapeReach = 1.6;
 
 	ABOVEAMBIENT_API const TCHAR* TypeName(EAAPieceType Type);
 	/** A name that stays the same between versions, for save files ("Foundation", "DoorWall", ...). */
@@ -211,6 +213,11 @@ namespace AABuild
 
 	/** The hole for a door or vent, as a box in metres as thick as its wall or roof. False for a piece without one. */
 	ABOVEAMBIENT_API bool GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax);
+	/**
+	 * The room in the middle of a thing that is open there: between the columns of a press, and under the
+	 * panel of the notice board. Whoever points through it means the thing. False for every other piece.
+	 */
+	ABOVEAMBIENT_API bool GetGap(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax);
 
 	/**
 	 * A place on a machine, a store or the board, in grid metres. Given as it lies unturned: x from 0 to

@@ -307,6 +307,200 @@ bool FAAPieceWaysThroughTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPiecePointingTest, "AboveAmbient.Build.OneGetsWhatOnePointsAt", AATests::Flags)
+bool FAAPiecePointingTest::RunTest(const FString& Parameters)
+{
+	// Pieces far from a ray are passed over by their cells: no shape may reach further past those than is taken for granted.
+	TArray<FAAPiecePart> Parts;
+	for (int32 Index = 0; Index < static_cast<int32>(EAAPieceType::Count) * 8; ++Index)
+	{
+		FAAPiece Piece(static_cast<EAAPieceType>(Index / 8), FIntVector(3, -5, 0), static_cast<uint8>(Index & 3));
+		Piece.bDoorOpen = (Index & 4) != 0;
+		const FAAGridBox Cells = AABuild::GetCells(Piece);
+		AABuild::GetParts(Piece, Parts);
+		double Reaches = 0.0;
+		for (const FAAPiecePart& Part : Parts)
+		{
+			Reaches = FMath::Max3(Reaches, (FVector(Cells.Min) - Part.Min).GetMax(), (Part.Max - FVector(Cells.Max)).GetMax());
+		}
+		TestTrue(FString::Printf(TEXT("%s turned %d, %s, reaches %.2f m past its cells"), AABuild::TypeId(Piece.Type), Piece.Rotation, Piece.bDoorOpen ? TEXT("open") : TEXT("shut"), Reaches),
+			Reaches <= AABuild::ShapeReach);
+	}
+
+	AATests::FTestWorld World;
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	if (!TestNotNull(TEXT("Build subsystem"), Build))
+	{
+		return false;
+	}
+	Build->SetVisualsEnabled(false);
+	constexpr double Reach = 1200.0;
+	auto PointsAt = [Build](const FVector& Eye, const FVector& At)
+	{
+		return Build->PickPiece(AABuild::GridToWorld(Eye), At - Eye, Reach, nullptr, /*bDoorwaysCount*/ true);
+	};
+	// The share of the way From..To after which it meets a box from outside, side by side; 2 if it doesn't. The engine's own
+	// functions take a tenth of a unit too much for a hit, and a unit here is a metre.
+	auto ShareTo = [](const FVector& Min, const FVector& Max, const FVector& From, const FVector& To)
+	{
+		double Share = 2.0;
+		const FVector Way = To - From;
+		for (int32 Side = 0; Side < 6; ++Side)
+		{
+			const int32 Axis = Side / 2;
+			const int32 A = (Axis + 1) % 3;
+			const int32 B = (Axis + 2) % 3;
+			const double At = Way[Axis] != 0.0 ? (((Side & 1) ? Max : Min)[Axis] - From[Axis]) / Way[Axis] : -1.0;
+			const FVector Place = From + Way * At;
+			if (At >= 0.0 && At <= 1.0 && Place[A] >= Min[A] && Place[A] <= Max[A] && Place[B] >= Min[B] && Place[B] <= Max[B])
+			{
+				Share = FMath::Min(Share, At);
+			}
+		}
+		return Share;
+	};
+	// Whether a way meets the shape of a piece. The shapes depend on whether the models are built.
+	auto Meets = [Build, &Parts, &ShareTo](int32 Id, const FVector& From, const FVector& To)
+	{
+		AABuild::GetParts(*Build->FindPiece(Id), Parts);
+		return Parts.ContainsByPredicate([&](const FAAPiecePart& Part) { return ShareTo(Part.Min, Part.Max, From, To) <= 1.0; });
+	};
+
+	// In the station, the board behind the store, from one side of the way in to the other: whichever one sees.
+	Build->PlaceFieldStation(FIntVector(0, 0, 0));
+	const FVector OnTheBoard(0.7, 3.77, 1.4);
+	for (double X = 0.3; X < 3.0; X += 0.05)
+	{
+		const FVector Eye(X, 0.5, 1.65);
+		const bool bStoreIsBefore = Meets(Build->GetStationStore(), Eye, OnTheBoard);
+		TestEqual(FString::Printf(TEXT("from x = %.2f the %s"), X, bStoreIsBefore ? TEXT("store") : TEXT("board")), PointsAt(Eye, OnTheBoard), bStoreIsBefore ? Build->GetStationStore() : Build->GetStationBoard());
+	}
+	TestEqual(TEXT("between the posts of the board"), PointsAt(FVector(0.5, 2.5, 1.65), FVector(0.5, 3.85, 0.5)), Build->GetStationBoard());
+	const FAAPiece* Behind = Build->FindPiece(PointsAt(FVector(0.5, 3.4, 1.65), FVector(0.5, 0.0, 1.65)));
+	TestTrue(TEXT("with one's back to the board: the wall that is there"), Behind && AABuild::IsWall(Behind->Type));
+
+	// Through the middle of a press, with a wall behind it and then a crusher before that wall.
+	const int32 PressId = Build->PlacePiece(FAAPiece(EAAPieceType::Press, FIntVector(10, 10, 0)));
+	const int32 WallId = Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(9, 16, 0), 1));
+	const FVector BeforePress(10.55, 7.0, 1.15);
+	TestEqual(TEXT("through the press"), PointsAt(BeforePress, BeforePress + FVector(0.0, 1.0, 0.0)), PressId);
+	TestTrue(TEXT("A crusher behind it"), Build->PlacePiece(FAAPiece(EAAPieceType::Crusher, FIntVector(10, 12, 0))) != 0);
+	TestEqual(TEXT("still the press"), PointsAt(BeforePress, BeforePress + FVector(0.0, 1.0, 0.0)), PressId);
+	TestEqual(TEXT("the wall above it all"), PointsAt(FVector(10.55, 7.0, 3.5), FVector(10.55, 16.0, 3.5)), WallId);
+
+	// Past the edge of a kiln, but through its cells: a bare wall behind it is not what one means, but a door is, and so is another machine.
+	const FIntVector KilnAt(-12, 10, 0);
+	const int32 KilnId = Build->PlacePiece(FAAPiece(EAAPieceType::Kiln, KilnAt));
+	FVector BeforeKiln = FVector::ZeroVector;
+	for (double Z = AABuild::DoorHeight - 0.05; Z > 1.0 && BeforeKiln.IsZero(); Z -= 0.05)
+	{
+		for (double X = 0.15; X < 2.9 && BeforeKiln.IsZero(); X += 0.1)
+		{
+			const FVector Eye(KilnAt.X + X, KilnAt.Y - 2.0, Z);
+			if (!Meets(KilnId, Eye, Eye + FVector(0.0, 8.0, 0.0)))
+			{
+				BeforeKiln = Eye;
+			}
+		}
+	}
+	if (BeforeKiln.IsZero())
+	{
+		AddInfo(TEXT("The kiln fills its cells: nobody sees past its edge"));
+	}
+	else
+	{
+		const FVector PastKiln = BeforeKiln + FVector(0.0, 6.0, 0.0);
+		// So that the door's hole is straight behind.
+		const FIntVector WallAt(FMath::FloorToInt32(BeforeKiln.X) - AABuild::DoorOffset, KilnAt.Y + 4, 0);
+		const int32 PlainId = Build->PlacePiece(FAAPiece(EAAPieceType::Wall, WallAt, 1));
+		TestEqual(TEXT("past the kiln at a wall"), PointsAt(BeforeKiln, PastKiln), KilnId);
+		Build->RemovePiece(PlainId);
+		const int32 DoorId = Build->PlacePiece(FAAPiece(EAAPieceType::DoorWall, WallAt, 1));
+		TestEqual(TEXT("past the kiln at a door"), PointsAt(BeforeKiln, PastKiln), DoorId);
+		Build->SetDoorOpen(DoorId, true);
+		TestEqual(TEXT("past the kiln through an open door"), PointsAt(BeforeKiln, PastKiln), DoorId);
+		Build->RemovePiece(DoorId);
+		const int32 CrusherId = Build->PlacePiece(FAAPiece(EAAPieceType::Crusher, FIntVector(FMath::FloorToInt32(BeforeKiln.X), KilnAt.Y + 4, 0)));
+		TestEqual(TEXT("past the kiln at a crusher"), PointsAt(BeforeKiln - FVector(0.0, 0.0, 0.4), PastKiln - FVector(0.0, 0.0, 0.8)),
+			Meets(KilnId, BeforeKiln - FVector(0.0, 0.0, 0.4), PastKiln - FVector(0.0, 0.0, 0.8)) ? KilnId : CrusherId);
+	}
+
+	// And among all kinds of pieces, from anywhere: what the nearest shape says, worked out here from every piece.
+	Build->RemoveAllPieces();
+	FRandomStream Random(4711);
+	for (int32 Try = 0; Try < 400; ++Try)
+	{
+		FAAPiece Piece(static_cast<EAAPieceType>(Random.RandRange(0, static_cast<int32>(EAAPieceType::Count) - 1)), FIntVector(Random.RandRange(-14, 14), Random.RandRange(-14, 14), 0), static_cast<uint8>(Random.RandRange(0, 3)));
+		Piece.Origin.Z = AABuild::IsRoof(Piece.Type) ? 4 : 0;
+		Piece.bDoorOpen = Random.RandRange(0, 1) == 1;
+		Build->PlacePiece(Piece);
+	}
+	int32 Things = 0;
+	int32 ByCells = 0;
+	int32 Nothing = 0;
+	for (int32 Ray = 0; Ray < 3000; ++Ray)
+	{
+		const FVector Eye(Random.FRandRange(-14.0, 14.0), Random.FRandRange(-14.0, 14.0), Random.FRandRange(0.3, 2.5));
+		const FVector Along = FRotator(Random.FRandRange(-50.0, 40.0), Random.FRandRange(-180.0, 180.0), 0.0).Vector();
+		const FVector End = Eye + Along * Reach / AABuild::CellCm;
+		int32 Expected = 0;
+		double Nearest = 1.0;
+		bool bThing = false;
+		int32 CellsId = 0;
+		double CellsNearest = 1.0;
+		bool bInside = false;
+		for (const FAAPiece& Piece : Build->GetPieces())
+		{
+			const bool bHasCells = AABuild::MachineCells(Piece.Type) != FIntVector::ZeroValue;
+			AABuild::GetParts(Piece, Parts);
+			FAAPiecePart More;
+			More.Look = EAAPartLook::Door;
+			if (AABuild::GetOpeningHole(Piece, More.Min, More.Max) || AABuild::GetGap(Piece, More.Min, More.Max))
+			{
+				Parts.Add(More);
+			}
+			for (const FAAPiecePart& Part : Parts)
+			{
+				bInside |= FBox(Part.Min, Part.Max).IsInsideOrOn(Eye);
+				const double Share = ShareTo(Part.Min, Part.Max, Eye, End);
+				if (Share < Nearest)
+				{
+					Nearest = Share;
+					Expected = Piece.Id;
+					bThing = bHasCells || Part.Look == EAAPartLook::Door;
+				}
+			}
+			const FAAGridBox Cells = AABuild::GetCells(Piece);
+			if (bHasCells && !FBox(FVector(Cells.Min), FVector(Cells.Max)).IsInsideOrOn(Eye))
+			{
+				const double Share = ShareTo(FVector(Cells.Min), FVector(Cells.Max), Eye, End);
+				if (Share < CellsNearest)
+				{
+					CellsNearest = Share;
+					CellsId = Piece.Id;
+				}
+			}
+		}
+		if (bInside)
+		{
+			continue;  // nobody's eye is in a wall
+		}
+		const bool bByCells = CellsId != 0 && CellsNearest < Nearest && !bThing;
+		Expected = bByCells ? CellsId : Expected;
+		Things += bThing && !bByCells ? 1 : 0;
+		ByCells += bByCells ? 1 : 0;
+		Nothing += Expected == 0 ? 1 : 0;
+		const int32 Got = Build->PickPiece(AABuild::GridToWorld(Eye), Along, Reach, nullptr, /*bDoorwaysCount*/ true);
+		if (!TestEqual(FString::Printf(TEXT("ray %d from %s along %s"), Ray, *Eye.ToString(), *Along.ToString()), Got, Expected))
+		{
+			break;
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d pieces; of 3000 rays %d met a thing, %d only its cells, %d nothing"), Build->GetPieces().Num(), Things, ByCells, Nothing));
+	TestTrue(TEXT("enough of each"), Things > 300 && ByCells > 30 && Nothing > 30);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPieceSwingTest, "AboveAmbient.Build.DoorsSwingInThePicture", AATests::Flags)
 bool FAAPieceSwingTest::RunTest(const FString& Parameters)
 {
