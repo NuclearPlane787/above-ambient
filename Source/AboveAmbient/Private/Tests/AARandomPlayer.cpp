@@ -1212,6 +1212,39 @@ namespace AARandom
 			FVector Aim = FVector::ZeroVector;    // Tool: what he looks at, and
 			FVector Then = FVector::ZeroVector;   // to where he pulls a row
 
+			// What became of it in the game. A copy does the same without aiming: what is under the crosshair goes by how
+			// far the machines' parts have moved and how full the stores already look, and that is in no save.
+			bool bAgain = false;
+			bool bDone = false;
+			FString Why;
+			TArray<int32> Taken;
+			TArray<FAAPiece> Built;
+			int32 Used = 0;             // the piece that E was for
+
+			bool IsAimed() const { return Do == EDo::Tool || (Do == EDo::Open && !Eye.IsZero()); }
+			void Note(const TArray<FAAPiece>& Before, const TArray<FAAPiece>& After)
+			{
+				for (const FAAPiece& Old : Before)
+				{
+					const FAAPiece* Now = After.FindByPredicate([&Old](const FAAPiece& Each) { return Each.Id == Old.Id; });
+					if (Now == nullptr)
+					{
+						Taken.Add(Old.Id);
+					}
+					else if (Now->bDoorOpen != Old.bDoorOpen)
+					{
+						Used = Old.Id;
+					}
+				}
+				for (const FAAPiece& New : After)
+				{
+					if (!Before.ContainsByPredicate([&New](const FAAPiece& Each) { return Each.Id == New.Id; }))
+					{
+						Built.Add(New);
+					}
+				}
+			}
+
 			FString ToString() const
 			{
 				switch (Do)
@@ -1277,7 +1310,9 @@ namespace AARandom
 			/** What he thinks of next. */
 			FAct Choose(const FGame& Game);
 			/** Does it. False if the game refused; OutFault if it did it otherwise than it should. */
-			bool Do(FGame& Game, const FAct& Act, FString& OutFault, FString& OutWhy);
+			bool Do(FGame& Game, FAct& Act, FString& OutFault, FString& OutWhy);
+			/** Does in a copy what an aimed act did in the game. */
+			bool DoAgain(FGame& Game, const FAct& Act, FString& OutFault, FString& OutWhy);
 
 			/** What was removed: players like to put things back. */
 			TArray<FAAPiece> Gone;
@@ -1313,7 +1348,7 @@ namespace AARandom
 		{
 		public:
 			/** Before the player does what he does. */
-			FBothSides(const FGame& InGame, const FAct& Act) : Game(InGame)
+			FBothSides(FGame& InGame, const FAct& Act) : Game(InGame)
 			{
 				if (Act.Do != EDo::Place || Game.Build->FindReplaced(Act.Piece) == nullptr)
 				{
@@ -1325,7 +1360,17 @@ namespace AARandom
 					FVector At = (FVector(Faces.Cells.Min) + FVector(Faces.Cells.Max)) * 0.5;
 					At[Faces.Axis] = Faces.Cells.Min[Faces.Axis] + (Side == 0 ? -0.5 : 0.5);
 					Places.Add(AABuild::GridToWorld(At));
-					Game.Heat->GetRoomView(Places[Side], Before[Side]);
+				}
+				// Where a hole was made a moment ago the air goes out by itself: two steps tell how fast it changes anyway.
+				for (int32 Step = 0; Step < 2; ++Step)
+				{
+					Game.Heat->AdvanceSim(Game.Heat->GetStepSeconds(), true);
+					for (int32 Side = 0; Side < 2; ++Side)
+					{
+						const double Last = Before[Side].Celsius;
+						Game.Heat->GetRoomView(Places[Side], Before[Side]);
+						Changes[Side] = FMath::Abs(Before[Side].Celsius - Last);
+					}
 				}
 			}
 			/** After the step that follows. Empty if all is well. */
@@ -1336,7 +1381,7 @@ namespace AARandom
 					FAARoomView After;
 					Game.Heat->GetRoomView(Places[Side], After);
 					const FAARoomView& Was = Before[Side];
-					if (After.Kind != Was.Kind || (Was.Kind == FAARoomView::EKind::Room && FMath::Abs(After.Celsius - Was.Celsius) > 1.0))
+					if (After.Kind != Was.Kind || (Was.Kind == FAARoomView::EKind::Room && FMath::Abs(After.Celsius - Was.Celsius) > 1.0 + Changes[Side]))
 					{
 						return FString::Printf(TEXT("the air beside it was %.2f C (kind %d), and a step after another wall or roof took its place it is %.2f C (kind %d)"),
 							Was.Celsius, static_cast<int32>(Was.Kind), After.Celsius, static_cast<int32>(After.Kind));
@@ -1346,9 +1391,10 @@ namespace AARandom
 			}
 
 		private:
-			const FGame& Game;
+			FGame& Game;
 			TArray<FVector> Places;
 			FAARoomView Before[2];
+			double Changes[2] = {};
 		};
 
 		EAAPieceType FPlayer::SomeType()
@@ -1644,8 +1690,34 @@ namespace AARandom
 			return Act;
 		}
 
-		bool FPlayer::Do(FGame& Game, const FAct& Act, FString& OutFault, FString& OutWhy)
+		bool FPlayer::DoAgain(FGame& Game, const FAct& Act, FString& OutFault, FString& OutWhy)
 		{
+			bool bAll = true;
+			for (const FAAPiece& Piece : Act.Built)
+			{
+				bAll &= Game.Economy->Build(FAAPiece(Piece.Type, Piece.Origin, Piece.Rotation)) == Piece.Id;
+			}
+			for (const int32 Id : Act.Taken)
+			{
+				// What another wall has taken the place of is gone already.
+				bAll &= Game.Build->FindPiece(Id) == nullptr || Game.Economy->Remove(Id);
+			}
+			if (Act.Used != 0)
+			{
+				const FAAPiece* Door = Game.Build->FindPiece(Act.Used);
+				bAll &= Door && Game.Build->SetDoorOpen(Act.Used, !Door->bDoorOpen);
+			}
+			OutFault = bAll ? OutFault : TEXT("what was done in the game can't be done in its copy");
+			OutWhy = Act.Why;
+			return Act.bDone;
+		}
+
+		bool FPlayer::Do(FGame& Game, FAct& Act, FString& OutFault, FString& OutWhy)
+		{
+			if (Act.bAgain && Act.IsAimed())
+			{
+				return DoAgain(Game, Act, OutFault, OutWhy);
+			}
 			FRandomStream Own(Act.Seed);
 			auto Ray = [](const FVector& From, const FVector& To) { return (AABuild::GridToWorld(To) - AABuild::GridToWorld(From)).GetSafeNormal(); };
 			// The whole screen as it is drawn every frame, and whether it can be read.
@@ -1803,7 +1875,23 @@ namespace AARandom
 					// Where he comes to rest goes by how he moved before, which no save knows. The game and its copy are to see the same.
 					Body->SetActorLocation(AABuild::GridToWorld(FVector(Act.Eye.X, Act.Eye.Y, 0.9215)), false, nullptr, ETeleportType::TeleportPhysics);
 					Draw(Screens[Own.RandHelper(UE_ARRAY_COUNT(Screens))]);
-					Game.Player->Interact();
+					if (!Act.bAgain)
+					{
+						const FAAPiece* Seen = Game.Player->PickForUse();
+						Act.Used = Seen ? Seen->Id : 0;
+						Game.Player->Interact();
+					}
+					else if (const FAAPiece* Seen = Game.Build->FindPiece(Act.Used))
+					{
+						if (AABuild::HasOpening(Seen->Type))
+						{
+							Game.Build->SetDoorOpen(Seen->Id, !Seen->bDoorOpen);
+						}
+						else
+						{
+							Windows.Open(Seen->Type == EAAPieceType::Board ? AAGameWindows::MakeBoardWindow(*Game.Player) : AAGameWindows::MakeMachineWindow(*Game.Player, Seen->Id));
+						}
+					}
 				}
 				else if (Act.Id > 0 && Piece)
 				{
@@ -1996,7 +2084,15 @@ namespace AARandom
 			else
 			{
 				const FBothSides Air(Game, Act);
+				const TArray<FAAPiece> PiecesBefore = Act.IsAimed() ? Game.Build->GetPieces() : TArray<FAAPiece>();
 				bDone = Player.Do(Game, Act, Fault, Why);
+				if (Act.IsAimed())
+				{
+					Act.Note(PiecesBefore, Game.Build->GetPieces());
+				}
+				Act.bAgain = true;
+				Act.bDone = bDone;
+				Act.Why = Why;
 				if (Act.Do == EDo::Give && bDone)
 				{
 					Books.Given(Act.Goods);
