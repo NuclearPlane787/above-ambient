@@ -190,9 +190,10 @@ bool FAAOrderBook::Step(double Hours, FCount Made, FCount InStores, TFunctionRef
 	{
 		// Its time is up. What there is stays here.
 		const FAAGoodsLine& First = Plan.Want.Lines[0];
-		Answer = FText::Format(NSLOCTEXT("AboveAmbient", "Order_Missed", "The survey party has left. {0} of {1} {2} were ready."),
-			FText::AsNumber(FMath::FloorToInt32(Order.Have.Count(First.Item) + AAGoods::Tolerance)), FText::AsNumber(FMath::RoundToInt32(First.Quantity)),
-			AAGoods::ItemName(First.Item, /*bMany*/ true));
+		const int32 Ready = FMath::FloorToInt32(Order.Have.Count(First.Item) + AAGoods::Tolerance);
+		Answer = FText::Format(Ready == 1 ? NSLOCTEXT("AboveAmbient", "Order_MissedOne", "The survey party has left. {0} of {1} {2} was ready.")
+			: NSLOCTEXT("AboveAmbient", "Order_Missed", "The survey party has left. {0} of {1} {2} were ready."),
+			FText::AsNumber(Ready), FText::AsNumber(FMath::RoundToInt32(First.Quantity)), AAGoods::ItemName(First.Item, /*bMany*/ true));
 		OutNews.Ended = Answer;
 	}
 	else

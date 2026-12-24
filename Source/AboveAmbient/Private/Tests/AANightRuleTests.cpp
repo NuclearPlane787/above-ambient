@@ -1042,6 +1042,15 @@ namespace AANightRuleTests
 			TestEqual(TEXT("The frames stay"), Trade.FramesInStores, 12.0);
 			TestEqual(TEXT("No thanks but those of the second order"), Trade.Got.Count(TEXT("iron_rod")), 0.0);
 		}
+		for (const auto& [Frames, Words] : TMap<int32, FString>{ { 0, TEXT("0 of 20 frames were ready.") }, { 1, TEXT("1 of 20 frames was ready.") }, { 2, TEXT("2 of 20 frames were ready.") } })
+		{
+			FMadeUpTrade Trade;
+			ToThird(Trade);
+			Trade.MakeFrames(Frames);
+			Trade.Hours += Trade.Orders.GetOrder()->DueHours;
+			Trade.Step();
+			TestEqual(TEXT("So many were ready"), Trade.Orders.GetLastAnswer().ToString(), TEXT("The survey party has left. ") + Words);
+		}
 		{
 			// The last frame in the very step in which the time is up is still in time.
 			FMadeUpTrade Trade;
