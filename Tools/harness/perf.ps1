@@ -4,9 +4,9 @@
 #   perf.ps1 -Exe C:\...\Saved\Package\AboveAmbient.exe     the same in a packaged game
 # -FrameLimit is the most frames a second; 0, no limit, is what measurements want and the default here. The
 # game itself has a limit (FrameRateLimit in Config/DefaultGame.ini): -FrameLimit 120 shows what players get.
-#   perf.ps1 -Machines 60 -View '0,-9,3,-14,-90'   60 running machine models, seen from the hut's south side
-# -Machines puts that many running machine models (a mix, at most 100) south of the hut. They are only drawn:
-# the sim does not know them. What they cost is the difference to a run with the same view and -Machines 0.
+#   perf.ps1 -Machines 60 -SimAdvance 600 -View '0,-9,3,-14,-90'   60 machines at work, seen from the hut's south side
+# -Machines places that many machines (all kinds, at most 100) and full stores among them south of the hut, and
+# the sim runs them. What they cost is the difference to a run with the same view and -Machines 0.
 # The game measures -Frames frames with the visor off, then -Frames frames with it on; the visor's
 # GPU cost is the difference of the two mean GPU frame times. The hut has 17 pieces; -ExtraPieces
 # adds rooms east of it (33 makes 50 in all). The sim is run -SimAdvance seconds ahead first, so

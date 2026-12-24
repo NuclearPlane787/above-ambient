@@ -1,5 +1,7 @@
 #include "AAMachineScenario.h"
 
+#include "AABuildSubsystem.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AAMachineModels.h"
 #include "AAMachineRenderer.h"
 #include "AboveAmbient.h"
@@ -13,7 +15,7 @@
 
 namespace
 {
-	/** The ids of these machines: far above those of placed pieces. */
+	/** The ids of the machines in rows, which are no placed pieces: far above those of pieces. */
 	constexpr int32 FirstMachineScenarioPiece = 1000000;
 
 	/** The numbers of a machine in a state that a picture asks for; false for an unknown word. */
@@ -81,9 +83,19 @@ namespace
 	}
 
 	/** Rows of all models, one state for each row. */
-	void PlaceMachineRows(UWorld* World, AAAMachineRenderer* Renderer, int32& Piece)
+	void PlaceMachineRows(UWorld* World, const TArray<FString>& States)
 	{
-		const TArray<FString> States = ReadList(TEXT("AAMachineRow="));
+		if (States.Num() == 0)
+		{
+			return;
+		}
+		if (!AAAMachineRenderer::IsAvailable())
+		{
+			UE_LOG(LogAboveAmbient, Error, TEXT("AAMachineScenario: %s"), *FAAMachineModels::Get().GetMissingText().ToString());
+			return;
+		}
+		AAAMachineRenderer* Renderer = World->SpawnActor<AAAMachineRenderer>();
+		int32 Piece = FirstMachineScenarioPiece;
 		const TArray<FString> Turns = ReadList(TEXT("AAMachineTurn="));
 		int32 Outlines = 0;
 		FParse::Value(FCommandLine::Get(), TEXT("AAMachineBoxes="), Outlines);
@@ -114,31 +126,54 @@ namespace
 		}
 	}
 
-	/** Many running machines close together. */
-	void PlaceManyMachines(AAAMachineRenderer* Renderer, int32 Count, int32& Piece)
+	/** Many machines at work close together, as placed pieces: the sim runs them from the full stores among them. */
+	void PlaceMachinesAtWork(UWorld* World, int32 Count)
 	{
+		UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+		UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+		if (Count <= 0 || Build == nullptr || Heat == nullptr)
+		{
+			return;
+		}
+		constexpr EAAPieceType Types[] = { EAAPieceType::Stove, EAAPieceType::Bloomery, EAAPieceType::Crusher, EAAPieceType::Kiln,
+			EAAPieceType::Press, EAAPieceType::Assembler, EAAPieceType::Store };
+		FAAGoods Plenty;
+		for (const FName Item : AAGoods::AllItems())
+		{
+			Plenty.Add(Item, 5000.0);
+		}
+
+		int32 Placed = 0;
 		FIntVector At(-18, -14, 0);
+		Build->BeginVisualsBatch();
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			// Every model but the crate, the last one, which has nothing that runs. Turned in all four ways.
-			const FName Name = FAAMachineModels::Names()[Index % (FAAMachineModels::Names().Num() - 1)];
+			// Turned in all four ways, 1 m apart.
+			const EAAPieceType Type = Types[Index % UE_ARRAY_COUNT(Types)];
 			const uint8 Turn = static_cast<uint8>((Index / 3) & 3);
-			const FIntVector Cells = AAMachine::TurnedCells(FAAMachineModels::Get().Find(Name)->Cells, Turn);
+			const FIntVector Cells = AAMachine::TurnedCells(AABuild::MachineCells(Type), Turn);
 			if (At.X + Cells.X > 18)
 			{
 				At = FIntVector(-18, At.Y - 4, 0);
 			}
-			FAAMachineNumbers Numbers;
-			Numbers.Heat = 1.0;
-			Numbers.Run = 1.0;
-			Numbers.Phase = AAFrost::StartRunSeconds(++Piece);
-			if (Renderer->AddMachine(Piece, Name, FIntVector(At.X, At.Y - Cells.Y, 0), Turn))
-			{
-				Renderer->SetNumbers(Piece, Numbers);
-				Renderer->SetLevel(Piece, 0.7);
-			}
+			const int32 Id = Build->PlacePiece(FAAPiece(Type, FIntVector(At.X, At.Y - Cells.Y, 0), Turn));
 			At.X += Cells.X + 1;
+			Placed += Id != 0 ? 1 : 0;
+			if (Type == EAAPieceType::Store)
+			{
+				Heat->PutGoods(Id, Plenty);
+			}
+			else
+			{
+				if (Type == EAAPieceType::Kiln)
+				{
+					Heat->SetRecipes(Id, { TEXT("bricks") });  // a new one waits to be told
+				}
+				Heat->SetMachineOn(Id, true);
+			}
 		}
+		Build->EndVisualsBatch();
+		UE_LOG(LogAboveAmbient, Display, TEXT("AAMachineScenario: placed %d of %d machines"), Placed, Count);
 	}
 }
 
@@ -156,22 +191,8 @@ void FAAMachineScenario::Apply(UWorld* World)
 
 	int32 Count = 0;
 	FParse::Value(FCommandLine::Get(), TEXT("AAMachines="), Count);
-	if (Count <= 0 && ReadList(TEXT("AAMachineRow=")).Num() == 0)
-	{
-		// None: the empty scene that a measurement compares with.
-	}
-	else if (!AAAMachineRenderer::IsAvailable())
-	{
-		UE_LOG(LogAboveAmbient, Error, TEXT("AAMachineScenario: %s"), *FAAMachineModels::Get().GetMissingText().ToString());
-	}
-	else
-	{
-		AAAMachineRenderer* Renderer = World->SpawnActor<AAAMachineRenderer>();
-		int32 Piece = FirstMachineScenarioPiece;
-		PlaceMachineRows(World, Renderer, Piece);
-		PlaceManyMachines(Renderer, FMath::Clamp(Count, 0, 100), Piece);
-		UE_LOG(LogAboveAmbient, Display, TEXT("AAMachineScenario: %d machines, %d instances"), Renderer->GetMachineCount(), Renderer->GetInstanceCount());
-	}
+	PlaceMachinesAtWork(World, FMath::Clamp(Count, 0, 100));
+	PlaceMachineRows(World, ReadList(TEXT("AAMachineRow=")));
 
 	// A picture from above: the player hangs in the air where -AAView has put him.
 	const APlayerController* Controller = World->GetFirstPlayerController();
