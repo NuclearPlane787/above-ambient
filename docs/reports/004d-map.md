@@ -56,6 +56,7 @@ No grass, no tree and no machine stands on it yet: this is the price of the land
 | Check | Result |
 |---|---|
 | In the build: heights and masks as the engine has them | All 4,068,289 heights and all 21 masks are the export's, bit for bit |
+| The editor's own map check | 0 errors, 0 warnings |
 | The player stands at the field station | Pass: at (-2740, 2280), feet 2 cm over the ground |
 | The land has the heights of `height.png` | Pass: 4,225 places, 1.1 cm off at most, no hole |
 | Ground within 0.5 m of the given height, 12 sites | Pass: 1 cm off at most, all over their flats too |
@@ -64,14 +65,16 @@ No grass, no tree and no machine stands on it yet: this is the price of the land
 | The Anvil's long horn | Pass: points to 21 degrees, 20.9 by its file |
 | The foot of every formation within 0.5 m of the ground | **Fail: 45 of 47.** The Trunk 17.5 m (known), The Eyelet 0.86 m |
 | No formation has an open edge above the ground | **Fail: 37 of 47.** The others: see below |
-| Walk to the West valley flat, 35 degrees walkable | Pass: 828 m in 3:03, no stop; steepest ground 14 degrees, deepest wade 0.7 m |
+| Walk to the West valley flat, 35 degrees walkable | Pass: 828 m in 3:03 of game time, no stop; steepest ground 14 degrees, deepest wade 0.7 m |
 | Walk to the Steelworks flat | Pass: 1,812 m in 6:41, no stop; steepest ground 14 degrees, deepest wade 0.5 m |
 
 **All 17 trails** (`-AllTrails`), there and back: 52 km in three hours of game time, no stop anywhere. The steepest
 ground is 33 degrees, on the path to Calving Bay; the deepest wade 0.9 m, on the way to the Chemical works.
 
-**Through the formations** that promise a way, the player got through The Tent, both lanes of The Quarters, The
-Honeycomb and the gap of The Giant Steps, under The Bridge, and 50 m into The Blue Door.
+**Every formation that promises a way has one.** The player walked through The Tent, both lanes of The Quarters, The Cleft,
+The Honeycomb and the gap of The Giant Steps, under The Bridge and over it, and 50 m into The Blue Door. A capsule of the
+player's size, tried every half metre, also gets between the blades of The Stone Wood, between the feet of Amber Fall and
+under The Hood. Onto The Bridge one comes only from the north, over its two arms.
 
 **The walker does notice steep ground:** sent straight over cliffs it stopped 7 times, each time where the land ahead
 is 35.1 to 38.3 degrees steep.

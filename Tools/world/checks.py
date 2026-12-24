@@ -335,7 +335,7 @@ class Walk:
         self.time = self.since_look = 0.0
         self.detour = None
         self.row = {"name": name, "length_m": round(self.path.length), "stops": [], "steepest_deg": 0.0, "steepest_at": None, "wade_m": 0.0, "wade_at": None,
-                    "wades": {}, "off_trail_m": 0.0, "falling_s": 0.0, "arrived": False}
+                    "wades": {}, "off_trail_m": 0.0, "falling_s": 0.0, "arrived": False, "feet_m": None}
 
     def put(self, s):
         x, y = self.path.at(s)
@@ -361,7 +361,7 @@ class Walk:
         self.row["falling_s"] += seconds if falling else 0.0
         self.since_look += seconds
         if self.since_look >= 0.2:
-            self.look(x, y, off)
+            self.look(x, y, z, off)
         if self.s >= self.path.length - 1.0:
             self.row["arrived"] = True
             return False
@@ -378,8 +378,10 @@ class Walk:
         self.steer(x, y)
         return True
 
-    def look(self, x, y, off):
+    def look(self, x, y, z, off):
         self.since_look = 0.0
+        low, high = self.row["feet_m"] or (z, z)
+        self.row["feet_m"] = [round(min(low, z), 1), round(max(high, z), 1)]
         self.row["off_trail_m"] = max(self.row["off_trail_m"], round(off, 2)) if not self.detour else self.row["off_trail_m"]
         found = self.scene.ground(x, y)
         if not found:
@@ -439,9 +441,10 @@ class Walk:
     def end(self):
         self.row.update(seconds=round(self.time), walked_m=round(self.s), falling_s=round(self.row["falling_s"], 1))
         report["walks"].append(self.row)
-        say("walk  %s: %s, %d of %d m in %d s of the game, %d stops, steepest ground %.0f degrees, deepest wade %.1f m" % (
+        low, high = self.row["feet_m"] or (0.0, 0.0)
+        say("walk  %s: %s, %d of %d m in %d s of the game, %d stops, steepest ground %.0f degrees, deepest wade %.1f m, feet %.0f to %.0f m over the sea" % (
             self.row["name"], "arrived" if self.row["arrived"] else "did NOT arrive", self.s, self.path.length, self.time, len(self.row["stops"]),
-            self.row["steepest_deg"], self.row["wade_m"]))
+            self.row["steepest_deg"], self.row["wade_m"], low, high))
         for stop in self.row["stops"]:
             say("        stop %s" % json.dumps(stop))
 
