@@ -1,5 +1,5 @@
 # Measures frame, sim and thermal-visor times in the running game (offscreen, no window) and prints them.
-#   perf.ps1                             Valley at 1920x1080 with 50 placed pieces, 300 frames per half
+#   perf.ps1                             Valley at 1920x1080 with 41 placed pieces, 300 frames per half
 #   perf.ps1 -ExtraPieces 183 -Frames 600
 #   perf.ps1 -Exe C:\...\Saved\Package\AboveAmbient.exe     the same in a packaged game
 # -FrameLimit is the most frames a second; 0, no limit, is what measurements want and the default here. The
@@ -8,8 +8,8 @@
 # -Machines places that many machines (all kinds, at most 100) and full stores among them south of the hut, and
 # the sim runs them. What they cost is the difference to a run with the same view and -Machines 0.
 # The game measures -Frames frames with the visor off, then -Frames frames with it on; the visor's
-# GPU cost is the difference of the two mean GPU frame times. The hut has 17 pieces; -ExtraPieces
-# adds rooms east of it (33 makes 50 in all). The sim is run -SimAdvance seconds ahead first, so
+# GPU cost is the difference of the two mean GPU frame times. The station has 8 pieces; -ExtraPieces
+# adds rooms east of it (33 makes 41 in all). The sim is run -SimAdvance seconds ahead first, so
 # the stoves are warm. Results: Tools/harness/out/perf.json; a picture of the measured scene with
 # the visor on: out/perf.png. Caps: the frame counts and -TimeoutSec.
 # Run it twice on a fresh PC: the first run compiles the visor's shader while it measures.
