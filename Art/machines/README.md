@@ -103,3 +103,4 @@ One mesh, and one more for each moving part; one material. The `.json` beside it
 - Vertex colours reach the material as they were in Blender, to 1 part in 255: the glTF importer converts them once and building the mesh converts them back. `M_Machine` has nothing to undo.
 - Nanite must not mix UVs (`lerp_u_vs` off): a number half way between two materials is a third material.
 - Unreal draws no backs of faces. The kit gives sheets without thickness a second side, and `kit/check.py` looks for holes.
+- Dark splinters on round shapes in a still picture are old shadows: Unreal keeps them while the sun stands still, also those it drew from coarse meshes during loading. `shot.ps1` draws them anew (`r.Shadow.Virtual.Cache.ForceInvalidateDirectional 1`). In the game the sun moves, so nothing is needed there.
