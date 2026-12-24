@@ -2,6 +2,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAMachineRenderer.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
 #include "AboveAmbient.h"
@@ -9,6 +10,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
@@ -20,6 +22,34 @@
 
 namespace
 {
+	/** What the actors that draw the machine models did on the game thread, all together. */
+	struct FAAMachineStats
+	{
+		int32 Machines = 0;
+		int32 PartsMoved = 0;    // in the last frame
+		double MeanFrameMs = 0.0;
+
+		static FAAMachineStats Read(UWorld* World)
+		{
+			FAAMachineStats Stats;
+			for (TActorIterator<AAAMachineRenderer> It(World); It; ++It)
+			{
+				Stats.Machines += It->GetMachineCount();
+				Stats.PartsMoved += It->GetMovedPartCount();
+				Stats.MeanFrameMs += It->GetMeanTickMs();
+			}
+			return Stats;
+		}
+
+		static void Reset(UWorld* World)
+		{
+			for (TActorIterator<AAAMachineRenderer> It(World); It; ++It)
+			{
+				It->ResetStats();
+			}
+		}
+	};
+
 	/** One half of the measurement: visor off, or visor on. */
 	struct FAAPerfHalf
 	{
@@ -29,6 +59,7 @@ namespace
 		double RenderThreadMs = 0.0;
 		FAAHeatBridgeStats Sim;
 		FAAVisorStats Visor;
+		FAAMachineStats Machines;
 
 		void AddFrame()
 		{
@@ -57,11 +88,13 @@ namespace
 				TEXT("\"gpu_ms_mean\": %.3f, \"game_thread_ms_mean\": %.3f, \"render_thread_ms_mean\": %.3f, ")
 				TEXT("\"sim_steps\": %llu, \"sim_ms_per_tick_mean\": %.4f, \"sim_ms_per_tick_max\": %.4f, \"sim_frames_behind\": %llu, \"sim_seconds_dropped\": %.2f, ")
 				TEXT("\"visor_passes\": %llu, \"visor_last_pass_chunks\": %d, \"visor_last_pass_ms\": %.3f, \"visor_last_pass_frames\": %d, ")
-				TEXT("\"visor_frame_ms_mean\": %.4f, \"visor_frame_ms_max\": %.4f }"),
+				TEXT("\"visor_frame_ms_mean\": %.4f, \"visor_frame_ms_max\": %.4f, ")
+				TEXT("\"machine_frame_ms_mean\": %.4f, \"machine_parts_moved\": %d }"),
 				Sorted.Num(), Sum / Count, Percentile(0.5), Percentile(0.99), Sorted.Num() > 0 ? Sorted.Last() : 0.0,
 				GpuMs / Count, GameThreadMs / Count, RenderThreadMs / Count,
 				Sim.Steps, Sim.MeanStepMs, Sim.MaxStepMs, Sim.FramesBehind, Sim.SimSecondsDropped,
-				Visor.Passes, Visor.LastPassChunks, Visor.LastPassMs, Visor.LastPassFrames, Visor.MeanFrameMs, Visor.MaxFrameMs);
+				Visor.Passes, Visor.LastPassChunks, Visor.LastPassMs, Visor.LastPassFrames, Visor.MeanFrameMs, Visor.MaxFrameMs,
+				Machines.MeanFrameMs, Machines.PartsMoved);
 		}
 	};
 
@@ -144,6 +177,7 @@ bool FAAPerfProbe::Tick(UWorld* World)
 		{
 			Heat->ResetStats();
 			Visor->ResetStats();
+			FAAMachineStats::Reset(World);
 			State.Phase = EAAPerfPhase::MeasureOff;
 			State.PhaseFrames = 0;
 		}
@@ -155,6 +189,7 @@ bool FAAPerfProbe::Tick(UWorld* World)
 		{
 			State.Off.Sim = Heat->GetStats();
 			State.Off.Visor = Visor->GetStats();
+			State.Off.Machines = FAAMachineStats::Read(World);
 			Visor->SetVisorEnabled(true);
 			State.Phase = EAAPerfPhase::SettleOn;
 			State.PhaseFrames = 0;
@@ -166,6 +201,7 @@ bool FAAPerfProbe::Tick(UWorld* World)
 		{
 			Heat->ResetStats();
 			Visor->ResetStats();
+			FAAMachineStats::Reset(World);
 			State.Phase = EAAPerfPhase::MeasureOn;
 			State.PhaseFrames = 0;
 		}
@@ -177,6 +213,7 @@ bool FAAPerfProbe::Tick(UWorld* World)
 		{
 			State.On.Sim = Heat->GetStats();
 			State.On.Visor = Visor->GetStats();
+			State.On.Machines = FAAMachineStats::Read(World);
 			Visor->SetVisorEnabled(State.bVisorWasOn);
 
 			const UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
@@ -189,9 +226,9 @@ bool FAAPerfProbe::Tick(UWorld* World)
 			const double OnGpu = State.On.GpuMs / FMath::Max(1, State.On.FrameMs.Num());
 			const FAAHeatBridgeStats Sim = Heat->GetStats();
 			const FString Json = FString::Printf(
-				TEXT("{\n  \"width\": %d,\n  \"height\": %d,\n  \"pieces\": %d,\n  \"sim_chunks\": %d,\n  \"sim_chunks_awake\": %d,\n  \"sim_machines\": %d,\n")
+				TEXT("{\n  \"width\": %d,\n  \"height\": %d,\n  \"pieces\": %d,\n  \"sim_chunks\": %d,\n  \"sim_chunks_awake\": %d,\n  \"sim_machines\": %d,\n  \"machine_models\": %d,\n")
 				TEXT("  \"visor_gpu_ms\": %.3f,\n  \"visor_off\": %s,\n  \"visor_on\": %s\n}\n"),
-				Size.X, Size.Y, Build ? Build->GetPieces().Num() : 0, Sim.Chunks, Sim.ChunksAwake, Sim.Machines,
+				Size.X, Size.Y, Build ? Build->GetPieces().Num() : 0, Sim.Chunks, Sim.ChunksAwake, Sim.Machines, State.On.Machines.Machines,
 				OnGpu - OffGpu, *State.Off.ToJson(), *State.On.ToJson());
 			if (FFileHelper::SaveStringToFile(Json, *State.OutPath))
 			{

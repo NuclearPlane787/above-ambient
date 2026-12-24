@@ -10,6 +10,8 @@ class UWorld;
  * it does nothing. They are passed with capture.ps1 -GameArgs and listed in Tools/harness/README.md:
  *
  *   -AAView=x,y,z,pitch,yaw   puts the player's feet at x,y,z (metres) and turns the view (degrees)
+ *   -AAMachineRow=run         rows of the machine models in the open, for pictures: see AAMachineScenario.h
+ *   -AAMachines=N             N running machine models close together (for frame-time numbers)
  *   -AABuildSlot=N            selects build slot N (1 to 7), so the ghost and the menu show
  *   -AADoorOpen=1             opens every door
  *   -AAStove=0                removes every stove (a hut without heat)

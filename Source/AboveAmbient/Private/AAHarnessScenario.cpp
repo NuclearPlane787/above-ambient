@@ -5,6 +5,7 @@
 #include "AAGameWindows.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudWindow.h"
+#include "AAMachineScenario.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
@@ -20,6 +21,7 @@ namespace
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
 		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="),
+		TEXT("AAMachineRow="), TEXT("AAMachines="),
 	};
 
 	bool ReadInt(const TCHAR* Switch, int32& OutValue)
@@ -136,6 +138,8 @@ void FAAHarnessScenario::Apply(UWorld* World)
 			UE_LOG(LogAboveAmbient, Warning, TEXT("AAScenario: -AAView needs five numbers: x,y,z,pitch,yaw"));
 		}
 	}
+
+	FAAMachineScenario::Apply(World);
 
 	if (Controller && ReadInt(TEXT("AABuildSlot="), Value))
 	{
