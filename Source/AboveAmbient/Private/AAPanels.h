@@ -46,6 +46,8 @@ namespace AAPanels
 	enum class EHeldBack : uint8 { No, Cold, Heat };
 	EHeldBack HeldBack(const FAAMachineView& View);
 
+	/** What a machine feels: with a digit more where whole degrees would put it at a limit of its scale that it is only near to. */
+	FText FeltText(const FAAMachineView& View);
 	/** What a machine does, or why it is slow or stands still, in one line with its number: "Too cold: -14 °C. Stops at -20 °C." */
 	FText WorkLine(const FAAMachineView& View);
 	/** The colour that goes with it. */

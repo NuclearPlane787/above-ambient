@@ -220,6 +220,21 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 	Says(View(EAAPieceType::Press, EAAWork::Working), TEXT("Works at full speed."));
 	Says(View(EAAPieceType::Press, EAAWork::Working, -14.0, 0.4), TEXT("Too cold: -14 °C. Stops at -20 °C."));
 	Says(View(EAAPieceType::Press, EAAWork::Working, -19.8, 0.013), TEXT("Too cold: -19.8 °C. Stops at -20 °C."));
+	// Just past the limit of full speed: "Too cold: -5 °C" beside a scale that says full speed from -5 °C reads like a fault.
+	Says(View(EAAPieceType::Crusher, EAAWork::Working, -5.3, 0.98), TEXT("Too cold: -5.3 °C. Stops at -20 °C."));
+	Says(View(EAAPieceType::Crusher, EAAWork::Working, -5.08, 0.99), TEXT("Too cold: -5.1 °C. Stops at -20 °C."));
+	Says(View(EAAPieceType::Crusher, EAAWork::Working, 70.4, 0.98), TEXT("Too hot: 70.4 °C. Stops at 90 °C."));
+	for (const double Felt : { -21.0, -20.2, -19.9, -14.0, -5.4, -5.04, -5.0, -4.96, -4.5, 20.0, 69.96, 70.0, 70.02, 89.98, 90.3 })
+	{
+		// The marker of the scale: the number says on which side of every limit it stands, as the marker does.
+		const FAAMachineView Near = View(EAAPieceType::Press, EAAWork::Working, Felt, 0.9);
+		const double Read = FCString::Atod(*FeltText(Near).ToString());
+		for (const double Limit : { Near.StopColdCelsius, Near.SlowColdCelsius, Near.SlowHotCelsius, Near.StopHotCelsius })
+		{
+			TestEqual(FString::Printf(TEXT("%.2f is written %s: on its side of %.0f"), Felt, *FeltText(Near).ToString(), Limit), FMath::Sign(Read - Limit), FMath::Sign(Felt - Limit));
+		}
+		TestTrue(TEXT("and not far from what it is"), FMath::Abs(Read - Felt) <= 0.5);
+	}
 	Says(View(EAAPieceType::Assembler, EAAWork::Working, 78.0, 0.6), TEXT("Too hot: 78 °C. Stops at 90 °C."));
 	Says(View(EAAPieceType::Press, EAAWork::TooCold, -21.0, 0.0), TEXT("Stopped by the cold at -21 °C. Runs again at -15 °C."));
 	Says(View(EAAPieceType::Press, EAAWork::TooCold, -15.2, 0.0), TEXT("Stopped by the cold at -15.2 °C. Runs again at -15 °C."));

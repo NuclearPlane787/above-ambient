@@ -119,7 +119,7 @@ namespace AAMachineWindowParts
 			Painter.Box(At - 0.75, BarY, 1.5, BarHeight + 5.0, Faint(0.8));
 			Painter.Text(At, BarY + BarHeight + 5.0, Degrees(Limits[Index]), 16.0, FAAHudPainter::Dim(), EAAAlign::Center);
 		}
-		Marker(Painter, X, Width, PlaceOf(View.FeltCelsius), BarY, Degrees(View.FeltCelsius), WorkColor(View));
+		Marker(Painter, X, Width, PlaceOf(View.FeltCelsius), BarY, FeltText(View), WorkColor(View));
 		if (View.Work == EAAWork::TooCold || View.Work == EAAWork::TooHot)
 		{
 			// Where it starts again: a notch above and below, clear of the words on the bar.

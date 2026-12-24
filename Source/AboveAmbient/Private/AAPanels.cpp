@@ -131,6 +131,23 @@ AAPanels::EHeldBack AAPanels::HeldBack(const FAAMachineView& View)
 	return View.FeltCelsius < (View.SlowColdCelsius + View.SlowHotCelsius) * 0.5 ? EHeldBack::Cold : EHeldBack::Heat;
 }
 
+FText AAPanels::FeltText(const FAAMachineView& View)
+{
+	if (View.bHasLimits)
+	{
+		const bool bStopped = View.Work == EAAWork::TooCold || View.Work == EAAWork::TooHot;
+		const double Again = View.Work == EAAWork::TooCold ? View.RestartColdCelsius : View.RestartHotCelsius;
+		for (const double Limit : { View.StopColdCelsius, View.SlowColdCelsius, View.SlowHotCelsius, View.StopHotCelsius, bStopped ? Again : View.StopColdCelsius })
+		{
+			if (FMath::RoundHalfFromZero(View.FeltCelsius) == FMath::RoundHalfFromZero(Limit))
+			{
+				return DegreesShortOf(View.FeltCelsius, Limit);
+			}
+		}
+	}
+	return Degrees(View.FeltCelsius);
+}
+
 FText AAPanels::WorkLine(const FAAMachineView& View)
 {
 	switch (View.Work)
@@ -139,9 +156,9 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 		switch (HeldBack(View))
 		{
 		case EHeldBack::Cold:
-			return FText::Format(NSLOCTEXT("AboveAmbient", "Work_SlowCold", "Too cold: {0}. Stops at {1}."), DegreesShortOf(View.FeltCelsius, View.StopColdCelsius), Degrees(View.StopColdCelsius));
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Work_SlowCold", "Too cold: {0}. Stops at {1}."), FeltText(View), Degrees(View.StopColdCelsius));
 		case EHeldBack::Heat:
-			return FText::Format(NSLOCTEXT("AboveAmbient", "Work_SlowHot", "Too hot: {0}. Stops at {1}."), DegreesShortOf(View.FeltCelsius, View.StopHotCelsius), Degrees(View.StopHotCelsius));
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Work_SlowHot", "Too hot: {0}. Stops at {1}."), FeltText(View), Degrees(View.StopHotCelsius));
 		default:
 			break;
 		}
@@ -174,10 +191,10 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Work_Heating", "Heats up: {0} of {1}."), DegreesShortOf(View.HearthCelsius, View.WindowLowCelsius), Degrees(View.WindowLowCelsius));
 
 	case EAAWork::TooCold:
-		return FText::Format(NSLOCTEXT("AboveAmbient", "Work_StoppedCold", "Stopped by the cold at {0}. Runs again at {1}."), DegreesShortOf(View.FeltCelsius, View.RestartColdCelsius), Degrees(View.RestartColdCelsius));
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Work_StoppedCold", "Stopped by the cold at {0}. Runs again at {1}."), FeltText(View), Degrees(View.RestartColdCelsius));
 
 	case EAAWork::TooHot:
-		return FText::Format(NSLOCTEXT("AboveAmbient", "Work_StoppedHot", "Stopped by the heat at {0}. Runs again at {1}."), DegreesShortOf(View.FeltCelsius, View.RestartHotCelsius), Degrees(View.RestartHotCelsius));
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Work_StoppedHot", "Stopped by the heat at {0}. Runs again at {1}."), FeltText(View), Degrees(View.RestartHotCelsius));
 
 	case EAAWork::NoStore:
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Work_NoStore", "No store within {0} m."), FText::AsNumber(FMath::RoundToInt32(UAAEconomySubsystem::StoreReachMetres)));
