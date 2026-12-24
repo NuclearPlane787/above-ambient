@@ -337,13 +337,21 @@ void AAAHUD::DrawAll(FAAHudPainter& Painter)
 
 	// What is marked in the world comes first and lies under everything else.
 	DrawVisorGhost(Painter, *Controller);
-	AAGameWindows::DrawRoomPanel(*Controller, Painter);
+	// The build menu reaches into the corners: the panels there would stick out from under it, cut in half.
+	const bool bCorners = !Controller->GetWindows().IsOpen(TEXT("Build"));
+	if (bCorners)
+	{
+		AAGameWindows::DrawRoomPanel(*Controller, Painter);
+	}
 	if (!bWindow)
 	{
 		DrawCrosshair(Painter);
 	}
-	DrawVisorScale(Painter, *Controller);
-	AAGameWindows::DrawStatusPanel(*Controller, Painter);
+	if (bCorners)
+	{
+		DrawVisorScale(Painter, *Controller);
+		AAGameWindows::DrawStatusPanel(*Controller, Painter);
+	}
 	AAGameWindows::DrawToolLine(*Controller, Painter);
 	DrawTopMiddle(Painter, *Controller);
 	if (bDeveloperBox)
