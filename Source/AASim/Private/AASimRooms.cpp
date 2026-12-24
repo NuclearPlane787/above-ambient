@@ -1631,6 +1631,10 @@ void FAAHeatWorld::FRooms::ReachCell(FParts& Parts, const FRef& Ref)
 /**
  * Follows every way heat can go from what is in Parts, until nothing new is reached. Whatever is still
  * in an island is taken out of it on the way.
+ *
+ * A room and its walls always belong together, even if its air passes no heat (AirConductivity 0): whether
+ * there is a room decides what they pass on that side, and what a foundation above one of them does. A room
+ * can come about far from the last piece that was built, so nothing else would tell them.
  */
 void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 {
@@ -1643,7 +1647,7 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 			const FRef To = Next(Ref, Face);
 			if (Wall >= 0)
 			{
-				if (SideResistance(Ref, Face, To) < Never || (Kind == Air && Walls[Wall].Opening >= 0))
+				if (Kind == Air || SideResistance(Ref, Face, To) < Never)
 				{
 					ReachWall(Parts, Wall);
 				}
@@ -1683,11 +1687,12 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 		{
 			const int32 Index = Parts.Walls[Wall++];
 			const FSides Sides = SidesOf(Walls[Index]);
-			if (Sides.bLowJoined)
+			const auto IsAirOfRoom = [this](const FRef& Ref) { return IsNode(Ref) && Sites[Ref.Site]->Kind[Ref.Cell] == Air; };
+			if (Sides.bLowJoined || IsAirOfRoom(Sides.Low))
 			{
 				ReachCell(Parts, Sides.Low);
 			}
-			if (Sides.bHighJoined)
+			if (Sides.bHighJoined || IsAirOfRoom(Sides.High))
 			{
 				ReachCell(Parts, Sides.High);
 			}
