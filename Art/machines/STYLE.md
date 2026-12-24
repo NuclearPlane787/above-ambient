@@ -77,8 +77,8 @@ Each machine was shown to somebody who didn't know it. These things came up agai
 - **What a person reads hangs before their eyes,** 1.6 m up, more on a platform. No hood, pipe or handle between.
 - **A shaft that meets a disc or a web has a boss there,** a lid has a shape that fits its hole, a foot is wider than its post.
 - **Broken stone is single stones,** no two alike, with dark gaps between them and a cone under the chute: `k.rubble`. A creased sheet reads as folded paper.
-- **Machines of Eras 1 to 3 were built before 1930.** Motors are smooth and open at the ends, fans are cast and riveted. Cooling ribs, pressed sheet and wire guards belong to the drafts of later eras.
-- **The same thing looks the same on every machine.** Bricks of a wall one stands before are .17 to .21 high, railings 1.05. Feet, arrow plates, switch, motor, nameplate, hopper, chain come from the kit as they are; one that is a little different is seen right beside the proper one.
+- **Machines of Eras 1 to 3 were built before 1930.** Motors, dynamos and hoists are smooth and open at the ends, with copper to be seen; fans are cast and riveted. Cooling ribs, pressed sheet, wire guards and safety cages round ladders belong to the drafts of later eras.
+- **The same thing looks the same on every machine.** Bricks of a wall one stands before are .17 to .21 high, railings 1.05. Foundations are dressed stones with joints, never one smooth slab. The switch board hangs in front, where a person works. Feet, arrow plates, switch, motor, nameplate, hopper, chain come from the kit as they are; one that is a little different is seen right beside the proper one.
 - **No letters, and nothing that stands for them.** The nameplate carries the works' mark, gauges have strokes.
 - **The outline alone names it.** The lift is the highest thing on many machines and says nothing: let the parts the machine is known by stand clear of it, with light between.
 - **The back is a front too.** The belt comes in there, and a player walks past it.
