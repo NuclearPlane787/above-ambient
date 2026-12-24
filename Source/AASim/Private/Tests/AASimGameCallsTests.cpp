@@ -153,6 +153,10 @@ namespace AASimGameCalls
 		int32 Freezes = 0;
 		int32 Saves = 0;
 		int32 CopiesKept = 0;
+		int32 WaysOut = 0;
+		int32 Compared = 0;            // moments at which a world without sleep was held against the first
+		double WorstAsleep = 0.0;      // kelvin between the two: air and slabs
+		double WorstBodyAsleep = 0.0;  // machines
 		TArray<int64> Batches;
 		double Burnt = 0.0;
 		double Hottest = 0.0;
@@ -176,6 +180,9 @@ namespace AASimGameCalls
 		TArray<FPiece> Pieces;
 		int32 NextId = 1;
 		TArray<TUniquePtr<FAASimWorld>> Worlds;  // one thread; many threads; loaded from a save of the first
+		/** The second world is one in which nothing ever sleeps. It must stay close to the first, not be the same. */
+		const bool bAwake;
+		bool bApart = false;  // a machine stopped in one of the two and not in the other: from then on they may differ
 		double Hour = 17.0;
 
 		/** Places read as the visor does it: a copy, and the number that says how long it is good. */
@@ -197,7 +204,7 @@ namespace AASimGameCalls
 		float Hottest = 0.0f;
 		bool bFailed = false;
 
-		FGame(FAutomationTestBase& InTest, const FTables& InTables, FSeen& InSeen, int32 InSeed) : Test(InTest), T(InTables), Seen(InSeen), Seed(InSeed), Random(InSeed) {}
+		FGame(FAutomationTestBase& InTest, const FTables& InTables, FSeen& InSeen, int32 InSeed, bool bInAwake) : Test(InTest), T(InTables), Seen(InSeen), Seed(InSeed), Random(InSeed), bAwake(bInAwake) {}
 
 		FAASimWorld& First() const { return *Worlds[0]; }
 		FAAProcessSystem& P() const { return Worlds[0]->Processes; }
@@ -221,8 +228,8 @@ namespace AASimGameCalls
 			for (int32 Index = 0; Index < 2; ++Index)
 			{
 				FAAHeatParams Params = AASimRoomTests::RoomParams(OutdoorCelsius(Hour));
-				Params.bParallel = Index == 1;
-				Params.bEnableSleeping = true;
+				Params.bParallel = Index == 1 && !bAwake;
+				Params.bEnableSleeping = Index == 0 || !bAwake;
 				Worlds.Add(MakeUnique<FAASimWorld>());
 				FAASimWorld& W = *Worlds.Last();
 				if (!W.Heat.Init(T.Materials, Params) || !W.Heat.SetWallTypes(T.Walls) || !W.Processes.Init(T.Data.Components, T.Data.Items, T.Data.Buildings, T.Data.Recipes))
@@ -242,7 +249,7 @@ namespace AASimGameCalls
 			for (int32 Index = 1; Index < Worlds.Num(); ++Index)
 			{
 				const int32 Other = Func(*Worlds[Index]);
-				if (Other != Answer)
+				if (Other != Answer && !(bAwake && Index == 1))
 				{
 					Fail(FString::Printf(TEXT("%s: %d in the first world, %d in world %d"), What, Answer, Other, Index));
 				}
@@ -641,12 +648,16 @@ namespace AASimGameCalls
 				return Fail(What);
 			}
 			const uint64 Hash = W.ComputeStateHash();
-			for (int32 Index = 1; Index < Worlds.Num(); ++Index)
+			for (int32 Index = bAwake ? 2 : 1; Index < Worlds.Num(); ++Index)
 			{
 				if (Worlds[Index]->ComputeStateHash() != Hash)
 				{
 					return Fail(FString::Printf(TEXT("world %d (%s) is not the same any more"), Index, Index == 1 ? TEXT("many threads") : TEXT("loaded")));
 				}
+			}
+			if (bAwake)
+			{
+				CompareAwake();
 			}
 			CheckTemperatures();
 			CheckHeat();
@@ -659,6 +670,47 @@ namespace AASimGameCalls
 			Seen.MostRooms = FMath::Max(Seen.MostRooms, Living);
 			Seen.Hottest = FMath::Max(Seen.Hottest, static_cast<double>(Hottest) - Kelvin0);
 			return !bFailed;
+		}
+
+		/**
+		 * Sleep may cost a little: outdoors may move by 0.05 K before what sleeps hears of it. So no air, wall or slab may
+		 * be further off than that and some rounding. Machines whose speed goes by the air finish a batch a step sooner
+		 * or later, and with it get the heat of the goods: theirs is allowed more.
+		 */
+		void CompareAwake()
+		{
+			const FAAHeatWorld& Heat = First().Heat;
+			const FAAHeatWorld& Awake = Worlds[1]->Heat;
+			for (int32 Index = 0; Index < Heat.NumMachines(); ++Index)
+			{
+				const FAAMachine& A = Heat.GetMachine(Index);
+				const FAAMachine& B = Awake.GetMachine(Index);
+				bApart |= A.State != B.State || A.TripCount != B.TripCount || A.FreezeCount != B.FreezeCount;
+			}
+			if (bApart)
+			{
+				return;
+			}
+			++Seen.Compared;
+			for (int32 Z = Region.Min.Z; Z < Region.Max.Z; ++Z)
+			{
+				for (int32 Y = Region.Min.Y; Y < Region.Max.Y; ++Y)
+				{
+					for (int32 X = Region.Min.X; X < Region.Max.X; ++X)
+					{
+						const FIntVector Cell(X, Y, Z);
+						const double Off = FMath::Abs(static_cast<double>(Heat.GetTemperature(Cell)) - Awake.GetTemperature(Cell));
+						const bool bBody = Heat.GetMaterial(Cell) != 0 && !Heat.IsFoundation(Cell);
+						double& Worst = bBody ? Seen.WorstBodyAsleep : Seen.WorstAsleep;
+						Worst = FMath::Max(Worst, Off);
+						if (!(Off <= (bBody ? 1.5 : 0.15)))
+						{
+							Fail(FString::Printf(TEXT("cell %s is at %.3f C, and at %.3f where nothing sleeps"), *Cell.ToString(), Heat.GetTemperature(Cell) - Kelvin0, Awake.GetTemperature(Cell) - Kelvin0));
+							return;
+						}
+					}
+				}
+			}
 		}
 
 		void CheckTemperatures()
@@ -871,6 +923,53 @@ namespace AASimGameCalls
 			}
 		}
 
+		/** Nothing but air and machines above this cell. */
+		bool SeesSky(FIntVector Cell) const
+		{
+			for (++Cell.Z; Cell.Z <= Region.Max.Z; ++Cell.Z)
+			{
+				if (First().Heat.IsFoundation(Cell) || First().Heat.GetWall(Cell, EAAAxis::Z) >= 0)
+				{
+					return false;
+				}
+			}
+			return true;
+		}
+
+		/** Steps from a cell to the nearest one under open sky, found the plainest way: -1 if there is none. */
+		int32 StepsOut(const FIntVector& From) const
+		{
+			const FAAHeatWorld& Heat = First().Heat;
+			const FAACellBox All(Region.Min - FIntVector(5, 5, 3), Region.Max + FIntVector(5, 5, 1));
+			TMap<FIntVector, int32> Steps;
+			TArray<FIntVector> Queue = { From };
+			Steps.Add(From, 0);
+			for (int32 Head = 0; Head < Queue.Num(); ++Head)
+			{
+				const FIntVector Cell = Queue[Head];
+				const int32 Here = Steps[Cell];
+				if (SeesSky(Cell))
+				{
+					return Here;
+				}
+				for (int32 Axis = 0; Axis < 3; ++Axis)
+				{
+					for (const int32 Side : { -1, 1 })
+					{
+						FIntVector Next = Cell;
+						Next[Axis] += Side;
+						if (Next.X >= All.Min.X && Next.Y >= All.Min.Y && Next.Z >= All.Min.Z && Next.X < All.Max.X && Next.Y < All.Max.Y && Next.Z < All.Max.Z &&
+							!Steps.Contains(Next) && !Heat.IsFoundation(Next) && Heat.GetWall(Side > 0 ? Next : Cell, static_cast<EAAAxis>(Axis)) < 0)
+						{
+							Steps.Add(Next, Here + 1);
+							Queue.Add(Next);
+						}
+					}
+				}
+			}
+			return -1;
+		}
+
 		/** What the game reads between two steps, from the first world only: the others show that reading changes nothing. */
 		void Read()
 		{
@@ -900,6 +999,27 @@ namespace AASimGameCalls
 						}
 					}
 					Heat.FindGap(Way, Gap, Axis);
+					if (Way.Num() > 1 || Many == 0)
+					{
+						// The first cell under open sky is one of the nearest. If that is a yard, the way goes on straight up.
+						++Seen.WaysOut;
+						const int32 Shortest = StepsOut(Cell);
+						int32 Index = 0;
+						while (Index < Way.Num() && !SeesSky(Way[Index]))
+						{
+							++Index;
+						}
+						bool bUp = Index == Shortest;
+						for (int32 Rest = Index + 1; Rest < Way.Num(); ++Rest)
+						{
+							bUp &= Way[Rest] == Way[Rest - 1] + FIntVector(0, 0, 1);
+						}
+						if (!bUp)
+						{
+							Fail(FString::Printf(TEXT("a way out from %s that is under the sky after %d steps of %d, and there is one in %d"), *Cell.ToString(), Index, Way.Num() - 1, Shortest));
+							return;
+						}
+					}
 				}
 				else if (Heat.FindWayOut(Cell, Way))
 				{
@@ -1179,7 +1299,7 @@ namespace AASimGameCalls
 			}
 			else if (What < 85)
 			{
-				const int32 At = PickPiece([](const FPiece& Piece) { return Piece.Type == EPiece::Store; });
+				const int32 At = bAwake ? -1 : PickPiece([](const FPiece& Piece) { return Piece.Type == EPiece::Store; });
 				if (At >= 0 && P().GetStore(Pieces[At].Index).Lots.Num() > 0)
 				{
 					const TArray<FAALot>& Lots = P().GetStore(Pieces[At].Index).Lots;
@@ -1264,6 +1384,95 @@ namespace AASimGameCalls
 	};
 }
 
+namespace AASimGameCalls
+{
+	/**
+	 * Plays so many places with the seeds from First on, no longer than Seconds, and says what happened. For a long search
+	 * the environment variables AA_GAME_FIRST_SEED, AA_GAME_SEEDS and AA_GAME_SECONDS ask for other places and more time.
+	 */
+	bool Play(FAutomationTestBase& Test, bool bAwake, int32 FirstSeed, int32 Seeds, double Seconds)
+	{
+		FTables Tables;
+		if (!Tables.Load(Test))
+		{
+			return false;
+		}
+		const auto Setting = [](const TCHAR* Name, double Otherwise)
+		{
+			const FString Value = FPlatformMisc::GetEnvironmentVariable(Name);
+			return Value.IsEmpty() ? Otherwise : FCString::Atod(*Value);
+		};
+		Seeds = static_cast<int32>(Setting(TEXT("AA_GAME_SEEDS"), Seeds));
+		FirstSeed = static_cast<int32>(Setting(TEXT("AA_GAME_FIRST_SEED"), FirstSeed));
+		Seconds = Setting(TEXT("AA_GAME_SECONDS"), Seconds);
+		FSeen Seen;
+		const double Start = FPlatformTime::Seconds();
+		int32 Failed = 0;
+		int32 Done = 0;
+		for (int32 Seed = FirstSeed; Seed < FirstSeed + Seeds && FPlatformTime::Seconds() - Start < Seconds; ++Seed)
+		{
+			FGame Game(Test, Tables, Seen, Seed, bAwake);
+			if (!Game.Init(FMath::Fmod(17.0 + 5.0 * Seed, 24.0)))
+			{
+				return false;
+			}
+			// Every other place is a quiet one, where a hot hut stands for some hours before much is done to it.
+			const bool bQuiet = Seed % 2 == 0;
+			if (bQuiet)
+			{
+				Game.PlaceHotHut(FIntVector(4, 4, FloorZ));
+			}
+			else
+			{
+				Game.PlaceHut(FIntVector(4, 4, FloorZ), 2, 2, true);
+				Game.Place(Game.MakeStore(FIntVector(10, 10, FloorZ)));
+			}
+			int32 Left = 9000;  // steps
+			for (int32 Round = 0; Round < 160 && Left > 0 && !Game.bFailed; ++Round)
+			{
+				for (int32 Many = bQuiet ? Game.Random.RandRange(0, 1) : Game.Random.RandRange(1, 4); Many > 0; --Many)
+				{
+					Game.DoOne();
+				}
+				const int32 Kind = Game.Random.RandRange(bQuiet ? 3 : 0, bQuiet ? 10 : 9);
+				const int32 Steps = FMath::Min(Left, Kind < 4 ? Game.Random.RandRange(1, 10) : (Kind < 9 ? Game.Random.RandRange(20, 100) : Game.Random.RandRange(200, 700)));
+				if (Game.Random.RandRange(0, 12) == 0)
+				{
+					Game.SaveAndLoad();  // in the middle of a change
+				}
+				Game.Run(Steps);
+				Left -= Steps;
+				Game.Read();
+				if (Game.Random.RandRange(0, 12) == 0)
+				{
+					Game.SaveAndLoad();
+				}
+				Game.Check();
+			}
+			if (!Game.bFailed)
+			{
+				Game.TearDown();
+			}
+			Failed += Game.bFailed ? 1 : 0;
+			++Done;
+		}
+		FString Batches;
+		for (int32 Recipe = 0; Recipe < Seen.Batches.Num(); ++Recipe)
+		{
+			Batches += FString::Printf(TEXT("%s %lld, "), *Tables.Data.Recipes[Recipe].Name, Seen.Batches[Recipe]);
+		}
+		Test.AddInfo(FString::Printf(TEXT("%d places, %d changes, %lld steps, %d checks, %d saves in %.1f s; up to %d rooms; %strips %d, freezes %d; %.0f kg burnt; hottest cell %.0f C, a body %.2f K colder than all outside; %d copies still good, %d ways out"),
+			Done, Seen.Changes, Seen.Steps, Seen.Checks, Seen.Saves, FPlatformTime::Seconds() - Start, Seen.MostRooms, *Batches, Seen.Trips, Seen.Freezes, Seen.Burnt, Seen.Hottest, Seen.PulledBelow, Seen.CopiesKept, Seen.WaysOut));
+		Test.AddInfo(FString::Printf(TEXT("worst: heat world %.1e, everything together %.1e, a room's watts %.1e, a hearth %.1e, a component's kilograms %.1e"), Seen.WorstHeat, Seen.WorstJoined, Seen.WorstRoom, Seen.WorstHearth, Seen.WorstKg));
+		if (bAwake)
+		{
+			Test.AddInfo(FString::Printf(TEXT("against a world without sleep, %d times: air and slabs %.4f K, machines %.4f K"), Seen.Compared, Seen.WorstAsleep, Seen.WorstBodyAsleep));
+		}
+		Test.TestEqual(TEXT("Places where something was wrong"), Failed, 0);
+		return true;
+	}
+}
+
 /**
  * The game's calls in random order. Eight places, each with a seed of its own: huts of one to four floor pieces,
  * walls, vents and roofs anywhere, machines of every kind also turned, half on a foundation or in the open, stores near
@@ -1274,94 +1483,24 @@ namespace AASimGameCalls
  * After every stretch: the rooms are those of a plain flood fill; no cell, wall, hearth or lot is colder or
  * hotter than what could have made it so; every joule and every kilogram of every component is where the
  * books say; each room's own watts are what its cells gained; one thread, many threads and a loaded save
- * are the same to the bit; reading changes nothing; and a chunk whose number stays has hardly changed.
- * At the end all of it is taken down and nothing is left.
- * Caps: a number of changes and steps per place, and 12 seconds in all. For a long search other places can be
- * asked for with the environment variables AA_GAME_FIRST_SEED, AA_GAME_SEEDS and AA_GAME_SECONDS.
+ * are the same to the bit; reading changes nothing; the way out is the shortest; and a chunk whose number stays
+ * has hardly changed. At the end all of it is taken down and nothing is left.
+ * Caps: a number of changes and steps per place, and 12 seconds in all.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAGameCallsRandomTest, "AASim.GameCalls.AtRandom", AASimTests::Flags)
 bool FAAGameCallsRandomTest::RunTest(const FString& Parameters)
 {
-	using namespace AASimGameCalls;
-	FTables Tables;
-	if (!Tables.Load(*this))
-	{
-		return false;
-	}
-	FSeen Seen;
-	int32 Seeds = 8;
-	int32 FirstSeed = 1;
-	double MostSeconds = 12.0;
-	const auto Setting = [](const TCHAR* Name, double Otherwise)
-	{
-		const FString Value = FPlatformMisc::GetEnvironmentVariable(Name);
-		return Value.IsEmpty() ? Otherwise : FCString::Atod(*Value);
-	};
-	Seeds = static_cast<int32>(Setting(TEXT("AA_GAME_SEEDS"), Seeds));
-	FirstSeed = static_cast<int32>(Setting(TEXT("AA_GAME_FIRST_SEED"), FirstSeed));
-	MostSeconds = Setting(TEXT("AA_GAME_SECONDS"), MostSeconds);
-	const double Start = FPlatformTime::Seconds();
-	int32 Failed = 0;
-	int32 Done = 0;
-	for (int32 Seed = FirstSeed; Seed < FirstSeed + Seeds && FPlatformTime::Seconds() - Start < MostSeconds; ++Seed)
-	{
-		FGame Game(*this, Tables, Seen, Seed);
-		if (!Game.Init(FMath::Fmod(17.0 + 5.0 * Seed, 24.0)))
-		{
-			return false;
-		}
-		// Every other place is a quiet one, where a hot hut stands for some hours before much is done to it.
-		const bool bQuiet = Seed % 2 == 0;
-		if (bQuiet)
-		{
-			Game.PlaceHotHut(FIntVector(4, 4, FloorZ));
-		}
-		else
-		{
-			Game.PlaceHut(FIntVector(4, 4, FloorZ), 2, 2, true);
-			Game.Place(Game.MakeStore(FIntVector(10, 10, FloorZ)));
-		}
-		int32 Left = 9000;  // steps
-		for (int32 Round = 0; Round < 160 && Left > 0 && !Game.bFailed; ++Round)
-		{
-			for (int32 Many = bQuiet ? Game.Random.RandRange(0, 1) : Game.Random.RandRange(1, 4); Many > 0; --Many)
-			{
-				Game.DoOne();
-			}
-			const int32 Kind = Game.Random.RandRange(bQuiet ? 3 : 0, bQuiet ? 10 : 9);
-			const int32 Steps = FMath::Min(Left, Kind < 4 ? Game.Random.RandRange(1, 10) : (Kind < 9 ? Game.Random.RandRange(20, 100) : Game.Random.RandRange(200, 700)));
-			if (Game.Random.RandRange(0, 12) == 0)
-			{
-				Game.SaveAndLoad();  // in the middle of a change
-			}
-			Game.Run(Steps);
-			Left -= Steps;
-			Game.Read();
-			if (Game.Random.RandRange(0, 12) == 0)
-			{
-				Game.SaveAndLoad();
-			}
-			Game.Check();
-		}
-		if (!Game.bFailed)
-		{
-			Game.TearDown();
-		}
-		Failed += Game.bFailed ? 1 : 0;
-		++Done;
-	}
-	FString Batches;
-	int32 Recipes = 0;
-	for (int32 Recipe = 0; Recipe < Seen.Batches.Num(); ++Recipe)
-	{
-		Batches += FString::Printf(TEXT("%s %lld, "), *Tables.Data.Recipes[Recipe].Name, Seen.Batches[Recipe]);
-		Recipes += Seen.Batches[Recipe] > 0 ? 1 : 0;
-	}
-	AddInfo(FString::Printf(TEXT("%d places, %d changes, %lld steps, %d checks, %d saves in %.1f s; up to %d rooms; %strips %d, freezes %d; %.0f kg burnt; hottest cell %.0f C, a body %.2f K colder than all outside; %d copies still good"),
-		Done, Seen.Changes, Seen.Steps, Seen.Checks, Seen.Saves, FPlatformTime::Seconds() - Start, Seen.MostRooms, *Batches, Seen.Trips, Seen.Freezes, Seen.Burnt, Seen.Hottest, Seen.PulledBelow, Seen.CopiesKept));
-	AddInfo(FString::Printf(TEXT("worst: heat world %.1e, everything together %.1e, a room's watts %.1e, a hearth %.1e, a component's kilograms %.1e"), Seen.WorstHeat, Seen.WorstJoined, Seen.WorstRoom, Seen.WorstHearth, Seen.WorstKg));
-	TestEqual(TEXT("Places where something was wrong"), Failed, 0);
-	return true;
+	return AASimGameCalls::Play(*this, false, 1, 8, 12.0);
+}
+
+/**
+ * The same, beside a world in which nothing ever sleeps: whatever is built, opened, lit or moved wakes what it must.
+ * A room that slept on while its door is open, or a hut that did not hear of the cold, shows here.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAGameCallsSleepTest, "AASim.GameCalls.SleepHidesNothing", AASimTests::Flags)
+bool FAAGameCallsSleepTest::RunTest(const FString& Parameters)
+{
+	return AASimGameCalls::Play(*this, true, 101, 4, 6.0);
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS
