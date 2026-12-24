@@ -1,28 +1,548 @@
+#include "AABuildMenu.h"
+
+#include "AABuildSubsystem.h"
+#include "AABuildToolComponent.h"
+#include "AAEconomySubsystem.h"
 #include "AAGameWindows.h"
+#include "AAGoods.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
 #include "AAPlayerController.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
 
-// STUB (lead, spec 004): an empty window. The feature's agent replaces this file.
-namespace
+// The build menu (B) and the line at the bottom of the screen that says what is in the hand.
+
+// ---------------------------------------------------------------------------------------------
+// The menu's layout
+// ---------------------------------------------------------------------------------------------
+
+FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide)
 {
-	class FAABuildMenuStub final : public FAAHudWindow
+	constexpr double Padding = 26.0;
+	constexpr double Gap = 12.0;
+	constexpr double GroupGap = 34.0;
+	constexpr double TitleHeight = 52.0;
+	constexpr double HeadingHeight = 32.0;
+	constexpr double RemoveHeight = 48.0;
+	constexpr int32 Columns = 7;
+
+	const double Tile = FMath::Min(226.0, (ScreenWide - 40.0 - 2.0 * Padding - GroupGap - (Columns - 2) * Gap) / Columns);
+	const double Inside = Columns * Tile + (Columns - 2) * Gap + GroupGap;
+	bNarrow = Tile < 215.0;
+	const double FirstRow = bNarrow ? 386.0 : 316.0;
+	const double SecondRow = bNarrow ? 436.0 : 384.0;
+	const double Tall = 2.0 * Padding + TitleHeight + 2.0 * (HeadingHeight + Gap) + FirstRow + SecondRow + RemoveHeight + 4.0;
+
+	const double Left = (ScreenWide - Inside) * 0.5;
+	const double Top = FMath::Max(8.0, (1080.0 - Tall) * 0.5);
+	Panel = FBox2D(FVector2D(Left - Padding, Top), FVector2D(Left + Inside + Padding, Top + Tall));
+
+	double X = Left;
+	double Y = Top + Padding + TitleHeight;
+	auto Group = [&](const FText& Heading, std::initializer_list<TPair<EAAPieceType, FKey>> Pieces, double Height, double Between)
 	{
-	public:
-		virtual FName GetId() const override { return TEXT("Build"); }
-		virtual void Draw(FAAHudPainter& Painter, const FVector2D& /*Cursor*/) override
+		Headings.Add({ Heading, FVector2D(X, Y) });
+		for (const TPair<EAAPieceType, FKey>& Piece : Pieces)
 		{
-			Painter.Box(660.0, 340.0, 600.0, 400.0, FAAHudPainter::Panel());
-			Painter.Text(960.0, 360.0, FText::FromString(TEXT("Build")), 28.0, FAAHudPainter::Ink(), EAAAlign::Center, true);
+			const FVector2D Corner(X, Y + HeadingHeight);
+			Tiles.Add({ Piece.Key, Piece.Value, FBox2D(Corner, Corner + FVector2D(Tile, Height)) });
+			X += Tile + Between;
 		}
+		X += GroupGap - Between;
 	};
+	// The keys 1 to 7 are the ones that work without the menu. No key the player walks or acts with.
+	Group(NSLOCTEXT("AboveAmbient", "Menu_Walls", "Ground and walls"), {
+		{ EAAPieceType::Foundation, EKeys::One }, { EAAPieceType::Wall, EKeys::Two }, { EAAPieceType::DoorWall, EKeys::Three },
+		{ EAAPieceType::WallVent, EKeys::Eight }, { EAAPieceType::BrickWall, EKeys::Nine } }, FirstRow, Gap);
+	Group(NSLOCTEXT("AboveAmbient", "Menu_Roofs", "Roofs"), {
+		{ EAAPieceType::Roof, EKeys::Four }, { EAAPieceType::RoofVent, EKeys::Zero } }, FirstRow, Gap);
+	X = Left;
+	Y += HeadingHeight + FirstRow + Gap;
+	Group(NSLOCTEXT("AboveAmbient", "Menu_Machines", "Machines and store"), {
+		{ EAAPieceType::Stove, EKeys::Five }, { EAAPieceType::Bloomery, EKeys::Six }, { EAAPieceType::Kiln, EKeys::Z },
+		{ EAAPieceType::Crusher, EKeys::X }, { EAAPieceType::Press, EKeys::C }, { EAAPieceType::Assembler, EKeys::T },
+		{ EAAPieceType::Store, EKeys::G } }, SecondRow, (Inside - Columns * Tile) / (Columns - 1));
+	Y += HeadingHeight + SecondRow + Gap + 4.0;
+	Tiles.Add({ EAAPieceType::Count, EKeys::Seven, FBox2D(FVector2D(Left, Y), FVector2D(Left + 2.0 * Tile + Gap, Y + RemoveHeight)) });
 }
 
-TSharedRef<FAAHudWindow> AAGameWindows::MakeBuildMenu(AAAPlayerController& /*Player*/)
+const FAABuildMenuLayout::FTile* FAABuildMenuLayout::FindTile(const FVector2D& At) const
 {
-	return MakeShared<FAABuildMenuStub>();
+	return Tiles.FindByPredicate([&At](const FTile& Tile) { return Tile.Box.IsInsideOrOn(At); });
 }
 
-void AAGameWindows::DrawToolLine(AAAPlayerController& /*Player*/, FAAHudPainter& /*Painter*/)
+const FAABuildMenuLayout::FTile* FAABuildMenuLayout::FindTile(const FKey& Key) const
 {
+	return Tiles.FindByPredicate([&Key](const FTile& Tile) { return Tile.Key == Key; });
+}
+
+namespace AABuildMenuParts
+{
+	/** How large a piece is, in metres. */
+	FText SizeText(EAAPieceType Type, bool bShort)
+	{
+		if (AABuild::IsWall(Type) && !bShort)
+		{
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Menu_WallSize", "{0} m wide, {1} m high"), AABuild::WallWidth, AABuild::WallHeight);
+		}
+		if (Type == EAAPieceType::Foundation || AABuild::IsRoof(Type) || AABuild::IsWall(Type))
+		{
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Menu_FlatSize", "{0} x {0} m"), AABuild::FoundationSize);
+		}
+		const FIntVector Cells = AABuild::MachineCells(Type);
+		return FText::Format(bShort ? NSLOCTEXT("AboveAmbient", "Menu_ShortSize", "{0} x {1} x {2} m") : NSLOCTEXT("AboveAmbient", "Menu_MachineSize", "{0} x {1} m, {2} m high"),
+			Cells.X, Cells.Y, Cells.Z);
+	}
+
+	/** What it is for, or what opens on it, in a few words. What is, never what to do about cold or heat. */
+	FText UseText(EAAPieceType Type)
+	{
+		switch (Type)
+		{
+		case EAAPieceType::DoorWall: return NSLOCTEXT("AboveAmbient", "Menu_DoorUse", "opens with E");
+		case EAAPieceType::WallVent: return NSLOCTEXT("AboveAmbient", "Menu_WallVentUse", "1 x 1 m, opens with E");
+		case EAAPieceType::RoofVent: return NSLOCTEXT("AboveAmbient", "Menu_RoofVentUse", "2 x 1 m, opens with E");
+		case EAAPieceType::Stove: return NSLOCTEXT("AboveAmbient", "Menu_StoveUse", "burns charcoal, gives heat");
+		case EAAPieceType::Bloomery: return NSLOCTEXT("AboveAmbient", "Menu_BloomeryUse", "smelts ore into iron");
+		case EAAPieceType::Kiln: return NSLOCTEXT("AboveAmbient", "Menu_KilnUse", "makes charcoal, bricks and quicklime");
+		case EAAPieceType::Crusher: return NSLOCTEXT("AboveAmbient", "Menu_CrusherUse", "breaks ore");
+		case EAAPieceType::Press: return NSLOCTEXT("AboveAmbient", "Menu_PressUse", "makes bars, plates, rods and wire");
+		case EAAPieceType::Assembler: return NSLOCTEXT("AboveAmbient", "Menu_AssemblerUse", "makes frames and coils");
+		case EAAPieceType::Store: return NSLOCTEXT("AboveAmbient", "Menu_StoreUse", "holds goods for 40 m around it");
+		default: return FText::GetEmpty();
+		}
+	}
+
+	FText CratesText(int32 Crates)
+	{
+		return Crates <= 0 ? NSLOCTEXT("AboveAmbient", "Menu_NoCrate", "no crate left")
+			: Crates == 1 ? NSLOCTEXT("AboveAmbient", "Menu_OneCrate", "1 crate left: free")
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Menu_Crates", "{0} crates left: free"), Crates);
+	}
+
+	/** Goods as a list that is broken into lines only between two of them, never within "40 kg clay". */
+	FText GoodsText(const FAAGoods& Goods)
+	{
+		TArray<FString> Amounts;
+		for (const FAAGoodsLine& Line : Goods.Lines)
+		{
+			Amounts.Add(AAGoods::AmountText(Line.Item, Line.Quantity).ToString().Replace(TEXT(" "), TEXT("\u00A0")));
+		}
+		return FText::FromString(FString::Join(Amounts, TEXT(", ")));
+	}
+
+	/** Of a store's goods, those that pieces are paid with. */
+	FAAGoods BuildingGoods(const FAAGoods& All)
+	{
+		FAAGoods Asked;
+		for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
+		{
+			Asked.Add(UAAEconomySubsystem::PriceOf(static_cast<EAAPieceType>(Index)));
+		}
+		FAAGoods Goods;
+		for (const FName Item : AAGoods::AllItems())
+		{
+			if (Asked.Count(Item) > 0.0 && All.Count(Item) > AAGoods::Tolerance)
+			{
+				Goods.Add(Item, All.Count(Item));
+			}
+		}
+		return Goods;
+	}
+
+	/** Where the player is, in grid metres: what he could pay for is judged from there. */
+	FVector PlayerPlace(const APlayerController& Player)
+	{
+		const APawn* Pawn = Player.GetPawn();
+		return Pawn ? AABuild::WorldToGrid(Pawn->GetActorLocation()) : FVector::ZeroVector;
+	}
+
+// ---------------------------------------------------------------------------------------------
+// The menu
+// ---------------------------------------------------------------------------------------------
+
+class FAABuildMenu final : public FAAHudWindow
+{
+public:
+	explicit FAABuildMenu(AAAPlayerController& InPlayer)
+		: Player(&InPlayer)
+		, Layout(1920.0)
+	{
+	}
+
+	virtual FName GetId() const override { return TEXT("Build"); }
+	virtual bool WantsToClose() const override { return !Player.IsValid() || Player->GetBuildTool() == nullptr; }
+
+	virtual bool Key(const FKey& Key) override
+	{
+		if (Key == EKeys::E)
+		{
+			Player->GetWindows().Close();
+			return true;
+		}
+		return Choose(Layout.FindTile(Key));
+	}
+
+	virtual bool Click(const FVector2D& At) override
+	{
+		return Choose(Layout.FindTile(At)) || Layout.Panel.IsInsideOrOn(At);
+	}
+
+	virtual void Draw(FAAHudPainter& Painter, const FVector2D& Cursor) override
+	{
+		Layout = FAABuildMenuLayout(Painter.Width());
+		const FBox2D& Panel = Layout.Panel;
+		const FVector2D Size = Panel.GetSize();
+		// Nearly solid: what lies behind must not show through the small print.
+		Painter.Box(Panel.Min.X, Panel.Min.Y, Size.X, Size.Y, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.97));
+		DrawTitle(Painter);
+		for (const FAABuildMenuLayout::FHeading& Heading : Layout.Headings)
+		{
+			Painter.Text(Heading.At.X, Heading.At.Y, Heading.Text, 18.0, FAAHudPainter::Dim());
+		}
+		const FAABuildMenuLayout::FTile* Hovered = Layout.FindTile(Cursor);
+		for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+		{
+			const FVector2D& At = Tile.Box.Min;
+			const FVector2D Box = Tile.Box.GetSize();
+			Painter.Box(At.X, At.Y, Box.X, Box.Y, &Tile == Hovered ? FLinearColor(0.19f, 0.21f, 0.24f, 1.0f) : FLinearColor(0.105f, 0.115f, 0.13f, 1.0f));
+			if (&Tile == Hovered)
+			{
+				Painter.Frame(At.X, At.Y, Box.X, Box.Y, 2.0, FAAHudPainter::Accent());
+			}
+			if (Tile.Type == EAAPieceType::Count)
+			{
+				DrawRemove(Painter, Tile);
+			}
+			else
+			{
+				DrawPiece(Painter, Tile);
+			}
+		}
+	}
+
+private:
+	/** Puts what a tile shows into the hand and closes the menu. False without a tile. */
+	bool Choose(const FAABuildMenuLayout::FTile* Tile)
+	{
+		UAABuildToolComponent* Tool = Player.IsValid() ? Player->GetBuildTool() : nullptr;
+		if (Tile == nullptr || Tool == nullptr)
+		{
+			return false;
+		}
+		if (Tile->Type == EAAPieceType::Count)
+		{
+			Tool->SelectRemove();
+		}
+		else
+		{
+			Tool->SelectPiece(Tile->Type);
+		}
+		Player->GetWindows().Close();
+		return true;
+	}
+
+	const UAAEconomySubsystem* GetEconomy() const { return Player->GetWorld()->GetSubsystem<UAAEconomySubsystem>(); }
+
+	/** The name of the window, and what the nearest store has to build with. */
+	void DrawTitle(FAAHudPainter& Painter) const
+	{
+		const double Left = Layout.Headings[0].At.X;
+		const double Right = Layout.Panel.Max.X - (Left - Layout.Panel.Min.X);
+		const double Top = Layout.Panel.Min.Y + 20.0;
+		const double Wide = Painter.Text(Left, Top, NSLOCTEXT("AboveAmbient", "Menu_Title", "Build"), 30.0, FAAHudPainter::Ink(), EAAAlign::Left, true);
+
+		const UWorld* World = Player->GetWorld();
+		const UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+		const UAABuildSubsystem* Pieces = World->GetSubsystem<UAABuildSubsystem>();
+		const FVector Here = PlayerPlace(*Player);
+		const int32 StoreId = GetEconomy()->FindStore(Here);
+		const FAAPiece* Store = StoreId != 0 ? Pieces->FindPiece(StoreId) : nullptr;
+		FText Text = NSLOCTEXT("AboveAmbient", "Pay_NoStore", "No store within 40 m");
+		if (Store)
+		{
+			FAAGoods Goods;
+			Heat->GetStoreGoods(StoreId, Goods);
+			Goods = BuildingGoods(Goods);
+			const int32 Metres = FMath::RoundToInt32(FVector::Dist2D(UAAEconomySubsystem::FootprintMiddle(*Store), Here));
+			Text = FText::Format(NSLOCTEXT("AboveAmbient", "Menu_Store", "Nearest store, {0} m away: {1}"), Metres,
+				Goods.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Menu_StoreEmpty", "nothing to build with") : Goods.ToText());
+		}
+		Painter.TextIn(Right, Top + 10.0, Right - Left - Wide - 40.0, Text, 20.0, Store ? FAAHudPainter::Ink() : FAAHudPainter::Hot(), EAAAlign::Right);
+	}
+
+	void DrawPiece(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile) const
+	{
+		constexpr double Margin = 12.0;
+		const double Left = Tile.Box.Min.X + Margin;
+		const double Right = Tile.Box.Max.X - Margin;
+		const double Top = Tile.Box.Min.Y;
+		const double Wide = Right - Left;
+		const double KeyWide = Painter.KeyCap(Left, Top + 13.0, Tile.Key.GetDisplayName(false), 19.0);
+		Painter.TextIn(Right, Top + 15.0, Wide - KeyWide - 10.0, SizeText(Tile.Type, Layout.bNarrow), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+		double Y = Top + (Layout.bNarrow ? 136.0 : 164.0);
+		AABuildPictures::Draw(Painter, Tile.Type, FBox2D(FVector2D(Left, Top + 46.0), FVector2D(Right, Y)));
+		Y += 8.0;
+		Y += Painter.Paragraph(Left, Y, Wide, AABuild::DisplayName(Tile.Type), 20.0, FAAHudPainter::Ink(), true);
+		const FText Use = UseText(Tile.Type);
+		if (!Use.IsEmpty())
+		{
+			Y += Painter.Paragraph(Left, Y, Wide, Use, 16.0, FAAHudPainter::Dim()) + 3.0;
+		}
+		// What it costs: a crate, or goods, and what of them is not there.
+		const UAAEconomySubsystem* Economy = GetEconomy();
+		const int32 Crates = Economy->GetCrates(Tile.Type);
+		if (AABuild::IsMachine(Tile.Type))
+		{
+			Painter.TextIn(Left, Y, Wide, CratesText(Crates), 18.0, Crates > 0 ? FAAHudPainter::Good() : FAAHudPainter::Dim());
+			Y += FAAHudPainter::LineHeight(18.0);
+		}
+		const FAAPayment Payment = Economy->PlanPayment(Tile.Type, PlayerPlace(*Player));
+		const FText Price = GoodsText(UAAEconomySubsystem::PriceOf(Tile.Type));
+		Y += Painter.Paragraph(Left, Y, Wide, Crates > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Menu_AfterCrates", "then {0}"), Price) : Price,
+			18.0, Crates > 0 ? FAAHudPainter::Dim() : FAAHudPainter::Ink());
+		if (!Payment.Missing.IsEmpty())
+		{
+			Painter.Paragraph(Left, Y, Wide, FText::Format(NSLOCTEXT("AboveAmbient", "Pay_Missing", "{0} missing"), GoodsText(Payment.Missing)), 18.0, FAAHudPainter::Hot());
+		}
+	}
+
+	void DrawRemove(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile) const
+	{
+		const double Left = Tile.Box.Min.X + 12.0;
+		const double Y = Tile.Box.Min.Y + 11.0;
+		double X = Left + Painter.KeyCap(Left, Y, Tile.Key.GetDisplayName(false), 19.0) + 14.0;
+		X += Painter.Text(X, Y - 1.0, NSLOCTEXT("AboveAmbient", "Menu_Remove", "Remove"), 20.0, FAAHudPainter::Ink(), EAAAlign::Left, true) + 14.0;
+		Painter.TextIn(X, Y + 2.0, Tile.Box.Max.X - 12.0 - X, NSLOCTEXT("AboveAmbient", "Menu_RemoveUse", "gives back what a piece cost"), 17.0, FAAHudPainter::Dim());
+
+		// Beside it: how the menu works.
+		const double Right = Layout.Panel.Max.X - (Tile.Box.Min.X - Layout.Panel.Min.X);
+		Painter.TextIn(Right, Y + 1.0, Right - Tile.Box.Max.X - 30.0,
+			NSLOCTEXT("AboveAmbient", "Menu_Help", "Click a tile or press its key to take a piece into the hand. B closes the menu."), 17.0, FAAHudPainter::Dim(), EAAAlign::Right);
+	}
+
+	TWeakObjectPtr<AAAPlayerController> Player;
+	FAABuildMenuLayout Layout;
+};
+}
+
+TSharedRef<FAAHudWindow> AAGameWindows::MakeBuildMenu(AAAPlayerController& Player)
+{
+	return MakeShared<AABuildMenuParts::FAABuildMenu>(Player);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The line at the bottom
+// ---------------------------------------------------------------------------------------------
+
+namespace AAToolLine
+{
+	/** Words and keys side by side. */
+	struct FBit
+	{
+		FText Text;
+		FLinearColor Color;
+		bool bBold = false;
+		bool bKey = false;
+		/** Space behind it. */
+		double After = 8.0;
+	};
+	using FRow = TArray<FBit>;
+
+	double Width(const FAAHudPainter& Painter, const FRow& Row, double Size)
+	{
+		double Wide = 0.0;
+		for (int32 Index = 0; Index < Row.Num(); ++Index)
+		{
+			const FBit& Bit = Row[Index];
+			Wide += Bit.bKey ? Painter.KeyCapWidth(Bit.Text, Size) : Painter.Measure(Bit.Text, Size, Bit.bBold).X;
+			Wide += Index + 1 < Row.Num() ? Bit.After : 0.0;
+		}
+		return Wide;
+	}
+
+	void Draw(FAAHudPainter& Painter, const FRow& Row, double Size, double X, double Y)
+	{
+		for (const FBit& Bit : Row)
+		{
+			X += Bit.bKey ? Painter.KeyCap(X, Y, Bit.Text, Size) : Painter.Text(X, Y, Bit.Text, Size, Bit.Color, EAAAlign::Left, Bit.bBold);
+			X += Bit.After;
+		}
+	}
+
+	void AddKey(FRow& Row, const FText& Key, const FText& Does)
+	{
+		Row.Add({ Key, FAAHudPainter::Ink(), true, true, 7.0 });
+		Row.Add({ Does, FAAHudPainter::Dim(), false, false, 22.0 });
+	}
+
+	/** What a number of pieces cost, each good with what the store has of it: "48 of 1,000 kg timber"; in red "27 bricks (6 there)". */
+	void AddCost(FRow& Row, const UWorld* World, const FAAPayment& Payment, EAAPieceType Type, int32 Pieces)
+	{
+		if (Payment.bFromCrate)
+		{
+			Row.Add({ AABuildMenuParts::CratesText(World->GetSubsystem<UAAEconomySubsystem>()->GetCrates(Type)), FAAHudPainter::Good() });
+			return;
+		}
+		const UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+		for (const FAAGoodsLine& Line : Payment.Price.Lines)
+		{
+			const double Asked = Line.Quantity * Pieces;
+			if (Payment.StoreId == 0)
+			{
+				Row.Add({ AAGoods::AmountText(Line.Item, Asked), FAAHudPainter::Ink(), false, false, 18.0 });
+				continue;
+			}
+			const double There = Heat->CountGoods(Payment.StoreId, Line.Item);
+			if (There < Asked - AAGoods::Tolerance)
+			{
+				Row.Add({ FText::Format(NSLOCTEXT("AboveAmbient", "Tool_OnlyThere", "{0} ({1} there)"), AAGoods::AmountText(Line.Item, Asked),
+					FText::AsNumber(FMath::FloorToInt32(There + AAGoods::Tolerance))), FAAHudPainter::Hot(), false, false, 18.0 });
+			}
+			else
+			{
+				Row.Add({ AAGoods::AmountOfText(Line.Item, Asked, There), FAAHudPainter::Ink(), false, false, 18.0 });
+			}
+		}
+	}
+
+	/** The seven slots with their keys: there, but quiet. */
+	void DrawSlots(FAAHudPainter& Painter, const UAABuildToolComponent& Tool, double Y)
+	{
+		const FText Names[] = {
+			NSLOCTEXT("AboveAmbient", "Slot_Foundation", "Foundation"), NSLOCTEXT("AboveAmbient", "Slot_Wall", "Wall"), NSLOCTEXT("AboveAmbient", "Slot_Door", "Door"),
+			NSLOCTEXT("AboveAmbient", "Slot_Roof", "Roof"), NSLOCTEXT("AboveAmbient", "Slot_Stove", "Stove"), NSLOCTEXT("AboveAmbient", "Slot_Bloomery", "Bloomery"),
+			NSLOCTEXT("AboveAmbient", "Slot_Remove", "Remove"), NSLOCTEXT("AboveAmbient", "Slot_All", "All pieces") };
+		constexpr int32 Count = UE_ARRAY_COUNT(Names);
+		static_assert(Count == UAABuildToolComponent::NumSlots + 1);
+		constexpr double Size = 17.0;
+		constexpr double KeySize = 24.0;
+		constexpr double Between = 24.0;
+		double Wide = (Count - 1) * Between;
+		for (const FText& Name : Names)
+		{
+			Wide += KeySize + 7.0 + Painter.Measure(Name, Size).X;
+		}
+		double X = (Painter.Width() - Wide) * 0.5;
+		Painter.Box(X - 16.0, Y - 6.0, Wide + 32.0, KeySize + 12.0, FAAHudPainter::Shade());
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			const bool bChosen = Tool.GetSlot() == Index + 1;
+			const FLinearColor Color = bChosen ? FAAHudPainter::Accent() : FAAHudPainter::Dim();
+			Painter.Frame(X, Y, KeySize, KeySize, bChosen ? 2.0 : 1.0, bChosen ? Color : FAAHudPainter::Fade(Color, 0.6));
+			Painter.Text(X + KeySize * 0.5, Y + 2.0, Index < UAABuildToolComponent::NumSlots ? FText::AsNumber(Index + 1) : EKeys::B.GetDisplayName(false), Size, Color, EAAAlign::Center, bChosen);
+			X += KeySize + 7.0;
+			X += Painter.Text(X, Y + 2.0, Names[Index], Size, Color) + Between;
+		}
+	}
+
+	/** What is in the hand: its name, what it costs or gives back, its keys, and in red why it can't be placed. */
+	void DrawHand(FAAHudPainter& Painter, const UAABuildToolComponent& Tool, const UWorld* World, double Bottom)
+	{
+		FRow Main;
+		FRow Keys;
+		if (Tool.IsRemoving())
+		{
+			const UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+			const FAAPiece* Target = Build->FindPiece(Tool.GetRemoveTargetId());
+			const FAARefund& Refund = Tool.GetRefund();
+			Main.Add({ NSLOCTEXT("AboveAmbient", "Menu_Remove", "Remove"), FAAHudPainter::Ink(), true, false, 18.0 });
+			if (Target == nullptr)
+			{
+				Main.Add({ NSLOCTEXT("AboveAmbient", "Tool_NoTarget", "no piece under the crosshair"), FAAHudPainter::Dim() });
+			}
+			else
+			{
+				Main.Add({ AABuild::DisplayName(Target->Type), FAAHudPainter::Ink(), false, false, 18.0 });
+				if (Refund.bPossible)
+				{
+					Main.Add({ Refund.bToCrate ? NSLOCTEXT("AboveAmbient", "Tool_ToCrate", "goes back into its crate")
+						: Refund.Paid.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Tool_NothingBack", "gives nothing back")
+						: FText::Format(NSLOCTEXT("AboveAmbient", "Tool_GivesBack", "gives back {0}"), Refund.Paid.ToText()),
+						Refund.bToCrate || !Refund.Paid.IsEmpty() ? FAAHudPainter::Good() : FAAHudPainter::Dim(), false, false, 18.0 });
+					if (!Refund.Inside.IsEmpty())
+					{
+						Main.Add({ FText::Format(NSLOCTEXT("AboveAmbient", "Tool_Inside", "and from inside {0}"), Refund.Inside.ToText()), FAAHudPainter::Good() });
+					}
+					AddKey(Keys, NSLOCTEXT("AboveAmbient", "Key_Click", "Click"), NSLOCTEXT("AboveAmbient", "Tool_Removes", "removes it"));
+				}
+			}
+		}
+		else
+		{
+			const EAAPieceType Type = Tool.GetSelected();
+			const int32 More = Tool.GetRow().Num();
+			Main.Add({ More > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Tool_More", "{0} more: {1}"), More, AABuild::DisplayName(Type)) : AABuild::DisplayName(Type),
+				FAAHudPainter::Ink(), true, false, 18.0 });
+			AddCost(Main, World, Tool.GetPayment(), Type, FMath::Max(1, More));
+			if (More > 0)
+			{
+				Keys.Add({ More == 1 ? NSLOCTEXT("AboveAmbient", "Tool_LetGoOne", "Letting go of the button builds it") : NSLOCTEXT("AboveAmbient", "Tool_LetGo", "Letting go of the button builds them"),
+					FAAHudPainter::Dim(), false, false, 22.0 });
+			}
+			else
+			{
+				AddKey(Keys, NSLOCTEXT("AboveAmbient", "Key_Click", "Click"), NSLOCTEXT("AboveAmbient", "Tool_Places", "places one"));
+				if (UAABuildToolComponent::GoesInRows(Type))
+				{
+					AddKey(Keys, NSLOCTEXT("AboveAmbient", "Key_Hold", "Hold"), NSLOCTEXT("AboveAmbient", "Tool_Row", "and move: a row"));
+				}
+				if (Tool.CanTurn())
+				{
+					AddKey(Keys, EKeys::R.GetDisplayName(false), NSLOCTEXT("AboveAmbient", "Tool_Turns", "turns it"));
+				}
+			}
+		}
+		AddKey(Keys, EKeys::Q.GetDisplayName(false), NSLOCTEXT("AboveAmbient", "Tool_PutsAway", "puts it away"));
+		FRow Reason;
+		if (!Tool.GetBlockedReason().IsEmpty() && !Tool.IsOnLastPlaced())
+		{
+			Reason.Add({ FText::FromString(Tool.GetBlockedReason()), FAAHudPainter::Hot(), true });
+		}
+
+		constexpr double MainSize = 21.0;
+		constexpr double KeysSize = 18.0;
+		const double Wide = FMath::Max3(Width(Painter, Main, MainSize), Width(Painter, Keys, KeysSize), Width(Painter, Reason, MainSize)) + 44.0;
+		const double Tall = 80.0 + (Reason.Num() > 0 ? 34.0 : 0.0);
+		const double Middle = Painter.Width() * 0.5;
+		double Y = Bottom - Tall;
+		Painter.Box(Middle - Wide * 0.5, Y, Wide, Tall, FAAHudPainter::Panel());
+		Y += 11.0;
+		if (Reason.Num() > 0)
+		{
+			Draw(Painter, Reason, MainSize, Middle - Width(Painter, Reason, MainSize) * 0.5, Y);
+			Y += 34.0;
+		}
+		Draw(Painter, Main, MainSize, Middle - Width(Painter, Main, MainSize) * 0.5, Y);
+		Draw(Painter, Keys, KeysSize, Middle - Width(Painter, Keys, KeysSize) * 0.5, Y + 36.0);
+	}
+}
+
+void AAGameWindows::DrawToolLine(AAAPlayerController& Player, FAAHudPainter& Painter)
+{
+	const UAABuildToolComponent* Tool = Player.GetBuildTool();
+	if (Tool == nullptr || Player.GetWindows().IsOpen(TEXT("Build")))
+	{
+		return;  // the menu shows all of it
+	}
+	constexpr double SlotsTop = 1036.0;
+	AAToolLine::DrawSlots(Painter, *Tool, SlotsTop);
+	if (Tool->IsAway())
+	{
+		return;
+	}
+	AAToolLine::DrawHand(Painter, *Tool, Player.GetWorld(), SlotsTop - 16.0);
+
+	// The word at the arrow that points out of a machine's front.
+	FVector Mark;
+	FVector2D At;
+	if (Tool->GetFrontMark(Mark) && Painter.Project(Mark, At))
+	{
+		const FText Front = NSLOCTEXT("AboveAmbient", "Tool_Front", "front");
+		const FVector2D Size = Painter.Measure(Front, 18.0);
+		Painter.Box(At.X - Size.X * 0.5 - 7.0, At.Y - 13.0, Size.X + 14.0, 27.0, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.7));
+		Painter.Text(At.X, At.Y - 11.0, Front, 18.0, FAAHudPainter::Ink(), EAAAlign::Center);
+	}
 }

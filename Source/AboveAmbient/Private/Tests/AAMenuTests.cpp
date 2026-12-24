@@ -1,0 +1,397 @@
+#include "AATestWorld.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AABuildMenu.h"
+#include "AABuildSubsystem.h"
+#include "AABuildToolComponent.h"
+#include "AAEconomySubsystem.h"
+#include "AAGameWindows.h"
+#include "AAGoods.h"
+#include "AAHeatBridgeSubsystem.h"
+#include "AAHudPainter.h"
+#include "AAHudWindow.h"
+#include "AAPlayerCharacter.h"
+#include "AAPlayerController.h"
+
+namespace AAMenuTest
+{
+	/** Screens in pixels: 5:4, 4:3, 16:10, 16:9 small and large, and two very wide ones. */
+	const FVector2D Screens[] = { { 1280.0, 1024.0 }, { 1024.0, 768.0 }, { 1280.0, 800.0 }, { 1280.0, 720.0 }, { 1920.0, 1080.0 }, { 2560.0, 1080.0 }, { 5120.0, 1440.0 } };
+
+	struct FMenuRig
+	{
+		AATests::FTestWorld World;
+		UAABuildSubsystem* Build = nullptr;
+		UAAHeatBridgeSubsystem* Heat = nullptr;
+		UAAEconomySubsystem* Economy = nullptr;
+		AAAPlayerController* Controller = nullptr;
+		UAABuildToolComponent* Tool = nullptr;
+		int32 StoreId = 0;
+
+		FMenuRig()
+		{
+			Build = World->GetSubsystem<UAABuildSubsystem>();
+			Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+			Economy = World->GetSubsystem<UAAEconomySubsystem>();
+			FString Error;
+			Controller = Cast<AAAPlayerController>(World.LogInPlayer(Error, FVector(0.0, 0.0, 200.0)));
+			Tool = Controller ? Controller->GetBuildTool() : nullptr;
+			World.Tick(60);
+		}
+
+		bool IsReady() const { return Build && Heat && Economy && Tool && Controller->GetPawn(); }
+
+		void AddStore(const FAAGoods& Goods)
+		{
+			StoreId = Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(-12, 0, 0)));
+			if (!Goods.IsEmpty())
+			{
+				Heat->PutGoods(StoreId, Goods);
+			}
+		}
+
+		void Tap(const FKey& Key)
+		{
+			Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Pressed, 1.0f));
+			World.Tick(2);
+			Controller->InputKey(FInputKeyEventArgs::CreateSimulated(Key, IE_Released, 0.0f));
+			World.Tick(2);
+		}
+
+		void Look(double Pitch, double Yaw)
+		{
+			Controller->SetControlRotation(FRotator(Pitch, Yaw, 0.0));
+			World.Tick(2);
+		}
+	};
+
+	/** All that was written, one text a line. */
+	FString Written(const FAAHudPainter& Painter)
+	{
+		FString All;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			All += Mark.Text.IsEmpty() ? FString() : Mark.Text.Replace(TEXT("\u00A0"), TEXT(" ")) + TEXT("\n");
+		}
+		return All;
+	}
+
+	/** Every text on the screen, readable, and none over another. */
+	void CheckTexts(FAutomationTestBase& Test, const FString& What, const FAAHudPainter& Painter, const FBox2D& Inside)
+	{
+		TArray<FAAHudPainter::FMark> Texts;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			if (Mark.Text.IsEmpty())
+			{
+				continue;
+			}
+			Test.TestTrue(FString::Printf(TEXT("%s: '%s' is on it (%s in %s)"), *What, *Mark.Text, *Mark.Area.ToString(), *Inside.ToString()),
+				Mark.Area.Min.X >= Inside.Min.X && Mark.Area.Min.Y >= Inside.Min.Y && Mark.Area.Max.X <= Inside.Max.X && Mark.Area.Max.Y <= Inside.Max.Y);
+			Test.TestTrue(FString::Printf(TEXT("%s: '%s' is large enough (%.1f)"), *What, *Mark.Text, Mark.TextSize), Mark.TextSize >= 14.99);
+			for (const FAAHudPainter::FMark& Other : Texts)
+			{
+				const double Wide = FMath::Min(Mark.Area.Max.X, Other.Area.Max.X) - FMath::Max(Mark.Area.Min.X, Other.Area.Min.X);
+				const double Tall = FMath::Min(Mark.Area.Max.Y, Other.Area.Max.Y) - FMath::Max(Mark.Area.Min.Y, Other.Area.Min.Y);
+				Test.TestFalse(FString::Printf(TEXT("%s: '%s' lies over '%s'"), *What, *Mark.Text, *Other.Text), Wide > 1.0 && Tall > 1.0);
+			}
+			Texts.Add(Mark);
+		}
+	}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuLayoutTest, "AboveAmbient.Menu.LayoutFitsEveryScreen", AATests::Flags)
+bool FAAMenuLayoutTest::RunTest(const FString& Parameters)
+{
+	const FKey Taken[] = { EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::LeftShift, EKeys::RightShift, EKeys::SpaceBar, EKeys::E, EKeys::Q, EKeys::F, EKeys::V,
+		EKeys::Escape, EKeys::B, EKeys::R, EKeys::H, EKeys::F6, EKeys::F7 };
+	for (const FVector2D& Screen : Screens)
+	{
+		const double Wide = Screen.X * 1080.0 / Screen.Y;
+		const FString Name = FString::Printf(TEXT("%.0f x %.0f"), Screen.X, Screen.Y);
+		const FAABuildMenuLayout Layout(Wide);
+		TestTrue(Name + TEXT(": the window is on the screen"), Layout.Panel.Min.X >= 0.0 && Layout.Panel.Min.Y >= 0.0 && Layout.Panel.Max.X <= Wide && Layout.Panel.Max.Y <= 1080.0);
+		TestTrue(Name + TEXT(": in its middle"), FMath::IsNearlyEqual(Layout.Panel.GetCenter().X, Wide * 0.5, 0.01));
+
+		TSet<FKey> Keys;
+		TMap<EAAPieceType, int32> Seen;
+		for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+		{
+			const FString What = Name + TEXT(", key ") + Tile.Key.ToString();
+			TestTrue(What + TEXT(": in the window"), Layout.Panel.IsInside(Tile.Box.Min) && Layout.Panel.IsInside(Tile.Box.Max));
+			TestTrue(What + TEXT(": large enough to hit"), Tile.Box.GetSize().X >= 140.0 && Tile.Box.GetSize().Y >= 40.0);
+			TestFalse(What + TEXT(": twice"), Keys.Contains(Tile.Key));
+			for (const FKey& Key : Taken)
+			{
+				TestFalse(What + TEXT(": the player needs it for something else"), Tile.Key == Key);
+			}
+			Keys.Add(Tile.Key);
+			++Seen.FindOrAdd(Tile.Type);
+			for (const FAABuildMenuLayout::FTile& Other : Layout.Tiles)
+			{
+				TestFalse(What + TEXT(": over another tile"), &Tile != &Other && Tile.Box.Intersect(Other.Box));
+			}
+			TestTrue(What + TEXT(": found by its key"), Layout.FindTile(Tile.Key) == &Tile);
+			TestTrue(What + TEXT(": found at its middle"), Layout.FindTile(Tile.Box.GetCenter()) == &Tile);
+		}
+		TestTrue(Name + TEXT(": nothing beside the tiles"), Layout.FindTile(Layout.Panel.Min + FVector2D(2.0, 2.0)) == nullptr && Layout.FindTile(EKeys::W) == nullptr);
+
+		// Every piece once, the remover once, the board not at all.
+		for (uint8 Index = 0; Index <= static_cast<uint8>(EAAPieceType::Count); ++Index)
+		{
+			const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+			TestEqual(FString::Printf(TEXT("%s: tiles of type %d"), *Name, Index), Seen.FindRef(Type), Type == EAAPieceType::Count || UAAEconomySubsystem::CanBeBuilt(Type) ? 1 : 0);
+		}
+		// The keys 1 to 7 mean the same with and without the menu.
+		const FKey Numbers[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six, EKeys::Seven };
+		for (int32 Slot = 1; Slot <= UAABuildToolComponent::NumSlots; ++Slot)
+		{
+			const FAABuildMenuLayout::FTile* Tile = Layout.FindTile(Numbers[Slot - 1]);
+			EAAPieceType Type = EAAPieceType::Count;
+			UAABuildToolComponent::SlotPieceType(Slot, Type);
+			TestTrue(FString::Printf(TEXT("%s: key %d as without the menu"), *Name, Slot), Tile && Tile->Type == Type);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuKeysTest, "AboveAmbient.Menu.EveryKeyAndClick", AATests::Flags)
+bool FAAMenuKeysTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Rig.Controller->GetWindows();
+	const FAABuildMenuLayout Layout(1920.0);
+	auto InHand = [&Rig](EAAPieceType Type)
+	{
+		return Type == EAAPieceType::Count ? Rig.Tool->IsRemoving() : !Rig.Tool->IsRemoving() && Rig.Tool->GetSelected() == Type;
+	};
+	for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+	{
+		const FString Name = Tile.Type == EAAPieceType::Count ? FString(TEXT("Remove")) : FString(AABuild::TypeId(Tile.Type));
+		// Two keys.
+		Rig.Tool->PutAway();
+		Rig.Tap(EKeys::B);
+		TestTrue(Name + TEXT(": B opens the menu"), Windows.IsOpen(TEXT("Build")));
+		Rig.Tap(Tile.Key);
+		TestTrue(FString::Printf(TEXT("%s: %s takes it"), *Name, *Tile.Key.ToString()), InHand(Tile.Type));
+		TestFalse(Name + TEXT(": and closes the menu"), Windows.IsOpen());
+
+		// A key and a click, also with the same piece in the hand already.
+		Rig.Tap(EKeys::B);
+		Windows.SetCursor(Tile.Box.GetCenter());
+		Rig.Tap(EKeys::LeftMouseButton);
+		TestTrue(Name + TEXT(": a click takes it"), InHand(Tile.Type));
+		TestFalse(Name + TEXT(": and closes the menu"), Windows.IsOpen());
+	}
+	TestEqual(TEXT("Clicks in the menu built nothing"), Rig.Build->GetPieces().Num(), 0);
+
+	// Every way to close it leaves the hand as it was.
+	Rig.Tool->SelectPiece(EAAPieceType::Kiln);
+	for (const FKey& Key : { EKeys::B, EKeys::E, EKeys::Q, EKeys::Escape })
+	{
+		Rig.Tap(EKeys::B);
+		TestTrue(TEXT("Open"), Windows.IsOpen(TEXT("Build")));
+		Rig.Tap(Key);
+		TestFalse(Key.ToString() + TEXT(" closes it"), Windows.IsOpen());
+		TestTrue(Key.ToString() + TEXT(": the kiln is still in the hand"), InHand(EAAPieceType::Kiln));
+	}
+	Rig.Tap(EKeys::B);
+	Windows.SetCursor(Layout.Panel.Min + FVector2D(5.0, 5.0));
+	Rig.Tap(EKeys::LeftMouseButton);
+	TestTrue(TEXT("A click between the tiles does nothing"), Windows.IsOpen(TEXT("Build")) && InHand(EAAPieceType::Kiln));
+	Windows.SetCursor(Layout.Panel.Min - FVector2D(20.0, 20.0));
+	Rig.Tap(EKeys::LeftMouseButton);
+	TestTrue(TEXT("A click beside the window closes it"), !Windows.IsOpen() && InHand(EAAPieceType::Kiln));
+	TestEqual(TEXT("Still nothing built"), Rig.Build->GetPieces().Num(), 0);
+
+	// The player can walk with the menu open.
+	Rig.Tap(EKeys::B);
+	const FVector Before = Rig.Controller->GetPawn()->GetActorLocation();
+	Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Pressed, 1.0f));
+	Rig.World.Tick(60);
+	Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::W, IE_Released, 0.0f));
+	TestTrue(TEXT("W walks behind the menu"), FVector::Dist2D(Before, Rig.Controller->GetPawn()->GetActorLocation()) > 100.0);
+	TestTrue(TEXT("which stays open"), Windows.IsOpen(TEXT("Build")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuTextsTest, "AboveAmbient.Menu.SaysWhatThereIsAndWhatIsMissing", AATests::Flags)
+bool FAAMenuTextsTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Rig.Controller->GetWindows();
+	Rig.Tap(EKeys::B);
+	auto Look = [&](const TCHAR* State)
+	{
+		FString Last;
+		for (const FVector2D& Screen : Screens)
+		{
+			const FString What = FString::Printf(TEXT("%s, %.0f x %.0f"), State, Screen.X, Screen.Y);
+			FAAHudPainter Painter(Screen.X, Screen.Y);
+			Windows.Draw(Painter);
+			const FAABuildMenuLayout Layout(Painter.Width());
+			CheckTexts(*this, What, Painter, Layout.Panel);
+			// What begins in a tile ends in it.
+			for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+			{
+				const FAABuildMenuLayout::FTile* Tile = Mark.Text.IsEmpty() ? nullptr : Layout.FindTile(Mark.Area.Min);
+				TestTrue(FString::Printf(TEXT("%s: '%s' stays in its tile"), *What, *Mark.Text), Tile == nullptr || Tile->Box.IsInsideOrOn(Mark.Area.Max));
+			}
+			Last = Written(Painter);
+		}
+		return Last;
+	};
+	auto Says = [this](const TCHAR* State, const FString& All, const TCHAR* Text) { TestTrue(FString::Printf(TEXT("%s: it says '%s'"), State, Text), All.Contains(Text)); };
+	auto SaysNot = [this](const TCHAR* State, const FString& All, const TCHAR* Text) { TestFalse(FString::Printf(TEXT("%s: it says '%s'"), State, Text), All.Contains(Text)); };
+
+	FString All = Look(TEXT("Nothing"));
+	Says(TEXT("Nothing"), All, TEXT("No store within 40 m"));
+	Says(TEXT("Nothing"), All, TEXT("no crate left"));
+	SaysNot(TEXT("Nothing"), All, TEXT("missing"));
+
+	Rig.AddStore(FAAGoods({ { TEXT("timber"), 41.0 }, { TEXT("brick"), 6.0 }, { TEXT("iron_rod"), 3.0 }, { TEXT("crushed_hematite"), 500.0 } }));
+	All = Look(TEXT("Poor"));
+	Says(TEXT("Poor"), All, TEXT("41 kg timber, 6 bricks, 3 rods"));
+	Says(TEXT("Poor"), All, TEXT("7 kg timber"));
+	Says(TEXT("Poor"), All, TEXT("21 bricks"));
+	SaysNot(TEXT("Poor"), All, TEXT("crushed"));  // nothing is built from ore, so the title leaves it out
+
+	FAAGoods Rich;
+	for (const FName Item : AAGoods::AllItems())
+	{
+		Rich.Add(Item, 98765.0);
+	}
+	Rig.Heat->PutGoods(Rig.StoreId, Rich);
+	All = Look(TEXT("Rich"));
+	SaysNot(TEXT("Rich"), All, TEXT("missing"));
+
+	for (const EAAPieceType Type : { EAAPieceType::Stove, EAAPieceType::Bloomery, EAAPieceType::Kiln, EAAPieceType::Crusher, EAAPieceType::Press, EAAPieceType::Assembler })
+	{
+		Rig.Economy->AddCrates(Type, Type == EAAPieceType::Stove ? 1 : 12345);
+	}
+	All = Look(TEXT("Crates"));
+	Says(TEXT("Crates"), All, TEXT("1 crate left: free"));
+	Says(TEXT("Crates"), All, TEXT("12,345 crates left: free"));
+	SaysNot(TEXT("Crates"), All, TEXT("no crate left"));
+
+	// Every piece has its name, and no text gives advice.
+	for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
+	{
+		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+		if (UAAEconomySubsystem::CanBeBuilt(Type))
+		{
+			Says(TEXT("Crates"), All.Replace(TEXT("\n"), TEXT(" ")), *AABuild::DisplayName(Type).ToString());
+		}
+	}
+	for (const TCHAR* Word : { TEXT("cold"), TEXT("warm"), TEXT("frost"), TEXT("should"), TEXT("insulat"), TEXT("draught") })
+	{
+		SaysNot(TEXT("Crates"), All.ToLower(), Word);
+	}
+
+	// The window outlives neither its player nor a store that goes while it is open.
+	Rig.Build->RemovePiece(Rig.StoreId);
+	Says(TEXT("The store is gone"), Look(TEXT("The store is gone")), TEXT("No store within 40 m"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolLineTest, "AboveAmbient.Menu.TheLineAtTheBottom", AATests::Flags)
+bool FAAToolLineTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	Rig.AddStore(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 1.0 } }));
+	auto Look = [&](const TCHAR* State)
+	{
+		FString Last;
+		for (const FVector2D& Screen : Screens)
+		{
+			FAAHudPainter Painter(Screen.X, Screen.Y);
+			Painter.SetProjection([](const FVector&, FVector2D& Out) { Out = FVector2D(300.0, 300.0); return true; });
+			AAGameWindows::DrawToolLine(*Rig.Controller, Painter);
+			// At the bottom, but for the word at a machine's front.
+			CheckTexts(*this, FString::Printf(TEXT("%s, %.0f x %.0f"), State, Screen.X, Screen.Y), Painter, FBox2D(FVector2D(0.0, 280.0), FVector2D(Painter.Width(), 1080.0)));
+			Last = Written(Painter);
+		}
+		return Last;
+	};
+	auto Says = [this](const TCHAR* State, const FString& All, std::initializer_list<const TCHAR*> Texts)
+	{
+		for (const TCHAR* Text : Texts)
+		{
+			TestTrue(FString::Printf(TEXT("%s: it says '%s'"), State, Text), All.Contains(Text));
+		}
+	};
+
+	Says(TEXT("Empty hand"), Look(TEXT("Empty hand")), { TEXT("Foundation"), TEXT("Wall"), TEXT("Door"), TEXT("Roof"), TEXT("Stove"), TEXT("Bloomery"), TEXT("Remove"), TEXT("All pieces") });
+	TestFalse(TEXT("Empty hand: no more than that"), Look(TEXT("Empty hand")).Contains(TEXT("puts it away")));
+
+	// Looking at the floor two metres ahead.
+	Rig.Look(-40.0, 0.0);
+	Rig.Tap(EKeys::Two);
+	FString All = Look(TEXT("Wall"));
+	Says(TEXT("Wall"), All, { TEXT("Timber wall"), TEXT("48 of 1,000 kg timber"), TEXT("turns it"), TEXT("a row"), TEXT("puts it away") });
+	TestFalse(TEXT("Wall: nothing is wrong"), All.Contains(TEXT("missing")) || All.Contains(TEXT("there)")));
+
+	Rig.Tap(EKeys::Three);
+	Says(TEXT("Door"), Look(TEXT("Door")), { TEXT("Timber wall with door"), TEXT("58 of 1,000 kg timber"), TEXT("2 rods (1 there)"), TEXT("1 rod missing") });
+
+	Rig.Tap(EKeys::One);
+	All = Look(TEXT("Foundation"));
+	Says(TEXT("Foundation"), All, { TEXT("16 of 1,000 kg timber") });
+	TestFalse(TEXT("Foundation: R does not turn it"), All.Contains(TEXT("turns it")));
+
+	// A row: how many more, and what they cost.
+	Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Pressed, 1.0f));
+	Rig.World.Tick(30);
+	Rig.Look(-10.0, 0.0);
+	Says(TEXT("Row"), Look(TEXT("Row")), { TEXT("2 more: Foundation"), TEXT("32 of 984 kg timber"), TEXT("Letting go of the button builds them") });
+	Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Released, 0.0f));
+	Rig.World.Tick(2);
+	TestEqual(TEXT("They are built"), Rig.Build->CountPieces(EAAPieceType::Foundation), 3);
+
+	// Out of reach, and a machine from its crate.
+	Rig.Look(60.0, 0.0);
+	Says(TEXT("Sky"), Look(TEXT("Sky")), { TEXT("Nothing within reach"), TEXT("16 of 952 kg timber") });
+	Rig.Economy->AddCrates(EAAPieceType::Bloomery, 1);
+	Rig.Look(-30.0, 0.0);
+	Rig.Tap(EKeys::Six);
+	Says(TEXT("Crate"), Look(TEXT("Crate")), { TEXT("Bloomery"), TEXT("1 crate left: free"), TEXT("front"), TEXT("turns it") });
+	Rig.Tap(EKeys::LeftMouseButton);
+	TestEqual(TEXT("It is placed"), Rig.Build->CountPieces(EAAPieceType::Bloomery), 1);
+
+	// Removing: what comes back, or why not.
+	Rig.Tap(EKeys::Seven);
+	Rig.Look(-15.0, 0.0);
+	Says(TEXT("Remove a machine"), Look(TEXT("Remove a machine")), { TEXT("Bloomery"), TEXT("goes back into its crate"), TEXT("removes it") });
+	Rig.Tap(EKeys::LeftMouseButton);
+	Rig.Look(-30.0, 0.0);
+	Says(TEXT("Remove a foundation"), Look(TEXT("Remove a foundation")), { TEXT("Foundation"), TEXT("gives back 16 kg timber") });
+	Rig.Look(60.0, 0.0);
+	Says(TEXT("Remove nothing"), Look(TEXT("Remove nothing")), { TEXT("no piece under the crosshair") });
+	const int32 Free = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(3, -2, 0), 0));
+	Rig.Look(0.0, 0.0);
+	TestEqual(TEXT("A wall that nobody paid for"), Rig.Tool->GetRemoveTargetId(), Free);
+	Says(TEXT("Remove a free wall"), Look(TEXT("Remove a free wall")), { TEXT("gives nothing back") });
+
+	// Without any store, and with the menu open, which says all of it.
+	Rig.Build->RemovePiece(Rig.StoreId);
+	Rig.Tap(EKeys::Two);
+	Says(TEXT("No store"), Look(TEXT("No store")), { TEXT("48 kg timber"), TEXT("No store within 40 m") });
+	Rig.Tap(EKeys::B);
+	TestTrue(TEXT("Nothing below the menu"), Look(TEXT("Menu open")).IsEmpty());
+	return true;
+}
+}
+
+#endif

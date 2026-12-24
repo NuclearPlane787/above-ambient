@@ -812,15 +812,31 @@ bool FAAToolReasonsTest::RunTest(const FString& Parameters)
 	Rig.LookAt(6.0, -6.0, 0.0);
 	TestEqual(TEXT("A roof on bare ground"), Tool->GetBlockedReason(), FString(TEXT("No foundation or wall there")));
 
+	// What is taken into the hand looks at the player if it has a front, and stands across his view if it is a wall.
+	const FVector2D Views[] = { { 6.0, -4.0 }, { 0.0, 2.0 }, { -6.0, -4.0 }, { 0.0, -10.0 } };  // to +X, +Y, -X, -Y
+	for (int32 Quarter = 0; Quarter < 4; ++Quarter)
+	{
+		Tool->PutAway();
+		Rig.LookAt(Views[Quarter].X, Views[Quarter].Y, 0.0);
+		const FVector Ahead = FVector(Views[Quarter].X, Views[Quarter].Y + 4.0, 0.0).GetSafeNormal();
+		Tool->SelectPiece(EAAPieceType::BrickWall);
+		TestTrue(TEXT("A wall's outer side looks away from him"), FVector(AABuild::WallNormal(Tool->GetRotation())).Equals(Ahead));
+		Tool->SelectPiece(EAAPieceType::Press);
+		Rig.Wait(0.05);
+		FVector Mark;
+		if (TestTrue(TEXT("A press in the hand"), Tool->GetFrontMark(Mark)))
+		{
+			const FVector ToFront = AABuild::WorldToGrid(Mark) - UAAEconomySubsystem::FootprintMiddle(Tool->GetCandidate());
+			TestTrue(TEXT("Its front looks at him"), FVector::DotProduct(ToFront, Ahead) < -0.9);
+		}
+	}
+
 	// The front mark is before the front, however the machine is turned: +Y, -X, -Y, +X.
-	Rig.Economy->AddCrates(EAAPieceType::Assembler, 1);
+	Rig.LookAt(5.5, -2.5, 0.0);
 	Tool->SelectPiece(EAAPieceType::Assembler);
-	Rig.LookAt(0.0, 6.0, 0.0);
-	Tool->PutAway();
+	Rig.Wait(0.05);
 	for (int32 Turn = 0; Turn < 4; ++Turn)
 	{
-		Tool->SelectPiece(EAAPieceType::Assembler);
-		Rig.LookAt(5.5, -2.5, 0.0);
 		FVector Mark;
 		if (TestTrue(TEXT("The front is marked"), Tool->GetFrontMark(Mark)))
 		{

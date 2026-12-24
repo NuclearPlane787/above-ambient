@@ -2,10 +2,12 @@
 
 #include "AABuildSubsystem.h"
 #include "AAEconomySubsystem.h"
+#include "AAEnvironment.h"
 #include "AAGameSettings.h"
 #include "AAPieceRenderer.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
+#include "AATimeOfDaySubsystem.h"
 #include "Algo/Count.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
@@ -38,12 +40,6 @@ namespace AAPlacing
 	bool HasFront(EAAPieceType Type)
 	{
 		return AABuild::IsMachine(Type) || Type == EAAPieceType::Store;
-	}
-
-	/** Pieces that are laid in rows by holding the button. Nobody wants a row of doors. */
-	bool GoesInRows(EAAPieceType Type)
-	{
-		return Type == EAAPieceType::Foundation || ((AABuild::IsWall(Type) || AABuild::IsRoof(Type)) && !AABuild::HasOpening(Type));
 	}
 
 	/** Distance in the ground plane from a point to the footprint of a foundation or roof; 0 inside it. */
@@ -442,25 +438,26 @@ namespace AAPlacing
 		}
 	}
 
-	/** An arrow on the floor, out of the front of a machine: strips, each shorter than the one before. */
-	void GetFrontArrow(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
+	/** An arrow on the floor, out of the front of a machine: a shaft and two slanted strips, as transforms of a 1 m cube. */
+	void GetFrontArrow(const FAAPiece& Piece, TArray<FTransform>& Out)
 	{
-		constexpr int32 Strips = 5;
-		constexpr double Depth = 0.16;
 		const FIntVector Cells = AABuild::MachineCells(Piece.Type);
-		const double HalfWidth = FMath::Min(Cells.X * 0.45, 0.7);
-		OutParts.Reset();
-		for (int32 Index = 0; Index < Strips; ++Index)
+		auto Strip = [&](double X, double Y, double Length, double Yaw)
 		{
-			const double Half = HalfWidth * (1.0 - static_cast<double>(Index) / Strips);
-			const double Y = Cells.Y + 0.1 + Index * Depth;
-			const FVector A = Turned(FVector(Cells.X * 0.5 - Half, Y, 0.07), Cells, Piece.Rotation) + FVector(Piece.Origin);
-			const FVector B = Turned(FVector(Cells.X * 0.5 + Half, Y + Depth, 0.11), Cells, Piece.Rotation) + FVector(Piece.Origin);
-			FAAPiecePart Part;
-			Part.Min = A.ComponentMin(B);
-			Part.Max = A.ComponentMax(B);
-			OutParts.Add(Part);
-		}
+			const FVector At = Turned(FVector(Cells.X * 0.5 + X, Cells.Y + Y, 0.09), Cells, Piece.Rotation) + FVector(Piece.Origin);
+			Out.Add(FTransform(FRotator(0.0, Yaw + 90.0 * Piece.Rotation, 0.0), AABuild::GridToWorld(At), FVector(0.13, Length, 0.04)));
+		};
+		Out.Reset();
+		Strip(0.0, 0.45, 0.70, 0.0);
+		Strip(0.19, 0.66, 0.64, 45.0);
+		Strip(-0.19, 0.66, 0.64, -45.0);
+	}
+
+	/** Just beyond the arrow's tip. */
+	FVector FrontMark(const FAAPiece& Piece)
+	{
+		const FIntVector Cells = AABuild::MachineCells(Piece.Type);
+		return AABuild::GridToWorld(Turned(FVector(Cells.X * 0.5, Cells.Y + 1.15, 0.09), Cells, Piece.Rotation) + FVector(Piece.Origin));
 	}
 }
 
@@ -506,6 +503,11 @@ bool UAABuildToolComponent::SlotPieceType(int32 InSlot, EAAPieceType& OutType)
 	}
 }
 
+bool UAABuildToolComponent::GoesInRows(EAAPieceType Type)
+{
+	return Type == EAAPieceType::Foundation || ((AABuild::IsWall(Type) || AABuild::IsRoof(Type)) && !AABuild::HasOpening(Type));
+}
+
 int32 UAABuildToolComponent::GetSlot() const
 {
 	if (IsAway())
@@ -547,9 +549,18 @@ void UAABuildToolComponent::SelectSlot(int32 InSlot)
 void UAABuildToolComponent::SelectPiece(EAAPieceType Type)
 {
 	PutAway();
-	if (UAAEconomySubsystem::CanBeBuilt(Type))
+	if (!UAAEconomySubsystem::CanBeBuilt(Type))
 	{
-		Selected = Type;
+		return;
+	}
+	Selected = Type;
+	FVector Start;
+	FVector Direction;
+	if ((AABuild::IsWall(Type) || AAPlacing::HasFront(Type)) && GetViewRay(Start, Direction))
+	{
+		// The quarter in which he looks, from +X on: a wall's outer side looks the same way, a front back at him.
+		const int32 Quarter = FMath::RoundToInt32(Direction.Rotation().Yaw / 90.0);
+		Rotation = static_cast<uint8>((AABuild::IsWall(Type) ? Quarter : Quarter + 1) & 3);
 	}
 }
 
@@ -788,7 +799,7 @@ bool UAABuildToolComponent::PrimaryAction()
 	{
 		return false;
 	}
-	if (AAPlacing::GoesInRows(Selected))
+	if (GoesInRows(Selected))
 	{
 		bRow = true;
 		RowFirst = Candidate;
@@ -990,8 +1001,7 @@ bool UAABuildToolComponent::GetFrontMark(FVector& OutAt) const
 	{
 		return false;
 	}
-	// The middle of the arrow.
-	OutAt = FrontParts[FrontParts.Num() / 2]->GetComponentLocation();
+	OutAt = AAPlacing::FrontMark(Candidate);
 	return true;
 }
 
@@ -1068,51 +1078,62 @@ void UAABuildToolComponent::UpdateGhost()
 		}
 		if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_AA_Ghost.M_AA_Ghost"), nullptr, LOAD_NoWarn | LOAD_Quiet))
 		{
-			auto Make = [this, Base](const FLinearColor& Color, float Opacity)
-			{
-				UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Base, this);
-				Material->SetVectorParameterValue(TEXT("Color"), Color);
-				Material->SetScalarParameterValue(TEXT("Opacity"), Opacity);
-				return Material;
-			};
-			GreenMaterial = Make(FLinearColor(0.04f, 0.55f, 0.12f), 0.45f);
-			RedMaterial = Make(FLinearColor(0.75f, 0.06f, 0.04f), 0.45f);
-			FrontMaterial = Make(FLinearColor(0.95f, 0.85f, 0.45f), 0.85f);
+			GreenMaterial = UMaterialInstanceDynamic::Create(Base, this);
+			RedMaterial = UMaterialInstanceDynamic::Create(Base, this);
+			FrontMaterial = UMaterialInstanceDynamic::Create(Base, this);
 		}
 	}
 	if (GhostActor == nullptr)
 	{
 		return;
 	}
-
-	int32 Used = 0;
-	int32 UsedFront = 0;
-	auto Show = [this](TArray<TObjectPtr<UStaticMeshComponent>>& List, int32& InOutUsed, const TArray<FAAPiecePart>& Parts, UMaterialInterface* Material, double Larger)
+	// The material shines by itself, and the eye takes in far more light at night: darker colours then.
+	const UAATimeOfDaySubsystem* Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
+	const float Bright = FMath::Lerp(1.0f, 0.22f, static_cast<float>(Clock ? AAAEnvironment::MoonStrengthAt(Clock->GetHours()) : 0.0));
+	auto Paint = [Bright](UMaterialInstanceDynamic* Material, const FLinearColor& Color, float Opacity)
 	{
-		for (const FAAPiecePart& Part : Parts)
+		if (Material)
 		{
-			UStaticMeshComponent* Component = GetGhostComponent(List, InOutUsed++);
-			Component->SetStaticMesh(AAAPieceRenderer::LoadPartMesh(Part.Mesh));
-			if (Material)
-			{
-				Component->SetMaterial(0, Material);
-			}
-			FTransform Transform = AAAPieceRenderer::PartTransform(Part);
-			Transform.SetScale3D(Transform.GetScale3D() + FVector(Larger));
-			Component->SetWorldTransform(Transform);
-			Component->SetVisibility(true);
+			Material->SetVectorParameterValue(TEXT("Color"), Color * Bright);
+			Material->SetScalarParameterValue(TEXT("Opacity"), Opacity);
 		}
 	};
+	Paint(GreenMaterial, FLinearColor(0.010f, 0.200f, 0.045f), 0.38f);
+	Paint(RedMaterial, FLinearColor(0.280f, 0.012f, 0.010f), 0.42f);
+	Paint(FrontMaterial, FLinearColor(0.420f, 0.230f, 0.030f), 0.90f);
+
+	auto Show = [this](TArray<TObjectPtr<UStaticMeshComponent>>& List, int32 Index, EAAPartMesh Mesh, const FTransform& Transform, UMaterialInterface* Material)
+	{
+		UStaticMeshComponent* Component = GetGhostComponent(List, Index);
+		Component->SetStaticMesh(AAAPieceRenderer::LoadPartMesh(Mesh));
+		if (Material)
+		{
+			Component->SetMaterial(0, Material);
+		}
+		Component->SetWorldTransform(Transform);
+		Component->SetVisibility(true);
+	};
+	int32 Used = 0;
+	int32 UsedFront = 0;
 	auto ShowPiece = [&](const FAAPiece& Piece, UMaterialInterface* Material)
 	{
 		TArray<FAAPiecePart> Parts;
 		AABuild::GetParts(Piece, Parts);
-		// A touch larger than the real part, so the ghost does not flicker against a piece it covers.
-		Show(GhostParts, Used, Parts, Material, 0.02);
+		for (const FAAPiecePart& Part : Parts)
+		{
+			// A touch larger than the real part, so the ghost does not flicker against a piece it covers.
+			FTransform Transform = AAAPieceRenderer::PartTransform(Part);
+			Transform.SetScale3D(Transform.GetScale3D() + FVector(0.02));
+			Show(GhostParts, Used++, Part.Mesh, Transform, Material);
+		}
 		if (!bRemoving && AAPlacing::HasFront(Piece.Type))
 		{
-			AAPlacing::GetFrontArrow(Piece, Parts);
-			Show(FrontParts, UsedFront, Parts, FrontMaterial, 0.0);
+			TArray<FTransform> Arrow;
+			AAPlacing::GetFrontArrow(Piece, Arrow);
+			for (const FTransform& Strip : Arrow)
+			{
+				Show(FrontParts, UsedFront++, EAAPartMesh::Cube, Strip, FrontMaterial);
+			}
 		}
 	};
 	for (const FAAPiece& Piece : Green)

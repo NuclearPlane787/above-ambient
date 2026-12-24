@@ -43,12 +43,18 @@ public:
 	/** The piece a slot places. False for 0, the remove slot and anything out of range. */
 	static bool SlotPieceType(int32 Slot, EAAPieceType& OutType);
 
+	/** Whether holding the button lays a row of such pieces: foundations, and walls and roofs without a door or vent. */
+	static bool GoesInRows(EAAPieceType Type);
+
 	/** A number key: selects a slot (1 to 7). Selecting the current slot again, or 0, puts the tool away. */
 	void SelectSlot(int32 Slot);
 	/** 0 if the hand is empty. */
 	int32 GetSlot() const;
 
-	/** Takes a piece into the hand, also if it is there already. For a type that can't be built the hand is empty afterwards. */
+	/**
+	 * Takes a piece into the hand, also if it is there already: a machine with its front to the player, a
+	 * wall across his view. For a type that can't be built the hand is empty afterwards.
+	 */
 	void SelectPiece(EAAPieceType Type);
 	/** Takes the remover into the hand. */
 	void SelectRemove();
@@ -110,7 +116,7 @@ public:
 	int32 GetVisibleGhostParts() const;
 	/** True if the ghost is shown in the "fits" colour. */
 	bool IsGhostGreen() const { return bGhostGreen; }
-	/** Where the ghost's mark for the front of a machine points to, in world centimetres. False if it shows none. */
+	/** The place in front of the arrow that marks a machine's front, in world centimetres. False if there is none. */
 	bool GetFrontMark(FVector& OutAt) const;
 
 	/**
