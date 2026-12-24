@@ -415,4 +415,77 @@ bool FAAPlayerOutOfFuelTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+/**
+ * Whole evenings with everything at work, 17:00 to 07:30: bloomeries, crusher, press and assembler at one store, with
+ * lists, fires, speeds and goods. A timber hut of 8 x 12 m with one bloomery; one of 8 x 8 m with two, where the
+ * crusher and the press get so hot that they slow down, and whose door is opened at five in the morning.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPlayerWholeEveningsTest, "AASim.PlayerCases.WholeEvenings", AASimTests::Flags)
+bool FAAPlayerWholeEveningsTest::RunTest(const FString& Parameters)
+{
+	using namespace AASimPlayerCases;
+	struct FMoment
+	{
+		double Hour, Air, Bloomery, Crusher, Press, Assembler;
+	};
+	struct FEvening
+	{
+		int32 Depth;
+		bool bTwo;
+		double Ore, Crushed, Charcoal;
+		TArray<FMoment> Moments;
+		int64 Batches[5];
+	};
+	static const TCHAR* const Made[5] = { TEXT("crushed_ore"), TEXT("iron_bloom"), TEXT("wrought_iron"), TEXT("iron_plate_and_rod"), TEXT("frame") };
+	const FEvening Evenings[2] = {
+		{ 12, false, 260.0, 80.0, 150.0,
+			{ { 18.0, 3.17, 19.6, 5.7, -2.5, -2.2 }, { 22.0, 23.77, 53.6, 21.1, 22.2, 13.6 }, { 26.0, 29.55, 58.2, 25.2, 31.5, 20.3 }, { 29.0, 29.04, 57.5, 24.5, 32.1, 19.4 }, { 31.5, 28.93, 57.4, 24.4, 32.2, 19.2 } },
+			{ 5, 5, 5, 9, 4 } },
+		{ 8, true, 1500.0, 300.0, 700.0,
+			{ { 18.0, 15.49, 37.0, 19.0, 7.3, 6.9 }, { 22.0, 74.31, 117.0, 75.1, 66.4, 55.2 }, { 26.0, 87.10, 130.5, 85.6, 80.0, 68.8 }, { 29.0, 85.77, 130.0, 84.4, 79.1, 66.2 }, { 30.0, 26.18, 63.3, 28.1, 26.1, 11.5 }, { 31.5, 20.40, 56.9, 20.5, 20.4, 5.3 } },
+			{ 30, 10, 4, 8, 3 } } };
+	for (const FEvening& Evening : Evenings)
+	{
+		FPlace Place(*this);
+		if (!Place.Init(8, Evening.Depth, TEXT("timber_plank"), TEXT("timber_plank")))
+		{
+			return false;
+		}
+		const int32 Door = Place.Door(false, Evening.Depth / 2, false);
+		const int32 Bloomery = Place.Machine(TEXT("shaft_furnace"), FIntVector(0, 0, 0), { TEXT("iron_bloom") });
+		const int32 Crusher = Place.Machine(TEXT("crusher"), FIntVector(6, 0, 0), { TEXT("crushed_ore") });
+		const int32 Press = Place.Machine(TEXT("press"), FIntVector(0, Evening.Depth - 3, 0), { TEXT("iron_plate_and_rod"), TEXT("wrought_iron"), TEXT("copper_wire") });
+		const int32 Assembler = Place.Machine(TEXT("assembler"), FIntVector(5, Evening.Depth - 3, 0), { TEXT("frame"), TEXT("coil") });
+		if (Evening.bTwo)
+		{
+			Place.Machine(TEXT("shaft_furnace"), FIntVector(3, 0, 0), { TEXT("iron_bloom") });
+		}
+		Place.Put(TEXT("timber"), 500.0);
+		Place.Put(TEXT("hematite_ore"), Evening.Ore);
+		Place.Put(TEXT("crushed_hematite"), Evening.Crushed);
+		Place.Put(TEXT("charcoal"), Evening.Charcoal);
+		Place.Put(TEXT("iron_rod"), 24.0);
+		const TCHAR* const Name = Evening.bTwo ? TEXT("two bloomeries") : TEXT("one bloomery");
+		for (const FMoment& Moment : Evening.Moments)
+		{
+			Place.To(Moment.Hour);
+			Place.Near(*FString::Printf(TEXT("%s: air"), Name), Place.Air(), Moment.Air, 0.5);
+			Place.Near(*FString::Printf(TEXT("%s: felt by the bloomery"), Name), Place.Felt(Bloomery), Moment.Bloomery, 0.5);
+			Place.Near(*FString::Printf(TEXT("%s: felt by the crusher"), Name), Place.Felt(Crusher), Moment.Crusher, 0.5);
+			Place.Near(*FString::Printf(TEXT("%s: felt by the press"), Name), Place.Felt(Press), Moment.Press, 0.5);
+			Place.Near(*FString::Printf(TEXT("%s: felt by the assembler"), Name), Place.Felt(Assembler), Moment.Assembler, 0.5);
+			if (Evening.bTwo && Moment.Hour == 29.0)
+			{
+				Place.World.Heat.SetOpeningOpen(Door, true);
+			}
+		}
+		for (int32 Index = 0; Index < 5; ++Index)
+		{
+			AddInfo(FString::Printf(TEXT("%s: %s %lld, the other program %lld"), Name, Made[Index], Place.Batches(Made[Index]), Evening.Batches[Index]));
+			TestTrue(FString::Printf(TEXT("%s: batches of %s: %lld, the other program %lld"), Name, Made[Index], Place.Batches(Made[Index]), Evening.Batches[Index]), Place.Batches(Made[Index]) == Evening.Batches[Index]);
+		}
+	}
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
