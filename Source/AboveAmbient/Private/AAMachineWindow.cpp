@@ -25,7 +25,7 @@ namespace AAMachineWindowParts
 
 	FLinearColor Faint(double Alpha) { return FAAHudPainter::Fade(FAAHudPainter::Ink(), Alpha); }
 
-	/** "40 kg" or "4": a quantity whose item is named beside it. */
+	/** "40 kg", "120 t" or "4": a quantity whose item is named beside it. */
 	FText QuantityText(FName Item, double Quantity)
 	{
 		FNumberFormattingOptions Format;
@@ -34,6 +34,11 @@ namespace AAMachineWindowParts
 		{
 			Format.MaximumFractionalDigits = 2;
 			return FText::AsNumber(Quantity, &Format);
+		}
+		if (FMath::Abs(Quantity) >= 99999.5)
+		{
+			Format.MaximumFractionalDigits = 0;
+			return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Tonnes", "{0} t"), FText::AsNumber(Quantity / 1000.0, &Format));
 		}
 		Format.MaximumFractionalDigits = FMath::Abs(Quantity) < 10.0 ? 1 : 0;
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Kilograms", "{0} kg"), FText::AsNumber(Quantity, &Format));

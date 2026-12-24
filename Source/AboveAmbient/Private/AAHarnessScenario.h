@@ -23,8 +23,9 @@ class UWorld;
  *   -AAHud=0                  hides the HUD
  *   -AAWindow=Build           opens a window: Build, Board, or Machine (the machine or store under the crosshair)
  *   -AACursor=x,y             puts the window's cursor there (a screen 1,080 units high)
+ *   -AAShowView=<name>        shows a made-up state of a window, the room panel or fast time: see AAShowView.h
  *
- * (-AAHour and -AAGameSpeed are read by the clock itself.)
+ * (-AAHour and -AAGameSpeed are read by the clock itself, -AADevHud by the HUD.)
  */
 class FAAHarnessScenario
 {

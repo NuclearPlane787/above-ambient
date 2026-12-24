@@ -503,6 +503,11 @@ bool FAAPanelStoreTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("400 kg clay"), Shows(Painter, TEXT("400 kg")) && Shows(Painter, TEXT("clay")));
 	TestTrue(TEXT("27 bricks"), Shows(Painter, TEXT("27")) && Shows(Painter, TEXT("bricks")));
 	TestTrue(TEXT("half a kilogram of coal"), Shows(Painter, TEXT("0.5 kg")));
+	FStoreScene Full;
+	AAShowView::MakeStore(*Stage.World.Get(), TEXT("StoreFull"), Full);
+	FAAHudPainter Heavy(1920.0, 1080.0);
+	DrawStore(Heavy, Full);
+	TestTrue(TEXT("very much of everything: in tonnes, and no number cut off"), Shows(Heavy, TEXT("1,235 t")) && Shows(Heavy, TEXT("12,345")) && !Shows(Heavy, TEXT("...")));
 	FStoreScene Scene;
 	TestFalse(TEXT("a machine is no store"), GatherStore(*Stage.World.Get(), Stage.Place(EAAPieceType::Stove, FIntVector(8, 8, 0)), Scene));
 	Stage.Build->RemovePiece(Store);
