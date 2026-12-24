@@ -445,7 +445,7 @@ bool FAAPiecePointingTest::RunTest(const FString& Parameters)
 	int32 Nothing = 0;
 	int32 ByHole = 0;
 	int32 ByFrame = 0;
-	for (int32 Ray = 0; Ray < 6000; ++Ray)
+	for (int32 Ray = 0; Ray < 9000; ++Ray)
 	{
 		const FVector Eye(Random.FRandRange(-14.0, 14.0), Random.FRandRange(-14.0, 14.0), Random.FRandRange(0.3, 2.5));
 		const FVector Along = FRotator(Random.FRandRange(-50.0, 40.0), Random.FRandRange(-180.0, 180.0), 0.0).Vector();
@@ -477,7 +477,7 @@ bool FAAPiecePointingTest::RunTest(const FString& Parameters)
 				{
 					Nearest = Share;
 					Seen = Piece.Id;
-					bThing = bHasCells || Part.Look == EAAPartLook::Door;
+					bThing = bHasCells || Part.Look == EAAPartLook::Door || (AABuild::HasOpening(Piece.Type) && Part.Look == EAAPartLook::Frame);
 				}
 			}
 			if (AABuild::GetOpeningHole(Piece, More.Min, More.Max))
@@ -536,7 +536,7 @@ bool FAAPiecePointingTest::RunTest(const FString& Parameters)
 			break;
 		}
 	}
-	AddInfo(FString::Printf(TEXT("%d pieces; of 6000 rays %d met a thing, %d only its cells, %d an open door or vent, %d the wall around one, %d nothing"), Build->GetPieces().Num(), Things, ByCells, ByHole, ByFrame, Nothing));
+	AddInfo(FString::Printf(TEXT("%d pieces; of 9000 rays %d met a thing, %d only its cells, %d an open door or vent, %d the wall around one, %d nothing"), Build->GetPieces().Num(), Things, ByCells, ByHole, ByFrame, Nothing));
 	TestTrue(TEXT("enough of each"), Things > 300 && ByCells > 30 && Nothing > 30 && ByHole > 10 && ByFrame > 10);
 	return true;
 }

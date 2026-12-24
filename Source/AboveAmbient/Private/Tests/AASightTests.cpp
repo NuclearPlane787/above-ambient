@@ -360,4 +360,167 @@ bool FAASightToolTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASightDoorTest, "AboveAmbient.Build.ADoorIsNotThePlanksBesideIt", AATests::Flags)
+bool FAASightDoorTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(/*bWithFloor*/ false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	if (!TestNotNull(TEXT("Build subsystem"), Build))
+	{
+		return false;
+	}
+	constexpr double Reach = 1200.0;
+	auto Along = [](const FVector& From, const FVector& To) { return (To - From).GetSafeNormal(); };
+
+	// Every kind with a door or a vent, open and shut, from both sides: all over it, at every 7 cm.
+	int32 AtOpening = 0;
+	int32 BesideIt = 0;
+	int32 AtPlanks = 0;
+	int32 Wrong = 0;
+	for (const EAAPieceType Type : { EAAPieceType::DoorWall, EAAPieceType::WallVent, EAAPieceType::RoofVent })
+	{
+		for (uint8 Turn = 0; Turn < (Type == EAAPieceType::RoofVent ? 1 : 4); ++Turn)
+		{
+			for (const bool bOpen : { false, true })
+			{
+				Build->RemoveAllPieces();
+				const FAAPiece Piece(Type, FIntVector(0, 0, Type == EAAPieceType::RoofVent ? 4 : 0), Turn);
+				const int32 Id = Build->PlacePiece(Piece);
+				Build->SetDoorOpen(Id, bOpen);
+				FVector HoleMin;
+				FVector HoleMax;
+				AABuild::GetOpeningHole(Piece, HoleMin, HoleMax);
+				FBox Leaf(ForceInit);
+				{
+					FAAPiece Now = Piece;
+					Now.bDoorOpen = bOpen;
+					TArray<FAAPiecePart> Parts;
+					AABuild::GetParts(Now, Parts);
+					for (const FAAPiecePart& Part : Parts)
+					{
+						if (Part.Look == EAAPartLook::Door)
+						{
+							Leaf += FBox(AABuild::GridToWorld(Part.Min), AABuild::GridToWorld(Part.Max));
+						}
+					}
+				}
+				const FAAFaceBox Faces = AABuild::GetFaces(Piece);
+				const int32 U = (Faces.Axis + 1) % 3;
+				const int32 V = (Faces.Axis + 2) % 3;
+				const FVector Low(Faces.Cells.Min);
+				for (const double Side : { -1.0, 1.0 })
+				{
+					// The surface he looks at, and he is three metres before the middle of the opening.
+					const double Surface = Side < 0.0 ? HoleMin[Faces.Axis] : HoleMax[Faces.Axis];
+					FVector Eye = (HoleMin + HoleMax) * 0.5;
+					Eye[Faces.Axis] = Surface + Side * 3.0;
+					for (double A = 0.05; A < 4.0; A += 0.07)
+					{
+						for (double B = 0.05; B < 4.0; B += 0.07)
+						{
+							FVector At = Low;
+							At[Faces.Axis] = Surface;
+							At[U] += A;
+							At[V] += B;
+							const double Off = FMath::Max3(FMath::Max(HoleMin[U] - At[U], At[U] - HoleMax[U]), FMath::Max(HoleMin[V] - At[V], At[V] - HoleMax[V]), 0.0);
+							if (FMath::IsNearlyEqual(Off, UAABuildSubsystem::FrameMetres, 0.03) || (Off > 0.0 && Off < 0.03))
+							{
+								continue;  // on the line
+							}
+							// An open leaf stands out from the wall: what it hides is the door, wherever that is.
+							const FVector From = AABuild::GridToWorld(Eye);
+							const FVector Ray = Along(From, AABuild::GridToWorld(At));
+							FAASight Sight;
+							const bool bSees = Build->See(From, Ray, Reach, Sight);
+							const FVector To = AABuild::GridToWorld(At);
+							const bool bLeaf = bSees && FMath::LineBoxIntersection(Leaf.ExpandBy(1.0), From, To, To - From);
+							if (bLeaf != (bSees && FMath::LineBoxIntersection(Leaf.ExpandBy(-1.0), From, To, To - From)))
+							{
+								continue;  // along its edge
+							}
+							const bool bIsIt = Off < UAABuildSubsystem::FrameMetres || bLeaf;
+							const int32 ForUse = Build->PickForUse(From, Ray, Reach);
+							const int32 ToRemove = Build->PickPiece(From, Ray, Reach);
+							(Off <= 0.0 ? AtOpening : bIsIt ? BesideIt : AtPlanks) += 1;
+							// The remover takes the whole wall, wherever one sees something of it.
+							if (ForUse != (bIsIt ? Id : 0) || ToRemove != (bSees ? Id : 0))
+							{
+								if (++Wrong <= 10)
+								{
+									AddError(FString::Printf(TEXT("%s turned %d, %s, side %.0f, at %.2f %.2f, %.2f m beside the opening: E means %d, the remover %d, and it is piece %d"),
+										AABuild::TypeId(Type), Turn, bOpen ? TEXT("open") : TEXT("shut"), Side, A, B, Off, ForUse, ToRemove, Id));
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d looks at an opening, %d at most 0.3 m beside one, %d at the planks: %d wrong"), AtOpening, BesideIt, AtPlanks, Wrong));
+	TestTrue(TEXT("Many of each"), AtOpening > 1000 && BesideIt > 1000 && AtPlanks > 10000);
+
+	// The station: he stands in the doorway, the door open behind and beside him, and looks round.
+	Build->RemoveAllPieces();
+	Build->PlaceFieldStation(FIntVector(0, 0, 0));
+	const int32 StoreId = Build->GetStationStore();
+	const int32 BoardId = Build->GetStationBoard();
+	const FAAPiece* Found = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
+	const FAAPiece* Store = Build->FindPiece(StoreId);
+	const FAAPiece* Board = Build->FindPiece(BoardId);
+	if (!TestTrue(TEXT("The station with its door, its store and its board"), Found && Store && Board))
+	{
+		return false;
+	}
+	const FAAPiece Door = *Found;
+	Build->SetDoorOpen(Door.Id, true);
+	FVector HoleMin;
+	FVector HoleMax;
+	AABuild::GetOpeningHole(Door, HoleMin, HoleMax);
+	const FVector Out(AABuild::WallNormal(Door.Rotation));
+	auto MiddleOf = [](const FAAPiece& Piece)
+	{
+		const FAAGridBox Cells = AABuild::GetCells(Piece);
+		return (FVector(Cells.Min) + FVector(Cells.Max)) * 0.5;
+	};
+	auto Uses = [&](const TCHAR* What, const FVector& Eye, const FVector& At, int32 Expected)
+	{
+		const FVector From = AABuild::GridToWorld(Eye);
+		TestEqual(What, Build->PickForUse(From, Along(From, AABuild::GridToWorld(At)), Reach), Expected);
+	};
+	for (const double Into : { -0.35, -0.2, 0.0, 0.2, 0.35 })
+	{
+		FVector Eye = (HoleMin + HoleMax) * 0.5 - Out * Into;
+		Eye.Z = 1.6;
+		Uses(TEXT("In the doorway: the store he looks at"), Eye, MiddleOf(*Store) + FVector(0.0, 0.0, 0.3), StoreId);
+		if (Into > 0.1)
+		{
+			Uses(TEXT("In the doorway: the board beside it"), Eye, MiddleOf(*Board), BoardId);  // from farther out the wall hides it
+		}
+		// He turns round: nothing out there is a door, neither the snow nor the sky.
+		Uses(TEXT("In the doorway: the snow before the hut"), Eye, Eye + Out * 5.0 - FVector(0.0, 0.0, 2.0), 0);
+		Uses(TEXT("In the doorway: the hills"), Eye, Eye + Out * 5.0 + FVector(0.0, 0.0, 1.0), 0);
+		// The open leaf itself is the door, from there too.
+		FAAPiece Open = Door;
+		Open.bDoorOpen = true;
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(Open, Parts);
+		const FAAPiecePart* Leaf = Parts.FindByPredicate([](const FAAPiecePart& Part) { return Part.Look == EAAPartLook::Door; });
+		if (TestNotNull(TEXT("The leaf"), Leaf))
+		{
+			Uses(TEXT("In the doorway: the leaf"), Eye, FVector((Leaf->Min.X + Leaf->Max.X) * 0.5, (Leaf->Min.Y + Leaf->Max.Y) * 0.5, 1.2), Door.Id);
+		}
+	}
+	// From three metres before it, through the open door: the store is what he sees, not the hole it is seen through.
+	FVector Before = (HoleMin + HoleMax) * 0.5 + Out * 3.0;
+	Before.Z = 1.6;
+	const FVector Through = (HoleMin + HoleMax) * 0.5;
+	FAASight Sight;
+	const FVector From = AABuild::GridToWorld(Before);
+	const FVector Ray = Along(From, AABuild::GridToWorld(FVector(Through.X, Through.Y, 1.3)));
+	const bool bStoreSeen = Build->See(From, Ray, Reach, Sight) && Sight.MachineId == StoreId;
+	TestEqual(TEXT("Through the open door"), Build->PickForUse(From, Ray, Reach), bStoreSeen ? StoreId : Door.Id);
+	return true;
+}
+
 #endif  // WITH_DEV_AUTOMATION_TESTS

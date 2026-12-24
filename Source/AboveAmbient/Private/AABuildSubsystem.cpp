@@ -396,6 +396,7 @@ UAABuildSubsystem::FMeeting UAABuildSubsystem::Meet(const FVector& RayStart, con
 		FVector Max;
 
 		const bool bHasCells = AABuild::MachineCells(Piece.Type) != FIntVector::ZeroValue;
+		const bool bHasFrame = AABuild::HasOpening(Piece.Type);  // it goes with the door or vent it is round
 		AABuild::GetParts(Piece, Parts);
 		if (AABuild::GetGap(Piece, Min, Max))
 		{
@@ -409,7 +410,7 @@ UAABuildSubsystem::FMeeting UAABuildSubsystem::Meet(const FVector& RayStart, con
 			{
 				Met.SeenT = T;
 				Met.SeenId = Piece.Id;
-				Met.bThing = bHasCells || Part.Look == EAAPartLook::Door;
+				Met.bThing = bHasCells || Part.Look == EAAPartLook::Door || (bHasFrame && Part.Look == EAAPartLook::Frame);
 			}
 		}
 		// Not from within its cells, as somebody stands who reads the board: it would be wherever he looks.
