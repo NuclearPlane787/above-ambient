@@ -374,6 +374,53 @@ namespace AAToolLine
 		}
 	}
 
+	/** The same words in as many rows as it takes: none wider than this, and what is too long for a row of its own goes on in the next. */
+	TArray<FRow> Break(const FAAHudPainter& Painter, const FRow& Row, double Size, double MostWide)
+	{
+		TArray<FRow> Rows;
+		Rows.AddDefaulted();
+		auto Fits = [&](const FBit& Bit)
+		{
+			FRow Longer = Rows.Last();
+			Longer.Add(Bit);
+			return Width(Painter, Longer, Size) <= MostWide;
+		};
+		for (const FBit& Bit : Row)
+		{
+			if (Fits(Bit) || Width(Painter, { Bit }, Size) <= MostWide)
+			{
+				if (!Fits(Bit))
+				{
+					Rows.AddDefaulted();
+				}
+				Rows.Last().Add(Bit);
+				continue;
+			}
+			TArray<FString> Words;
+			Bit.Text.ToString().ParseIntoArray(Words, TEXT(" "));
+			FBit Part = Bit;
+			Part.Text = FText::GetEmpty();
+			for (const FString& Word : Words)
+			{
+				FBit Longer = Part;
+				Longer.Text = FText::FromString(Part.Text.IsEmpty() ? Word : Part.Text.ToString() + TEXT(" ") + Word);
+				if (Fits(Longer) || (Part.Text.IsEmpty() && Rows.Last().Num() == 0))
+				{
+					Part = Longer;
+					continue;
+				}
+				if (!Part.Text.IsEmpty())
+				{
+					Rows.Last().Add(Part);
+				}
+				Rows.AddDefaulted();
+				Part.Text = FText::FromString(Word);
+			}
+			Rows.Last().Add(Part);
+		}
+		return Rows;
+	}
+
 	void AddKey(FRow& Row, const FText& Key, const FText& Does)
 	{
 		Row.Add({ Key, FAAHudPainter::Ink(), true, true, 7.0 });
@@ -506,20 +553,33 @@ namespace AAToolLine
 
 		constexpr double MainSize = 21.0;
 		constexpr double KeysSize = 18.0;
-		const double Wide = FMath::Max3(Width(Painter, Main, MainSize), Width(Painter, Keys, KeysSize), Width(Painter, Reason, MainSize)) + 44.0;
-		const double Tall = 80.0 + (Reason.Num() > 0 ? 34.0 : 0.0);
+		constexpr double RowTall = 34.0;
+		// A store that is taken down lists all that was in it.
+		const double MostWide = FMath::Min(Painter.Width() - 40.0, 1400.0) - 44.0;
+		TArray<FRow> Rows;
+		if (Reason.Num() > 0)
+		{
+			Rows = Break(Painter, Reason, MainSize, MostWide);
+		}
+		Rows.Append(Break(Painter, Main, MainSize, MostWide));
+		double Wide = Width(Painter, Keys, KeysSize);
+		for (const FRow& Row : Rows)
+		{
+			Wide = FMath::Max(Wide, Width(Painter, Row, MainSize));
+		}
+		Wide += 44.0;
+		const double Tall = 80.0 + (Rows.Num() - 1) * RowTall;
 		const double Middle = Painter.Width() * 0.5;
 		double Y = Bottom - Tall;
 		const FBox2D Area(FVector2D(Middle - Wide * 0.5, Y), FVector2D(Middle + Wide * 0.5, Bottom));
 		Painter.Box(Area.Min.X, Y, Wide, Tall, FAAHudPainter::Panel());
 		Y += 11.0;
-		if (Reason.Num() > 0)
+		for (const FRow& Row : Rows)
 		{
-			Draw(Painter, Reason, MainSize, Middle - Width(Painter, Reason, MainSize) * 0.5, Y);
-			Y += 34.0;
+			Draw(Painter, Row, MainSize, Middle - Width(Painter, Row, MainSize) * 0.5, Y);
+			Y += RowTall;
 		}
-		Draw(Painter, Main, MainSize, Middle - Width(Painter, Main, MainSize) * 0.5, Y);
-		Draw(Painter, Keys, KeysSize, Middle - Width(Painter, Keys, KeysSize) * 0.5, Y + 36.0);
+		Draw(Painter, Keys, KeysSize, Middle - Width(Painter, Keys, KeysSize) * 0.5, Y + 2.0);
 		return Area;
 	}
 }
