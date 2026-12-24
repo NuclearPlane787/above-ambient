@@ -163,11 +163,11 @@ public:
 	static FString DefaultFolder();
 
 	/**
-	 * Reads the description of every model in Names from Folder. Root is the content path the meshes are
-	 * under ("/Game/Machines"); empty: do not look whether the meshes exist. A file that is missing or bad
-	 * becomes a problem in GetProblems() and leaves its model out.
+	 * Reads the description of every model in Names from Folder. A file that is missing or bad, or that names
+	 * a mesh which is not in Content/Machines, becomes a problem in GetProblems() and leaves its model out.
+	 * Without bMeshesMustExist nobody looks for the meshes: for tests.
 	 */
-	void Load(const FString& Folder, const FString& Root);
+	void Load(const FString& Folder, bool bMeshesMustExist);
 
 	/** True if every model is there. If not, the caller draws its gray boxes instead. */
 	bool IsAvailable() const { return Models.Num() == Names().Num(); }
@@ -179,7 +179,7 @@ public:
 	FText GetMissingText() const;
 
 	/** Reads one description. False with a reason in OutError if anything in it is missing or makes no sense. */
-	static bool Parse(FName Name, const FString& Text, const FString& Root, FAAMachineModel& OutModel, FString& OutError);
+	static bool Parse(FName Name, const FString& Text, bool bMeshesMustExist, FAAMachineModel& OutModel, FString& OutError);
 
 	/** Puts a model in by hand. For tests that must run without Content/Machines. */
 	void Add(const FAAMachineModel& Model) { Models.Add(Model.Name, Model); }

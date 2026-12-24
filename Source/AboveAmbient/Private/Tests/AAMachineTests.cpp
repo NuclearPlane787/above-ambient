@@ -55,7 +55,7 @@ namespace AAMachineTests
 
 	bool ParseAllKinds(FAAMachineModel& OutModel, FString& OutError)
 	{
-		return FAAMachineModels::Parse(TEXT("all"), AllKindsText, FString(), OutModel, OutError);
+		return FAAMachineModels::Parse(TEXT("all"), AllKindsText, /*bMeshesMustExist*/ false, OutModel, OutError);
 	}
 
 	const FAAMachinePart* FindPart(const FAAMachineModel& Model, FName Name)
@@ -223,6 +223,43 @@ bool FAAMachineDescriptionsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachinePieceCellsTest, "AboveAmbient.Machines.PiecesFillTheirModelsCells", AATests::Flags)
+bool FAAMachinePieceCellsTest::RunTest(const FString& Parameters)
+{
+	const FAAMachineModels& Models = FAAMachineModels::Get();
+	if (!Models.IsAvailable())
+	{
+		AddInfo(TEXT("Content/Machines is not complete: nothing to check"));
+		return true;
+	}
+	int32 WithModel = 0;
+	for (int32 Type = 0; Type < static_cast<int32>(EAAPieceType::Count); ++Type)
+	{
+		const EAAPieceType PieceType = static_cast<EAAPieceType>(Type);
+		const FName Name = AABuild::ModelName(PieceType);
+		if (Name.IsNone())
+		{
+			continue;
+		}
+		++WithModel;
+		const FAAMachineModel* Model = Models.Find(Name);
+		if (!TestNotNull(FString::Printf(TEXT("%s has a model"), AABuild::TypeId(PieceType)), Model))
+		{
+			continue;
+		}
+		TestTrue(FString::Printf(TEXT("%s: as many cells as its model"), AABuild::TypeId(PieceType)), AABuild::MachineCells(PieceType) == Model->Cells);
+		for (uint8 Turn = 0; Turn < 4; ++Turn)
+		{
+			const FIntVector Origin(5, -9, 2);
+			const FAAGridBox Cells = AABuild::GetCells(FAAPiece(PieceType, Origin, Turn));
+			TestTrue(FString::Printf(TEXT("%s turned %d times: the same cells"), AABuild::TypeId(PieceType), Turn),
+				Cells.Min == Origin && Cells.Max == Origin + AAMachine::TurnedCells(Model->Cells, Turn));
+		}
+	}
+	TestTrue(TEXT("some pieces have a model"), WithModel > 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachineMeshesTest, "AboveAmbient.Machines.MeshesFitTheirDescriptions", AATests::Flags)
 bool FAAMachineMeshesTest::RunTest(const FString& Parameters)
 {
@@ -351,23 +388,23 @@ bool FAAMachineBadDescriptionsTest::RunTest(const FString& Parameters)
 		{
 			continue;
 		}
-		TestFalse(FString::Printf(TEXT("refused: %s"), Case.New), FAAMachineModels::Parse(TEXT("all"), Bad, FString(), Model, Error));
+		TestFalse(FString::Printf(TEXT("refused: %s"), Case.New), FAAMachineModels::Parse(TEXT("all"), Bad, false, Model, Error));
 		TestTrue(FString::Printf(TEXT("the message \"%s\" says \"%s\""), *Error, Case.Says), Error.Contains(Case.Says, ESearchCase::CaseSensitive));
 	}
 	for (const TCHAR* Nonsense : { TEXT(""), TEXT("[]"), TEXT("null"), TEXT("{}"), TEXT("{\"id\": 5}"), TEXT("{\"id\": \"all\", \"cells\": [1, 1, 1], \"body\": \"all\", \"size\": 3}") })
 	{
-		TestFalse(FString::Printf(TEXT("refused: %s"), Nonsense), FAAMachineModels::Parse(TEXT("all"), Nonsense, FString(), Model, Error));
+		TestFalse(FString::Printf(TEXT("refused: %s"), Nonsense), FAAMachineModels::Parse(TEXT("all"), Nonsense, false, Model, Error));
 		TestFalse(TEXT("with a reason"), Error.IsEmpty());
 	}
 	// Whatever is cut off a file, reading it ends with a message.
 	for (int32 Length = 1; Length < Good.Len() - 1; Length += 37)
 	{
-		TestFalse(FString::Printf(TEXT("refused: the first %d characters"), Length), FAAMachineModels::Parse(TEXT("all"), Good.Left(Length), FString(), Model, Error));
+		TestFalse(FString::Printf(TEXT("refused: the first %d characters"), Length), FAAMachineModels::Parse(TEXT("all"), Good.Left(Length), false, Model, Error));
 	}
 
-	// A mesh that is not there.
-	TestFalse(TEXT("refused: no mesh"), FAAMachineModels::Parse(TEXT("all"), Good, TEXT("/Game/NoSuchFolder"), Model, Error));
-	TestTrue(TEXT("and the mesh is named"), Error.Contains(TEXT("/Game/NoSuchFolder/all/all")));
+	// Its meshes are not there: nobody has made such a machine.
+	TestFalse(TEXT("refused: no mesh"), FAAMachineModels::Parse(TEXT("all"), Good, /*bMeshesMustExist*/ true, Model, Error));
+	TestTrue(TEXT("and the mesh is named"), Error.Contains(TEXT("/Game/Machines/all/all")));
 
 	// A folder with one missing and one spoilt file: these two are reported, the others are read.
 	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Automation"), TEXT("AAMachines")));
@@ -387,7 +424,7 @@ bool FAAMachineBadDescriptionsTest::RunTest(const FString& Parameters)
 	}
 	IFileManager::Get().Delete(*FPaths::Combine(Folder, TEXT("press.json")), false, true, true);
 	FAAMachineModels Models;
-	Models.Load(Folder, FString());
+	Models.Load(Folder, /*bMeshesMustExist*/ false);
 	TestFalse(TEXT("not all models are available"), Models.IsAvailable());
 	TestEqual(TEXT("problems"), Models.GetProblems().Num(), 2);
 	TestTrue(TEXT("the missing file and the spoilt one are named"), Models.GetProblems().ContainsByPredicate([](const FString& P) { return P.Contains(TEXT("press.json: the file is missing")); })
@@ -401,7 +438,7 @@ bool FAAMachineBadDescriptionsTest::RunTest(const FString& Parameters)
 	}
 
 	// No folder at all, as in a fresh copy of the project.
-	Models.Load(FPaths::Combine(Folder, TEXT("NoSuchFolder")), FString());
+	Models.Load(FPaths::Combine(Folder, TEXT("NoSuchFolder")), false);
 	TestFalse(TEXT("nothing is available"), Models.IsAvailable());
 	TestEqual(TEXT("one problem"), Models.GetProblems().Num(), 1);
 	TestTrue(TEXT("no model"), Models.Find(TEXT("stove")) == nullptr);

@@ -241,7 +241,7 @@ namespace
 	}
 
 	/** An asset path of a mesh in a model's folder. The names go into paths, so only plain characters are allowed. */
-	bool MachineMeshPath(FAAMachineDescriptionReader& Reader, const FString& Root, FName Model, const FString& Mesh, FSoftObjectPath& Out)
+	bool MachineMeshPath(FAAMachineDescriptionReader& Reader, FName Model, const FString& Mesh, FSoftObjectPath& Out)
 	{
 		for (const TCHAR Character : Mesh)
 		{
@@ -250,7 +250,7 @@ namespace
 				return Reader.Fail(FString::Printf(TEXT("\"%s\" is no name for a mesh"), *Mesh));
 			}
 		}
-		Out = FSoftObjectPath(FString::Printf(TEXT("%s/%s/%s.%s"), Root.IsEmpty() ? TEXT("/Game/Machines") : *Root, *Model.ToString(), *Mesh, *Mesh));
+		Out = FSoftObjectPath(FString::Printf(TEXT("/Game/Machines/%s/%s.%s"), *Model.ToString(), *Mesh, *Mesh));
 		return true;
 	}
 
@@ -356,7 +356,7 @@ namespace
 		}
 	}
 
-	bool ReadMachineModel(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, FName Name, const FString& Root, FAAMachineModel& Out)
+	bool ReadMachineModel(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, FName Name, FAAMachineModel& Out)
 	{
 		const FString Whole(TEXT("the description"));
 		Out.Name = Name;
@@ -377,7 +377,7 @@ namespace
 		{
 			return Reader.Fail(TEXT("\"cells\" are not three whole numbers from 1 to 64"));
 		}
-		if (!MachineMeshPath(Reader, Root, Name, Body, Out.Body))
+		if (!MachineMeshPath(Reader, Name, Body, Out.Body))
 		{
 			return false;
 		}
@@ -478,7 +478,7 @@ namespace
 			FAAMachinePart& New = Out.Parts.AddDefaulted_GetRef();
 			New.Name = FName(*PartName);
 			const TSharedPtr<FJsonObject>* Motion = nullptr;
-			if (!Reader.Text(*Part, TEXT("mesh"), Where, Mesh) || !MachineMeshPath(Reader, Root, Name, Mesh, New.Mesh)
+			if (!Reader.Text(*Part, TEXT("mesh"), Where, Mesh) || !MachineMeshPath(Reader, Name, Mesh, New.Mesh)
 				|| !Reader.Vector(*Part, TEXT("pivot"), Where, New.Pivot) || !Reader.Direction(*Part, TEXT("axis"), Where, New.Motion.Axis))
 			{
 				return false;
@@ -496,7 +496,7 @@ namespace
 	}
 }
 
-bool FAAMachineModels::Parse(FName Name, const FString& Text, const FString& Root, FAAMachineModel& OutModel, FString& OutError)
+bool FAAMachineModels::Parse(FName Name, const FString& Text, bool bMeshesMustExist, FAAMachineModel& OutModel, FString& OutError)
 {
 	OutModel = FAAMachineModel();
 	OutError.Reset();
@@ -510,12 +510,12 @@ bool FAAMachineModels::Parse(FName Name, const FString& Text, const FString& Roo
 	}
 
 	FAAMachineDescriptionReader Reader;
-	if (!ReadMachineModel(Reader, *Object, Name, Root, OutModel))
+	if (!ReadMachineModel(Reader, *Object, Name, OutModel))
 	{
 		OutError = Reader.Error;
 		return false;
 	}
-	if (Root.IsEmpty())
+	if (!bMeshesMustExist)
 	{
 		return true;
 	}
@@ -536,7 +536,7 @@ bool FAAMachineModels::Parse(FName Name, const FString& Text, const FString& Roo
 	}
 	// Icicles are a mesh like the others, <name>__ice. Older models have none, and that is no fault.
 	FSoftObjectPath Ice;
-	if (MachineMeshPath(Reader, Root, Name, Name.ToString() + TEXT("__ice"), Ice) && MachineMeshExists(Ice))
+	if (MachineMeshPath(Reader, Name, Name.ToString() + TEXT("__ice"), Ice) && MachineMeshExists(Ice))
 	{
 		OutModel.Ice = Ice;
 	}
@@ -564,7 +564,7 @@ const FAAMachineModels& FAAMachineModels::Get()
 	if (!bLoaded)
 	{
 		bLoaded = true;
-		Models.Load(DefaultFolder(), TEXT("/Game/Machines"));
+		Models.Load(DefaultFolder(), /*bMeshesMustExist*/ true);
 		if (Models.IsAvailable())
 		{
 			UE_LOG(LogAboveAmbient, Log, TEXT("AAMachines: %d models read"), Models.Models.Num());
@@ -581,7 +581,7 @@ const FAAMachineModels& FAAMachineModels::Get()
 	return Models;
 }
 
-void FAAMachineModels::Load(const FString& Folder, const FString& Root)
+void FAAMachineModels::Load(const FString& Folder, bool bMeshesMustExist)
 {
 	Models.Reset();
 	Problems.Reset();
@@ -601,7 +601,7 @@ void FAAMachineModels::Load(const FString& Folder, const FString& Root)
 		}
 		FAAMachineModel Model;
 		FString Error;
-		if (Parse(Name, Text, Root, Model, Error))
+		if (Parse(Name, Text, bMeshesMustExist, Model, Error))
 		{
 			Models.Add(Name, MoveTemp(Model));
 		}
