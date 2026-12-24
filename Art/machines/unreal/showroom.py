@@ -1,20 +1,23 @@
 """Builds /Game/Machines/Machines, the map that shows the machines. Runs inside Unreal (see in_unreal.py).
 
-layout "rows"   for each machine a bay with three of it: frozen, idle (off), hot (running). Then all machines together, three times. A set, as the belts, stands together as its LAYOUT says.
+layout "rows"   for each machine a bay with five of it: at rest, frost 0.35, frost 0.65, frozen, running, each under its sign. Then all machines together, five times. A set, as the belts, stands together as its LAYOUT says.
+layout "single" each machine by itself, 100 m from the next one, with no sign and nobody beside it, to be looked at from 2, 6 and 25 m: how does frost look? job["frost"] is its frost; without it there are four of each, at 0, 0.35, 0.65 and 1.
 layout "field"  200 machines in view with belts between them, as instanced meshes, for the frame time.
 layout "line"   one working line, put together port to port: LINE below. It fails if two ports do not meet.
+In "rows" and "single" the floor is nearly as bright as the snow of the game's valley, so that the eye, and the pictures, take the machines for as dark or bright as they are there.
 Everything stands on whole metres with its lowest corner on a grid point, as in the game; fronts face +y. Where to stand for a picture of
 each is written to out/places.json as x,y,z,pitch,yaw for the game's -AAView."""
 import json, math, os
 import unreal
 
-STATES = (("frozen", 0.0, 1.0), ("idle", 0.0, 0.0), ("hot", 1.0, 0.0))          # name, heat, frost
+STATES = (("rest", "at rest", 0.0, 0.0), ("035", "frost 0.35", 0.0, 0.35), ("065", "frost 0.65", 0.0, 0.65), ("frozen", "frozen", 0.0, 1.0), ("running", "running", 1.0, 0.0))          # name, sign, heat, frost
 actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem); V = unreal.Vector
 MAP = "Machines"
 # What stands in the working line: a machine or piece, which of its ports joins, and what it joins: the number of an earlier one in this list and that one's port
 LINE = [("drill",), ("belt_4", "in", 0, "ore"), ("crusher", "ore", 1, "out"), ("separator", "crushed ore", 2, "crushed ore"), ("belt_4", "in", 3, "rich ore"), ("blast_furnace", "ore", 4, "out")]
 GOODS = {1: "item_hematite_ore", 4: "item_crushed_hematite"}          # what travels on the belts of that line, one a metre: the belt's number in LINE, the item
 
+SIGN = .6          # how high a sign is, metres: its letters, 0.4 m, can be read from 15 m, where they are 26 pixels high in a picture 1920 wide
 LAID = ("belts", "hot_belt", "pipes", "items")          # no machines: in the field of 200 the long pieces run along its rows, the others are left out
 
 def cm(p): return V(p[0] * 100, p[1] * 100, p[2] * 100)
@@ -32,8 +35,11 @@ def person(at):
     for s in (-1, 1): shape("Cylinder", (x + s * .10, y, z + .42), (.15, .15, .84), skin); shape("Cylinder", (x + s * .24, y, z + 1.13), (.10, .10, .56), skin)
     shape("Cylinder", (x, y, z + 1.13), (.34, .26, .62), skin); shape("Sphere", (x, y, z + 1.67), (.22, .22, .26), skin)
 
-def words(text, at, size=22):
-    a = actors.spawn_actor_from_class(unreal.TextRenderActor, cm(at), unreal.Rotator(roll=0, pitch=0, yaw=-90)); t = a.text_render; t.set_text(text); t.set_world_size(size); t.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER); t.set_text_render_color(unreal.Color(r=235, g=235, b=235, a=255))
+def sign(text, at, high):
+    """A dark board with white words, `high` metres high, its lower edge on `at`, to be read from -y. Letters are half as wide as high and fill 0.7 of the board."""
+    x, y, z = at; shape("Cube", (x, y + .06, z + high / 2), (len(text) * high * .46 + high * .5, .04, high), unreal.load_asset("/Game/Machines/Look/M_Board"), label="sign " + text)
+    a = actors.spawn_actor_from_class(unreal.TextRenderActor, cm((x, y, z + high / 2)), unreal.Rotator(roll=0, pitch=0, yaw=-90)); t = a.text_render; t.set_text(text); t.set_world_size(high * 90); t.set_horizontal_alignment(unreal.HorizTextAligment.EHTA_CENTER)
+    t.set_vertical_alignment(unreal.VerticalTextAligment.EVRTA_TEXT_CENTER); t.set_text_render_color(unreal.Color(r=235, g=235, b=235, a=255))
 
 def motion(part, t):
     """How far a moving part has gone (metres) and turned round its axis (degrees) at time t of its cycle, in its machine's space: kit/motion.py's pose(). This is what the game has to do."""
@@ -154,37 +160,50 @@ def build(root, job, infos, sets, say):
     path = f"{root}/{MAP}"; levels = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
     if not levels.new_level(path): raise RuntimeError("could not create " + path)
     env = actors.spawn_actor_from_class(unreal.load_class(None, "/Script/AboveAmbient.AAEnvironment"), V(0, 0, 0), unreal.Rotator()); env.set_actor_label("Environment")
-    shape("Cube", (0, 0, -5), (1200, 1200, 10), unreal.load_asset(root + "/Look/M_Grid"), "Floor"); room = Room(root, infos, sets)
-    dict(field=field, rows=rows, line=line)[job["layout"]](room, job); room.moves.play()
+    shape("Cube", (0, 0, -5), (1200, 1200, 10), unreal.load_asset(root + "/Look/" + ("M_GridPale" if job["layout"] in ("rows", "single") else "M_Grid")), "Floor"); room = Room(root, infos, sets)
+    dict(field=field, rows=rows, line=line, single=single)[job["layout"]](room, job); room.moves.play()
     start = actors.spawn_actor_from_class(unreal.PlayerStart, V(0, -1500, 100), unreal.Rotator(roll=0, pitch=0, yaw=90)); start.set_actor_label("PlayerStart")
     if not levels.save_current_level(): raise RuntimeError("could not save " + path)
     json.dump(room.places, open(os.path.join(job["out"], "places.json"), "w"), indent=1); say(f"map {path}, layout {job['layout']}, {len(actors.get_all_level_actors())} actors")
 
 def rows(room, job):
-    # a bay for each machine: frozen, idle, hot from left to right for somebody at -y, where the sun is
-    names = room.groups(job["names"]); y = 0
+    # a bay for each machine: its five states from left to right for somebody at -y, where the sun is; x runs to the left for him. The bays stand one behind the other, in as many columns as the floor needs
+    names = room.groups(job["names"]); last = len(STATES) - 1; x, y, broad = 60, -540, 0
     for name in names:
-        W, D, H = room.size(name); gap = 1 if W < 3 else 2; x = 60
-        for k, (state, heat, frost) in enumerate(STATES): at = x + (2 - k) * (W + gap); room.group(name, (at, y, 0), heat, frost, running=heat > 0); words(state, (at + W / 2, y - .35, .12), 14)
-        wide = 3 * W + 2 * gap; mid = x + wide / 2; person((x + wide + .6, y + .3, 0)); d = max(wide * .60, H * 1.35) + .5
-        lo, hi = (x, y, 0), (x + wide + .9, y + D, H); room.frame("bay-" + name, lo, hi, (-.28, -1), max(1.75, H * .42)); room.frame("back-" + name, lo, hi, (.28, 1), max(1.75, H * .42))
-        room.stand("close-" + name, (x + W / 2 + .5, y - 1.6, 1.6), (x + W / 2, y + D / 2, min(1.0, H / 2))); y += D + round(d) + 6
+        W, D, H = room.size(name); step = max(W + (1 if W < 3 else 2), 4); wide = last * step + W; d = max(wide * .60, H * 1.35) + .5
+        if y + D + d > 560: x, y, broad = x + broad + 40, -540, 0
+        for k, (state, text, heat, frost) in enumerate(STATES):
+            at = x + (last - k) * step; room.group(name, (at, y, 0), heat, frost, running=heat > 0); sign(text, (at + W / 2, y, H + .35), SIGN * max(1, math.hypot(15, H) / 15))
+            if state in ("frozen", "running"): room.stand(("close-" if state == "running" else "near-") + name, (at + W / 2 + .5, y - 1.6, 1.6), (at + W / 2, y + D / 2, min(1.0, H / 2)))
+        person((x + wide + .6, y + .3, 0)); lo, hi = (x, y, 0), (x + wide + .9, y + D, H + .35 + SIGN); room.frame("bay-" + name, lo, hi, (-.28, -1), max(1.75, H * .42)); room.frame("back-" + name, lo, hi, (.28, 1), max(1.75, H * .42))
+        room.stand("read-" + name, (x + wide / 2, y - 15, 1.6), (x + wide / 2, y, max(1.6, H / 2))); broad = max(broad, wide); y += D + round(d) + 6
     if "test_bars" in names:                                                                                 # the test: vertex colours as a base colour, seen straight from the front (+y), not turned
         probe = unreal.load_asset(room.root + "/Look/M_MachineProbe"); room.machine("test_bars", (0, 40, 0), material=probe, to_sun=False); room.stand("probe", (.5, 42.2, 1.6), (.5, 40.9, .45))
-    # all of them together, three times: low ones in front, high ones behind
+    # all of them together, once for each state: low ones in front, high ones behind
     order = sorted((n for n in names if n != "test_bars"), key=lambda n: (room.size(n)[2], room.size(n)[0])); total = sum(room.size(n)[0] + 1 for n in order); count = max(1, round((total / 14) ** .5 * .9)) if total > 14 else 1; lines, line, x = [], [], 0
     for n in order:
         w = room.size(n)[0]
         if line and x + w * .5 > total / count and len(lines) < count - 1: lines.append(line); line, x = [], 0
         line.append(n); x += w + 1
     lines.append(line); full = max(sum(room.size(n)[0] + 1 for n in l) - 1 for l in lines); high = max(room.size(n)[2] for n in order); deep = sum(max(room.size(n)[1] for n in l) + 1.5 for l in lines)
-    for k, (state, heat, frost) in enumerate(STATES):
-        y0 = y = 100 + round(k * (deep + full * 1.2 + 20))
+    for k, (state, text, heat, frost) in enumerate(STATES):
+        y0 = y = -300 + round(k * (deep + full * 1.2 + 20))
         for l in lines:
             x = -30 - round((full - sum(room.size(n)[0] + 1 for n in l) + 1) / 2)
             for n in l: x -= room.size(n)[0]; room.group(n, (x, round(y), 0), heat, frost, running=heat > 0); x -= 1          # from -y, x runs to the left: the first one stands on the left
             y += max(room.size(n)[1] for n in l) + 1.5
         person((-30 - full - .6, y0 + .3, 0)); room.frame("line-" + state, (-31 - full, y0, 0), (-30, y0 + deep, high * .8), (.18, -1), 2.4 + full * .16)
+
+def single(room, job):
+    names = room.groups([n for n in job["names"] if n != "test_bars"]); levels = [job["frost"]] if job.get("frost") is not None else [0.0, .35, .65, 1.0]
+    if len(names) > 11: raise RuntimeError("the floor has room for 11 machines, 100 m apart")
+    for i, name in enumerate(names):
+        W, D, H = room.size(name); x = round(100 * (i - (len(names) - 1) / 2))
+        for k, frost in enumerate(levels):
+            y = 0 if len(levels) == 1 else -500 + 320 * k; room.group(name, (x, y, 0), 0.0, frost, running=False)
+            for far in (2, 6, 25):                                                                             # from the front, a little from the left, at a man's height; far: metres to the middle of its front
+                up = [math.atan2(h - 1.6, far + D / 4) for h in (0, H)]; mid = (up[0] + up[1]) / 2 if far > 2 else math.radians(-12); turn = math.radians(24)
+                room.stand(f"{far}m-{name}" + (f"-{frost:g}" if len(levels) > 1 else ""), (x + W / 2 + far * math.sin(turn), y - far * math.cos(turn), 1.6), (x + W / 2, y, 1.6 + far * math.tan(mid)))
 
 def line(room, job):
     """A working line: each machine is turned and moved until its port meets the one before it. Every joint has to meet to 1 cm, face to face, at one height; no two may want the same cell."""
@@ -211,17 +230,17 @@ def line(room, job):
     for name, way in (("line-front", (-.3, -1)), ("line-back", (.3, 1)), ("line-left", (-1, -.25)), ("line-right", (1, -.25))): room.frame(name, lo, hi, way, max(2.2, (hi[2] - lo[2]) * .8))
 
 def field(room, job):
-    """200 machines in rows, each kind as often as the others, a third of them hot, a belt, a hot belt or a pipe in front of every row, in turn. All of them are in the picture from `field`."""
+    """200 machines in rows, each kind as often as the others, a third of them hot, a belt, a hot belt or a pipe in front of every row, in turn. All of them are in the picture from `field`. With a number for frost they all have that much of it and none is hot."""
     flat = {p for g, q in room.sets.items() if g in LAID for p in q["pieces"]}; laid = [n for n in job["names"] if n in flat and room.infos[n]["cells"] == [1, 4, 1]]; names = [n for n in job["names"] if n != "test_bars" and n not in flat]
-    many = {n: ([], []) for n in names + laid}; count = job.get("count", 200); cells = lambda i: room.infos[names[i % len(names)]]["cells"]
+    many = {n: ([], []) for n in names + laid}; count = job.get("count", 200); frost = job.get("frost"); state = lambda hot: (1.0 if hot and frost is None else 0.0, frost or 0.0, 1.0, 0.0); cells = lambda i: room.infos[names[i % len(names)]]["cells"]
     area = sum((cells(i)[0] + 1.5) * (cells(i)[1] + 2) for i in range(count)); wide = max(24, (area * 2.2) ** .5); i, y, belts, rows = 0, 0, 0, 0
     while i < count:
         row, x = [], 0
         while i < count and (not row or x + cells(i)[0] <= wide): row.append((i, x)); x += cells(i)[0] + 1; i += 1
-        for j, at in row: n = names[j % len(names)]; many[n][0].append((round(at - x / 2), y + 2, 0, 2)); many[n][1].append((1.0 if j % 3 == 0 else 0.0, 0.0, 1.0, 0.0))
+        for j, at in row: n = names[j % len(names)]; many[n][0].append((round(at - x / 2), y + 2, 0, 2)); many[n][1].append(state(j % 3 == 0))
         if laid:
             belt = laid[rows % len(laid)]; rows += 1
-            for b in range(int(x // 4)): many[belt][0].append((round(b * 4 - x / 2), y, 0, 1)); many[belt][1].append((0.0, 0.0, 1.0, 0.0)); belts += 4
+            for b in range(int(x // 4)): many[belt][0].append((round(b * 4 - x / 2), y, 0, 1)); many[belt][1].append(state(False)); belts += 4
         y += max(cells(j)[1] for j, _ in row) + 3; names = names[1:] + names[:1]                            # so that no kind stands behind itself
     for n, (places, data) in many.items():
         if places: room.many(n, places, data)

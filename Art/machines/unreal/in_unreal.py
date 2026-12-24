@@ -1,7 +1,7 @@
 """Runs inside Unreal's editor, started by machines.ps1. Brings the exported machines in, makes their one material, builds the map.
 
   1. palette    two small pictures from the table in kit/style.py: colour, and roughness with metal
-  2. material   M_Machine, the one material of every machine, from the text in material.py
+  2. material   M_Machine, the one material of every machine, from the texts in material.py and frost/frost.hlsl, and the picture of frost it reads
   3. import     every export/<name>.glb with its .json: Nanite, collision boxes, moving parts about their pivots; the .json as it is also to Content/Machines/Json, for the game
   4. check      every machine: size against Blender's, inside its cells, one material slot, moving parts; test_bars: place and vertex colours
   5. map        /Game/Machines/Machines, the machines in rows
@@ -54,6 +54,12 @@ def palette():
                          address_x=unreal.TextureAddress.TA_CLAMP, address_y=unreal.TextureAddress.TA_CLAMP).items(): t.set_editor_property(k, v)
         save(t); done.append(t)
     say(f"palette of {len(looks.BASE)} materials x {len(looks.FAMILIES)} kinds of machine, style {JOB['style']}"); return done
+
+def frost():
+    """frost/T_Frost.png: numbers, not a colour, so neither turned into sRGB nor compressed; coarser copies of it for the distance."""
+    bring_in([os.path.join(KIT, "frost", "T_Frost.png")], ROOT + "/Look"); t = unreal.load_asset(ROOT + "/Look/T_Frost")
+    for k, v in dict(compression_settings=unreal.TextureCompressionSettings.TC_VECTOR_DISPLACEMENTMAP, srgb=False, mip_gen_settings=unreal.TextureMipGenSettings.TMGS_SIMPLE_AVERAGE, never_stream=True, address_x=unreal.TextureAddress.TA_WRAP, address_y=unreal.TextureAddress.TA_WRAP).items(): t.set_editor_property(k, v)
+    save(t); return t
 
 # ---- 3. import ----
 def pipeline():
@@ -150,7 +156,7 @@ def check_bars(meshes):
 
 def main():
     steps = JOB["steps"]; colour, surface = palette() if "palette" in steps else [unreal.load_asset(f"{ROOT}/Look/{n}") for n in ("T_MachinePalette", "T_MachineSurface")]
-    if "material" in steps: machine_material.make(ROOT + "/Look", colour, surface, looks.STYLES[JOB["style"]], save); say("material made")
+    if "material" in steps: machine_material.make(ROOT + "/Look", colour, surface, frost(), looks.STYLES[JOB["style"]], save); say("material made")
     mat = unreal.load_asset(ROOT + "/Look/M_Machine")
     if "import" in steps:
         options, keep = pipeline()
