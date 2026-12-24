@@ -201,6 +201,8 @@ private:
 	FAARefund Refund;
 	/** The world's time from which on a click removes the next piece. */
 	double NextRemovalAt = 0.0;
+	/** And from which on it places the next one, if the view has not moved since the last. */
+	double NextPlacingAt = 0.0;
 
 	/** The row being laid: its first piece, which stands already, and the others. */
 	bool bRow = false;

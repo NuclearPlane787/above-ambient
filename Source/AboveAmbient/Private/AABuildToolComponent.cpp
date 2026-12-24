@@ -670,6 +670,8 @@ namespace
 	constexpr int32 MaxRowPieces = 16;
 	/** For so long after a piece was removed a click removes nothing: of a double click the second would take what stood behind. */
 	constexpr double RemovePauseSeconds = 1.0 / 3.0;
+	/** For so long after a machine was placed a click in the same look places nothing: the second would put another one in front of it. */
+	constexpr double PlacePauseSeconds = RemovePauseSeconds;
 }
 
 UAABuildToolComponent::UAABuildToolComponent()
@@ -790,6 +792,7 @@ void UAABuildToolComponent::PutAway()
 	Selected = EAAPieceType::Count;
 	bRemoving = false;
 	NextRemovalAt = 0.0;
+	NextPlacingAt = 0.0;
 	LastPlaced = FAAPiece();
 	EndRow();
 	ClearAim();
@@ -800,6 +803,7 @@ void UAABuildToolComponent::Rotate()
 {
 	Rotation = (Rotation + 1) & 3;
 	LastPlaced = FAAPiece();  // he asks where another one would go
+	NextPlacingAt = 0.0;
 	EndRow();
 }
 
@@ -1075,9 +1079,9 @@ bool UAABuildToolComponent::PrimaryAction()
 	{
 		return false;
 	}
+	const double Now = GetWorld()->GetRealTimeSeconds();
 	if (bRemoving)
 	{
-		const double Now = GetWorld()->GetRealTimeSeconds();
 		UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
 		if (Now < NextRemovalAt || RemoveTargetId == 0 || Economy == nullptr || !Economy->Remove(RemoveTargetId))
 		{
@@ -1090,10 +1094,11 @@ bool UAABuildToolComponent::PrimaryAction()
 	const FAAPiece* Replaced = Build->FindPiece(Payment.ReplacedId);
 	const EAAPieceType GaveWay = Replaced ? Replaced->Type : EAAPieceType::Count;
 	const FAAPayment Paid = Payment;
-	if (!IsCandidateValid() || !PlaceCandidate())
+	if (!IsCandidateValid() || (Now < NextPlacingAt && AAPlacing::IsSameView(View, LastPlacedView)) || !PlaceCandidate())
 	{
 		return false;
 	}
+	NextPlacingAt = Now + PlacePauseSeconds;
 	if (GoesInRows(Selected))
 	{
 		bRow = true;

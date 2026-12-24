@@ -485,6 +485,100 @@ bool FAADoubleClickRemovesOneTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAADoubleClickPlacesOneTest, "AboveAmbient.Tool.ADoubleClickPlacesOneMachine", AATests::Flags)
+bool FAADoubleClickPlacesOneTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods{});
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	for (int32 X = -4; X < 8; X += 4)
+	{
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(X, 0, 0)));
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(X, 4, 0)));
+	}
+	auto Click = [&Rig](double Hold, double Then)
+	{
+		Rig.Press(EKeys::LeftMouseButton);
+		Rig.Wait(Hold);
+		Rig.Release(EKeys::LeftMouseButton);
+		Rig.Wait(Then);
+	};
+	Rig.WalkTo(0.0, -2.0);
+	Rig.LookAt(0.5, 4.0, 0.05);
+	const FRotator Ahead = Rig.Controller->GetControlRotation();
+	int32 Machines = 0;
+	int32 InFront = 0;
+	for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
+	{
+		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+		if (UAABuildToolComponent::GoesInRows(Type) || !UAAEconomySubsystem::CanBeBuilt(Type))
+		{
+			continue;
+		}
+		++Machines;
+		// Goods for many, so the tool stays in the hand after the first.
+		FAAGoods Goods;
+		Goods.Add(UAAEconomySubsystem::PriceOf(Type), 40.0);
+		Rig.Heat->PutGoods(Rig.StoreId, Goods);
+		const TArray<FAAPiece> Before = Rig.Build->GetPieces();
+		auto Placed = [&]() { return Rig.Build->GetPieces().Num() - Before.Num(); };
+		auto Again = [&]()
+		{
+			for (const FAAPiece& Piece : TArray<FAAPiece>(Rig.Build->GetPieces()))
+			{
+				if (!Before.ContainsByPredicate([&Piece](const FAAPiece& Old) { return Old.Id == Piece.Id; }))
+				{
+					Rig.Build->RemovePiece(Piece.Id);
+				}
+			}
+			Rig.Controller->SetControlRotation(Ahead);
+			Rig.Tool->SelectPiece(Type);
+			Rig.Wait(0.1);
+		};
+		// Double clicks of every speed a hand has: one stands, though the crosshair is on it at once and another one would go in front of it.
+		for (const double Between : { 0.05, 0.1, 0.15, 0.2, 0.28 })
+		{
+			const FString What = FString::Printf(TEXT("%s, two clicks %.2f s apart: "), AABuild::TypeId(Type), Between);
+			Again();
+			Click(Between * 0.5, Between * 0.5);
+			TestTrue(What + TEXT("one stands, and there is enough for the next"), Placed() == 1 && Rig.Tool->GetSelected() == Type);
+			Click(0.05, 0.05);
+			TestEqual(What + TEXT("no second one"), Placed(), 1);
+		}
+		// Whoever clicks on purpose gets on: half a second later in the same look, or at once at another place.
+		Again();
+		Click(0.1, 0.4);
+		const bool bFits = Rig.Tool->IsCandidateValid();
+		Click(0.1, 0.1);
+		TestEqual(FString::Printf(TEXT("%s, half a second later: the next one, if it fits"), AABuild::TypeId(Type)), Placed(), bFits ? 2 : 1);
+		InFront += bFits ? 1 : 0;
+		Again();
+		Click(0.05, 0.05);
+		Rig.Controller->SetControlRotation(Ahead + FRotator(0.0, 40.0, 0.0));
+		Rig.Wait(0.05);
+		TestTrue(FString::Printf(TEXT("%s: there is room beside it"), AABuild::TypeId(Type)), Rig.Tool->IsCandidateValid());
+		Click(0.05, 0.05);
+		TestEqual(FString::Printf(TEXT("%s, at once at another place"), AABuild::TypeId(Type)), Placed(), 2);
+		// And the key that takes it anew ends the pause.
+		if (bFits)
+		{
+			Again();
+			Click(0.05, 0.05);
+			Rig.Tool->SelectPiece(Type);
+			Rig.Wait(0.05);
+			Click(0.05, 0.05);
+			TestEqual(FString::Printf(TEXT("%s, taken anew"), AABuild::TypeId(Type)), Placed(), 2);
+		}
+		Again();
+		Rig.Tool->PutAway();
+	}
+	AddInfo(FString::Printf(TEXT("%d machines, %d of them with room for another in front"), Machines, InFront));
+	TestTrue(TEXT("Some have room in front"), InFront >= 4);
+	return true;
+}
+
 	/** A game by its save: whatever a test does to it can be taken back. */
 	struct FTakenBack
 	{
