@@ -239,22 +239,17 @@ namespace AAMachineWindowParts
 				Rows.Add({ AAGoods::ItemName(Line.Item, /*bMany*/ true), QuantityText(Line.Item, Line.Quantity), QuantityShortOf(Line.Item, Has, Line.Quantity), Has < Line.Quantity - AAGoods::Tolerance });
 			}
 		}
-		// What it can burn besides. A recipe's own charcoal has its line already.
-		const FText ToBurn = Scene.View.Type == EAAPieceType::Stove ? FText::GetEmpty() : NSLOCTEXT("AboveAmbient", "Machine_AsFuel", "to burn");
-		bool bAnyFuel = false;
-		for (const FName Fuel : FuelsOf(Scene.View.Type))
+		// And what it burns next: the first of its fuels that lies there, timber before charcoal. No other one is named: "charcoal, to
+		// burn" in the window of a kiln that has timber was read as if it ate the bloomery's. A recipe that takes a fuel has its
+		// line already, and a fire that has too little of that is out, whatever else there is to burn.
+		const TArray<FName>& Fuels = FuelsOf(Scene.View.Type);
+		const bool bListed = Recipe && Fuels.ContainsByPredicate([Recipe](FName Fuel) { return Recipe->In.Count(Fuel) > 0.0; });
+		if (Fuels.Num() > 0 && !bListed)
 		{
-			const double Has = Scene.Store.Count(Fuel);
-			const bool bListed = Recipe && Recipe->In.Count(Fuel) > 0.0;
-			bAnyFuel |= Has > 0.0 || bListed;
-			if (Has > 0.0 && !bListed)
-			{
-				Rows.Add({ AAGoods::ItemName(Fuel), ToBurn, QuantityText(Fuel, Has), false });
-			}
-		}
-		if (!bAnyFuel && FuelsOf(Scene.View.Type).Num() > 0)
-		{
-			Rows.Add({ NSLOCTEXT("AboveAmbient", "Machine_FuelRow", "fuel"), ToBurn, NSLOCTEXT("AboveAmbient", "Machine_None", "none"), true });
+			const FText ToBurn = Scene.View.Type == EAAPieceType::Stove ? FText::GetEmpty() : NSLOCTEXT("AboveAmbient", "Machine_AsFuel", "to burn");
+			const FName* Next = Fuels.FindByPredicate([&Scene](FName Fuel) { return Scene.Store.Count(Fuel) > 0.0; });
+			Rows.Add(Next ? FGoodsRow{ AAGoods::ItemName(*Next), ToBurn, QuantityText(*Next, Scene.Store.Count(*Next)), false }
+				: FGoodsRow{ NSLOCTEXT("AboveAmbient", "Machine_FuelRow", "fuel"), ToBurn, NSLOCTEXT("AboveAmbient", "Machine_None", "none"), true });
 		}
 		return Rows;
 	}

@@ -294,11 +294,12 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 
 	FAAMachineView Waits = View(EAAPieceType::Bloomery, EAAWork::WaitingForGoods);
 	Waits.Missing = { { TEXT("crushed_hematite"), 4.0 } };
-	Says(Waits, TEXT("Waits for 4 kg crushed ore."));
+	Says(Waits, TEXT("Waits for 4 kg crushed ore. Its fire is out."));
 	Waits.Missing.Add(TEXT("charcoal"), 12.0);
-	Says(Waits, TEXT("Waits for 4 kg crushed ore, 12 kg charcoal."));
+	Says(Waits, TEXT("Waits for 4 kg crushed ore, 12 kg charcoal. Its fire is out."));
 	Waits.Missing = FAAGoods();
-	Says(Waits, TEXT("Waits for goods."));
+	Says(Waits, TEXT("Waits for goods. Its fire is out."));
+	Waits = View(EAAPieceType::Press, EAAWork::WaitingForGoods);  // it has no fire
 	Waits.Recipes = { TEXT("plate_from_bar"), TEXT("bar_from_bloom") };
 	Waits.Missing = { { TEXT("wrought_iron_bar"), 2.0 } };
 	Says(Waits, TEXT("Waits for 2 iron bars, or other goods."));

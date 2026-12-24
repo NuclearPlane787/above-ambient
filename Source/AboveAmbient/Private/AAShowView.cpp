@@ -259,6 +259,15 @@ namespace AAShowViewParts
 				Stock(World, Scene, Evening());
 				return Scene;
 			} },
+			{ TEXT("KilnWaits"), [](const UWorld& World)
+			{
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::WaitingForGoods, 6.0);
+				Scene.View.Recipes = { TEXT("charcoal") };
+				Fire(Scene, 410.0, 300.0, 700.0, 0.0, 6.4, 0.0);
+				Scene.View.Missing = { { TEXT("timber"), 76.0 } };
+				Stock(World, Scene, { { TEXT("timber"), 24.0 }, { TEXT("charcoal"), 146.0 } });
+				return Scene;
+			} },
 			{ TEXT("KilnNoFuel"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::NoFuel, -9.0);
@@ -349,7 +358,7 @@ bool AAShowView::MakeStore(const UWorld& World, const FString& Name, AAPanels::F
 	}
 	Out.Goods = AAShowViewParts::Evening();
 	Out.bSledge = true;
-	for (const TCHAR* User : { TEXT("Bloomery"), TEXT("KilnNoFuel"), TEXT("Press"), TEXT("PressCold"), TEXT("Stove") })
+	for (const TCHAR* User : { TEXT("Bloomery"), TEXT("KilnWaits"), TEXT("Press"), TEXT("PressCold"), TEXT("Stove") })
 	{
 		AAPanels::FMachineScene Machine;
 		MakeMachine(World, User, Machine);

@@ -514,6 +514,81 @@ bool FAABurnsUntilTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWaitingKilnTest, "AboveAmbient.Panels.AWaitingKilnEatsNoCharcoal", AATests::Flags)
+bool FAAWaitingKilnTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	// Three players asked whether the kiln that waits for timber eats the bloomery's charcoal meanwhile. It doesn't: its fire is out, and
+	// both say so, the line that every window has of it and the list of what lies in its store.
+	{
+		FEvening Evening(17.0, { { TEXT("timber"), 180.0 }, { TEXT("charcoal"), 146.0 } });
+		const int32 Kiln = Evening.Rig.Place(EAAPieceType::Kiln, 0, 0);
+		Evening.Rig.Heat->SetRecipes(Kiln, { TEXT("charcoal") });
+		const double Waits = Evening.RunUntilItStops(Kiln, {}, 6.0, [](const FAAMachineView& View) { return View.Work == EAAWork::WaitingForGoods; });
+		TestTrue(TEXT("One batch, and then it waits for timber"), Waits > 0.0 && Evening.Rig.See(Kiln).BatchesDone == 1);
+		const double Timber = Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("timber"));
+		const double Charcoal = Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("charcoal"));
+		TestTrue(FString::Printf(TEXT("It burnt timber and no charcoal: 146 kg of that, and what it made, are %.1f kg"), Charcoal), Charcoal > 146.0 + 24.0 && Timber < 80.0);
+		bool bOut = true;
+		for (int32 Hour = 0; Hour < 10; ++Hour)
+		{
+			for (int32 Part = 0; Part < 10; ++Part)
+			{
+				Evening.Rig.Heat->AdvanceSim(10.0, true);
+				const FAAMachineView View = Evening.Rig.See(Kiln);
+				bOut &= View.Work == EAAWork::WaitingForGoods && View.FireKilowatts == 0.0;
+			}
+		}
+		TestTrue(TEXT("Ten hours without a fire"), bOut);
+		TestEqual(TEXT("All the charcoal is still there"), Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("charcoal")), Charcoal, 1.0e-6);
+		TestEqual(TEXT("And the timber"), Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("timber")), Timber, 1.0e-6);
+		AAPanels::FMachineScene Scene;
+		AAPanels::GatherMachine(*Evening.Rig.World.Get(), Kiln, Scene);
+		const TArray<FString> Lines = Written(Scene);
+		TestTrue(TEXT("Its line: ") + AAPanels::WorkLine(Scene.View).ToString(), AAPanels::WorkLine(Scene.View).ToString().EndsWith(TEXT(" kg timber. Its fire is out.")) && Lines.Contains(AAPanels::WorkLine(Scene.View).ToString()));
+		// The recipe is called "Charcoal", and == doesn't tell the two apart.
+		auto Has = [&Lines](const TCHAR* Text) { return Lines.ContainsByPredicate([Text](const FString& Line) { return Line.Equals(Text, ESearchCase::CaseSensitive); }); };
+		TestTrue(TEXT("Its list has the timber it waits for, and no word of charcoal as fuel"), Has(TEXT("timber")) && !Has(TEXT("charcoal")) && !Has(TEXT("to burn")));
+	}
+
+	// Bricks take no fuel as goods, so the list names what it burns: timber as long as there is some. When that is gone in the
+	// middle of a batch it goes on with charcoal, and only then the list says so.
+	{
+		FEvening Evening(17.0, { { TEXT("timber"), 14.0 }, { TEXT("charcoal"), 40.0 }, { TEXT("clay"), 90.0 } });
+		const int32 Kiln = Evening.Rig.Place(EAAPieceType::Kiln, 0, 0);
+		Evening.Rig.Heat->SetRecipes(Kiln, { TEXT("bricks") });
+		TArray<FString> Listed;
+		double Eaten = 0.0;
+		bool bWorked = false;
+		bool bEverStopped = false;
+		for (int32 Step = 0; Step < 600; ++Step)
+		{
+			Evening.Rig.Heat->AdvanceSim(1.0, true);
+			AAPanels::FMachineScene Scene;
+			AAPanels::GatherMachine(*Evening.Rig.World.Get(), Kiln, Scene);
+			bWorked |= Scene.View.Work == EAAWork::Working;
+			bEverStopped |= bWorked && Scene.View.Work != EAAWork::Working;
+			const bool bTimber = Scene.Store.Count(TEXT("timber")) > 0.0;
+			Eaten = bTimber ? Eaten : 40.0 - Scene.Store.Count(TEXT("charcoal"));
+			const TArray<FString> Lines = Written(Scene);
+			const int32 At = Lines.Find(TEXT("to burn"));
+			const FString Row = At > 0 ? Lines[At - 1] : FString();
+			if (Listed.Num() == 0 || Listed.Last() != Row)
+			{
+				Listed.Add(Row);
+			}
+			if (Row != (bTimber ? TEXT("timber") : TEXT("charcoal")))
+			{
+				AddError(FString::Printf(TEXT("After %d s it lists '%s' to burn, with %.2f kg timber in the store"), Step + 1, *Row, Scene.Store.Count(TEXT("timber"))));
+				break;
+			}
+		}
+		TestEqual(TEXT("What it burns, in turn"), FString::Join(Listed, TEXT(" | ")), FString(TEXT("timber | charcoal")));
+		TestTrue(FString::Printf(TEXT("It worked on without a stop, on %.1f kg charcoal"), Eaten), bWorked && !bEverStopped && Eaten > 1.0);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWindowWatchTest, "AboveAmbient.Panels.TheForecastIsNotWorkedOutInEveryPicture", AATests::Flags)
 bool FAAWindowWatchTest::RunTest(const FString& /*Parameters*/)
 {

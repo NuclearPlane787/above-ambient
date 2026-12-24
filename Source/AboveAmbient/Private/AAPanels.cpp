@@ -182,13 +182,15 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Work_Part", "Works at {0} of its speed."), Percent(View.Speed));
 
 	case EAAWork::WaitingForGoods:
-		if (View.Missing.IsEmpty())
-		{
-			return NSLOCTEXT("AboveAmbient", "Work_NoGoods", "Waits for goods.");
-		}
+	{
 		// Of several recipes the first one's goods are named; those of another would do as well.
-		return FText::Format(View.Recipes.Num() > 1 ? NSLOCTEXT("AboveAmbient", "Work_GoodsOrOther", "Waits for {0}, or other goods.")
+		const FText Line = View.Missing.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Work_NoGoods", "Waits for goods.")
+			: FText::Format(View.Recipes.Num() > 1 ? NSLOCTEXT("AboveAmbient", "Work_GoodsOrOther", "Waits for {0}, or other goods.")
 			: NSLOCTEXT("AboveAmbient", "Work_Goods", "Waits for {0}."), View.Missing.ToText());
+		// Nothing burns meanwhile, whatever lies in the store. Said here: this line is all that a store's window and the message
+		// at the end of fast time have of it.
+		return FuelsOf(View.Type).Num() > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Work_FireOut", "{0} Its fire is out."), Line) : Line;
+	}
 
 	case EAAWork::NoFuel:
 		return AAPanelWords::NoFuelLine(View.Type);
