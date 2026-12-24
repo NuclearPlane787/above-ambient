@@ -6,6 +6,7 @@
 #include "AAHudPainter.h"
 #include "AAMachineModels.h"
 #include "AAThermalVisorComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
 
@@ -1137,6 +1138,57 @@ bool FAAToolInPlaceOfTest::RunTest(const FString& Parameters)
 	Rig.LookAt(4.0, 5.5, 1.2);
 	Shows(TEXT("The wall behind the open door"), EAAPieceType::WallVent, FIntVector(4, 4, 0), TEXT("in place of the brick wall"), TEXT("53 kg timber, 1 rod"), TEXT("4 bricks, 6.4 kg quicklime"));
 	TestEqual(TEXT("As many pieces as at the start"), Rig.Build->GetPieces().Num(), Pieces);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolGhostInBricksTest, "AboveAmbient.Tool.TheGhostIsSeenOnAThickerWall", AATests::Flags)
+bool FAAToolGhostInBricksTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 100.0 }, { TEXT("brick"), 100.0 }, { TEXT("quicklime"), 100.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(0, 0, 0)));
+	const EAAPieceType Walls[] = { EAAPieceType::Wall, EAAPieceType::BrickWall, EAAPieceType::DoorWall, EAAPieceType::WallVent };
+	for (const bool bWest : { false, true })
+	{
+		// Before the south side, and before the west side.
+		Rig.WalkTo(bWest ? -4.0 : 2.0, bWest ? 2.0 : -4.0);
+		for (const EAAPieceType Old : Walls)
+		{
+			const int32 Id = Rig.Build->PlacePiece(FAAPiece(Old, FIntVector(0, 0, 0), bWest ? 2 : 3));
+			for (const EAAPieceType New : Walls)
+			{
+				if (New == Old)
+				{
+					continue;
+				}
+				Rig.Tool->SelectPiece(New);
+				Rig.LookAt(bWest ? 0.0 : 2.0, bWest ? 2.0 : 0.0, 3.0);
+				const FString What = FString::Printf(TEXT("%s in place of %s, %s side"), AABuild::TypeId(New), AABuild::TypeId(Old), bWest ? TEXT("west") : TEXT("south"));
+				TestTrue(What + TEXT(": it fits"), Rig.Tool->IsGhostGreen() && Rig.Tool->GetPayment().ReplacedId == Id);
+				FBox Ghost(ForceInit);
+				int32 Seen = 0;
+				ForEachObjectOfClass(UStaticMeshComponent::StaticClass(), [&](UObject* Object)
+				{
+					const UStaticMeshComponent* Part = CastChecked<UStaticMeshComponent>(Object);
+					if (Part->GetWorld() == Rig.World.Get() && Part->GetOwner() && Part->GetOwner()->GetClass() == AActor::StaticClass() && Part->IsVisible() && !Part->CastShadow)
+					{
+						Ghost += Part->Bounds.GetBox();
+						++Seen;
+					}
+				});
+				TestEqual(What + TEXT(": all of the ghost was looked at"), Seen, Rig.Tool->GetVisibleGhostParts());
+				// Half a centimetre before the wall it covers, on both sides.
+				const int32 Across = bWest ? 0 : 1;
+				const double Half = AABuild::GetHalfThickness(Old) * AABuild::CellCm + 0.5;
+				TestTrue(FString::Printf(TEXT("%s: it is not inside the wall, but from %.1f to %.1f cm"), *What, Ghost.Min[Across], Ghost.Max[Across]), Ghost.Min[Across] < -Half && Ghost.Max[Across] > Half);
+			}
+			Rig.Tool->PutAway();
+			Rig.Build->RemovePiece(Id);
+		}
+	}
 	return true;
 }
 

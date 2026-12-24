@@ -1488,13 +1488,19 @@ void UAABuildToolComponent::UpdateGhost()
 		{
 			AABuild::GetParts(Piece, Parts);
 		}
-		for (const FAAPiecePart& Part : Parts)
+		// Inside the bricks that it is to take the place of, timber could not be seen: it is shown as thick as they are.
+		const FAAPiece* GivesWay = Placed && !bRemoving && AABuild::IsWall(Piece.Type) ? Placed->FindReplaced(Piece) : nullptr;
+		FVector Thicker = FVector::ZeroVector;
+		Thicker[Piece.Rotation & 1] = GivesWay ? FMath::Max(0.0, AABuild::GetHalfThickness(GivesWay->Type) - AABuild::GetHalfThickness(Piece.Type)) : 0.0;
+		for (FAAPiecePart& Part : Parts)
 		{
 			// A piece that is to be placed is shown without its door leaf or vent: the hole says where they will be.
 			if (Part.Moves() && !bRemoving)
 			{
 				continue;
 			}
+			Part.Min -= Thicker;
+			Part.Max += Thicker;
 			// A touch larger than the real part, so the ghost does not flicker against a piece it covers.
 			FTransform Transform = AAAPieceRenderer::PartTransform(Part);
 			Transform.SetScale3D(Transform.GetScale3D() + FVector(0.02));
