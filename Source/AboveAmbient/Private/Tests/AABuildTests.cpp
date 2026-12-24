@@ -141,9 +141,11 @@ bool FAABuildWallsOnFacesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Wall facing +X: origin"), Wall.Origin, FIntVector(3, -1, 0));
 	TArray<FAAPiecePart> Parts;
 	AABuild::GetParts(Wall, Parts);
-	TestEqual(TEXT("Wall facing +X: outer face on the plane x = 3"), Parts[0].Max.X, 3.0, 1.0e-9);
-	TestEqual(TEXT("Wall facing +X: 20 cm thick, on the inside"), Parts[0].Min.X, 2.8, 1.0e-9);
-	TestEqual(TEXT("Wall facing +X: 4 m wide"), Parts[0].Max.Y - Parts[0].Min.Y, 4.0, 1.0e-9);
+	const double Half = AABuild::GetHalfThickness(EAAPieceType::Wall);
+	TestTrue(TEXT("A wall is thin: machines stand 10 cm clear of it"), Half > 0.0 && Half <= 0.1);
+	TestEqual(TEXT("Wall facing +X: in the middle of the plane x = 3, outer side"), Parts[0].Max.X, 3.0 + Half, 1.0e-9);
+	TestEqual(TEXT("Wall facing +X: in the middle of the plane x = 3, inner side"), Parts[0].Min.X, 3.0 - Half, 1.0e-9);
+	TestEqual(TEXT("Wall facing +X: 4 m wide, and half its thickness more at each end to close a corner"), Parts[0].Max.Y - Parts[0].Min.Y, 4.0 + 2.0 * Half, 1.0e-9);
 	TestEqual(TEXT("Wall facing +X: 4 m high"), Parts[0].Max.Z - Parts[0].Min.Z, 4.0, 1.0e-9);
 	TestEqual(TEXT("Wall facing +X: first inside cell"), Material(2, -1, 0), Insulation);
 	TestEqual(TEXT("Wall facing +X: last inside cell"), Material(2, 2, 3), Insulation);
@@ -156,7 +158,7 @@ bool FAABuildWallsOnFacesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Wall facing -X placed"), SnapAndPlace(Build, EAAPieceType::Wall, 2, FVector(-310.0, 120.0, 0.0), Wall) != 0);
 	TestEqual(TEXT("Wall facing -X: origin"), Wall.Origin, FIntVector(-3, -1, 0));
 	AABuild::GetParts(Wall, Parts);
-	TestEqual(TEXT("Wall facing -X: outer face on the plane x = -3"), Parts[0].Min.X, -3.0, 1.0e-9);
+	TestEqual(TEXT("Wall facing -X: in the middle of the plane x = -3"), (Parts[0].Min.X + Parts[0].Max.X) * 0.5, -3.0, 1.0e-9);
 	TestEqual(TEXT("Wall facing -X: inside cell"), Material(-3, 0, 0), Insulation);
 	TestEqual(TEXT("Wall facing -X: in front of it is air"), Material(-4, 0, 0), Air);
 
@@ -201,12 +203,10 @@ bool FAABuildWallsOnFacesTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s: placed"), Edge.Name), SnapAndPlace(Build, EAAPieceType::Wall, 0, Edge.HitCm, Placed) != 0);
 		TestEqual(FString::Printf(TEXT("%s: wall cell inside the footprint"), Edge.Name), Heat->GetCellMaterialName(Edge.InsideCell), Insulation);
 		TestEqual(FString::Printf(TEXT("%s: air outside the footprint"), Edge.Name), Heat->GetCellMaterialName(Edge.OutsideCell), Air);
-		// The drawn wall's outer face is on the foundation's edge.
+		// The drawn wall stands over the foundation's edge.
 		AABuild::GetParts(Placed, Parts);
 		const FVector Normal(AABuild::WallNormal(Placed.Rotation));
-		const double Face = Normal.X + Normal.Y > 0.0 ? (Parts[0].Max | Normal) : -(Parts[0].Min | Normal);
-		const double EdgeAt = Normal.X + Normal.Y > 0.0 ? (FVector(Placed.Origin) | Normal) : -(FVector(Placed.Origin) | Normal);
-		TestEqual(FString::Printf(TEXT("%s: outer face on the edge"), Edge.Name), Face, EdgeAt, 1.0e-9);
+		TestEqual(FString::Printf(TEXT("%s: the middle of the wall is over the edge"), Edge.Name), ((Parts[0].Min + Parts[0].Max) * 0.5) | Normal, FVector(Placed.Origin) | Normal, 1.0e-9);
 	}
 	// Four walls around one foundation: the ring of cells is wall, the 2 x 2 in the middle is air.
 	TestEqual(TEXT("Corner cell of the ring"), Material(20, 20, 0), Insulation);
@@ -222,7 +222,7 @@ bool FAABuildWallsOnFacesTest::RunTest(const FString& Parameters)
 
 	// Aimed at the top of a wall, a wall stacks exactly on it.
 	FAAPiece Stacked;
-	UAABuildToolComponent::ComputePlacement(EAAPieceType::Wall, 2, FVector(2390.0, 2150.0, 400.0), BuildTestUp, Build, Stacked);
+	UAABuildToolComponent::ComputePlacement(EAAPieceType::Wall, 2, FVector(2399.0, 2150.0, 400.0), BuildTestUp, Build, Stacked);
 	TestEqual(TEXT("Stacked wall: origin"), Stacked.Origin, FIntVector(24, 20, 4));
 	TestEqual(TEXT("Stacked wall: same facing as the wall below"), static_cast<int32>(Stacked.Rotation), 0);
 

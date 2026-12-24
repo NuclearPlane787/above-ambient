@@ -3,9 +3,16 @@
 namespace
 {
 	// Gray-box shape numbers, metres. Placeholders.
-	constexpr double WallThickness = 0.2;
-	constexpr double DoorLeafThickness = 0.08;
+	constexpr double TimberHalf = 0.06;     // half the thickness of a timber wall
+	constexpr double BrickHalf = 0.10;
+	constexpr double LeafHalf = 0.03;       // half the thickness of a door leaf
 	constexpr double RoofThickness = 0.3;
+	constexpr double RoofOverhang = 0.12;   // past the foundation's edge: covers the walls that stand on it
+	constexpr double VentCurb = 0.08;       // how far the frame of a roof's vent stands above the roof
+	constexpr double LidThickness = 0.08;
+	constexpr int32 VentBlades = 5;
+	constexpr double LanternAlong = 2.45;   // the middle of the lantern beside a door
+	constexpr double LanternUp = 2.0;
 
 	FVector ToVector(const FIntVector& V)
 	{
@@ -13,22 +20,33 @@ namespace
 	}
 
 	/**
-	 * A box given in wall space (Along, Depth, Up): Along runs from the wall's Origin along the wall,
-	 * Depth runs from the wall's plane into the inside, Up is height above the wall's base.
+	 * A box given in wall space (Along, Out, Up): Along runs from the wall's Origin along the wall, Out
+	 * from the middle of the wall towards the side it faces, Up is height above the wall's base.
 	 */
-	FAAPiecePart WallPart(const FAAPiece& Piece, EAAPartLook Look, double Along0, double Along1, double Depth0, double Depth1, double Up0, double Up1)
+	FAAPiecePart WallPart(const FAAPiece& Piece, EAAPartLook Look, double Along0, double Along1, double Out0, double Out1, double Up0, double Up1)
 	{
 		const FVector Origin = ToVector(Piece.Origin);
 		const FVector Along = ToVector(AABuild::WallAlong(Piece.Rotation));
-		const FVector Inward = -ToVector(AABuild::WallNormal(Piece.Rotation));
+		const FVector Out = ToVector(AABuild::WallNormal(Piece.Rotation));
 		const FVector Up(0.0, 0.0, 1.0);
-		const FVector A = Origin + Along * Along0 + Inward * Depth0 + Up * Up0;
-		const FVector B = Origin + Along * Along1 + Inward * Depth1 + Up * Up1;
+		const FVector A = Origin + Along * Along0 + Out * Out0 + Up * Up0;
+		const FVector B = Origin + Along * Along1 + Out * Out1 + Up * Up1;
 		FAAPiecePart Part;
 		Part.Look = Look;
 		Part.Min = A.ComponentMin(B);
 		Part.Max = A.ComponentMax(B);
 		return Part;
+	}
+
+	/** Makes a part of a wall turn about an upright line, so that what lies along the wall comes to stand out of it. */
+	void HingeUpright(const FAAPiece& Piece, FAAPiecePart& Part, double Along, double Out)
+	{
+		const FVector AlongAxis = ToVector(AABuild::WallAlong(Piece.Rotation));
+		const FVector OutAxis = ToVector(AABuild::WallNormal(Piece.Rotation));
+		Part.Hinge = ToVector(Piece.Origin) + AlongAxis * Along + OutAxis * Out;
+		Part.HingeAxis = 2;
+		// A turn by +90 degrees about z takes x to y. Which way round it is depends on the side the wall faces.
+		Part.OpenDegrees = FVector::CrossProduct(AlongAxis, OutAxis).Z > 0.0 ? 90.0 : -90.0;
 	}
 
 	FAAPiecePart BoxPart(EAAPartLook Look, const FVector& Min, const FVector& Max, EAAPartMesh Mesh = EAAPartMesh::Cube)
@@ -40,6 +58,58 @@ namespace
 		Part.Max = Max;
 		return Part;
 	}
+
+	/**
+	 * A box of a machine, a store or the board, given as it stands unturned: x from 0 to its width, y
+	 * from 0 (its back) to its depth (its front). Turned with the piece about the footprint.
+	 */
+	FAAPiecePart TurnedPart(const FAAPiece& Piece, EAAPartLook Look, const FVector& Min, const FVector& Max, EAAPartMesh Mesh = EAAPartMesh::Cube)
+	{
+		const FVector A = AABuild::FromUnturned(Piece, Min);
+		const FVector B = AABuild::FromUnturned(Piece, Max);
+		return BoxPart(Look, A.ComponentMin(B), A.ComponentMax(B), Mesh);
+	}
+
+	/** Where a moving part of a shut piece is once it is open. */
+	void SwingOpen(FAAPiecePart& Part)
+	{
+		const FTransform Swing = AABuild::SwingOf(Part, 1.0);
+		const FVector A = Swing.TransformPosition(Part.Min);
+		const FVector B = Swing.TransformPosition(Part.Max);
+		// Quarter turns keep the box square to the axes; only the last digits need cleaning.
+		auto Clean = [](const FVector& V) { return FVector(FMath::RoundToDouble(V.X * 1.0e9), FMath::RoundToDouble(V.Y * 1.0e9), FMath::RoundToDouble(V.Z * 1.0e9)) / 1.0e9; };
+		Part.Min = Clean(A.ComponentMin(B));
+		Part.Max = Clean(A.ComponentMax(B));
+	}
+
+	/** The five blades of a wall's vent, shut: they turn in place, so nothing swings into a cell. */
+	void AddVentBlades(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
+	{
+		const double Foot = AABuild::FoundationLip;
+		const double Pitch = (1.0 - Foot) / VentBlades;
+		const FVector Along = ToVector(AABuild::WallAlong(Piece.Rotation));
+		for (int32 Index = 0; Index < VentBlades; ++Index)
+		{
+			const double Low = Foot + Pitch * Index;
+			FAAPiecePart Blade = WallPart(Piece, EAAPartLook::Door, AABuild::WallVentOffset, AABuild::WallVentOffset + 1.0, -0.015, 0.015, Low + 0.004, Low + Pitch - 0.004);
+			Blade.Hinge = (Blade.Min + Blade.Max) * 0.5;
+			Blade.HingeAxis = Along.X != 0.0 ? 0 : 1;
+			Blade.OpenDegrees = 90.0;
+			OutParts.Add(Blade);
+		}
+	}
+}
+
+FTransform AABuild::SwingOf(const FAAPiecePart& Part, double Open)
+{
+	const FVector Axis(Part.HingeAxis == 0 ? 1.0 : 0.0, Part.HingeAxis == 1 ? 1.0 : 0.0, Part.HingeAxis == 2 ? 1.0 : 0.0);
+	const FQuat Turn(Axis, FMath::DegreesToRadians(Part.OpenDegrees * Open));
+	return FTransform(Turn, Part.Hinge - Turn.RotateVector(Part.Hinge));
+}
+
+double AABuild::GetHalfThickness(EAAPieceType Wall)
+{
+	return Wall == EAAPieceType::BrickWall ? BrickHalf : TimberHalf;
 }
 
 const TCHAR* AABuild::TypeName(EAAPieceType Type)
@@ -297,10 +367,10 @@ bool AABuild::GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& Ou
 	switch (Piece.Type)
 	{
 	case EAAPieceType::DoorWall:
-		Hole = WallPart(Piece, EAAPartLook::Door, DoorOffset, DoorOffset + 1.0, 0.0, WallThickness, 0.0, DoorHeight);
+		Hole = WallPart(Piece, EAAPartLook::Door, DoorOffset, DoorOffset + 1.0, -TimberHalf, TimberHalf, 0.0, DoorHeight);
 		break;
 	case EAAPieceType::WallVent:
-		Hole = WallPart(Piece, EAAPartLook::Door, WallVentOffset, WallVentOffset + 1.0, 0.0, WallThickness, 0.0, 1.0);
+		Hole = WallPart(Piece, EAAPartLook::Door, WallVentOffset, WallVentOffset + 1.0, -TimberHalf, TimberHalf, 0.0, 1.0);
 		break;
 	case EAAPieceType::RoofVent:
 		Hole.Min = ToVector(Piece.Origin) + FVector(RoofVentOffset, RoofVentOffset, 0.0);
@@ -315,6 +385,25 @@ bool AABuild::GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& Ou
 	return true;
 }
 
+FVector AABuild::GetLanternPlace(const FAAPiece& DoorWall)
+{
+	const FAAPiecePart Lantern = WallPart(DoorWall, EAAPartLook::Lamp, LanternAlong, LanternAlong, -TimberHalf - 0.14, -TimberHalf - 0.14, LanternUp, LanternUp);
+	return Lantern.Min;
+}
+
+FVector AABuild::FromUnturned(const FAAPiece& Piece, const FVector& Local)
+{
+	const FIntVector Size = MachineCells(Piece.Type);
+	const FVector Origin = ToVector(Piece.Origin);
+	switch (Piece.Rotation & 3)
+	{
+	case 0: return Origin + Local;
+	case 1: return Origin + FVector(Size.Y - Local.Y, Local.X, Local.Z);
+	case 2: return Origin + FVector(Size.X - Local.X, Size.Y - Local.Y, Local.Z);
+	default: return Origin + FVector(Local.Y, Size.X - Local.X, Local.Z);
+	}
+}
+
 FVector AABuild::GetFootprintMiddle(const FAAPiece& Piece)
 {
 	const FAAGridBox Box = GetCells(Piece);
@@ -325,100 +414,98 @@ void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 {
 	OutParts.Reset();
 	const FVector O = ToVector(Piece.Origin);
+	const double F = FoundationSize;
+	// A wall reaches half its thickness past both ends, so that walls close where they meet at a corner.
+	const double Half = GetHalfThickness(Piece.Type);
+	const double End0 = -Half;
+	const double End1 = WallWidth + Half;
 	switch (Piece.Type)
 	{
 	case EAAPieceType::Foundation:
-		OutParts.Add(BoxPart(EAAPartLook::Foundation, O + FVector(0.0, 0.0, -1.0), O + FVector(FoundationSize, FoundationSize, FoundationLip)));
+		OutParts.Add(BoxPart(EAAPartLook::Foundation, O + FVector(0.0, 0.0, -1.0), O + FVector(F, F, FoundationLip)));
 		break;
 
 	case EAAPieceType::Roof:
-		OutParts.Add(BoxPart(EAAPartLook::Roof, O, O + FVector(FoundationSize, FoundationSize, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O - FVector(RoofOverhang, RoofOverhang, 0.0), O + FVector(F + RoofOverhang, F + RoofOverhang, RoofThickness)));
 		break;
 
 	case EAAPieceType::Wall:
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, 0.0, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, End0, End1, -Half, Half, 0.0, WallHeight));
 		break;
 
 	case EAAPieceType::BrickWall:
-		OutParts.Add(WallPart(Piece, EAAPartLook::Brick, 0.0, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Brick, End0, End1, -Half, Half, 0.0, WallHeight));
 		break;
+
+	case EAAPieceType::DoorWall:
+	{
+		const double Door0 = DoorOffset;
+		const double Door1 = Door0 + 1.0;
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, End0, Door0, -Half, Half, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Door1, End1, -Half, Half, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Door0, Door1, -Half, Half, DoorHeight, WallHeight));
+		// The leaf swings outwards: it takes no room from what stands inside, and open it keeps to the
+		// cells right before the doorway. Shut it reaches a finger's breadth into the wall on three sides,
+		// or light shines through the cracks.
+		FAAPiecePart Leaf = WallPart(Piece, EAAPartLook::Door, Door0 - 0.01, Door1 + 0.01, -LeafHalf, LeafHalf, FoundationLip, DoorHeight + 0.01);
+		HingeUpright(Piece, Leaf, Door0, LeafHalf);
+		OutParts.Add(Leaf);
+		break;
+	}
 
 	case EAAPieceType::WallVent:
 	{
-		// A hole of 1 x 1 m at the wall's foot, with a flap: down when shut, swung up and in when open.
+		// A hole of 1 x 1 m at the wall's foot, with blades that turn in it.
 		const double Vent0 = WallVentOffset;
 		const double Vent1 = Vent0 + 1.0;
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, 0.0, Vent0, 0.0, WallThickness, 0.0, WallHeight));
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Vent1, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Vent0, Vent1, 0.0, WallThickness, 1.0, WallHeight));
-		OutParts.Add(Piece.bDoorOpen
-			? WallPart(Piece, EAAPartLook::Door, Vent0, Vent1, WallThickness, WallThickness + 0.9, 1.0 - DoorLeafThickness, 1.0)
-			: WallPart(Piece, EAAPartLook::Door, Vent0, Vent1, 0.06, 0.06 + DoorLeafThickness, 0.0, 1.0));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, End0, Vent0, -Half, Half, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Vent1, End1, -Half, Half, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Vent0, Vent1, -Half, Half, 1.0, WallHeight));
+		AddVentBlades(Piece, OutParts);
 		break;
 	}
 
 	case EAAPieceType::RoofVent:
 	{
-		// Four strips round a hole of 2 x 1 m, with a lid: flat when shut, standing up when open.
-		const double F = FoundationSize;
-		OutParts.Add(BoxPart(EAAPartLook::Roof, O, O + FVector(F, 1.0, RoofThickness)));
-		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(0.0, 2.0, 0.0), O + FVector(F, F, RoofThickness)));
-		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(0.0, 1.0, 0.0), O + FVector(1.0, 2.0, RoofThickness)));
-		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(3.0, 1.0, 0.0), O + FVector(F, 2.0, RoofThickness)));
-		OutParts.Add(Piece.bDoorOpen
-			? BoxPart(EAAPartLook::Door, O + FVector(1.0, 2.0, RoofThickness), O + FVector(3.0, 2.0 + DoorLeafThickness, RoofThickness + 1.0))
-			: BoxPart(EAAPartLook::Door, O + FVector(1.0, 1.0, RoofThickness - DoorLeafThickness), O + FVector(3.0, 2.0, RoofThickness)));
-		break;
-	}
-
-	case EAAPieceType::Kiln:
-	case EAAPieceType::Crusher:
-	case EAAPieceType::Press:
-	case EAAPieceType::Assembler:
-	case EAAPieceType::Store:
-	{
-		// Gray boxes, used only while Content/Machines is missing.
-		const FAAGridBox Cells = GetCells(Piece);
-		OutParts.Add(BoxPart(EAAPartLook::Machine, ToVector(Cells.Min) + FVector(0.05, 0.05, 0.0), ToVector(Cells.Max) - FVector(0.05, 0.05, 0.05)));
+		// Four strips round a hole of 2 x 1 m, with a lid on a low frame: flat when shut, upright when open.
+		const double X0 = RoofVentOffset;
+		const double X1 = X0 + RoofVentWidth;
+		const double Y0 = RoofVentOffset;
+		const double Y1 = Y0 + 1.0;
+		const double E = RoofOverhang;
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(-E, -E, 0.0), O + FVector(F + E, Y0, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(-E, Y1, 0.0), O + FVector(F + E, F + E, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(-E, Y0, 0.0), O + FVector(X0, Y1, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(X1, Y0, 0.0), O + FVector(F + E, Y1, RoofThickness)));
+		// The frame the lid lies on.
+		const double Top = RoofThickness + VentCurb;
+		OutParts.Add(BoxPart(EAAPartLook::Frame, O + FVector(X0 - 0.08, Y0 - 0.08, -0.02), O + FVector(X1 + 0.08, Y0, Top)));
+		OutParts.Add(BoxPart(EAAPartLook::Frame, O + FVector(X0 - 0.08, Y1, -0.02), O + FVector(X1 + 0.08, Y1 + 0.08, Top)));
+		OutParts.Add(BoxPart(EAAPartLook::Frame, O + FVector(X0 - 0.08, Y0, -0.02), O + FVector(X0, Y1, Top)));
+		OutParts.Add(BoxPart(EAAPartLook::Frame, O + FVector(X1, Y0, -0.02), O + FVector(X1 + 0.08, Y1, Top)));
+		FAAPiecePart Lid = BoxPart(EAAPartLook::Door, O + FVector(X0 - 0.08, Y0 - 0.08, Top), O + FVector(X1 + 0.08, Y1 + 0.08, Top + LidThickness));
+		Lid.Hinge = O + FVector(0.0, Y1 + 0.08, Top);
+		Lid.HingeAxis = 0;
+		Lid.OpenDegrees = -90.0;  // its edge on the low side of y goes up
+		OutParts.Add(Lid);
+		// Bars, so that nobody on the roof falls through.
+		for (int32 Index = 1; Index < 6; ++Index)
+		{
+			const double X = X0 + RoofVentWidth * Index / 6.0;
+			OutParts.Add(BoxPart(EAAPartLook::Metal, O + FVector(X - 0.015, Y0, 0.24), O + FVector(X + 0.015, Y1, 0.28)));
+		}
 		break;
 	}
 
 	case EAAPieceType::Board:
-	{
-		// Two posts and a panel, facing +Y before it is turned.
-		const bool bAlongX = (Piece.Rotation & 1) == 0;
-		auto Turned = [&O, bAlongX](double A0, double A1, double D0, double D1, double Z0, double Z1, EAAPartLook Look)
-		{
-			return bAlongX
-				? BoxPart(Look, O + FVector(A0, D0, Z0), O + FVector(A1, D1, Z1))
-				: BoxPart(Look, O + FVector(D0, A0, Z0), O + FVector(D1, A1, Z1));
-		};
-		OutParts.Add(Turned(0.06, 0.14, 0.46, 0.54, 0.0, 2.0, EAAPartLook::Door));
-		OutParts.Add(Turned(0.86, 0.94, 0.46, 0.54, 0.0, 2.0, EAAPartLook::Door));
-		OutParts.Add(Turned(0.0, 1.0, 0.44, 0.56, 0.9, 1.9, EAAPartLook::Wall));
+		// Two posts and a panel at the back of its cell, facing +Y before it is turned.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Frame, FVector(0.04, 0.10, 0.0), FVector(0.14, 0.20, 2.0)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Frame, FVector(0.86, 0.10, 0.0), FVector(0.96, 0.20, 2.0)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Wall, FVector(0.02, 0.20, 0.85), FVector(0.98, 0.26, 1.85)));
 		break;
-	}
 
-	case EAAPieceType::DoorWall:
-	{
-		const double Door0 = DoorOffset;
-		const double Door1 = DoorOffset + 1.0;
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, 0.0, Door0, 0.0, WallThickness, 0.0, WallHeight));
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Door1, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
-		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Door0, Door1, 0.0, WallThickness, DoorHeight, WallHeight));
-		if (Piece.bDoorOpen)
-		{
-			// Swung inwards, hinged at the low end of the doorway.
-			OutParts.Add(WallPart(Piece, EAAPartLook::Door, Door0, Door0 + DoorLeafThickness, WallThickness, WallThickness + 1.0, 0.0, DoorHeight));
-		}
-		else
-		{
-			const double Mid = (WallThickness - DoorLeafThickness) * 0.5;
-			OutParts.Add(WallPart(Piece, EAAPartLook::Door, Door0, Door1, Mid, Mid + DoorLeafThickness, 0.0, DoorHeight));
-		}
-		break;
-	}
-
+	// The machines and the store: drawn like this only while Content/Machines is missing. Front at the
+	// high end of y.
 	case EAAPieceType::Stove:
 		// A box with a short flue.
 		OutParts.Add(BoxPart(EAAPartLook::Machine, O + FVector(0.1, 0.1, 0.0), O + FVector(0.9, 0.9, 0.85)));
@@ -430,6 +517,132 @@ void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 		OutParts.Add(BoxPart(EAAPartLook::Machine, O + FVector(0.0, 0.0, 0.0), O + FVector(2.0, 2.0, 0.8)));
 		OutParts.Add(BoxPart(EAAPartLook::Machine, O + FVector(0.2, 0.2, 0.8), O + FVector(1.8, 1.8, 2.5), EAAPartMesh::Cylinder));
 		OutParts.Add(BoxPart(EAAPartLook::Machine, O + FVector(0.5, 0.5, 2.5), O + FVector(1.5, 1.5, 3.0), EAAPartMesh::Cylinder));
+		break;
+
+	case EAAPieceType::Kiln:
+		// A block of brick with a rounded top and a chimney at the back.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Brick, FVector(0.1, 0.1, 0.0), FVector(2.9, 2.9, 1.7)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Brick, FVector(0.5, 0.5, 1.7), FVector(2.5, 2.5, 2.2), EAAPartMesh::Cylinder));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Brick, FVector(0.15, 0.15, 1.7), FVector(0.75, 0.75, 3.0)));
+		break;
+
+	case EAAPieceType::Crusher:
+		// A hopper at the back, the jaws' housing, a chute to the front.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.1, 0.1, 0.0), FVector(1.9, 2.1, 1.3)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Metal, FVector(0.3, 0.2, 1.3), FVector(1.7, 1.4, 2.0)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.5, 2.1, 0.0), FVector(1.5, 2.95, 0.6)));
+		break;
+
+	case EAAPieceType::Press:
+		// A bed, two columns, a crown and the ram between them.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.1, 0.2, 0.0), FVector(1.9, 1.9, 0.9)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.1, 0.5, 0.9), FVector(0.4, 1.5, 2.4)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(1.6, 0.5, 0.9), FVector(1.9, 1.5, 2.4)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.1, 0.4, 2.4), FVector(1.9, 1.6, 2.95)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Metal, FVector(0.7, 0.7, 1.3), FVector(1.3, 1.3, 2.4), EAAPartMesh::Cylinder));
+		break;
+
+	case EAAPieceType::Assembler:
+		// A bench round a turntable, with a post and an arm.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.1, 0.1, 0.0), FVector(2.9, 2.9, 0.8)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Metal, FVector(0.8, 1.0, 0.8), FVector(2.4, 2.6, 0.95), EAAPartMesh::Cylinder));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.2, 0.2, 0.8), FVector(0.6, 0.6, 1.95)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.6, 0.25, 1.65), FVector(1.9, 0.55, 1.95)));
+		break;
+
+	case EAAPieceType::Store:
+		// A bin of boards on posts, with a chute at the front.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Wall, FVector(0.1, 0.1, 0.0), FVector(1.9, 1.75, 1.8)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Metal, FVector(0.65, 1.75, 0.3), FVector(1.35, 1.95, 0.8)));
+		break;
+
+	default:
+		break;
+	}
+
+	if (Piece.bDoorOpen)
+	{
+		for (FAAPiecePart& Part : OutParts)
+		{
+			if (Part.Moves())
+			{
+				SwingOpen(Part);
+			}
+		}
+	}
+}
+
+void AABuild::GetTrim(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
+{
+	OutParts.Reset();
+	const FVector O = ToVector(Piece.Origin);
+	const double F = FoundationSize;
+	const double Face = TimberHalf + 0.02;  // stands a little out of the wall on both sides
+	switch (Piece.Type)
+	{
+	case EAAPieceType::Foundation:
+		// The boards of the floor, a finger's breadth above the concrete.
+		OutParts.Add(BoxPart(EAAPartLook::Floor, O + FVector(0.0, 0.0, FoundationLip - 0.03), O + FVector(F, F, FoundationLip + 0.004)));
+		break;
+
+	case EAAPieceType::DoorWall:
+	{
+		const double D0 = DoorOffset;
+		const double D1 = D0 + 1.0;
+		const double H = DoorHeight;
+		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, D0 - 0.10, D0, -Face, Face, 0.0, H + 0.10));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, D1, D1 + 0.10, -Face, Face, 0.0, H + 0.10));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, D0, D1, -Face, Face, H, H + 0.10));
+		// On the leaf: three ledges on each side and a handle at its free end. They turn with it.
+		auto OnLeaf = [&Piece, &OutParts, D0](EAAPartLook Look, double Along0, double Along1, double Out0, double Out1, double Up0, double Up1)
+		{
+			FAAPiecePart Part = WallPart(Piece, Look, Along0, Along1, Out0, Out1, Up0, Up1);
+			HingeUpright(Piece, Part, D0, LeafHalf);
+			OutParts.Add(Part);
+		};
+		for (const double Up : { 0.25, 1.02, 1.78 })
+		{
+			OnLeaf(EAAPartLook::Frame, D0 + 0.05, D1 - 0.05, -LeafHalf - 0.015, LeafHalf + 0.015, Up, Up + 0.12);
+		}
+		OnLeaf(EAAPartLook::Metal, D1 - 0.16, D1 - 0.12, -LeafHalf - 0.06, LeafHalf + 0.06, 0.95, 1.21);
+		// The lantern: a light between two plates, on an arm.
+		const double L = LanternAlong;
+		const double In = -TimberHalf - 0.14;
+		OutParts.Add(WallPart(Piece, EAAPartLook::Metal, L - 0.015, L + 0.015, In, -TimberHalf, LanternUp + 0.13, LanternUp + 0.16));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Metal, L - 0.07, L + 0.07, In - 0.07, In + 0.07, LanternUp + 0.09, LanternUp + 0.12));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Metal, L - 0.07, L + 0.07, In - 0.07, In + 0.07, LanternUp - 0.12, LanternUp - 0.09));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Lamp, L - 0.045, L + 0.045, In - 0.045, In + 0.045, LanternUp - 0.09, LanternUp + 0.09));
+		break;
+	}
+
+	case EAAPieceType::WallVent:
+	{
+		const double V0 = WallVentOffset;
+		const double V1 = V0 + 1.0;
+		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, V0 - 0.10, V0, -Face, Face, 0.0, 1.10));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, V1, V1 + 0.10, -Face, Face, 0.0, 1.10));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Frame, V0, V1, -Face, Face, 1.0, 1.10));
+		break;
+	}
+
+	case EAAPieceType::Board:
+	{
+		// A small roof, a frame round the panel, and papers.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Roof, FVector(0.0, 0.07, 2.0), FVector(1.0, 0.45, 2.05)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Frame, FVector(0.0, 0.18, 1.85), FVector(1.0, 0.29, 1.93)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Frame, FVector(0.0, 0.18, 0.77), FVector(1.0, 0.29, 0.85)));
+		const double Papers[][4] = { { 0.10, 0.46, 1.38, 1.78 }, { 0.56, 0.90, 1.50, 1.76 }, { 0.54, 0.86, 1.02, 1.42 }, { 0.14, 0.44, 0.98, 1.28 } };  // x and z from and to
+		for (const double (&Sheet)[4] : Papers)
+		{
+			OutParts.Add(TurnedPart(Piece, EAAPartLook::Paper, FVector(Sheet[0], 0.26, Sheet[2]), FVector(Sheet[1], 0.268, Sheet[3])));
+		}
+		break;
+	}
+
+	case EAAPieceType::Kiln:
+		// Two fire mouths in front.
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(0.45, 2.88, 0.2), FVector(1.05, 2.93, 0.9)));
+		OutParts.Add(TurnedPart(Piece, EAAPartLook::Machine, FVector(1.95, 2.88, 0.2), FVector(2.55, 2.93, 0.9)));
 		break;
 
 	default:

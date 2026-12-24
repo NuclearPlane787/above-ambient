@@ -4,6 +4,10 @@
                  Used by placed pieces (as dynamic instances, colours set in C++) and by the map.
   MI_AA_Snow, MI_AA_Rock, MI_AA_Ice, MI_AA_Trunk, MI_AA_Canopy
                  instances of M_AA_Flat for the valley map. PLACEHOLDER colours.
+  M_AA_Timber    boards, by world position: upright on walls, lengthwise on floors and roofs. Parameters
+                 Color, Roughness, BoardWidth (m), CellLines (1: also shows the metre grid).
+  M_AA_Brick     bricks with joints, by world position. Parameters Color, JointColor, Roughness.
+  M_AA_Glow      unlit, one colour that shines by itself: parameter Color. For lamps.
   M_AA_Ghost     translucent and unlit, parameters Color and Opacity: the build preview.
   M_AA_ThermalVisor
                  post-process material of the thermal visor: colours every pixel by the heat
@@ -12,6 +16,7 @@
 
 Run it through make-valley-map.ps1 (headless). Existing assets of these names are rebuilt in place.
 make-valley-map.ps1 -VisorOnly sets AA_MATERIALS_ONLY=visor, which rebuilds only M_AA_ThermalVisor.
+make-valley-map.ps1 -PiecesOnly sets AA_MATERIALS_ONLY=pieces: only M_AA_Timber, M_AA_Brick and M_AA_Glow.
 """
 
 import os
@@ -71,6 +76,95 @@ def make_flat():
     mel.recompile_material(material)
     save(material)
     return material
+
+
+# The pattern of a wall comes from the world position, so it runs on from one piece to the next and needs no
+# texture. Where a pixel covers more than the pattern's lines, they fade into their mean.
+# Inputs: WorldPosIn (only there so the material computes the pixel's world position), Normal, Depth, Color.
+PATTERN_HEAD_HLSL = r"""
+float3 P = LWCToFloat(GetWorldPosition(Parameters)) * 0.01;   // metres
+float3 A = abs(Normal);
+// Metres that one pixel covers here.
+float PixelSize = max(Depth * 0.01 * 2.0 * ResolvedView.ViewSizeAndInvSize.z / max(ResolvedView.ViewToClip[0][0], 0.01), 0.0001);
+"""
+
+TIMBER_HLSL = PATTERN_HEAD_HLSL + r"""
+float Across = A.z > 0.5 ? P.y : (A.x > A.y ? P.y : P.x);
+float Lengthwise = A.z > 0.5 ? P.x : P.z;
+float Board = Across / BoardWidth;
+float Index = floor(Board);
+float ToSeam = (0.5 - abs(frac(Board) - 0.5)) * BoardWidth;   // metres to the nearest seam
+float Seam = 1.0 - smoothstep(0.004, 0.004 + max(PixelSize, 0.004), ToSeam);
+float Tone = frac(sin(Index * 12.9898 + (A.z > 0.5 ? 3.1 : 0.0)) * 43758.5453);
+// A little grain along each board.
+float Grain = sin(Lengthwise * 2.3 + Tone * 40.0) * 0.5 + sin(Across * 190.0 + Tone * 17.0 + sin(Lengthwise * 1.7) * 1.5) * 0.5;
+float Near = saturate(2.0 - PixelSize / 0.012);
+float3 Wood = Color * (lerp(0.84, 1.14, Tone) + 0.05 * Grain * Near);
+Wood *= 1.0 - 0.62 * Seam * saturate(1.6 - PixelSize / 0.05);
+// The metre grid.
+float2 ToLine = 0.5 - abs(frac(P.xy) - 0.5);
+float Cell = CellLines * step(0.5, A.z) * (1.0 - smoothstep(0.008, 0.008 + max(PixelSize, 0.004), min(ToLine.x, ToLine.y)));
+return Wood * (1.0 - 0.45 * Cell * saturate(1.6 - PixelSize / 0.06));
+"""
+
+BRICK_HLSL = PATTERN_HEAD_HLSL + r"""
+const float2 Size = float2(0.25, 1.0 / 12.0);   // a brick with its joint, metres
+float2 At = A.z > 0.5 ? P.xy : float2(A.x > A.y ? P.y : P.x, P.z);
+float Row = floor(At.y / Size.y);
+float2 Brick = float2(At.x / Size.x + 0.5 * frac(Row * 0.5) * 2.0, At.y / Size.y);
+float2 Index = floor(Brick);
+float2 ToJoint = (0.5 - abs(Brick - Index - 0.5)) * Size;
+float Joint = 1.0 - smoothstep(0.004, 0.004 + max(PixelSize, 0.003), min(ToJoint.x, ToJoint.y));
+float Tone = frac(sin(dot(Index, float2(12.9898, 78.233))) * 43758.5453);
+float3 Bricks = lerp(Color * lerp(0.72, 1.28, Tone), JointColor, Joint);
+float Far = saturate((PixelSize - 0.012) / 0.03);
+return lerp(Bricks, lerp(Color, JointColor, 0.16), Far);
+"""
+
+
+def make_pattern(name, code, parameters):
+    """A material whose colour comes from HLSL above. Parameters: (name, default), a number or a colour."""
+    material = fresh_asset(name, unreal.Material, unreal.MaterialFactoryNew())
+    wires = [
+        ("WorldPosIn", mel.create_material_expression(material, unreal.MaterialExpressionWorldPosition, -900, -300)),
+        ("Normal", mel.create_material_expression(material, unreal.MaterialExpressionVertexNormalWS, -900, -200)),
+        ("Depth", mel.create_material_expression(material, unreal.MaterialExpressionPixelDepth, -900, -100)),
+    ]
+    for index, (parameter, default) in enumerate(parameters):
+        make = vector_parameter if isinstance(default, tuple) else scalar_parameter
+        wires.append((parameter, make(material, parameter, default, -900, 200 * index)))
+    custom = mel.create_material_expression(material, unreal.MaterialExpressionCustom, -300, 0)
+    custom.set_editor_property("code", code)
+    custom.set_editor_property("output_type", unreal.CustomMaterialOutputType.CMOT_FLOAT3)
+    custom.set_editor_property("description", name)
+    inputs = []
+    for input_name, _ in wires:
+        custom_input = unreal.CustomInput()
+        custom_input.set_editor_property("input_name", input_name)
+        inputs.append(custom_input)
+    custom.set_editor_property("inputs", inputs)
+    for input_name, source in wires:
+        if not mel.connect_material_expressions(source, "", custom, input_name):
+            raise RuntimeError("could not wire %s into %s" % (input_name, name))
+    if not mel.connect_material_property(custom, "", unreal.MaterialProperty.MP_BASE_COLOR):
+        raise RuntimeError("could not connect the code of %s" % name)
+    roughness = scalar_parameter(material, "Roughness", 0.9, -300, 400)
+    mel.connect_material_property(roughness, "", unreal.MaterialProperty.MP_ROUGHNESS)
+    material.set_editor_property("used_with_instanced_static_meshes", True)
+    mel.recompile_material(material)
+    save(material)
+    return material
+
+
+def make_pieces():
+    make_pattern("M_AA_Timber", TIMBER_HLSL, [("Color", (0.31, 0.21, 0.13)), ("BoardWidth", 0.2), ("CellLines", 0.0)])
+    make_pattern("M_AA_Brick", BRICK_HLSL, [("Color", (0.36, 0.13, 0.085)), ("JointColor", (0.40, 0.38, 0.35))])
+    glow = fresh_asset("M_AA_Glow", unreal.Material, unreal.MaterialFactoryNew())
+    glow.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    mel.connect_material_property(vector_parameter(glow, "Color", (4.0, 2.4, 1.0), -400, 0), "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    glow.set_editor_property("used_with_instanced_static_meshes", True)
+    mel.recompile_material(glow)
+    save(glow)
 
 
 def make_instance(parent, name, color, roughness):
@@ -196,6 +290,10 @@ def main():
         make_thermal_visor()
         unreal.log("make_materials: OK (visor only)")
         return
+    if os.environ.get("AA_MATERIALS_ONLY", "").lower() == "pieces":
+        make_pieces()
+        unreal.log("make_materials: OK (pieces only)")
+        return
     flat = make_flat()
     # PLACEHOLDER colours: snow-white and grays.
     make_instance(flat, "MI_AA_Snow", (0.80, 0.83, 0.88), 0.85)
@@ -203,6 +301,7 @@ def main():
     make_instance(flat, "MI_AA_Ice", (0.50, 0.62, 0.72), 0.12)
     make_instance(flat, "MI_AA_Trunk", (0.09, 0.08, 0.07), 0.95)
     make_instance(flat, "MI_AA_Canopy", (0.10, 0.13, 0.12), 0.9)
+    make_pieces()
     make_ghost()
     make_thermal_visor()
     unreal.log("make_materials: OK")

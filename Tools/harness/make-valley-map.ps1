@@ -4,6 +4,7 @@
 #   make-valley-map.ps1 -MaterialsOnly   only Content/Materials; existing materials are replaced
 #   make-valley-map.ps1 -MapOnly         only the map; the materials must exist
 #   make-valley-map.ps1 -VisorOnly       only the thermal visor's material (M_AA_ThermalVisor)
+#   make-valley-map.ps1 -PiecesOnly      only the boards, bricks and lamps of placed pieces (M_AA_Timber, _Brick, _Glow)
 # Build the project first: the map uses C++ actors (AAAEnvironment, AAAFieldStation).
 # Logs: Tools/harness/out/make-materials.log and make-valley-map.log (and the -ue.log beside each).
 # Exit code 0 only if every script that ran printed its OK line.
@@ -12,6 +13,7 @@ param(
     [switch]$MaterialsOnly,
     [switch]$MapOnly,
     [switch]$VisorOnly,
+    [switch]$PiecesOnly,
     [ValidateRange(30, 3600)][int]$TimeoutSec = 900
 )
 
@@ -45,8 +47,9 @@ function Invoke-AAPython {
     Write-Host "$($ok.Line.Trim() -replace '^.*?(make_)', '$1') ($($run.Seconds) s)"
 }
 
-if ($VisorOnly) {
-    $env:AA_MATERIALS_ONLY = 'visor'
+if ($VisorOnly -and $PiecesOnly) { Stop-AAHarness 'use -VisorOnly or -PiecesOnly, not both' }
+if ($VisorOnly -or $PiecesOnly) {
+    $env:AA_MATERIALS_ONLY = if ($VisorOnly) { 'visor' } else { 'pieces' }
     try { Invoke-AAPython -ScriptName 'make_materials.py' -LogName 'make-materials' -NeedsRenderer }
     finally { $env:AA_MATERIALS_ONLY = $null }
     Write-Host "VALLEY OK"

@@ -9,7 +9,8 @@
 
 AAAPieceRenderer::AAAPieceRenderer()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;  // Rebuild switches it on when a door starts to move
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent->SetMobility(EComponentMobility::Movable);
 }
@@ -29,17 +30,30 @@ FTransform AAAPieceRenderer::PartTransform(const FAAPiecePart& Part)
 	return FTransform(FQuat::Identity, Center, SizeMetres);
 }
 
+FTransform AAAPieceRenderer::SwungTransform(const FAAPiecePart& ShutPart, double Open)
+{
+	// Slow at both ends of the way.
+	FTransform Swing = AABuild::SwingOf(ShutPart, FMath::SmoothStep(0.0, 1.0, Open));
+	Swing.SetTranslation(AABuild::GridToWorld(Swing.GetTranslation()));
+	return PartTransform(ShutPart) * Swing;
+}
+
 FLinearColor AAAPieceRenderer::LookColor(EAAPartLook Look)
 {
-	// PLACEHOLDER gray-box colours.
+	// PLACEHOLDER colours.
 	switch (Look)
 	{
 	case EAAPartLook::Foundation: return FLinearColor(0.30f, 0.30f, 0.31f);
-	case EAAPartLook::Wall: return FLinearColor(0.48f, 0.49f, 0.50f);
-	case EAAPartLook::Roof: return FLinearColor(0.20f, 0.21f, 0.23f);
-	case EAAPartLook::Door: return FLinearColor(0.36f, 0.30f, 0.24f);
+	case EAAPartLook::Wall: return FLinearColor(0.24f, 0.17f, 0.115f);
+	case EAAPartLook::Roof: return FLinearColor(0.12f, 0.10f, 0.085f);
+	case EAAPartLook::Door: return FLinearColor(0.12f, 0.055f, 0.032f);
 	case EAAPartLook::Machine: return FLinearColor(0.06f, 0.06f, 0.07f);
-	case EAAPartLook::Brick: return FLinearColor(0.32f, 0.14f, 0.10f);
+	case EAAPartLook::Brick: return FLinearColor(0.25f, 0.085f, 0.055f);
+	case EAAPartLook::Floor: return FLinearColor(0.19f, 0.155f, 0.12f);
+	case EAAPartLook::Frame: return FLinearColor(0.09f, 0.062f, 0.043f);
+	case EAAPartLook::Metal: return FLinearColor(0.10f, 0.10f, 0.11f);
+	case EAAPartLook::Paper: return FLinearColor(0.75f, 0.71f, 0.60f);
+	case EAAPartLook::Lamp: return FLinearColor(9.0f, 5.2f, 2.0f);
 	default: return FLinearColor::Gray;
 	}
 }
@@ -54,26 +68,59 @@ UMaterialInterface* AAAPieceRenderer::LoadFlatMaterial()
 	return Material;
 }
 
-UInstancedStaticMeshComponent* AAAPieceRenderer::GetOrCreateComponent(EAAPartMesh Mesh, EAAPartLook Look)
+UMaterialInterface* AAAPieceRenderer::LoadLookMaterial(EAAPartLook Look)
 {
-	const int32 Key = static_cast<int32>(Mesh) * 256 + static_cast<int32>(Look);
+	const TCHAR* Path = nullptr;
+	switch (Look)
+	{
+	case EAAPartLook::Wall:
+	case EAAPartLook::Roof:
+	case EAAPartLook::Floor:
+		Path = TEXT("/Game/Materials/M_AA_Timber.M_AA_Timber");
+		break;
+	case EAAPartLook::Brick:
+		Path = TEXT("/Game/Materials/M_AA_Brick.M_AA_Brick");
+		break;
+	case EAAPartLook::Lamp:
+		Path = TEXT("/Game/Materials/M_AA_Glow.M_AA_Glow");
+		break;
+	default:
+		break;
+	}
+	UMaterialInterface* Material = Path ? LoadObject<UMaterialInterface>(nullptr, Path, nullptr, LOAD_NoWarn | LOAD_Quiet) : nullptr;
+	return Material ? Material : LoadFlatMaterial();
+}
+
+UInstancedStaticMeshComponent* AAAPieceRenderer::GetOrCreateComponent(int32 Key)
+{
 	if (TObjectPtr<UInstancedStaticMeshComponent>* Found = Components.Find(Key))
 	{
 		return *Found;
 	}
+	const EUse Use = static_cast<EUse>(Key / 65536);
+	const EAAPartMesh Mesh = static_cast<EAAPartMesh>((Key / 256) & 255);
+	const EAAPartLook Look = static_cast<EAAPartLook>(Key & 255);
 
 	UInstancedStaticMeshComponent* Component = NewObject<UInstancedStaticMeshComponent>(this);
 	Component->SetMobility(EComponentMobility::Movable);
 	Component->SetStaticMesh(LoadPartMesh(Mesh));
-	Component->SetCollisionProfileName(TEXT("BlockAll"));
+	Component->SetCollisionProfileName(Use == EUse::Solid || Use == EUse::Blocker ? TEXT("BlockAll") : TEXT("NoCollision"));
 	Component->SetCanEverAffectNavigation(false);
 	Component->SetupAttachment(RootComponent);
 
-	if (UMaterialInterface* Base = LoadFlatMaterial())
+	// Frames and handles cast no shadows: they lie on what does, and the lantern's own would cut its light up.
+	Component->SetCastShadow(Use == EUse::Solid || Use == EUse::Moving);
+	if (Use == EUse::Blocker)
+	{
+		Component->SetVisibility(false);
+	}
+	else if (UMaterialInterface* Base = LoadLookMaterial(Look))
 	{
 		UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(Base, this);
 		Material->SetVectorParameterValue(TEXT("Color"), LookColor(Look));
-		Material->SetScalarParameterValue(TEXT("Roughness"), Look == EAAPartLook::Machine ? 0.55f : 0.9f);
+		Material->SetScalarParameterValue(TEXT("Roughness"), Look == EAAPartLook::Machine || Look == EAAPartLook::Metal ? 0.55f : 0.9f);
+		// The floor shows the metre grid that machines stand on.
+		Material->SetScalarParameterValue(TEXT("CellLines"), Look == EAAPartLook::Floor ? 1.0f : 0.0f);
 		Materials.Add(Material);
 		Component->SetMaterial(0, Material);
 	}
@@ -85,27 +132,137 @@ UInstancedStaticMeshComponent* AAAPieceRenderer::GetOrCreateComponent(EAAPartMes
 
 void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces)
 {
-	// Gather the transforms per component first, then replace each component's instances in one go.
-	TMap<int32, TArray<FTransform>> Transforms;
+	// Gather what each component should draw, then change only the components that differ.
+	TMap<int32, TArray<FTransform>> Wanted;
+	Movers.Reset();
+	TMap<int32, FSwing> Before = MoveTemp(Swings);
+	Swings.Reset();
+	bool bAnyOnItsWay = false;
+
 	TArray<FAAPiecePart> Parts;
 	for (const FAAPiece& Piece : Pieces)
 	{
-		AABuild::GetParts(Piece, Parts);
-		for (const FAAPiecePart& Part : Parts)
+		FSwing Swing;
+		if (AABuild::HasOpening(Piece.Type))
 		{
-			const int32 Key = static_cast<int32>(Part.Mesh) * 256 + static_cast<int32>(Part.Look);
-			Transforms.FindOrAdd(Key).Add(PartTransform(Part));
-			GetOrCreateComponent(Part.Mesh, Part.Look);
+			// A piece that is new here stands as it is; one that was here before moves to where it should be.
+			const FSwing* Was = Before.Find(Piece.Id);
+			Swing.Goal = Piece.bDoorOpen ? 1.0 : 0.0;
+			Swing.Now = Was ? Was->Now : Swing.Goal;
+			bAnyOnItsWay |= Swing.Now != Swing.Goal;
+			Swings.Add(Piece.Id, Swing);
+		}
+
+		FAAPiece Shut = Piece;
+		Shut.bDoorOpen = false;
+		for (const bool bTrim : { false, true })
+		{
+			if (bTrim)
+			{
+				AABuild::GetTrim(Shut, Parts);
+			}
+			else
+			{
+				AABuild::GetParts(Shut, Parts);
+			}
+			for (const FAAPiecePart& Part : Parts)
+			{
+				if (!Part.Moves())
+				{
+					Wanted.FindOrAdd(MakeKey(Part.Mesh, Part.Look, bTrim ? EUse::Trim : EUse::Solid)).Add(PartTransform(Part));
+					continue;
+				}
+				FMover Mover;
+				Mover.PieceId = Piece.Id;
+				Mover.Key = MakeKey(Part.Mesh, Part.Look, EUse::Moving);
+				Mover.ShutPart = Part;
+				TArray<FTransform>& List = Wanted.FindOrAdd(Mover.Key);
+				Mover.Instance = List.Add(SwungTransform(Part, Swing.Now));
+				Movers.Add(Mover);
+				if (!bTrim)
+				{
+					Wanted.FindOrAdd(MakeKey(Part.Mesh, EAAPartLook::Door, EUse::Blocker)).Add(SwungTransform(Part, Swing.Goal));
+				}
+			}
 		}
 	}
 
-	// The fire's glow: one light per machine, above its body. PLACEHOLDER strengths.
+	for (const TPair<int32, TArray<FTransform>>& Pair : Wanted)
+	{
+		GetOrCreateComponent(Pair.Key);
+	}
+	static const TArray<FTransform> Nothing;
+	for (TPair<int32, TObjectPtr<UInstancedStaticMeshComponent>>& Pair : Components)
+	{
+		UInstancedStaticMeshComponent* Component = Pair.Value;
+		const TArray<FTransform>* Found = Wanted.Find(Pair.Key);
+		const TArray<FTransform>& New = Found ? *Found : Nothing;
+		TArray<FTransform>& Old = Drawn.FindOrAdd(Pair.Key);
+		// New pieces come at the end of the list: then what is there already stays untouched.
+		int32 Same = 0;
+		while (Same < Old.Num() && Same < New.Num() && Old[Same].Equals(New[Same], 0.0))
+		{
+			++Same;
+		}
+		if (Same < Old.Num())
+		{
+			Component->ClearInstances();
+			Same = 0;
+		}
+		if (Same < New.Num())
+		{
+			Component->AddInstances(TArray<FTransform>(New.GetData() + Same, New.Num() - Same), /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true);
+		}
+		Old = New;
+	}
+
+	PlaceGlowLights(Pieces);
+	SetActorTickEnabled(bAnyOnItsWay);
+}
+
+void AAAPieceRenderer::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	TSet<int32> Moved;
+	bool bAnyOnItsWay = false;
+	for (TPair<int32, FSwing>& Pair : Swings)
+	{
+		FSwing& Swing = Pair.Value;
+		if (Swing.Now != Swing.Goal)
+		{
+			Swing.Now = FMath::FInterpConstantTo(Swing.Now, Swing.Goal, static_cast<double>(DeltaSeconds), 1.0 / SwingSeconds);
+			Moved.Add(Pair.Key);
+			bAnyOnItsWay |= Swing.Now != Swing.Goal;
+		}
+	}
+	for (const FMover& Mover : Movers)
+	{
+		if (Moved.Contains(Mover.PieceId))
+		{
+			const FTransform Transform = SwungTransform(Mover.ShutPart, Swings[Mover.PieceId].Now);
+			Components[Mover.Key]->UpdateInstanceTransform(Mover.Instance, Transform, /*bWorldSpace*/ true, /*bMarkRenderStateDirty*/ true, /*bTeleport*/ true);
+			Drawn[Mover.Key][Mover.Instance] = Transform;
+		}
+	}
+	SetActorTickEnabled(bAnyOnItsWay);
+}
+
+void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces)
+{
+	// The glow of each fire, and the lantern beside each door. PLACEHOLDER strengths, in candelas.
 	int32 LightIndex = 0;
 	for (const FAAPiece& Piece : Pieces)
 	{
-		if (!AABuild::IsMachine(Piece.Type))
+		FVector Place;
+		float Strength = 0.0f;
+		const FLinearColor Color = Piece.Type == EAAPieceType::DoorWall ? FLinearColor(1.0f, 0.74f, 0.46f) : FLinearColor(1.0f, 0.55f, 0.22f);
+		switch (Piece.Type)
 		{
-			continue;
+		case EAAPieceType::Stove: Place = AABuild::FromUnturned(Piece, FVector(0.25, 0.25, 1.05)); Strength = 8.0f; break;     // beside its flue
+		case EAAPieceType::Bloomery: Place = AABuild::FromUnturned(Piece, FVector(1.0, 1.0, 3.25)); Strength = 30.0f; break;   // over its throat
+		case EAAPieceType::Kiln: Place = AABuild::FromUnturned(Piece, FVector(1.5, 2.95, 1.0)); Strength = 12.0f; break;       // before its fire mouths
+		case EAAPieceType::DoorWall: Place = AABuild::GetLanternPlace(Piece); Strength = 2.5f; break;
+		default: continue;
 		}
 		if (!GlowLights.IsValidIndex(LightIndex))
 		{
@@ -113,7 +270,6 @@ void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces)
 			Light->SetMobility(EComponentMobility::Movable);
 			Light->SetupAttachment(RootComponent);
 			Light->IntensityUnits = ELightUnits::Candelas;
-			Light->SetLightColor(FLinearColor(1.0f, 0.55f, 0.22f));
 			Light->SetAttenuationRadius(1500.0f);
 			Light->SetSourceRadius(12.0f);
 			Light->SetCastShadows(true);
@@ -121,27 +277,21 @@ void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces)
 			GlowLights.Add(Light);
 		}
 		UPointLightComponent* Light = GlowLights[LightIndex++];
-		const bool bStove = Piece.Type == EAAPieceType::Stove;
-		// Beside the stove's flue, just above its body; above the bloomery's throat.
-		const FVector At = FVector(Piece.Origin) + (bStove ? FVector(0.25, 0.25, 1.05) : FVector(1.0, 1.0, 3.25));
-		Light->SetWorldLocation(AABuild::GridToWorld(At));
-		Light->SetIntensity(bStove ? 8.0f : 30.0f);
+		Light->SetWorldLocation(AABuild::GridToWorld(Place));
+		Light->SetLightColor(Color);
+		Light->SetIntensity(Strength);
 		Light->SetVisibility(true);
 	}
 	for (int32 Index = LightIndex; Index < GlowLights.Num(); ++Index)
 	{
 		GlowLights[Index]->SetVisibility(false);
 	}
+}
 
-	for (TPair<int32, TObjectPtr<UInstancedStaticMeshComponent>>& Pair : Components)
-	{
-		UInstancedStaticMeshComponent* Component = Pair.Value;
-		Component->ClearInstances();
-		if (const TArray<FTransform>* List = Transforms.Find(Pair.Key))
-		{
-			Component->AddInstances(*List, /*bShouldReturnIndices*/ false, /*bWorldSpace*/ true);
-		}
-	}
+double AAAPieceRenderer::GetDrawnOpening(int32 PieceId) const
+{
+	const FSwing* Swing = Swings.Find(PieceId);
+	return Swing ? Swing->Now : -1.0;
 }
 
 int32 AAAPieceRenderer::GetGlowLightCount() const
@@ -159,7 +309,7 @@ int32 AAAPieceRenderer::GetInstanceCount() const
 	int32 Count = 0;
 	for (const TPair<int32, TObjectPtr<UInstancedStaticMeshComponent>>& Pair : Components)
 	{
-		Count += Pair.Value ? Pair.Value->GetInstanceCount() : 0;
+		Count += Pair.Value && static_cast<EUse>(Pair.Key / 65536) != EUse::Blocker ? Pair.Value->GetInstanceCount() : 0;
 	}
 	return Count;
 }

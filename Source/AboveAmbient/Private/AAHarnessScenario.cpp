@@ -6,6 +6,7 @@
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudWindow.h"
 #include "AAMachineScenario.h"
+#include "AAPieceYard.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAShowView.h"
@@ -22,7 +23,7 @@ namespace
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
 		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
-		TEXT("AAShowView="),
+		TEXT("AAShowView="), TEXT("AAYard="),
 	};
 
 	bool ReadInt(const TCHAR* Switch, int32& OutValue)
@@ -107,12 +108,14 @@ void FAAHarnessScenario::Apply(UWorld* World)
 		UE_LOG(LogAboveAmbient, Display, TEXT("AAScenario: placed %d extra pieces, %d pieces in all"), Placed, Build->GetPieces().Num());
 	}
 
+	FAAPieceYard::Apply(World);
+
 	if (Build && ReadInt(TEXT("AADoorOpen="), Value))
 	{
 		TArray<int32> Doors;
 		for (const FAAPiece& Piece : Build->GetPieces())
 		{
-			if (Piece.Type == EAAPieceType::DoorWall)
+			if (AABuild::HasOpening(Piece.Type))
 			{
 				Doors.Add(Piece.Id);
 			}

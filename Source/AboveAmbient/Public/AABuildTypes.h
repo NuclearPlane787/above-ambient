@@ -107,15 +107,20 @@ enum class EAAPartMesh : uint8
 	Cylinder,  // axis along Z
 };
 
-/** Which flat colour a part is drawn in. Colours are placeholders, set in AAPieceRenderer.cpp. */
+/** What a part is made of. Colours are placeholders, set in AAPieceRenderer.cpp. */
 enum class EAAPartLook : uint8
 {
-	Foundation,
-	Wall,
-	Roof,
-	Door,
+	Foundation,  // concrete
+	Wall,        // timber boards, upright
+	Roof,        // timber boards, darker
+	Door,        // a door leaf, a lid, the blades of a vent
 	Machine,
 	Brick,
+	Floor,       // the boards on a foundation
+	Frame,       // timber round a door or a vent, posts
+	Metal,
+	Paper,       // what is pinned to the notice board
+	Lamp,        // shines by itself
 	Count,
 };
 
@@ -126,6 +131,16 @@ struct FAAPiecePart
 	EAAPartLook Look = EAAPartLook::Wall;
 	FVector Min = FVector::ZeroVector;
 	FVector Max = FVector::ZeroVector;
+
+	/**
+	 * Door leaves, lids and the blades of a vent turn when they open: about the line through Hinge along
+	 * HingeAxis (0 = x, 1 = y, 2 = z), by OpenDegrees, a multiple of 90. 0 for parts that never move.
+	 */
+	FVector Hinge = FVector::ZeroVector;
+	uint8 HingeAxis = 2;
+	double OpenDegrees = 0.0;
+
+	bool Moves() const { return OpenDegrees != 0.0; }
 };
 
 namespace AABuild
@@ -197,11 +212,28 @@ namespace AABuild
 	/** The hole for a door or vent, as a box in metres as thick as its wall or roof. False for a piece without one. */
 	ABOVEAMBIENT_API bool GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax);
 
+	/**
+	 * A place on a machine, a store or the board, in grid metres. Given as it lies unturned: x from 0 to
+	 * the width, y from 0 (its back) to the depth (its front), z above the ground.
+	 */
+	ABOVEAMBIENT_API FVector FromUnturned(const FAAPiece& Piece, const FVector& Local);
+
 	/** The middle of a piece's footprint in grid metres, at its Origin's height: what distances to a store are measured from. */
 	ABOVEAMBIENT_API FVector GetFootprintMiddle(const FAAPiece& Piece);
 
-	/** The gray-box shape of a piece: boxes and cylinders, in metres. */
+	/**
+	 * The gray-box shape of a piece as it is now, open or shut: boxes and cylinders, in metres. This is
+	 * what one points at and walks into, and what the ghost of the build tool shows.
+	 */
 	ABOVEAMBIENT_API void GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts);
+	/** What is only there to look at: frames, handles, the lantern beside a door, the papers on the board. */
+	ABOVEAMBIENT_API void GetTrim(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts);
+	/** Where the lantern of a wall with a door hangs, in grid metres: on the inside, beside the doorway. Without it a hut with nothing burning in it is pitch dark. */
+	ABOVEAMBIENT_API FVector GetLanternPlace(const FAAPiece& DoorWall);
+	/** The turn of a moving part of a shut piece that is open by this share, 0 to 1; around its hinge, in metres. */
+	ABOVEAMBIENT_API FTransform SwingOf(const FAAPiecePart& Part, double Open);
+	/** Half the thickness of a wall as it is drawn. It stands in the middle of its cell faces and takes this much of the cells on either side. */
+	ABOVEAMBIENT_API double GetHalfThickness(EAAPieceType Wall);
 
 	/** Grid metres to world centimetres. */
 	inline FVector GridToWorld(const FVector& GridMetres) { return GridMetres * CellCm; }
