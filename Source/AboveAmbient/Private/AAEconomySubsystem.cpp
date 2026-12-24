@@ -17,7 +17,7 @@ namespace
 	/** More crates than this in a save is taken as damage, and nobody can have more. */
 	constexpr int32 MaxCrates = 1000000;
 	/** Ids are whole numbers from 1 up to this. */
-	constexpr double MaxSavedId = 2147483647.0;
+	constexpr double MaxPaidId = 2147483647.0;
 
 	/**
 	 * The store of the field station. The build subsystem knows it once the bridge's part of spec 004 is in
@@ -45,7 +45,7 @@ namespace
 
 	bool ReadPieceId(double Number, int32& OutId)
 	{
-		if (!(Number >= 1.0 && Number <= MaxSavedId) || FMath::FloorToDouble(Number) != Number)
+		if (!(Number >= 1.0 && Number <= MaxPaidId) || FMath::FloorToDouble(Number) != Number)
 		{
 			return false;
 		}
