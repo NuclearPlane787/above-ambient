@@ -50,7 +50,7 @@ public:
 	/** How many times as fast as normal it should run now: rises from 1 to FastSpeed. 1 while it is not fast. */
 	double GetAskedSpeed() const { return bFast ? Asked : 1.0; }
 	/** How fast the clock and the sim really run, measured. Less than asked for when the PC cannot keep up. */
-	double GetRealSpeed() const { return bFast ? Real : 1.0; }
+	double GetRealSpeed() const { return bFast ? FMath::Min(Real, Asked) : 1.0; }
 	/** Why time let go by itself, as long as the key is still down: "Press 2: Stopped by the cold at -20 °C. ..." */
 	const FText& GetStopText() const { return StopText; }
 
@@ -71,7 +71,7 @@ private:
 	double SetSpeed = 1.0;     // what this component last gave the clock
 	double HeldSeconds = 0.0;
 	double Asked = 1.0;
-	double Real = 1.0;
+	double Real = FastSpeed;   // the last measurement; FastSpeed while there is none
 	double SampleSeconds = 0.0;
 	double SampleSim = 0.0;
 	FAARunWatch Watch;

@@ -148,7 +148,8 @@ void UAAFastTimeComponent::Begin()
 	bFast = true;
 	BaseSpeed = SetSpeed = Clock->GetGameSpeed();
 	HeldSeconds = 0.0;
-	Asked = Real = 1.0;
+	Asked = 1.0;
+	Real = FastSpeed;
 	SampleSeconds = 0.0;
 	SampleSim = GetSimSeconds();
 	TArray<FAAMachineView> Machines;
@@ -231,18 +232,20 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	Clock->SetGameSpeed(BaseSpeed * Asked);
 	SetSpeed = Clock->GetGameSpeed();
 
-	// How fast it really goes, twice a second, by the steps the sim has taken. The clock follows them.
+	// How fast it really goes, twice a second, by the steps the sim has taken. The clock follows them. While the
+	// speed still rises there is nothing to compare with.
 	SampleSeconds += DeltaTime;
-	if (SampleSeconds >= 0.5)
+	if (HeldSeconds <= RiseSeconds + DeltaTime)
+	{
+		SampleSeconds = 0.0;
+		SampleSim = GetSimSeconds();
+	}
+	else if (SampleSeconds >= 0.5)
 	{
 		const double Now = GetSimSeconds();
-		Real = FMath::Clamp((Now - SampleSim) / SampleSeconds / BaseSpeed, 0.0, Asked);
+		Real = FMath::Clamp((Now - SampleSim) / SampleSeconds / BaseSpeed, 0.0, FastSpeed);
 		SampleSeconds = 0.0;
 		SampleSim = Now;
-	}
-	else if (HeldSeconds < 0.5)
-	{
-		Real = Asked;  // nothing measured yet
 	}
 }
 
