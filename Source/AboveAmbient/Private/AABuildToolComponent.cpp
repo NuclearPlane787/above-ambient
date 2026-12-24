@@ -211,6 +211,18 @@ namespace AAPlacing
 		return InCells;
 	}
 
+	/** Whether two pieces of a kind take the same place. Which way a wall faces does not matter. */
+	bool IsInPlaceOf(const FAAPiece& A, const FAAPiece& B)
+	{
+		return A.Type == B.Type && A.Origin == B.Origin && (A.Rotation & 1) == (B.Rotation & 1);
+	}
+
+	/** Whether somebody still looks the same way from the same place, but for what a hand trembles. */
+	bool IsSameView(const FRay& A, const FRay& B)
+	{
+		return FVector::Dist(A.Origin, B.Origin) < 25.0 && (A.Direction | B.Direction) > FMath::Cos(FMath::DegreesToRadians(2.0));
+	}
+
 	/** The level (grid z) on which something stands that is aimed at this surface. P is a centimetre in front of it. */
 	int32 LevelAt(const FPieces& Pieces, const FAAPiece* Under, const FVector& P, const FVector& Normal)
 	{
@@ -667,6 +679,7 @@ void UAABuildToolComponent::PutAway()
 void UAABuildToolComponent::Rotate()
 {
 	Rotation = (Rotation + 1) & 3;
+	LastPlaced = FAAPiece();  // he asks where another one would go
 	EndRow();
 }
 
@@ -674,6 +687,7 @@ void UAABuildToolComponent::ClearAim()
 {
 	bHasCandidate = false;
 	bCandidateValid = false;
+	bOnLastPlaced = false;
 	bCanTurn = false;
 	BlockedReason.Reset();
 	Remark = FText::GetEmpty();
@@ -814,16 +828,12 @@ void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised
 		BlockedReason = OverlapsPlayer(Candidate) ? NSLOCTEXT("AboveAmbient", "Tool_StandingThere", "You are standing there").ToString() : Payment.Why.ToString();
 	}
 	bCandidateValid = BlockedReason.IsEmpty() && Payment.bPossible;
-	// The place of the piece just placed is taken, of course. That is news again once the crosshair has left it.
-	if (bCandidateValid || !AAPlacing::SamePlace(Candidate, LastPlaced))
-	{
-		LastPlaced = FAAPiece();
-	}
 }
 
 void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direction)
 {
 	ClearAim();
+	View = FRay(Start, Direction);
 	UWorld* World = GetWorld();
 	const UAABuildSubsystem* Build = World ? World->GetSubsystem<UAABuildSubsystem>() : nullptr;
 	const UAAEconomySubsystem* Economy = World ? World->GetSubsystem<UAAEconomySubsystem>() : nullptr;
@@ -845,9 +855,19 @@ void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direc
 	FAASight Sight;
 	const FAASight* Found = TraceAim(Start, Direction, Sight) ? &Sight : nullptr;
 	bHasCandidate = FindPlacement(Selected, Rotation, Start, Direction, Found, Candidate);
-	if (!bHasCandidate)
+	// The place of the piece just placed is taken, of course. That is news again once the aim has left it: the view
+	// has moved, the crosshair is neither on it nor between its parts, and another one would go somewhere else.
+	bOnLastPlaced = LastPlaced.Id != 0
+		&& (AAPlacing::IsSameView(View, LastPlacedView)
+			|| (bHasCandidate && AAPlacing::IsInPlaceOf(Candidate, LastPlaced))
+			|| (Found && AAPlacing::PieceAt({ LastPlaced }, AABuild::WorldToGrid(Found->Point)))
+			|| Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance) == LastPlaced.Id);
+	if (!bOnLastPlaced)
 	{
 		LastPlaced = FAAPiece();
+	}
+	if (!bHasCandidate)
+	{
 		Payment = Economy->PlanPayment(Selected, AABuild::WorldToGrid(Start));
 		BlockedReason = Found && AABuild::IsRoof(Selected)
 			? NSLOCTEXT("AboveAmbient", "Tool_NoRoofThere", "No foundation or wall there").ToString()
@@ -878,6 +898,8 @@ bool UAABuildToolComponent::PlaceCandidate()
 	}
 	LastPlaced = Candidate;
 	LastPlaced.Id = Id;
+	LastPlacedView = View;
+	bOnLastPlaced = true;
 	return true;
 }
 
@@ -965,6 +987,7 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 {
 	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
 	FIntVector Offset;
+	View = FRay(Start, Direction);
 	if (!bRow || Build == nullptr || !FindRowOffset(Start, Direction, Offset))
 	{
 		return;
@@ -1016,6 +1039,7 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 	// The candidate is the last piece of the row; without any it is the first, which stands already.
 	Candidate = Row.Num() > 0 ? Row.Last() : RowFirst;
 	bHasCandidate = true;
+	bOnLastPlaced = Row.Num() == 0;
 	JudgeCandidate();
 	Remark = GivingWay > 0 ? AABuild::InPlaceOfText(RowReplaces, GivingWay) : FText::GetEmpty();
 }

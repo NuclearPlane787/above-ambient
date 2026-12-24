@@ -105,8 +105,8 @@ public:
 	const FAAPiece& GetCandidate() const { return Candidate; }
 	/** Why there is no place, why the candidate is blocked, or what is missing to pay for it. Empty if it can be placed. */
 	const FString& GetBlockedReason() const { return BlockedReason; }
-	/** True while the crosshair rests on the piece that was placed last: that its place is taken is no news. */
-	bool IsOnLastPlaced() const { return bHasCandidate && LastPlaced.Id != 0; }
+	/** True while the aim rests on the piece that was placed last and no other fits there: that its place is taken is no news. */
+	bool IsOnLastPlaced() const { return bOnLastPlaced && !bCandidateValid; }
 	/** How the piece in the hand is paid for: where it would stand, or if there is no place, where the player is. */
 	const FAAPayment& GetPayment() const { return Payment; }
 	/** What the row costs all together, or without a row the piece in the hand. */
@@ -183,8 +183,14 @@ private:
 	FString BlockedReason;
 	FText Remark;
 	FAAPayment Payment;
-	/** The piece placed last, until the crosshair leaves its place. Its id is 0 if there is none. */
+	/** The player's view when his aim was looked at last. */
+	FRay View;
+	/** The piece placed last, until the aim leaves it. Its id is 0 if there is none. */
 	FAAPiece LastPlaced;
+	/** The view with which it was placed. */
+	FRay LastPlacedView;
+	/** The aim, as it was looked at last, rests on it. */
+	bool bOnLastPlaced = false;
 	int32 RemoveTargetId = 0;
 	FAARefund Refund;
 
