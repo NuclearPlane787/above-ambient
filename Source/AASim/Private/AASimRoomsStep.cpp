@@ -63,6 +63,7 @@ void FAAHeatWorld::FRooms::UpdateCoefficients()
 			Coef.InvLayerC = 1.0 / Coef.LayerC;
 		}
 	}
+	FindStableDt();  // the world has just put one there that knows nothing of rooms, and nothing need be built after this
 }
 
 /**

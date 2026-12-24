@@ -77,9 +77,28 @@ bool FAARoomsStillAirTest::RunTest(const FString& Parameters)
 }
 
 /**
+ * The material of a body that is asked for and then not built, because the machine does not fit there, changes
+ * nothing of how the world is stepped.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARoomsBodyNotBuiltTest, "AASim.Rooms.BodyNotBuilt", AASimTests::Flags)
+bool FAARoomsBodyNotBuiltTest::RunTest(const FString& Parameters)
+{
+	FWorld World;
+	if (!World.Init(*this, RoomParams(-20.0)))
+	{
+		return false;
+	}
+	World.Hut(FIntVector(0, 0, 0), 4, 4, 3, World.Steel);
+	const double Longest = World.Heat.GetMaxStableDt();
+	TestEqual(TEXT("The machine does not fit into the wall"), World.Machine(Box(3, 1, -1, 5, 2, 1), 1000.0, 123.0), -1);
+	TestEqual(TEXT("The longest stable step is what it was"), World.Heat.GetMaxStableDt(), Longest);
+	return true;
+}
+
+/**
  * Building and tearing down at random in unusual settings, with walls of every sort: air that passes no heat, films or
- * floors that are next to no obstacle, walls that hold or pass none, small cells. After every few changes the world must
- * go on like its save.
+ * floors that are no obstacle, walls that hold or pass none, small cells. After every few changes the world must go on
+ * like its save.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARoomsChangedLikeNewTest, "AASim.Rooms.ChangedLikeNew", AASimTests::Flags)
 bool FAARoomsChangedLikeNewTest::RunTest(const FString& Parameters)
@@ -90,8 +109,8 @@ bool FAARoomsChangedLikeNewTest::RunTest(const FString& Parameters)
 	{
 		FAAHeatParams Params = RoomParams(-20.0, -12.0, Setting == 6 ? 0.5f : 1.0f);
 		Params.AirConductivity = Setting == 1 || Setting == 2 ? 0.0 : Params.AirConductivity;
-		Params.IndoorFilm = Setting == 2 || Setting == 3 ? 0.001 : Params.IndoorFilm;
-		Params.OutdoorFilm = Setting == 2 || Setting == 3 ? 0.001 : Params.OutdoorFilm;
+		Params.IndoorFilm = Setting == 2 || Setting == 3 ? 0.0 : Params.IndoorFilm;
+		Params.OutdoorFilm = Setting == 2 || Setting == 3 ? 0.0 : Params.OutdoorFilm;
 		Params.FloorResistance = Setting == 4 ? 0.0 : Params.FloorResistance;
 		Params.GroundResistance = Setting == 4 ? 0.0 : Params.GroundResistance;
 		Params.MixingSeconds = Setting == 5 ? 0.0 : Params.MixingSeconds;

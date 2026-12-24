@@ -271,7 +271,6 @@ FAAHeatWorld::FRooms::FRooms(FAAHeatWorld& InWorld) : W(InWorld)
 {
 	ShownAmbient = W.Params.AmbientTemperature;
 	UpdateCoefficients();
-	FindStableDt();
 }
 
 uint64 FAAHeatWorld::FRooms::CellKey(const FIntVector& Cell)
