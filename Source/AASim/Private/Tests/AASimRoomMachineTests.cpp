@@ -282,6 +282,18 @@ bool FAARoomsRemoveMachineTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("With a hole in the wall it is outdoor air"), World.Celsius(FIntVector(2, 0, 0)), -20.0, 1.0e-4);
 	TestEqual(TEXT("The books close"), World.BooksOff(), 0.0, 1.0e-10);
 
+	// One that a wall goes through: two rooms side by side, and each gets back air of its own.
+	World.Hut(FIntVector(30, 0, 0), 6, 3, 3, World.Brick);
+	Heat.SetWalls(Box(33, 0, 0, 34, 3, 3), EAAAxis::X, World.Brick);
+	Heat.SetTemperature(Box(30, 0, 0, 33, 3, 3), 300.0f);
+	Heat.SetTemperature(Box(33, 0, 0, 36, 3, 3), 260.0f);
+	const int32 Between = World.Machine(Box(32, 1, 0, 34, 2, 1), 500.0, 300.0);
+	TestTrue(TEXT("It stands in two rooms"), Between >= 0 && Heat.GetRoomAt(FIntVector(32, 1, 0)) >= 0 && Heat.GetRoomAt(FIntVector(33, 1, 0)) >= 0 && Heat.GetRoomAt(FIntVector(32, 1, 0)) != Heat.GetRoomAt(FIntVector(33, 1, 0)));
+	TestTrue(TEXT("...and goes"), Heat.RemoveMachine(Between));
+	TestEqual(TEXT("...on the warm side it is warm"), Heat.GetTemperature(FIntVector(32, 1, 0)), 300.0f, 1.0e-3f);
+	TestEqual(TEXT("...on the cold side it is cold"), Heat.GetTemperature(FIntVector(33, 1, 0)), 260.0f, 1.0e-3f);
+	TestEqual(TEXT("The books close"), World.BooksOff(), 0.0, 1.0e-10);
+
 	// Without rooms.
 	FAAMaterialTable Materials;
 	FString Error;

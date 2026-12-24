@@ -333,4 +333,115 @@ bool FAARoomsRandomTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+/**
+ * Another table of walls while walls stand. More kinds or fewer change nothing, as long as none is missing that
+ * stands, an open door's among them. When a kind holds more from now on, its walls keep their temperature,
+ * and the books say what that takes.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARoomsWallTablesTest, "AASim.Rooms.WallTables", AASimTests::Flags)
+bool FAARoomsWallTablesTest::RunTest(const FString& Parameters)
+{
+	FWorld World;
+	FWorld Twin;  // keeps its table
+	for (FWorld* One : { &World, &Twin })
+	{
+		if (!One->Init(*this, RoomParams(-20.0)))
+		{
+			return false;
+		}
+		One->Hut(FIntVector(0, 0, 1), 4, 5, 3, One->Timber);
+		One->Machine(Box(1, 1, 1, 2, 2, 2), 5000.0, 200.0);
+		One->Heat.AddOpening(FAAOpening::OnFaces(Box(0, 2, 1, 1, 3, 3), EAAAxis::X, One->Timber, true));
+		One->Run(100.0);
+	}
+	FAAHeatWorld& Heat = World.Heat;
+	const FAAWallTable Data = Heat.GetWallTypes();
+	const int32 Timber = World.Timber;
+	TestTrue(TEXT("The data has kinds after timber"), Timber > 0 && World.Panel == Data.Num() - 1 && World.Panel > Timber + 1);
+
+	// The first kinds of the data, or all of them and some more. Timber may hold more, in another number of layers.
+	const auto Table = [&Data, Timber](int32 Num, double Times, int32 Layers)
+	{
+		FAAWallTable New;
+		New.TimeScale = Data.TimeScale;
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			FAAWallType Type = Data[Index < Data.Num() ? Index : 0];
+			if (Index >= Data.Num())
+			{
+				Type.Name = FString::Printf(TEXT("more_%d"), Index);
+			}
+			if (Index == Timber)
+			{
+				Type.HeatCapacity *= Times;
+				Type.Layers = Layers;
+			}
+			New.Add(Type);
+		}
+		return New;
+	};
+	const auto First = [&](int32 Num) { return Table(Num, 1.0, Data[Timber].Layers); };
+	const auto InCells = [](const FAAHeatWorld& Of)
+	{
+		TArray<double> Joules;
+		for (int32 Z = -1; Z < 5; ++Z)
+		{
+			for (int32 Y = -1; Y < 6; ++Y)
+			{
+				for (int32 X = -1; X < 6; ++X)
+				{
+					Joules.Add(Of.GetEnergy(FIntVector(X, Y, Z)));
+				}
+			}
+		}
+		return Joules;
+	};
+	const auto Same = [&](const TCHAR* When)
+	{
+		TestTrue(FString::Printf(TEXT("%s: every cell as in a world that kept its table"), When), InCells(Heat) == InCells(Twin.Heat));
+		TestEqual(FString::Printf(TEXT("%s: the walls as well"), When), Heat.GetTotalEnergy(), Twin.Heat.GetTotalEnergy());
+		TestEqual(FString::Printf(TEXT("%s: the books"), When), World.BooksOff(), 0.0, 1.0e-9);
+	};
+
+	const int32 Many = Data.Num() + 4;
+	const FIntVector Far(20, 0, 1);
+	TestTrue(TEXT("A table with more kinds"), Heat.SetWallTypes(First(Many)));
+	Same(TEXT("More kinds"));
+	TestTrue(TEXT("A wall of the last of them"), Heat.SetWall(Far, EAAAxis::X, Many - 1));
+	TestFalse(TEXT("...and there is no table without it"), Heat.SetWallTypes(First(Many - 1)));
+	TestEqual(TEXT("...so the old one stays"), Heat.GetWallTypes().Num(), Many);
+	TestTrue(TEXT("Once it is gone"), Heat.ClearWall(Far, EAAAxis::X));
+	TestTrue(TEXT("...a table that ends with timber will do"), Heat.SetWallTypes(First(Timber + 1)));
+	Same(TEXT("Fewer kinds"));
+	TestFalse(TEXT("No wall of a kind that is gone"), Heat.SetWall(Far, EAAAxis::X, Timber + 1));
+	TestFalse(TEXT("No table without timber"), Heat.SetWallTypes(First(Timber)));
+	World.Run(50.0);
+	Twin.Run(50.0);
+	Same(TEXT("A while later"));
+
+	// A door that is open could be shut again.
+	TestTrue(TEXT("The data's table again"), Heat.SetWallTypes(Data));
+	const int32 Door = Heat.AddOpening(FAAOpening::OnFaces(Box(20, 0, 1, 21, 1, 3), EAAAxis::X, World.Panel, true));
+	TestTrue(TEXT("An open door of another kind"), Door >= 0);
+	TestFalse(TEXT("...and there is no table without that"), Heat.SetWallTypes(First(World.Panel)));
+	Heat.RemoveOpening(Door);
+	TestTrue(TEXT("...until it is gone"), Heat.SetWallTypes(First(World.Panel)));
+	Same(TEXT("After the door"));
+
+	// Timber that holds twice as much, in two layers.
+	double Cells = 0.0;
+	for (const double Joules : InCells(Heat))
+	{
+		Cells += Joules;
+	}
+	const double Walls = Heat.GetTotalEnergy() - Cells;
+	const double Built = Heat.GetBooks().FromBuilding;
+	TestTrue(TEXT("Timber that holds twice as much"), Heat.SetWallTypes(Table(Timber + 1, 2.0, 2)));
+	TestEqual(TEXT("...is as warm as it was"), Heat.GetTotalEnergy(), Cells + 2.0 * Walls, 1.0e-9 * Walls);
+	TestEqual(TEXT("...and what that took is booked"), Heat.GetBooks().FromBuilding - Built, Walls, 1.0e-9 * Walls);
+	World.Run(20.0);
+	TestEqual(TEXT("...and the books close"), World.BooksOff(), 0.0, 1.0e-9);
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
