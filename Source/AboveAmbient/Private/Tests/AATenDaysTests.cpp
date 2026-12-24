@@ -34,100 +34,6 @@ namespace AATenDays
 		return P.GetMassInStores() + P.GetMassInBuffers() + P.GetMassVented() + P.GetMassBurnt();
 	}
 
-	/** Follows the nights by itself, step by step, from what each machine is seen to do. */
-	class FNights
-	{
-	public:
-		struct FNight
-		{
-			int32 Steps = 0;
-			int32 Iron = 0;
-			double Lowest = 1.0;       // of the machines with work: the mean speed over three minutes of the clock, in whole percent
-			double FramesBefore = 0.0;
-			double FramesAfter = 0.0;
-		};
-
-		explicit FNights(AARandom::FGame& InGame) : Game(InGame) { Handle = Game.Heat->OnSimStepped.AddRaw(this, &FNights::HandleStep); }
-		~FNights() { Game.Heat->OnSimStepped.Remove(Handle); }
-		FNights(const FNights&) = delete;
-		FNights& operator=(const FNights&) = delete;
-
-		TArray<FNight> Nights;
-
-	private:
-		void HandleStep(double /*DtSeconds*/)
-		{
-			double Frames = 0.0;
-			for (const FAAPiece& Piece : Game.Build->GetPieces())
-			{
-				FAAMachineView View;
-				if (Piece.Type == EAAPieceType::Assembler && Game.Heat->GetMachineView(Piece.Id, View))
-				{
-					Frames += static_cast<double>(View.BatchesDone);  // here it makes nothing else
-				}
-			}
-			const double FramesBefore = LastFrames;
-			LastFrames = Frames;
-			// The step ended now. It is of the night if it ended after 17:30 and not after 07:30.
-			const double Into = FMath::Fmod(Game.Now() - AANight::FromHour + 48.0 - 1.0e-6, 24.0);
-			// Every three minutes what each machine did in them is written down, also in the morning when the last ones are over.
-			const int32 Slot = Into >= AANight::LengthHours ? -1 : FMath::FloorToInt32(Into * 20.0);
-			if (Slot != SlotNow)
-			{
-				for (const TPair<int32, FVector2D>& Machine : Speeds)
-				{
-					Nights.Last().Lowest = FMath::Min(Nights.Last().Lowest, FMath::FloorToDouble(100.0 * Machine.Value.X / Machine.Value.Y + 0.5) / 100.0);
-				}
-				Speeds.Reset();
-				SlotNow = Slot;
-			}
-			if (Into >= AANight::LengthHours)
-			{
-				bNight = false;
-				return;
-			}
-			bool bIron = false;
-			for (const FAAPiece& Piece : Game.Build->GetPieces())
-			{
-				FAAMachineView View;
-				if (!AABuild::IsMachine(Piece.Type) || !Game.Heat->GetMachineView(Piece.Id, View))
-				{
-					continue;
-				}
-				if (Piece.Type == EAAPieceType::Bloomery)
-				{
-					// It moved on, or a bloom was finished.
-					const double Done = static_cast<double>(View.BatchesDone) + View.Progress;
-					const double* Before = Blooms.Find(Piece.Id);
-					bIron |= Before != nullptr && Done > *Before;
-					Blooms.Add(Piece.Id, Done);
-				}
-				if (View.bHasWork)
-				{
-					Speeds.FindOrAdd(Piece.Id, FVector2D::ZeroVector) += FVector2D(View.Speed, 1.0);
-				}
-			}
-			if (!bNight)
-			{
-				bNight = true;
-				Nights.AddDefaulted();
-				Nights.Last().FramesBefore = FramesBefore;
-			}
-			FNight& Night = Nights.Last();
-			++Night.Steps;
-			Night.Iron += bIron ? 1 : 0;
-			Night.FramesAfter = Frames;
-		}
-
-		AARandom::FGame& Game;
-		FDelegateHandle Handle;
-		bool bNight = false;
-		int32 SlotNow = -1;
-		TMap<int32, FVector2D> Speeds;  // of the slot under way: sum of the speeds, and steps with work
-		TMap<int32, double> Blooms;
-		double LastFrames = 0.0;
-	};
-
 	/** A save without where the player stands, and without the part of a step that the frames still owe. */
 	FString Comparable(const AARandom::FGame& Game)
 	{
@@ -191,7 +97,6 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 	const FDelegateHandle SledgeHandle = Game.Economy->OnSledge.AddLambda([&](const FAAGoods& Brought) { ++Sledges; SledgeKg += Brought.Count(TEXT("timber")); });
 	TestTrue(TEXT("the hut of the second evening stands"), BuildEveningHut(Game));
 	Goods.Settle();
-	AATenDays::FNights Watch(Game);
 	TUniquePtr<FGame> Loaded;
 	int32 Presses = 0;
 
@@ -241,21 +146,11 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 			}
 		}
 
-		// The night of this day.
+		// The night of this day was judged; what it was the books have checked.
 		const TArray<FAANightResult>& Nights = Game.Night->GetNights();
-		if (TestTrue(FString::Printf(TEXT("day %d: %d nights judged, %d seen"), Day, Nights.Num(), Watch.Nights.Num()), Watch.Nights.Num() == Day && Nights.Num() == FMath::Min(Day, 40)))
-		{
-			const FAANightResult& Told = Nights.Last();
-			const AATenDays::FNights::FNight& Seen = Watch.Nights.Last();
-			const double Share = static_cast<double>(Seen.Iron) / FMath::Max(Seen.Steps, 1);
-			const int32 Frames = FMath::RoundToInt32(Seen.FramesAfter - Seen.FramesBefore);
-			const bool bPassed = Share >= AANight::IronShare && Frames >= AANight::LeastFrames && Seen.Lowest >= AANight::LeastSpeed;
-			TestTrue(FString::Printf(TEXT("day %d: a night of %d steps"), Day, Seen.Steps), FMath::Abs(Seen.Steps - 14000) <= 1);
-			TestEqual(FString::Printf(TEXT("day %d: iron for this share of the night"), Day), Told.IronShare, Share, 3.0 / 14000.0);
-			TestEqual(FString::Printf(TEXT("day %d: frames in the night"), Day), Told.Frames, Frames);
-			TestEqual(FString::Printf(TEXT("day %d: the slowest machine's speed"), Day), Told.SlowestSpeed, Seen.Lowest, 1.0e-6);
-			TestEqual(FString::Printf(TEXT("day %d: passed or not"), Day), Told.bPassed, bPassed);
-		}
+		const TArray<FBooks::FNight>& Seen = Goods.GetPage().Nights;
+		TestTrue(FString::Printf(TEXT("day %d: %d nights judged, %d seen"), Day, Nights.Num(), Seen.Num()), Seen.Num() == Day && Nights.Num() == FMath::Min(Day, 40));
+		TestTrue(FString::Printf(TEXT("day %d: a night of %d steps"), Day, Seen.Num() > 0 ? Seen.Last().Steps : 0), Seen.Num() > 0 && FMath::Abs(Seen.Last().Steps - 14000) <= 1);
 
 		FAAGoods InStore;
 		Game.Heat->GetStoreGoods(Game.Build->GetStationStore(), InStore);

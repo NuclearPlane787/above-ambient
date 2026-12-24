@@ -55,6 +55,7 @@ namespace AARandom
 	 * What must lie in all stores and machines together, item by item, kept from outside: what was given, came
 	 * with the sledge or as thanks, what the pieces cost and gave back, what batches used and made, what
 	 * burnt. It looks at the sim after every step, so it knows which batch was finished with which goods.
+	 * And it judges the nights a second time, by its own count of their steps.
 	 */
 	class FBooks
 	{
@@ -68,11 +69,26 @@ namespace AARandom
 		void Given(const FAAGoods& Goods);
 		/** To be called after everything that is not a step of the sim: books the pieces that came and went. */
 		void Settle();
-		/** What is wrong, or nothing: the goods to 1e-6 kg, the crates, the sledges by the clock, the nights that were judged. */
+		/** What is wrong, or nothing: the goods to 1e-6 kg, the crates, the sledges by the clock, each night's verdict. */
 		FString Check() const;
 		/** The most that an item was off so far, kg. */
 		double GetWorstKg() const { return WorstKg; }
 
+		/** A night as its steps showed it. */
+		struct FNight
+		{
+			int32 Steps = 0;
+			int32 Iron = 0;        // steps in which a bloomery moved on
+			double Frames = 0.0;
+			double Slowest = 1.0;  // of the machines that had work: the lowest mean over the steps with work of one slot
+			struct FSlot
+			{
+				int32 Slot = -1;
+				int32 Steps = 0;
+				double Sum = 0.0;
+			};
+			TMap<int32, FSlot> Slots;  // the last one of each machine
+		};
 		/** What belongs to a saved game: kept with it, and put back when it is loaded. */
 		struct FPage
 		{
@@ -83,6 +99,8 @@ namespace AARandom
 			TMap<EAAPieceType, int32> Crates;
 			int32 Order = 0;                  // the order that stands, 1 for the first; one more than there are when all are over
 			int32 Sledges = 0;
+			TArray<FNight> Nights;  // the last one is still under way if bNight
+			bool bNight = false;
 		};
 		const FPage& GetPage() const { return Page; }
 		void PutBack(const FPage& Saved);
@@ -93,12 +111,15 @@ namespace AARandom
 		void HandleStep(double DtSeconds);
 		void HandleSledge(const FAAGoods& Goods);
 		void LookAtMachines(bool bBook);
+		void LookAtNight();
 		void LookAtOrders();
 		void Add(const FAAGoods& Goods, double Times);
 
 		FGame& Game;
 		FPage Page;
 		TArray<FHand> Hands;
+		bool bIron = false;        // in the step just taken
+		double FramesMade = 0.0;
 		FString Fault;
 		mutable double WorstKg = 0.0;
 		double Began = 0.0;
@@ -153,6 +174,7 @@ namespace AARandom
 		double WorstActMs = 0.0;   // the slowest placing or removing, with the step after it
 		FString WorstAct;
 		double WorstKg = 0.0;
+		double Megabytes = 0.0;    // what the program holds more at the end than before he came
 		double Seconds = 0.0;
 		/** What went wrong, with the last twenty things he did; empty if nothing did. */
 		FString Fault;

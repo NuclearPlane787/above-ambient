@@ -8,9 +8,12 @@
 #   random-players.ps1 -Players 4 -Actions 100  a short look
 #   random-players.ps1 -First 17 -Players 1 -Careful   compares the loaded copy after every single thing, not after
 #                                               twenty: to find out where the two part
+#   random-players.ps1 -Days 10                 no players, but the base of the second evening, left alone for ten days
+#                                               with what the sledge brings: one line for each day (test AboveAmbient.TenDays)
 # Prints one line for each player, and for one that finds a fault what it was and the last twenty things he did.
 # The players themselves are Source/AboveAmbient/Private/Tests/AARandomPlayer.cpp; the normal suite plays four
-# of them for a short while. Logs: Tools/harness/out/random-N.log and random-ue-N.log for part N.
+# of them for a short while, and lives through the ten days. Logs: Tools/harness/out/random-N.log and random-ue-N.log
+# for part N.
 # Exit code 0 only if every player did all he was asked to and found nothing. Count cap: -Players times -Actions;
 # time caps: -PlayerSec for one player, -TimeoutSec for one process.
 param(
@@ -19,6 +22,7 @@ param(
     [ValidateRange(1, 100000)][int]$Actions = 500,
     [ValidateRange(1, 6)][int]$Jobs = 1,
     [switch]$Careful,
+    [ValidateRange(0, 1000)][int]$Days = 0,
     [ValidateRange(1, 3600)][int]$PlayerSec = 120,
     [ValidateRange(30, 7200)][int]$TimeoutSec = 1800
 )
@@ -26,6 +30,7 @@ param(
 . "$PSScriptRoot\_common.ps1"
 
 $editor = Get-AAEditorCmd
+if ($Days -gt 0) { $Players = 1 }
 $Jobs = [math]::Min($Jobs, $Players)
 $parts = @()
 $next = $First
@@ -34,7 +39,8 @@ for ($i = 1; $i -le $Jobs; $i++) {
     $parts += [pscustomobject]@{ Number = $i; First = $next; Count = $count; Proc = $null; Slot = -1; Watch = $null; Error = ''; Log = (Join-Path $AAOutDir "random-ue-$i.log") }
     $next += $count
 }
-Write-Host "$Players random player(s) from number $First on, $Actions things each, in $Jobs process(es) (headless, time cap $TimeoutSec s each)..."
+if ($Days -gt 0) { Write-Host "A small base for $Days day(s) (headless, time cap $TimeoutSec s)..." }
+else { Write-Host "$Players random player(s) from number $First on, $Actions things each, in $Jobs process(es) (headless, time cap $TimeoutSec s each)..." }
 $total = [System.Diagnostics.Stopwatch]::StartNew()
 
 # ---- Side by side, each in a slot of its own ----
@@ -52,9 +58,12 @@ while (@($parts | Where-Object { $_.Slot -ne -2 }).Count -gt 0) {   # -2: it is 
             }
             $part.Slot = $slot
             Remove-AAOldLog $part.Log
+            $test = if ($Days -gt 0) { 'AboveAmbient.TenDays.ASmallBaseWorksOn' } else { 'AboveAmbient.Random.Players' }
             $arguments = '"' + $AAProjectFile + '" ' + $AAHeadlessArgs + ' -NoAssetRegistryCacheWrite' +
-                ' -ExecCmds="Automation Now; RunTests ^AboveAmbient.Random.Players$; Quit"' +
-                " -AARandomFirst=$($part.First) -AARandomPlayers=$($part.Count) -AARandomActions=$Actions -AARandomSeconds=$PlayerSec" + $(if ($Careful) { ' -AARandomCareful' } else { '' }) +
+                ' -ExecCmds="Automation Now; RunTests ^' + $test + '$; Quit"' +
+                $(if ($Days -gt 0) { " -AADays=$Days" }
+                  else { " -AARandomFirst=$($part.First) -AARandomPlayers=$($part.Count) -AARandomActions=$Actions -AARandomSeconds=$PlayerSec" }) +
+                $(if ($Careful) { ' -AARandomCareful' } else { '' }) +
                 ' -abslog="' + $part.Log + '"'
             $part.Proc = Start-AAProcess -FilePath $editor -Arguments $arguments -LogFile (Join-Path $AAOutDir "random-$($part.Number).log")
             $part.Watch = [System.Diagnostics.Stopwatch]::StartNew()
@@ -75,7 +84,22 @@ while (@($parts | Where-Object { $_.Slot -ne -2 }).Count -gt 0) {   # -2: it is 
     Start-Sleep -Milliseconds 250
 }
 
-# ---- What they say. The log has each line twice: once from the game, once from the engine's test report ----
+# ---- What the ten days say ----
+if ($Days -gt 0) {
+    $part = $parts[0]
+    $all = @()
+    if (Test-Path $part.Log) { $all = @(Get-Content -Encoding UTF8 $part.Log) }
+    $all | Where-Object { $_ -match '\]LogAboveAmbient: Display: AATenDays: ' } | ForEach-Object { Write-Host ($_ -replace '^.*?AATenDays: ', '') }
+    if ($part.Error) { Stop-AAHarness "$($part.Error) (log: $($part.Log))" }
+    if (@($all | Where-Object { $_ -match 'Test Completed\. Result=\{Success\}' }).Count -eq 0) {
+        $all | Where-Object { $_ -match 'Error: ' } | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" }
+        Stop-AAHarness "something was wrong in the $Days day(s) (log: $($part.Log))"
+    }
+    Write-Host "TEN DAYS OK in $([math]::Round($total.Elapsed.TotalSeconds, 1)) s"
+    exit 0
+}
+
+# ---- What the players say. The log has each line twice: once from the game, once from the engine's test report ----
 $faults = 0
 $ended = 0
 foreach ($part in $parts) {

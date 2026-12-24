@@ -20,6 +20,7 @@
 #include "Dom/JsonObject.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformMemory.h"
 #include "HAL/PlatformTime.h"
 #include "InputCoreTypes.h"
 #include "Misc/FileHelper.h"
@@ -29,6 +30,7 @@
 #include "Misc/ScopeLock.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "UObject/UObjectGlobals.h"
 
 // Order of this file: the game; the books; the checks; what a player can do, and what he thinks of next; one
 // player's run.
@@ -158,6 +160,7 @@ namespace AARandom
 		bool bAlive = false;
 		int64 Batches = 0;
 		int32 Recipe = -1;
+		double Progress = 0.0;
 		TArray<FAALot> Batch;
 		TArray<double> Burnt;
 	};
@@ -214,6 +217,34 @@ namespace AARandom
 		int32 OrderOf(const UAANightSubsystem& Night)
 		{
 			return Night.GetOrder() ? Night.GetOrder()->Number : Night.GetOrders().IsDone() ? NumOrders + 1 : 0;
+		}
+
+		/** What the board says of a night against what its steps showed. A few steps may count otherwise: those in which a bloom begins or ends. */
+		FString CompareNight(const FAANightResult& Told, const FBooks::FNight& Seen)
+		{
+			constexpr double StepHours = 0.001;
+			const double Share = static_cast<double>(Seen.Iron) / FMath::Max(Seen.Steps, 1);
+			const double MostOff = 3.0 / FMath::Max(Seen.Steps, 1);
+			const int32 Frames = FMath::RoundToInt32(Seen.Frames);
+			// The board has the slowest machine in whole percent, and takes a slot when it is over. The books take it when the machine
+			// has work again, so while the night is under way the last slots of some may count on the board already, or not.
+			constexpr double HalfPercent = 0.005 + 1.0e-6;
+			double Lowest = Seen.Slowest;
+			for (const TPair<int32, FBooks::FNight::FSlot>& Slot : Seen.Slots)
+			{
+				Lowest = !Told.bOver && Slot.Value.Steps > 0 ? FMath::Min(Lowest, Slot.Value.Sum / Slot.Value.Steps) : Lowest;
+			}
+			const bool bSlowest = Told.SlowestSpeed >= Lowest - HalfPercent && Told.SlowestSpeed <= Seen.Slowest + HalfPercent;
+			const bool bPassed = Share >= AANight::IronShare && Frames >= AANight::LeastFrames && Told.SlowestSpeed >= AANight::LeastSpeed;
+			const bool bClose = FMath::Abs(Share - AANight::IronShare) <= MostOff;
+			if (FMath::Abs(Told.SoFarHours - Seen.Steps * StepHours) <= 1.5 * StepHours && FMath::Abs(Told.IronShare - Share) <= MostOff && Told.Frames == Frames
+				&& bSlowest && (!Told.bOver || Told.bPassed == bPassed || bClose))
+			{
+				return FString();
+			}
+			return FString::Printf(TEXT("the night of day %d, as told: %.4f h, iron %.5f, %d frames, slowest %.6f, %s; as its steps showed it: %.4f h, iron %.5f, %d frames, slowest %.6f, %s; "),
+				Told.Day, Told.SoFarHours, Told.IronShare, Told.Frames, Told.SlowestSpeed, !Told.bOver ? TEXT("under way") : Told.bPassed ? TEXT("passed") : TEXT("not passed"),
+				Seen.Steps * StepHours, Share, Frames, Seen.Slowest, bPassed ? TEXT("passed") : TEXT("not passed"));
 		}
 
 		/** 07:30s since the first day's. */
@@ -282,13 +313,65 @@ namespace AARandom
 	void FBooks::HandleStep(double /*DtSeconds*/)
 	{
 		LookAtMachines(true);
+		LookAtNight();
 		LookAtOrders();
+	}
+
+	void FBooks::LookAtNight()
+	{
+		auto Close = [](FNight& Night, const FNight::FSlot& Slot)
+		{
+			Night.Slowest = Slot.Steps > 0 ? FMath::Min(Night.Slowest, Slot.Sum / Slot.Steps) : Night.Slowest;
+		};
+		// The step ended now. It is of the night if it ended after 17:30 and not after 07:30.
+		const double Into = FMath::Fmod(Game.Now() - AANight::FromHour + 48.0 - 1.0e-6, 24.0);
+		if (Into >= AANight::LengthHours)
+		{
+			if (Page.bNight)
+			{
+				for (const TPair<int32, FNight::FSlot>& Slot : Page.Nights.Last().Slots)
+				{
+					Close(Page.Nights.Last(), Slot.Value);
+				}
+			}
+			Page.bNight = false;
+			return;
+		}
+		if (!Page.bNight)
+		{
+			Page.bNight = true;
+			Page.Nights.AddDefaulted();
+		}
+		FNight& Night = Page.Nights.Last();
+		++Night.Steps;
+		Night.Iron += bIron ? 1 : 0;
+		Night.Frames += FramesMade;
+		const int32 Now = FMath::FloorToInt32((Into - 0.0005) / AANight::SlotHours);
+		for (const FAAPiece& Piece : Game.Build->GetPieces())
+		{
+			FAAMachineView View;
+			if (AABuild::IsMachine(Piece.Type) && Game.Heat->GetMachineView(Piece.Id, View) && View.bOn && View.bHasWork)
+			{
+				FNight::FSlot& Slot = Night.Slots.FindOrAdd(Piece.Id);
+				if (Slot.Slot != Now)
+				{
+					Close(Night, Slot);
+					Slot = { Now };
+				}
+				++Slot.Steps;
+				Slot.Sum += View.Speed;
+			}
+		}
 	}
 
 	void FBooks::LookAtMachines(bool bBook)
 	{
 		const FAAProcessSystem& Processes = Game.Sim().Processes;
 		const FAAItemTable& Items = Processes.GetItems();
+		const int32 Bloom = Items.Find(TEXT("iron_bloom"));
+		const int32 Frame = Items.Find(TEXT("frame"));
+		bIron = false;
+		FramesMade = 0.0;
 		Hands.SetNum(Processes.NumMachines());
 		for (int32 Index = 0; Index < Hands.Num(); ++Index)
 		{
@@ -318,8 +401,14 @@ namespace AARandom
 						if (Lot.Quantity > 0.0)
 						{
 							Page.Items[Lot.Item] += Lot.Quantity;
+							bIron |= Lot.Item == Bloom;
+							FramesMade += Lot.Item == Frame ? Lot.Quantity : 0.0;
 						}
 					}
+				}
+				else if (Machine.Progress > Hand.Progress && Machine.Recipe >= 0)
+				{
+					bIron |= Processes.GetRecipes()[Machine.Recipe].Outputs.ContainsByPredicate([Bloom](const FAARecipeOutput& Output) { return Output.Item == Bloom; });
 				}
 				const TConstArrayView<int32> Fuels = Processes.GetFuels(Machine.Building);
 				for (int32 Fuel = 0; Fuel < Fuels.Num() && Fuel < Machine.BurntKg.Num() && Fuel < Hand.Burnt.Num(); ++Fuel)
@@ -330,6 +419,7 @@ namespace AARandom
 			Hand.bAlive = true;
 			Hand.Batches = Machine.Batches;
 			Hand.Recipe = Machine.Recipe;
+			Hand.Progress = Machine.Progress;
 			Hand.Batch = Machine.Batch;
 			Hand.Burnt = Machine.BurntKg;
 		}
@@ -427,7 +517,8 @@ namespace AARandom
 		{
 			const double Kg = Items[Item].MassOf(There[Item] - Page.Items[Item]);
 			WorstKg = FMath::Max(WorstKg, FMath::Abs(Kg));
-			if (!(FMath::Abs(Kg) <= MostKgOff))
+			// Of 30 t in one store, a stove's few grams a step are taken with an error of a hundred-millionth of a gram: over weeks that adds up.
+			if (!(FMath::Abs(Kg) <= MostKgOff + 1.0e-10 * Items[Item].MassOf(There[Item])))
 			{
 				Why += FString::Printf(TEXT("%s%s: %.9g there, %.9g by the books (%.3g kg %s)"), Why.IsEmpty() ? TEXT("") : TEXT("; "), *Items[Item].Name, There[Item], Page.Items[Item],
 					FMath::Abs(Kg), Kg > 0.0 ? TEXT("from nothing") : TEXT("lost"));
@@ -454,7 +545,17 @@ namespace AARandom
 		{
 			return FString::Printf(TEXT("%d nights were judged in %d mornings"), Judged, Mornings);
 		}
-		return FString();
+		// Each night of which there are still words on the board, and the one under way.
+		const TArray<FAANightResult>& Told = Game.Night->GetNights();
+		for (int32 Index = 0; Index < Told.Num() && Judged - Told.Num() + Index < Page.Nights.Num(); ++Index)
+		{
+			Why += CompareNight(Told[Index], Page.Nights[Judged - Told.Num() + Index]);
+		}
+		if (Page.bNight && Game.Night->GetTonight() != nullptr)
+		{
+			Why += CompareNight(*Game.Night->GetTonight(), Page.Nights.Last());
+		}
+		return Why;
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -1699,6 +1800,8 @@ namespace AARandom
 					Game.Player->SetControlRotation(Ray(FVector(Act.Eye.X, Act.Eye.Y, 1.6), Act.Aim).Rotation());
 					const AATests::FSimBudget Budget(1000.0f);
 					Game.World.Tick(2);
+					// Where he comes to rest goes by how he moved before, which no save knows. The game and its copy are to see the same.
+					Body->SetActorLocation(AABuild::GridToWorld(FVector(Act.Eye.X, Act.Eye.Y, 0.9215)), false, nullptr, ETeleportType::TeleportPhysics);
 					Draw(Screens[Own.RandHelper(UE_ARRAY_COUNT(Screens))]);
 					Game.Player->Interact();
 				}
@@ -1780,8 +1883,8 @@ namespace AARandom
 
 	FString FRun::ToString() const
 	{
-		return FString::Printf(TEXT("player %d (%s): %d of %d things done, %d refused, %d pieces at the end, %d of %d nights passed, order %d stands, %d comparisons with a loaded copy; %llu steps of %.3f ms (%.3f in the slowest stretch), slowest building %.1f ms%s; goods off by %.1e kg at the most; %.1f s"),
-			Seed, *Kind, Done, Asked, Refused, Pieces, NightsPassed, NightsJudged, Order, Compared, Steps, StepMs, WorstStepMs, WorstActMs, WorstAct.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" (%s)"), *WorstAct), WorstKg, Seconds);
+		return FString::Printf(TEXT("player %d (%s): %d of %d things done, %d refused, %d pieces at the end, %d of %d nights passed, order %d stands, %d comparisons with a loaded copy; %llu steps of %.3f ms (%.3f in the slowest stretch), slowest building %.1f ms%s; goods off by %.1e kg at the most; %+.0f MB; %.1f s"),
+			Seed, *Kind, Done, Asked, Refused, Pieces, NightsPassed, NightsJudged, Order, Compared, Steps, StepMs, WorstStepMs, WorstActMs, WorstAct.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" (%s)"), *WorstAct), WorstKg, Megabytes, Seconds);
 	}
 
 	FRun Play(int32 Seed, int32 Acts, double MostSeconds, bool bCareful)
@@ -1790,6 +1893,8 @@ namespace AARandom
 		Run.Seed = Seed;
 		Run.Asked = Acts;
 		const double Began = FPlatformTime::Seconds();
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		const double MemoryBefore = static_cast<double>(FPlatformMemory::GetStats().UsedPhysical);
 		FLogWatch Log;
 		FGame Game(true);
 		TUniquePtr<FGame> Copy;
@@ -1951,6 +2056,10 @@ namespace AARandom
 			}
 			Run.Last.Add(FString::Printf(TEXT("%d, %.3f h: %s%s%s"), Number, Hours, *Act.ToString(), bDone ? TEXT("") : TEXT(": refused"), Why.IsEmpty() ? TEXT("") : *(TEXT(" (") + Why + TEXT(")"))));
 
+			if (Number % 100 == 0)
+			{
+				CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);  // the worlds of old copies
+			}
 			// Is all as it should be? The books hear of a step before the survey does: what it took in the last one is still to be booked.
 			Books.Settle();
 			auto Look = [&Fault](const FString& Wrong) { Fault = Fault.IsEmpty() ? Wrong : Fault; };
@@ -1993,6 +2102,9 @@ namespace AARandom
 		Run.Order = OrderOf(*Game.Night);
 		Run.StepMs = Run.Steps > 0 ? StepSeconds * 1000.0 / static_cast<double>(Run.Steps) : 0.0;
 		Run.WorstKg = Books.GetWorstKg();
+		Copy.Reset();
+		CollectGarbage(GARBAGE_COLLECTION_KEEPFLAGS);
+		Run.Megabytes = (static_cast<double>(FPlatformMemory::GetStats().UsedPhysical) - MemoryBefore) / 1048576.0;
 		Run.Seconds = FPlatformTime::Seconds() - Began;
 		IFileManager::Get().Delete(*File, /*bRequireExists*/ false, /*bEvenReadOnly*/ false, /*bQuiet*/ true);
 		return Run;
