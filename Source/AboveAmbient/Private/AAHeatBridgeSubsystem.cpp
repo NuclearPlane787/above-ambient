@@ -1036,7 +1036,9 @@ bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) 
 		}
 	}
 	Out.FireKilowatts = Machine.FireWatts / 1000.0;
-	Out.FlueKilowatts = Machine.FlueWatts / 1000.0;
+	// In the step in which a batch ends, the heat of its goods goes up the flue all at once: thousands of kilowatts for
+	// a tenth of a second. That is no fire, and only a flash in the window.
+	Out.FlueKilowatts = FMath::Min(Machine.FlueWatts, Machine.FireWatts + FMath::Max(Machine.RecipeWatts, 0.0)) / 1000.0;
 	Out.RoomKilowatts = Machine.BodyWatts / 1000.0;
 	for (const int32 Fuel : Processes.GetFuels(Machine.Building))
 	{

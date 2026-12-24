@@ -49,4 +49,32 @@ bool FAAFoundSaveAfterBuilding::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFoundFlueFlash, "AboveAmbient.Random.Found.TheFlueDoesNotFlashWhenABatchEnds", AATests::Flags)
+bool FAAFoundFlueFlash::RunTest(const FString& /*Parameters*/)
+{
+	// Player 3: a kiln that makes charcoal said "4,599 kW up the flue" for a tenth of a second at the end of each batch.
+	using namespace AARandom;
+	FGame Game;
+	if (!TestTrue(TEXT("a game with the station"), Game.IsReady() && PlaceStation(Game)))
+	{
+		return false;
+	}
+	const int32 Kiln = Game.Economy->Build(FAAPiece(EAAPieceType::Kiln, FIntVector(3, 1, 0)));
+	TestTrue(TEXT("a kiln that makes charcoal"), Kiln != 0 && Game.Heat->SetRecipes(Kiln, { TEXT("charcoal") }));
+	FAAMachineView View;
+	double MostFire = 0.0;
+	double MostFlue = 0.0;
+	for (int32 Step = 0; Step < 12000 && View.BatchesDone < 3; ++Step)
+	{
+		Game.Heat->AdvanceSim(Game.Heat->GetStepSeconds(), true);
+		Game.Heat->GetMachineView(Kiln, View);
+		MostFire = FMath::Max(MostFire, View.FireKilowatts);
+		MostFlue = FMath::Max(MostFlue, View.FlueKilowatts);
+	}
+	TestEqual(TEXT("batches"), View.BatchesDone, static_cast<int64>(3));
+	// 50 MJ of wood gas in 120 s are 11.6 kW on the game's clock. No more than that and the fire can go up the flue.
+	TestTrue(FString::Printf(TEXT("the fire gives %.1f kW at the most, the flue takes %.1f"), MostFire, MostFlue), MostFlue > 1.0 && MostFlue <= MostFire + 12.0);
+	return true;
+}
+
 #endif
