@@ -90,6 +90,9 @@ if ($Asan) {
 }
 
 # ---- Run the parts side by side ----
+# Several editors at once must not write the engine's list of assets (Intermediate/CachedAssetRegistry): the one that
+# comes second cannot move its file into place, logs an error, and a test that is running at that moment fails.
+if ($Jobs -gt 1) { $extra += ' -NoAssetRegistryCacheWrite' }
 Write-Host "Running $($tests.Count) automation tests matching '$Filter' in $Jobs part(s) (headless, time cap $TimeoutSec s each)..."
 $total = [System.Diagnostics.Stopwatch]::StartNew()
 $waited = [System.Diagnostics.Stopwatch]::StartNew()

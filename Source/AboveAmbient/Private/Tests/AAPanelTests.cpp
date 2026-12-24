@@ -1094,8 +1094,10 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		{
 			continue;
 		}
-		const FAAGridBox Cells = AABuild::GetOpeningCells(*Piece);
-		Stage.LookAt((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
+		FVector Low = FVector::ZeroVector;
+		FVector High = FVector::ZeroVector;
+		TestTrue(TEXT("it has a hole"), AABuild::GetOpeningHole(*Piece, Low, High));
+		Stage.LookAt((Low + High) * 0.5);
 		const FString Name = AABuild::TypeId(Type);
 		TestEqual(Name + TEXT(" shut"), Hint(), FString(TEXT("Open")));
 		Stage.Press(EKeys::E);
