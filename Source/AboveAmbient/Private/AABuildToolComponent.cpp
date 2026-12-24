@@ -422,8 +422,8 @@ namespace AAPlacing
 		}
 	}
 
-	/** What a machine or store stands on, if that is not the floor alone: where a wall must go, a machine that hangs over the floor's edge is in the way. */
-	FText GroundText(const FPieces& Pieces, const FAAPiece& Machine)
+	/** What a machine or store stands on, if that is not the floor alone. On the snow it is in nobody's way (bOutIdle); over the floor's edge it stands where the wall would go. */
+	FText GroundText(const FPieces& Pieces, const FAAPiece& Machine, bool& bOutIdle)
 	{
 		const FAAGridBox Cells = AABuild::GetCells(Machine);
 		auto CellsOf = [](const FIntVector& Min, const FIntVector& Max) { return FMath::Max(0, Max.X - Min.X) * FMath::Max(0, Max.Y - Min.Y); };
@@ -437,8 +437,9 @@ namespace AAPlacing
 					FIntVector(FMath::Min(Cells.Max.X, Floor.Max.X), FMath::Min(Cells.Max.Y, Floor.Max.Y), 0));
 			}
 		}
+		bOutIdle = OnFloor == 0;
 		return OnFloor == 0 ? NSLOCTEXT("AboveAmbient", "Tool_OnTheSnow", "on the snow")
-			: OnFloor < CellsOf(Cells.Min, Cells.Max) ? NSLOCTEXT("AboveAmbient", "Tool_OverTheEdge", "over the edge of the floor")
+			: OnFloor < CellsOf(Cells.Min, Cells.Max) ? NSLOCTEXT("AboveAmbient", "Tool_OverTheEdge", "over the edge of the floor, no wall fits there")
 			: FText::GetEmpty();
 	}
 
@@ -815,6 +816,7 @@ void UAABuildToolComponent::ClearAim()
 	bCanTurn = false;
 	BlockedReason.Reset();
 	Remark = FText::GetEmpty();
+	bRemarkIdle = false;
 	Payment = FAAPayment();
 	RemoveTargetId = 0;
 	Refund = FAARefund();
@@ -950,12 +952,13 @@ void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised
 	Payment = Economy ? Economy->PlanPayment(Candidate, Promised) : FAAPayment();
 	const FAAPiece* Replaced = Payment.ReplacedId != 0 ? Build->FindPiece(Payment.ReplacedId) : nullptr;
 	Remark = Replaced ? AABuild::InPlaceOfText(Replaced->Type) : FText::GetEmpty();
+	bRemarkIdle = false;
 	BlockedReason.Reset();
 	if (Build->CanPlace(Candidate, &BlockedReason))
 	{
 		if (AAPlacing::HasFront(Candidate.Type))
 		{
-			Remark = AAPlacing::GroundText(Build->GetPieces(), Candidate);
+			Remark = AAPlacing::GroundText(Build->GetPieces(), Candidate, bRemarkIdle);
 		}
 		BlockedReason = OverlapsPlayer(Candidate) ? NSLOCTEXT("AboveAmbient", "Tool_StandingThere", "You are standing there").ToString() : Payment.Why.ToString();
 	}

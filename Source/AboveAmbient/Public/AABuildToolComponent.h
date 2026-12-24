@@ -116,6 +116,8 @@ public:
 	 * piece that would be removed: "Opens the room (45 °C) to the outside". Empty if there is nothing.
 	 */
 	const FText& GetRemark() const { return Remark; }
+	/** True if nothing follows from what the remark says: a machine on the snow works as one on a floor does. */
+	bool IsRemarkIdle() const { return bRemarkIdle; }
 
 	/** Id of the piece the remover points at, or 0. */
 	int32 GetRemoveTargetId() const { return RemoveTargetId; }
@@ -188,6 +190,7 @@ private:
 	FAAPiece Candidate;
 	FString BlockedReason;
 	FText Remark;
+	bool bRemarkIdle = false;
 	FAAPayment Payment;
 	/** The player's view when his aim was looked at last. */
 	FRay View;

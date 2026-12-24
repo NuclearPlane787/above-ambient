@@ -634,7 +634,7 @@ namespace AAToolLine
 				FAAHudPainter::Ink(), true, false, 18.0 });
 			if (!Tool.GetRemark().IsEmpty())
 			{
-				Main.Add({ Tool.GetRemark(), FAAHudPainter::Accent(), false, false, 18.0 });
+				Main.Add({ Tool.GetRemark(), Tool.IsRemarkIdle() ? FAAHudPainter::Dim() : FAAHudPainter::Accent(), false, false, 18.0 });
 			}
 			AddCost(Main, World, Tool.GetCost(), Type);
 			if (More > 0)

@@ -262,6 +262,40 @@ bool FAAFrontTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAOnTheSnowTest, "AboveAmbient.Tool.OnTheSnowAMachineWorksAsWell", AATests::Flags)
+bool FAAOnTheSnowTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// The line at the bottom says "on the snow" as a mere fact. Nothing may come of it.
+	AAToolSaysTest::FWorkshop Workshop(Rig);
+	const TArray<int32> OnSnow = Workshop.Place(20, 0, /*bOnFloor*/ false);
+	const TArray<int32> OnFloor = Workshop.Place(28, 0, /*bOnFloor*/ true);
+	for (int32 Look = 0; Look < 10; ++Look)
+	{
+		Rig.Heat->AdvanceSim(Look == 0 ? 5.0 : 45.0, false);
+		for (int32 Kind = 0; Kind < Workshop.Kinds.Num(); ++Kind)
+		{
+			const FAAMachineView Snow = Workshop.See(OnSnow[Kind]);
+			const FAAMachineView Floor = Workshop.See(OnFloor[Kind]);
+			const FString What = FString::Printf(TEXT("%s, look %d, on the snow and on a floor: work %d and %d, speed %.3f and %.3f, progress %.4f and %.4f, %lld and %lld done, hearth %.2f and %.2f, room %.3f and %.3f kW, body %.2f and %.2f"),
+				AABuild::TypeId(Workshop.Kinds[Kind]), Look, int32(Snow.Work), int32(Floor.Work), Snow.Speed, Floor.Speed, Snow.Progress, Floor.Progress, Snow.BatchesDone, Floor.BatchesDone,
+				Snow.HearthCelsius, Floor.HearthCelsius, Snow.RoomKilowatts, Floor.RoomKilowatts, Snow.BodyCelsius, Floor.BodyCelsius);
+			if (Look == 9)
+			{
+				AddInfo(What);
+			}
+			TestTrue(What, Snow.PieceId != 0 && Floor.PieceId != 0 && Snow.Work == Floor.Work && Snow.BatchesDone == Floor.BatchesDone && Snow.Speed >= Floor.Speed - 1.0e-6
+				&& FMath::IsNearlyEqual(Snow.Progress, Floor.Progress, 1.0e-3) && FMath::IsNearlyEqual(Snow.HearthCelsius, Floor.HearthCelsius, 0.1)
+				&& FMath::IsNearlyEqual(Snow.FuelKgPerMinute, Floor.FuelKgPerMinute, 1.0e-3));
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWhatItStandsOnTest, "AboveAmbient.Tool.SaysWhatAMachineStandsOn", AATests::Flags)
 bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
 {
@@ -284,6 +318,22 @@ bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+
+	// The outer edges of the floor that a wall would fit on.
+	auto CountFreeEdges = [&]()
+	{
+		int32 Free = 0;
+		for (const FIntVector& Slab : { FIntVector(0, 0, 0), FIntVector(4, 0, 0), FIntVector(0, 4, 0) })
+		{
+			for (uint8 Edge = 0; Edge < 4; ++Edge)
+			{
+				const FIntVector Out = AABuild::WallNormal(Edge);
+				const FAAPiece Wall(EAAPieceType::Wall, Slab + FIntVector(Edge == 0 ? 4 : 0, Edge == 1 ? 4 : 0, 0), Edge);
+				Free += !Floor.Contains(Slab + Out * 4) && Rig.Build->CanPlace(Wall) ? 1 : 0;
+			}
+		}
+		return Free;
+	};
 
 	// Every machine and the store, turned every way, wherever one looks: the cells are counted one by one.
 	FRandomStream Random(99);
@@ -316,14 +366,29 @@ bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
 					OnFloor += Floor.Contains(FIntVector(X, Y, 0)) ? 1 : 0;
 				}
 			}
-			const FString Expected = OnFloor == All ? TEXT("") : OnFloor == 0 ? TEXT("on the snow") : TEXT("over the edge of the floor");
+			const TCHAR* const OverTheEdge = TEXT("over the edge of the floor, no wall fits there");
+			const FString Expected = OnFloor == All ? TEXT("") : OnFloor == 0 ? TEXT("on the snow") : OverTheEdge;
 			++Said.FindOrAdd(Expected);
 			const FString What = FString::Printf(TEXT("%s, %d of %d cells on the floor"), *ToText(Rig.Tool->GetCandidate()), OnFloor, All);
 			const FString Line = ToolLine(Rig);
 			const bool bRight = Rig.Tool->GetRemark().ToString() == Expected
-				&& Line.Contains(TEXT("on the snow")) == (OnFloor == 0) && Line.Contains(TEXT("over the edge of the floor")) == (OnFloor > 0 && OnFloor < All);
+				&& Line.Contains(TEXT("on the snow")) == (OnFloor == 0) && Line.Contains(OverTheEdge) == (OnFloor > 0 && OnFloor < All);
 			Faults += bRight ? 0 : 1;
 			TestTrue(What + TEXT(": ") + Rig.Tool->GetRemark().ToString(), bRight);
+
+			// On the snow that is all: a quiet word. Over the edge it is as it says: at some edge a wall fitted, and no longer does.
+			FAAHudPainter Painter(1920.0, 1080.0);
+			AAGameWindows::DrawToolLine(*Rig.Controller, Painter);
+			const FAAHudPainter::FMark* Mark = Painter.GetMarks().FindByPredicate([&Expected](const FAAHudPainter::FMark& Each) { return !Expected.IsEmpty() && Each.Text == Expected; });
+			const bool bColour = Expected.IsEmpty() || (Mark && Mark->TextColor == (OnFloor == 0 ? FAAHudPainter::Dim() : FAAHudPainter::Accent()));
+			TestTrue(What + TEXT(": the colour of the words"), bColour);
+			const int32 Free = CountFreeEdges();
+			const int32 Id = Rig.Build->PlacePiece(Rig.Tool->GetCandidate());
+			const int32 Lost = Free - CountFreeEdges();
+			Rig.Build->RemovePiece(Id);
+			const bool bTrue = Id != 0 && Free > 0 && (Lost > 0) == (OnFloor > 0 && OnFloor < All);
+			TestTrue(FString::Printf(TEXT("%s: of %d outer edges without a wall %d can't get one now"), *What, Free, Lost), bTrue);
+			Faults += bColour && bTrue ? 0 : 1;
 		}
 	}
 	for (const TPair<FString, int32>& Text : Said)

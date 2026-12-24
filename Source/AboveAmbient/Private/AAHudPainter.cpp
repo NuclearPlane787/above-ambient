@@ -69,12 +69,13 @@ FAAHudPainter::FAAHudPainter(double PixelsWide, double PixelsHigh)
 	UnitsWide = PixelsWide / Scale;
 }
 
-void FAAHudPainter::Remember(const FVector2D& Min, const FVector2D& Max, const FString& InText, double TextSize)
+void FAAHudPainter::Remember(const FVector2D& Min, const FVector2D& Max, const FString& InText, double TextSize, const FLinearColor& TextColor)
 {
 	FMark& Mark = Marks.AddDefaulted_GetRef();
 	Mark.Area = FBox2D(Min, Max);
 	Mark.Text = InText;
 	Mark.TextSize = TextSize;
+	Mark.TextColor = TextColor;
 }
 
 void FAAHudPainter::Box(double X, double Y, double W, double H, const FLinearColor& Color)
@@ -161,7 +162,7 @@ double FAAHudPainter::Text(double X, double Y, const FText& InText, double Size,
 	const FVector2D At(FMath::RoundToDouble(Left), FMath::RoundToDouble(Y * Scale));
 	if (Canvas == nullptr)
 	{
-		Remember(At / Scale, (At + Extent) / Scale, InText.ToString(), Size);
+		Remember(At / Scale, (At + Extent) / Scale, InText.ToString(), Size, Color);
 		return Extent.X / Scale;
 	}
 	FCanvasTextItem Item(At, InText, FontOf(Pixels, bBold), ToCanvasColor(Color));  // its blend mode stays: a glyph is alpha only

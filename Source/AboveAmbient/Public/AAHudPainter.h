@@ -67,6 +67,7 @@ public:
 		FBox2D Area = FBox2D(ForceInit);  // in units
 		FString Text;                     // empty for boxes, lines and triangles
 		double TextSize = 0.0;
+		FLinearColor TextColor = FLinearColor::Transparent;
 	};
 	const TArray<FMark>& GetMarks() const { return Marks; }
 	/** Stands in for the camera of a painter without a canvas: a place in cm to units, false if behind. */
@@ -85,7 +86,7 @@ public:
 	static FLinearColor Fade(const FLinearColor& Color, double Alpha) { return FLinearColor(Color.R, Color.G, Color.B, static_cast<float>(Alpha)); }
 
 private:
-	void Remember(const FVector2D& Min, const FVector2D& Max, const FString& Text = FString(), double TextSize = 0.0);
+	void Remember(const FVector2D& Min, const FVector2D& Max, const FString& Text = FString(), double TextSize = 0.0, const FLinearColor& TextColor = FLinearColor::Transparent);
 
 	UCanvas* Canvas = nullptr;
 	double Scale = 1.0;
