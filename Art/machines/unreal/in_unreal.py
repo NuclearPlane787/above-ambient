@@ -2,13 +2,13 @@
 
   1. palette    two small pictures from the table in kit/style.py: colour, and roughness with metal
   2. material   M_Machine, the one material of every machine, from the text in material.py
-  3. import     every export/<name>.glb with its .json: Nanite, collision boxes, moving parts about their pivots
+  3. import     every export/<name>.glb with its .json: Nanite, collision boxes, moving parts about their pivots; the .json as it is also to Content/Machines/Json, for the game
   4. check      every machine: size against Blender's, inside its cells, one material slot, moving parts; test_bars: place and vertex colours
   5. map        /Game/Machines/Machines, the machines in rows
 
 It can run again at any time: assets are replaced in place and the map is built anew. Everything goes under /Game/Machines.
 What to do comes in the environment variable AA_MACHINES, as JSON: names, style, layout, steps, out (a folder for results)."""
-import json, math, os, struct, sys, traceback, zlib
+import json, math, os, shutil, struct, sys, traceback, zlib
 import unreal
 
 HERE = os.path.dirname(os.path.abspath(__file__)); KIT = os.path.dirname(HERE); sys.path[:0] = [HERE, KIT]
@@ -66,6 +66,10 @@ def pipeline():
     stack = unreal.InterchangePipelineStackOverride(); stack.set_editor_property("override_pipelines", [unreal.SoftObjectPath(p.get_path_name())]); return stack, p
 
 def machine_json(name): return json.load(open(os.path.join(EXPORT, name + ".json")))
+
+def describe(name):
+    """The machine's description as a plain file beside its meshes, Content/Machines/Json/<name>.json: the game reads ports, moving parts and collision there."""
+    folder = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()), "Machines", "Json"); os.makedirs(folder, exist_ok=True); shutil.copyfile(os.path.join(EXPORT, name + ".json"), os.path.join(folder, name + ".json"))
 
 def import_machine(name, material, options):
     folder, info = f"{ROOT}/{name}", machine_json(name)
@@ -151,7 +155,7 @@ def main():
     if "import" in steps:
         options, keep = pipeline()
         for name in JOB["names"]:
-            info, meshes = import_machine(name, mat, options); check(name, info, meshes); check_moves(name, info, meshes)
+            info, meshes = import_machine(name, mat, options); check(name, info, meshes); check_moves(name, info, meshes); describe(name)
             if name == "test_bars": check_bars(meshes)
     if "map" in steps:
         folder = os.path.join(EXPORT, "sets"); sets = {f[:-5]: json.load(open(os.path.join(folder, f))) for f in os.listdir(folder)} if os.path.isdir(folder) else {}

@@ -98,7 +98,7 @@ One mesh, and one more for each moving part; one material. The `.json` beside it
     powershell -NoProfile -ExecutionPolicy Bypass -File unreal\import.ps1
     powershell -NoProfile -ExecutionPolicy Bypass -File unreal\shot.ps1 -Place bay-crusher -Hour 11 -Out picture.jpg
 
-`import.ps1` brings in everything in `export/`, headless and as often as you like, into `/Game/Machines` (not committed). It fails if a size is more than 1 cm off Blender's, a machine leaves its cells, or a single triangle is lost on the way.
+`import.ps1` brings in everything in `export/`, headless and as often as you like, into `/Game/Machines` (not committed). It fails if a size is more than 1 cm off Blender's, a machine leaves its cells, or a single triangle is lost on the way. The descriptions go along as plain files, `Content/Machines/Json/<name>.json`: the game reads them there.
 - One mesh for the body and one for each moving part, named `<machine>` and `<machine>__<part>`. The body lies on x 0..W, y 0..D; a moving part is placed at its `pivot` from the `.json` and moves about it.
 - One material, `Look/M_Machine`. UV 0 picks a point of the palette: 32 columns for materials, 16 rows for kinds of machine. New colours change two small pictures and no mesh.
 - Four numbers per instance: per-instance custom data 0 to 3 on instanced meshes, custom primitive data 0 to 3 on a mesh of its own. 0 heat and 1 frost, 0 to 1 each. 2 run: 1 at full speed, 0 standing; above 0 its lamps are lit. 3 phase: how many seconds its belts have run already, so that they stop and start without a jump.
