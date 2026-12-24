@@ -114,8 +114,20 @@ def build(k):
     a, b = slant(.200, -.043, .563), Vector((1.782, .5, .512)); m = (b - a).length
     def run(u, x, z): p = a * (2 * u ** 3 - 3 * u * u + 1) + b * (3 * u * u - 2 * u ** 3) + across * m * (u ** 3 - 2 * u * u + u) + X * m * (u ** 3 - u * u); d = (b - a) * 6 * (u - u * u) + across * m * (3 * u * u - 4 * u + 1) + X * m * (3 * u * u - 2 * u); d.z = 0; p.z = a.z + (b.z - a.z) * u + z; return p + d.normalized().cross(Z) * x      # u from 0 at the sill to 1 at the port, x to the right of the way
     half = lambda u: .066 + .019 * u; loft(k, [[run(i / 6, s * (half(i / 6) + x), z) for s, x, z in ((-1, .016, -.016), (1, .016, -.016), (1, .016, .041), (1, .026, .041), (1, .026, .055), (1, 0, .055), (1, 0, 0), (-1, 0, 0), (-1, 0, .055), (-1, .026, .055), (-1, .026, .041), (-1, .016, .041))] for i in range(7)], "cast_iron", heat=lambda p: max(.2, .46 - .5 * (p - a).length))
-    k.rubble(lambda u, v, h: slant(.092 + .096 * v, .218 * u - .104, .499 + h), lambda u, v: .036 + .038 * v * (1 - .4 * abs(u - .3)), (4, 2), (.03, .045), 0, "scale", .010, heat=.80, soot=0)
-    k.rubble(lambda u, v, h: run(u * .97, (2 * v - 1) * (half(u) - .004), .002 + h), lambda u, v: .012 + .050 * u * (1 - u) + .008 * u, (12, 2), (.03, .05), 0, "scale", .010, heat=lambda p: .68 - .30 * min(1, (p - a).length / .7), soot=0)
+    # it comes as a paste: a pool in the box, a tongue over the sill, bright, its skin in wrinkles; then it has a crust and breaks into cakes, black on top, red where they broke and in the gaps between
+    r = k.dice("slag").uniform; N, M, glow, vs = 22, 9, [], []
+    for i in range(N + 1):
+        for j in range(M):
+            v, e = -.108 + .62 * i / N, 2 * j / (M - 1) - 1; q = max(0, -v / .108); fold = math.sin(tau * (v * 12 + .6 * e * e) + 1.3 * math.sin(v * 19)); end = min(1, (1 - i / N) * 5) ** .5; swell = 1 - abs(e) ** 2.8
+            if v < 0: p = slant(.200 + v, -.043 * (1 - q) + .005 * q + e * (.062 + .045 * q), .560 + (.026 - .012 * q) * swell + .0025 * fold)
+            else: p = run(v, e * (half(v) - .003), ((.030 - .012 * v) * swell + .0055 * fold * min(1, v / .15) * (1 - e * e)) * end - .003)
+            vs.append(p); glow.append(max(.30, .94 - .62 * max(0, v) - .16 * abs(e) ** 3 * (1 - q) - (.24 * min(1, max(0, v) / .25) if fold > .1 else 0) + r(-.04, .04) * (1 + 2 * max(0, v))))
+    each = iter(glow); k.add(vs, [[M * i + j, M * i + j + 1, M * i + M + j + 1, M * i + M + j] for i in range(N) for j in range(M - 1)], "scale", smooth=True, heat=lambda p: next(each), loose=True, tone=0)
+    k.add([run(.40 + .54 * i / 6, e * (half(.40 + .54 * i / 6) - .002), .004) for i in range(7) for e in (-1, 1)], [[2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2] for i in range(6)], "scale", heat=lambda p: .78 - .42 * min(1, (p - a).length / m), loose=True, tone=0)
+    for i in range(9):
+        for j in range(3):
+            v = min(.955, .415 + .067 * (i + .5 * (j % 2)) + r(-.012, .012)); g = min(1, (v - .41) / .26); q = run(v, (j - 1) * .049 + r(-.006, .006), .016 + r(0, .007)); top = (run(v, .02, 0) - run(v, -.02, 0)).cross(run(v + .02, 0, 0) - run(v, 0, 0)).normalized(); h = .72 - .30 * v + r(-.06, .06)
+            k.ember(q, (r(.058, .082), r(.046, .058), r(.022, .034)), lambda p, q=q, top=top, h=h, g=g: h - (3 + 8 * g) * max(0, (p - q).dot(top) + .004), "scale", broken=True, turn=top.to_track_quat("Z", "Y").to_matrix() @ Matrix.Rotation(r(0, tau), 3, "Z") @ Matrix.Rotation(r(-.30, .30), 3, "X"), crust=((top, .06 + .34 * g),), wild=.05, frost=1)
     k.bar(run(.5, -.130, -.027), run(.5, .092, -.027), .050, .024, "paint", up=Z); p = run(.5, -.108, 0); k.beam((p.x, p.y, .310), (p.x, p.y, p.z - .036), .06, "T", "paint", up=Y); k.box((.140, .080, .020), "paint", at=(p.x, p.y + .010, .297), bevel=.005); [k.bolt((p.x + e * .050, p.y + .010, .314), Z, .011) for e in (-1, 1)]
     # 10. motor on slide rails, a screw that pulls the belt tight, the belt up to the shaft; beside it the post for the wire with its box; one pipe to the motor, one on from there up the column, through it to the switch board and the signal lamp in front
     m = Vector((.42, 1.58, .36)); k.casting([(-.22, 0), (.22, 0), (.22, .03), (.175, .055), (.175, .118), (-.175, .118), (-.175, .055), (-.22, .03)], (.20, 1.65, 0), (.64, 1.65, 0), "paint"); [k.box((.05, .34, .038), "cast_iron", at=(m.x + e * .10, 1.64, .114), bevel=.005) for e in (-1, 1)]
