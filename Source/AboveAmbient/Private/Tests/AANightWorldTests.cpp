@@ -189,6 +189,26 @@ namespace AANightWorldTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldNumbersSavedTest, "AboveAmbient.Night.World.TheSaveKnowsEveryNumber", AATests::Flags)
+	bool FAANightWorldNumbersSavedTest::RunTest(const FString& /*Parameters*/)
+	{
+		// No step of the sim goes by and nothing on the screen names a machine: the save has the numbers all the same.
+		FNightWorld Game;
+		const int32 First = Game.Place(EAAPieceType::Press, 0, 0);
+		Game.Place(EAAPieceType::Press, 8, 0);
+		const int32 Third = Game.Place(EAAPieceType::Press, 16, 0);
+		const FString Saved = Game.Saves->SaveToString();
+		TestEqual(TEXT("The third"), Game.Night->GetMachineName(Third).ToString(), TEXT("Press 3"));
+		TestEqual(TEXT("The save does not depend on whether a name was asked for"), FirstDifference(Saved, Game.Saves->SaveToString()), FString());
+		// Without its number the third would be another press once the first is gone.
+		FNightWorld Loaded;
+		FString Error;
+		TestTrue(TEXT("Loads"), Loaded.Saves->LoadFromString(Saved, Error));
+		Loaded.Build->RemovePiece(First);
+		TestEqual(TEXT("The third in the loaded game"), Loaded.Night->GetMachineName(Third).ToString(), TEXT("Press 3"));
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldStepsTest, "AboveAmbient.Night.World.TheSimsStepsAreTheMeasure", AATests::Flags)
 	bool FAANightWorldStepsTest::RunTest(const FString& /*Parameters*/)
 	{

@@ -67,7 +67,15 @@ void UAANightSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		FAASaveSection Section;
 		Section.Name = NightSectionName;
 		Section.Order = NightSectionOrder;
-		Section.Save = [this] { return SaveState(); };
+		Section.Save = [this]
+		{
+			// A machine placed since the last step has its number too, whether anything on the screen has named it or not.
+			if (Build)
+			{
+				RefreshPieces();
+			}
+			return SaveState();
+		};
 		Section.Check = [](const FJsonObject& Saved, FString& OutError)
 		{
 			FState NotUsed;
