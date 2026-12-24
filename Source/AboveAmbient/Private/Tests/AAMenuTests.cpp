@@ -107,12 +107,18 @@ bool FAAMenuLayoutTest::RunTest(const FString& Parameters)
 {
 	const FKey Taken[] = { EKeys::W, EKeys::A, EKeys::S, EKeys::D, EKeys::LeftShift, EKeys::RightShift, EKeys::SpaceBar, EKeys::E, EKeys::Q, EKeys::F, EKeys::V,
 		EKeys::Escape, EKeys::B, EKeys::R, EKeys::H, EKeys::F6, EKeys::F7 };
-	for (const FVector2D& Screen : Screens)
+	// How high the words get in the two rows: hardly any, the usual, and more than there ever are.
+	const TPair<double, double> WordsHigh[] = { { 30.0, 60.0 }, { 77.0, 245.0 }, { 156.0, 298.0 }, { 207.0, 254.0 }, { 253.0, 270.0 } };
+	for (int32 Case = 0; Case < UE_ARRAY_COUNT(Screens) * UE_ARRAY_COUNT(WordsHigh); ++Case)
 	{
+		const FVector2D& Screen = Screens[Case / UE_ARRAY_COUNT(WordsHigh)];
+		const TPair<double, double>& High = WordsHigh[Case % UE_ARRAY_COUNT(WordsHigh)];
 		const double Wide = Screen.X * 1080.0 / Screen.Y;
-		const FString Name = FString::Printf(TEXT("%.0f x %.0f"), Screen.X, Screen.Y);
-		const FAABuildMenuLayout Layout(Wide);
-		TestTrue(Name + TEXT(": the window is on the screen"), Layout.Panel.Min.X >= 0.0 && Layout.Panel.Min.Y >= 0.0 && Layout.Panel.Max.X <= Wide && Layout.Panel.Max.Y <= 1080.0);
+		const FString Name = FString::Printf(TEXT("%.0f x %.0f, words %.0f and %.0f high"), Screen.X, Screen.Y, High.Key, High.Value);
+		const FAABuildMenuLayout Layout(Wide, High.Key, High.Value);
+		TestTrue(Name + TEXT(": the window is on the screen, below the line at the top and well above the bottom"),
+			Layout.Panel.Min.X >= 0.0 && Layout.Panel.Min.Y >= AAPanels::WindowTop && Layout.Panel.Max.X <= Wide && Layout.Panel.Max.Y <= 1080.0 - 24.0 + 0.01);
+		TestTrue(Name + TEXT(": the mouse pointer starts on no tile"), Layout.FindTile(FVector2D(Wide * 0.5, 540.0)) == nullptr);
 		TestTrue(Name + TEXT(": in its middle"), FMath::IsNearlyEqual(Layout.Panel.GetCenter().X, Wide * 0.5, 0.01));
 
 		TSet<FKey> Keys;
@@ -132,6 +138,11 @@ bool FAAMenuLayoutTest::RunTest(const FString& Parameters)
 			for (const FAABuildMenuLayout::FTile& Other : Layout.Tiles)
 			{
 				TestFalse(What + TEXT(": over another tile"), &Tile != &Other && Tile.Box.Intersect(Other.Box));
+			}
+			if (Tile.Type != EAAPieceType::Count)
+			{
+				TestTrue(What + TEXT(": its picture can be seen"), Tile.Box.IsInside(Tile.Picture) && Tile.Picture.GetSize().Y >= 40.0);
+				TestTrue(What + TEXT(": the words have their place under it"), Tile.Box.Max.Y - Tile.Picture.Max.Y - FAABuildMenuLayout::WordsBelow >= (Tile.Row == 0 ? High.Key : High.Value));
 			}
 			TestTrue(What + TEXT(": found by its key"), Layout.FindTile(Tile.Key) == &Tile);
 			TestTrue(What + TEXT(": found at its middle"), Layout.FindTile(Tile.Box.GetCenter()) == &Tile);
@@ -166,6 +177,14 @@ bool FAAMenuKeysTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	FAAWindows& Windows = Rig.Controller->GetWindows();
+	// Where things are in the menu that is open, on this screen.
+	auto Opened = [&Windows](const FVector2D& Screen = FVector2D(1920.0, 1080.0))
+	{
+		FAAHudPainter Painter(Screen.X, Screen.Y);
+		Windows.Draw(Painter);
+		const FAABuildMenuLayout* Open = AABuildMenu::GetOpenLayout(Windows);
+		return Open ? *Open : FAABuildMenuLayout(Painter.Width());
+	};
 	const FAABuildMenuLayout Layout(1920.0);
 	auto InHand = [&Rig](EAAPieceType Type)
 	{
@@ -184,7 +203,7 @@ bool FAAMenuKeysTest::RunTest(const FString& Parameters)
 
 		// A key and a click, also with the same piece in the hand already.
 		Rig.Tap(EKeys::B);
-		Windows.SetCursor(Tile.Box.GetCenter());
+		Windows.SetCursor(Opened().FindTile(Tile.Key)->Box.GetCenter());
 		Rig.Tap(EKeys::LeftMouseButton);
 		TestTrue(Name + TEXT(": a click takes it"), InHand(Tile.Type));
 		TestFalse(Name + TEXT(": and closes the menu"), Windows.IsOpen());
@@ -202,20 +221,23 @@ bool FAAMenuKeysTest::RunTest(const FString& Parameters)
 		TestTrue(Key.ToString() + TEXT(": the kiln is still in the hand"), InHand(EAAPieceType::Kiln));
 	}
 	Rig.Tap(EKeys::B);
-	Windows.SetCursor(Layout.Panel.Min + FVector2D(5.0, 5.0));
+	Windows.SetCursor(Opened().Panel.Min + FVector2D(5.0, 5.0));
 	Rig.Tap(EKeys::LeftMouseButton);
 	TestTrue(TEXT("A click between the tiles does nothing"), Windows.IsOpen(TEXT("Build")) && InHand(EAAPieceType::Kiln));
-	Windows.SetCursor(Layout.Panel.Min - FVector2D(20.0, 20.0));
+	Windows.SetCursor(Opened().Panel.Min - FVector2D(20.0, 20.0));
 	Rig.Tap(EKeys::LeftMouseButton);
 	TestTrue(TEXT("A click beside the window closes it"), !Windows.IsOpen() && InHand(EAAPieceType::Kiln));
 	TestEqual(TEXT("Still nothing built"), Rig.Build->GetPieces().Num(), 0);
 
 	// The mouse pointer starts in the middle of the screen: on no tile, on any screen.
+	Rig.Tap(EKeys::B);
 	for (const FVector2D& Screen : Screens)
 	{
 		const double Wide = Screen.X * 1080.0 / Screen.Y;
-		TestTrue(FString::Printf(TEXT("%.0f x %.0f: nothing is chosen by opening the menu"), Screen.X, Screen.Y), FAABuildMenuLayout(Wide).FindTile(FVector2D(Wide * 0.5, 540.0)) == nullptr);
+		TestTrue(FString::Printf(TEXT("%.0f x %.0f: nothing is chosen by opening the menu"), Screen.X, Screen.Y), Opened(Screen).FindTile(FVector2D(Wide * 0.5, 540.0)) == nullptr);
 	}
+	Rig.Tap(EKeys::B);
+	TestNull(TEXT("no menu, no tiles"), AABuildMenu::GetOpenLayout(Windows));
 
 	// The player can walk with the menu open.
 	Rig.Tap(EKeys::B);
@@ -249,7 +271,9 @@ bool FAAMenuNeedsTest::RunTest(const FString& Parameters)
 	Rig.Tap(EKeys::B);
 	for (const FVector2D& Screen : Screens)
 	{
-		const FAABuildMenuLayout Layout(Screen.X * 1080.0 / Screen.Y);
+		FAAHudPainter First(Screen.X, Screen.Y);
+		Windows.Draw(First);
+		const FAABuildMenuLayout Layout = *AABuildMenu::GetOpenLayout(Windows);
 		for (const FAABuildMenuLayout::FTile& Pointed : Layout.Tiles)
 		{
 			const FString What = FString::Printf(TEXT("%.0f x %.0f, pointer on %s"), Screen.X, Screen.Y, Pointed.Type == EAAPieceType::Count ? TEXT("Remove") : AABuild::TypeId(Pointed.Type));
@@ -365,7 +389,6 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	FAAWindows& Windows = Rig.Controller->GetWindows();
-	Rig.Tap(EKeys::B);
 	auto Look = [&](const TCHAR* State)
 	{
 		FString Last;
@@ -373,16 +396,30 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 		{
 			const FString What = FString::Printf(TEXT("%s, %.0f x %.0f"), State, Screen.X, Screen.Y);
 			FAAHudPainter Painter(Screen.X, Screen.Y);
+			Windows.Open(AAGameWindows::MakeBuildMenu(*Rig.Controller));
 			Windows.Draw(Painter);
-			const FAABuildMenuLayout Layout(Painter.Width());
+			const FAABuildMenuLayout Layout = *AABuildMenu::GetOpenLayout(Windows);
 			CheckTexts(*this, What, Painter, Layout.Panel);
-			// What begins in a tile ends in it.
+			TestTrue(FString::Printf(TEXT("%s: from %.0f to %.0f, clear of the line at the top and of the bottom"), *What, Layout.Panel.Min.Y, Layout.Panel.Max.Y),
+				Layout.Panel.Min.Y >= AAPanels::WindowTop && Layout.Panel.Max.Y <= 1080.0 - 24.0 + 0.01);
+			TestTrue(What + TEXT(": the pointer starts on no tile"), Layout.FindTile(FVector2D(Painter.Width() * 0.5, 540.0)) == nullptr);
+			// What begins in a tile ends in it, and no row of them is higher than its words need.
+			double Empty[2] = { 1000.0, 1000.0 };
 			for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
 			{
 				const FAABuildMenuLayout::FTile* Tile = Mark.Text.IsEmpty() ? nullptr : Layout.FindTile(Mark.Area.Min);
 				TestTrue(FString::Printf(TEXT("%s: '%s' stays in its tile"), *What, *Mark.Text), Tile == nullptr || Tile->Box.IsInsideOrOn(Mark.Area.Max));
+				if (Tile && Tile->Row < 2)
+				{
+					Empty[Tile->Row] = FMath::Min(Empty[Tile->Row], Tile->Box.Max.Y - Mark.Area.Max.Y);
+				}
 			}
+			TestTrue(FString::Printf(TEXT("%s: below the fullest tiles %.0f and %.0f units are empty"), *What, Empty[0], Empty[1]), Empty[0] <= 20.0 && Empty[1] <= 20.0);
+			AddInfo(FString::Printf(TEXT("%s: window %.0f to %.0f, rows %.0f and %.0f, pictures %.0f and %.0f high"), *What, Layout.Panel.Min.Y, Layout.Panel.Max.Y,
+				Layout.Tiles[0].Box.GetSize().Y, Layout.Tiles[7].Box.GetSize().Y, Layout.Tiles[0].Picture.GetSize().Y, Layout.Tiles[7].Picture.GetSize().Y));
 			Last = Written(Painter);
+			// The whole of it, not cut short: the station's hut was not paid for, and gives nothing back.
+			TestTrue(What + TEXT(": what Remove gives back"), Last.Contains(TEXT("\nRemove\ngives back what you paid for it\n")));
 		}
 		return Last;
 	};
@@ -393,17 +430,18 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	Says(TEXT("Nothing"), All, TEXT("No store within 40 m"));
 	Says(TEXT("Nothing"), All, TEXT("no crate left"));
 	SaysNot(TEXT("Nothing"), All, TEXT("missing"));
-	// The whole of it, not cut short: the station's hut was not paid for, and gives nothing back.
-	Says(TEXT("Nothing"), All, TEXT("\nRemove\ngives back what you paid for it\n"));
 
 	Rig.AddStore(FAAGoods());
 	All = Look(TEXT("Bare"));
 	Says(TEXT("Bare"), All, TEXT("nothing to build with"));
+	// All of the price is missing: that is said once, and not the price above it as well.
+	Says(TEXT("Bare"), All, TEXT("\n48 kg timber missing\n"));
+	SaysNot(TEXT("Bare"), All, TEXT("\n48 kg timber\n"));
 
 	Rig.Heat->PutGoods(Rig.StoreId, FAAGoods({ { TEXT("timber"), 41.0 }, { TEXT("brick"), 6.0 }, { TEXT("iron_rod"), 3.0 }, { TEXT("crushed_hematite"), 500.0 } }));
 	All = Look(TEXT("Poor"));
 	Says(TEXT("Poor"), All, TEXT("41 kg timber, 6 bricks, 3 rods"));
-	Says(TEXT("Poor"), All, TEXT("7 kg timber"));
+	Says(TEXT("Poor"), All, TEXT("\n48 kg timber\n7 kg timber missing\n"));
 	Says(TEXT("Poor"), All, TEXT("21 bricks"));
 	TArray<FString> Lines;
 	All.ParseIntoArrayLines(Lines);
@@ -445,6 +483,58 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	// The window outlives neither its player nor a store that goes while it is open.
 	Rig.Build->RemovePiece(Rig.StoreId);
 	Says(TEXT("The store is gone"), Look(TEXT("The store is gone")), TEXT("No store within 40 m"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuStillTest, "AboveAmbient.Menu.TilesStayUnderThePointer", AATests::Flags)
+bool FAAMenuStillTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	FAAWindows& Windows = Rig.Controller->GetWindows();
+	auto Rows = [&Windows](FAABuildMenuLayout* OutLayout = nullptr)
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		Windows.Draw(Painter);
+		const FAABuildMenuLayout* Open = AABuildMenu::GetOpenLayout(Windows);
+		if (Open && OutLayout)
+		{
+			*OutLayout = *Open;
+		}
+		return Open ? FVector2D(Open->Tiles[0].Box.GetSize().Y, Open->Tiles[7].Box.GetSize().Y) : FVector2D::ZeroVector;
+	};
+	// Without a store no tile says that anything is missing. An empty one comes: now all of them do, and are higher.
+	Rig.Tap(EKeys::B);
+	const FVector2D Low = Rows();
+	Rig.AddStore(FAAGoods());
+	FAABuildMenuLayout Before(1920.0);
+	const FVector2D High = Rows(&Before);
+	TestTrue(FString::Printf(TEXT("rows %.0f and %.0f high, with what is missing %.0f and %.0f"), Low.X, Low.Y, High.X, High.Y), High.X > Low.X + 20.0 && High.Y > Low.Y + 20.0);
+	// It has gone again: the tiles stay where they are, for the pointer may be on one.
+	Rig.Build->RemovePiece(Rig.StoreId);
+	FAABuildMenuLayout After(1920.0);
+	TestEqual(TEXT("no lower while the menu is open"), Rows(&After), High);
+	for (int32 Index = 0; Index < Before.Tiles.Num(); ++Index)
+	{
+		TestTrue(TEXT("each tile where it was"), Before.Tiles[Index].Box == After.Tiles[Index].Box);
+	}
+	Rig.Tap(EKeys::B);
+	Rig.Tap(EKeys::B);
+	TestEqual(TEXT("opened again: as low as before"), Rows(), Low);
+
+	// The words are measured in every frame. The best of many tries, for the PC may be busy with something else.
+	double Best = 1000.0;
+	for (int32 Try = 0; Try < 60; ++Try)
+	{
+		const double Began = FPlatformTime::Seconds();
+		Rows();
+		Best = FMath::Min(Best, (FPlatformTime::Seconds() - Began) * 1000.0);
+	}
+	TestTrue(FString::Printf(TEXT("a frame of the menu takes %.2f ms at best"), Best), Best < 2.0);
+	AddInfo(FString::Printf(TEXT("a frame of the menu takes %.2f ms at best"), Best));
 	return true;
 }
 

@@ -1389,8 +1389,7 @@ bool FAAHudApartTest::RunTest(const FString& Parameters)
 					const bool bTools = Shows(Painter, TEXT("Foundation")) && Name != TEXT("Build");
 					TestEqual(What + TEXT(": the line of the tools"), bTools, Name != TEXT("Build") && Name != TEXT("Board"));
 					Add(TEXT("the tool line"), bTools, [&](FAAHudPainter& Alone) { AAGameWindows::DrawToolLine(*Stage.Player, Alone); });
-					// The build menu is as high as the whole screen where that is narrow.
-					Add(TEXT("the top line"), Name != TEXT("Build") || Screen.X * 10 >= Screen.Y * 16, [&](FAAHudPainter& Alone) { AAPanels::DrawTop(Alone, Top); });
+					Add(TEXT("the top line"), true, [&](FAAHudPainter& Alone) { AAPanels::DrawTop(Alone, Top); });
 					Add(TEXT("the window"), Windows.IsOpen(), [&](FAAHudPainter& Alone) { Windows.Get()->Draw(Alone, FVector2D::ZeroVector); });
 					for (int32 A = 0; A < Parts.Num(); ++A)
 					{

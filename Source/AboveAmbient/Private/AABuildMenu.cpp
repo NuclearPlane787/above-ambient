@@ -19,7 +19,7 @@
 // The menu's layout
 // ---------------------------------------------------------------------------------------------
 
-FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide)
+FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide, double FirstWords, double SecondWords)
 {
 	constexpr double Padding = 26.0;
 	constexpr double Gap = 12.0;
@@ -27,48 +27,63 @@ FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide)
 	constexpr double TitleHeight = 52.0;
 	constexpr double HeadingHeight = 32.0;
 	constexpr double RemoveHeight = 48.0;
+	constexpr double RemoveWidth = 392.0;  // what it says needs that
 	constexpr int32 Columns = 7;
 
 	const double Tile = FMath::Min(226.0, (ScreenWide - 40.0 - 2.0 * Padding - GroupGap - (Columns - 2) * Gap) / Columns);
 	const double Inside = Columns * Tile + (Columns - 2) * Gap + GroupGap;
 	bNarrow = Tile < 215.0;
-	const double FirstRow = bNarrow ? 386.0 : 302.0;
-	const double SecondRow = bNarrow ? 436.0 : 440.0;
-	const double Tall = 2.0 * Padding + TitleHeight + 2.0 * (HeadingHeight + Gap) + FirstRow + SecondRow + RemoveHeight + 4.0;
 
-	// The mouse pointer starts in the middle of the screen: it must lie between the rows, and not on a tile.
+	// A tile: the key and the size, the picture, the words. What the words need they get; the pictures have the rest.
+	constexpr double KeyRow = 46.0;
+	constexpr double TileFoot = 8.0;
+	constexpr double PictureHighest = 90.0;
+	constexpr double PictureLowest = 40.0;
+	constexpr double BesidePicture = KeyRow + WordsBelow + TileFoot;
+	constexpr double Pointer = 540.0;  // the mouse pointer starts in the middle of the screen: between the rows, on no tile
+	constexpr double Lowest = 1080.0 - 24.0;
+	const double AboveFirst = Padding + TitleHeight + HeadingHeight;
+	const double Between = Gap + HeadingHeight;
+	const double BelowSecond = Gap + 4.0 + RemoveHeight + Padding;
+	auto PictureTall = [](double Room) { return FMath::Clamp(Room, PictureLowest, PictureHighest); };
+
+	const double FirstPicture = PictureTall(Pointer - 1.0 - AAPanels::WindowTop - AboveFirst - BesidePicture - FirstWords);
+	const double FirstRow = BesidePicture + FirstPicture + FirstWords;
+	const double Top = FMath::Max(Pointer + 1.0 - Between - FirstRow - AboveFirst, AAPanels::WindowTop);
+	const double SecondTop = Top + AboveFirst + FirstRow + Between;
+	const double SecondPicture = PictureTall(Lowest - BelowSecond - SecondTop - BesidePicture - SecondWords);
+	const double SecondRow = BesidePicture + SecondPicture + SecondWords;
 	const double Left = (ScreenWide - Inside) * 0.5;
-	const double SecondRowAt = Padding + TitleHeight + HeadingHeight + FirstRow + Gap + HeadingHeight;
-	const double Top = FMath::Clamp(541.0 - SecondRowAt, 8.0, FMath::Max(8.0, 1080.0 - 8.0 - Tall));
-	Panel = FBox2D(FVector2D(Left - Padding, Top), FVector2D(Left + Inside + Padding, Top + Tall));
+	Panel = FBox2D(FVector2D(Left - Padding, Top), FVector2D(Left + Inside + Padding, SecondTop + SecondRow + BelowSecond));
 
 	double X = Left;
 	double Y = Top + Padding + TitleHeight;
-	auto Group = [&](const FText& Heading, std::initializer_list<TPair<EAAPieceType, FKey>> Pieces, double Height, double Between)
+	auto Group = [&](const FText& Heading, std::initializer_list<TPair<EAAPieceType, FKey>> Pieces, int32 Row, double Apart)
 	{
 		Headings.Add({ Heading, FVector2D(X, Y) });
 		for (const TPair<EAAPieceType, FKey>& Piece : Pieces)
 		{
 			const FVector2D Corner(X, Y + HeadingHeight);
-			Tiles.Add({ Piece.Key, Piece.Value, FBox2D(Corner, Corner + FVector2D(Tile, Height)) });
-			X += Tile + Between;
+			const FBox2D Picture(Corner + FVector2D(TileMargin, KeyRow), Corner + FVector2D(Tile - TileMargin, KeyRow + (Row == 0 ? FirstPicture : SecondPicture)));
+			Tiles.Add({ Piece.Key, Piece.Value, FBox2D(Corner, Corner + FVector2D(Tile, Row == 0 ? FirstRow : SecondRow)), Picture, Row });
+			X += Tile + Apart;
 		}
-		X += GroupGap - Between;
+		X += GroupGap - Apart;
 	};
 	// They work without the menu too: AAAPlayerController::BuildInputAssets. No key the player walks or acts with.
 	Group(NSLOCTEXT("AboveAmbient", "Menu_Walls", "Ground and walls"), {
 		{ EAAPieceType::Foundation, EKeys::One }, { EAAPieceType::Wall, EKeys::Two }, { EAAPieceType::DoorWall, EKeys::Three },
-		{ EAAPieceType::WallVent, EKeys::Eight }, { EAAPieceType::BrickWall, EKeys::Nine } }, FirstRow, Gap);
+		{ EAAPieceType::WallVent, EKeys::Eight }, { EAAPieceType::BrickWall, EKeys::Nine } }, 0, Gap);
 	Group(NSLOCTEXT("AboveAmbient", "Menu_Roofs", "Roofs"), {
-		{ EAAPieceType::Roof, EKeys::Four }, { EAAPieceType::RoofVent, EKeys::Zero } }, FirstRow, Gap);
+		{ EAAPieceType::Roof, EKeys::Four }, { EAAPieceType::RoofVent, EKeys::Zero } }, 0, Gap);
 	X = Left;
 	Y += HeadingHeight + FirstRow + Gap;
 	Group(NSLOCTEXT("AboveAmbient", "Menu_Machines", "Machines and store"), {
 		{ EAAPieceType::Stove, EKeys::Five }, { EAAPieceType::Bloomery, EKeys::Six }, { EAAPieceType::Kiln, EKeys::Z },
 		{ EAAPieceType::Crusher, EKeys::X }, { EAAPieceType::Press, EKeys::C }, { EAAPieceType::Assembler, EKeys::T },
-		{ EAAPieceType::Store, EKeys::G } }, SecondRow, (Inside - Columns * Tile) / (Columns - 1));
+		{ EAAPieceType::Store, EKeys::G } }, 1, (Inside - Columns * Tile) / (Columns - 1));
 	Y += HeadingHeight + SecondRow + Gap + 4.0;
-	Tiles.Add({ EAAPieceType::Count, EKeys::Seven, FBox2D(FVector2D(Left, Y), FVector2D(Left + 2.0 * Tile + Gap, Y + RemoveHeight)) });
+	Tiles.Add({ EAAPieceType::Count, EKeys::Seven, FBox2D(FVector2D(Left, Y), FVector2D(Left + FMath::Max(RemoveWidth, 2.0 * Tile + Gap), Y + RemoveHeight)), FBox2D(ForceInit), 2 });
 }
 
 const FAABuildMenuLayout::FTile* FAABuildMenuLayout::FindTile(const FVector2D& At) const
@@ -210,7 +225,7 @@ public:
 
 	virtual void Draw(FAAHudPainter& Painter, const FVector2D& Cursor) override
 	{
-		Layout = FAABuildMenuLayout(Painter.Width());
+		Layout = MeasureLayout(Painter);
 		const FBox2D& Panel = Layout.Panel;
 		const FVector2D Size = Panel.GetSize();
 		// Nearly solid: what lies behind must not show through the small print.
@@ -241,7 +256,32 @@ public:
 		}
 	}
 
+	const FAABuildMenuLayout& GetLayout() const { return Layout; }
+
 private:
+	/**
+	 * The layout with the words as they are now. As long as the menu is open its rows only get higher and never
+	 * lower again: a tile shall not move away from under the pointer because goods have come.
+	 */
+	FAABuildMenuLayout MeasureLayout(const FAAHudPainter& Painter)
+	{
+		if (!FMath::IsNearlyEqual(MeasuredWide, Painter.Width()))
+		{
+			MeasuredWide = Painter.Width();
+			WordsTall[0] = WordsTall[1] = 0.0;
+			Layout = FAABuildMenuLayout(MeasuredWide);
+		}
+		FAAHudPainter Unseen(Painter.Width() * Painter.GetScale(), Painter.Height() * Painter.GetScale());
+		for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+		{
+			if (Tile.Row < UE_ARRAY_COUNT(WordsTall))
+			{
+				WordsTall[Tile.Row] = FMath::Max(WordsTall[Tile.Row], DrawWords(Unseen, Tile, 0.0));
+			}
+		}
+		return FAABuildMenuLayout(MeasuredWide, WordsTall[0], WordsTall[1]);
+	}
+
 	/** Puts what a tile shows into the hand and closes the menu. False without a tile. */
 	bool Choose(const FAABuildMenuLayout::FTile* Tile)
 	{
@@ -298,16 +338,20 @@ private:
 
 	void DrawPiece(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile) const
 	{
-		constexpr double Margin = 12.0;
-		const double Left = Tile.Box.Min.X + Margin;
-		const double Right = Tile.Box.Max.X - Margin;
+		const double Left = Tile.Picture.Min.X;
+		const double Right = Tile.Picture.Max.X;
 		const double Top = Tile.Box.Min.Y;
-		const double Wide = Right - Left;
 		const double KeyWide = Painter.KeyCap(Left, Top + 13.0, Tile.Key.GetDisplayName(false), 19.0);
-		Painter.TextIn(Right, Top + 15.0, Wide - KeyWide - 10.0, SizeText(Tile.Type, Layout.bNarrow), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
-		double Y = Top + (Layout.bNarrow ? 136.0 : 130.0);
-		AABuildPictures::Draw(Painter, Tile.Type, FBox2D(FVector2D(Left, Top + 46.0), FVector2D(Right, Y)));
-		Y += 8.0;
+		Painter.TextIn(Right, Top + 15.0, Right - Left - KeyWide - 10.0, SizeText(Tile.Type, Layout.bNarrow), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+		AABuildPictures::Draw(Painter, Tile.Type, Tile.Picture);
+		DrawWords(Painter, Tile, Tile.Picture.Max.Y + FAABuildMenuLayout::WordsBelow);
+	}
+
+	/** What stands below the picture, from this height on. Returns where it ends. */
+	double DrawWords(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile, double Y) const
+	{
+		const double Left = Tile.Picture.Min.X;
+		const double Wide = Tile.Picture.GetSize().X;
 		Y += Painter.Paragraph(Left, Y, Wide, AABuild::DisplayName(Tile.Type), 20.0, FAAHudPainter::Ink(), true);
 		if (AABuild::IsMachine(Tile.Type) && !Layout.bNarrow)
 		{
@@ -332,12 +376,17 @@ private:
 		}
 		const FAAPayment Payment = Economy->PlanPayment(Tile.Type, PlayerPlace(*Player));
 		const FText Price = GoodsText(UAAEconomySubsystem::PriceOf(Tile.Type));
-		Y += Painter.Paragraph(Left, Y, Wide, Crates > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Menu_AfterCrates", "then {0}"), Price) : Price,
-			18.0, Crates > 0 ? FAAHudPainter::Dim() : FAAHudPainter::Ink());
-		if (!Payment.Missing.IsEmpty())
+		const FText Missing = GoodsText(Payment.Missing);
+		if (!Missing.EqualTo(Price))  // where all of it is missing it is said once
 		{
-			Painter.Paragraph(Left, Y, Wide, FText::Format(NSLOCTEXT("AboveAmbient", "Pay_Missing", "{0} missing"), GoodsText(Payment.Missing)), 18.0, FAAHudPainter::Hot());
+			Y += Painter.Paragraph(Left, Y, Wide, Crates > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Menu_AfterCrates", "then {0}"), Price) : Price,
+				18.0, Crates > 0 ? FAAHudPainter::Dim() : FAAHudPainter::Ink());
 		}
+		if (!Missing.IsEmpty())
+		{
+			Y += Painter.Paragraph(Left, Y, Wide, FText::Format(NSLOCTEXT("AboveAmbient", "Pay_Missing", "{0} missing"), Missing), 18.0, FAAHudPainter::Hot());
+		}
+		return Y;
 	}
 
 	/** What a machine gives, needs and bears: by the data, and from the cold that is outside now. */
@@ -373,7 +422,15 @@ private:
 
 	TWeakObjectPtr<AAAPlayerController> Player;
 	FAABuildMenuLayout Layout;
+	/** How high the words of the two rows have been since the menu was opened, on a screen of this width. */
+	double WordsTall[2] = { 0.0, 0.0 };
+	double MeasuredWide = 0.0;
 };
+}
+
+const FAABuildMenuLayout* AABuildMenu::GetOpenLayout(const FAAWindows& Windows)
+{
+	return Windows.IsOpen(TEXT("Build")) ? &static_cast<const AABuildMenuParts::FAABuildMenu*>(Windows.Get())->GetLayout() : nullptr;
 }
 
 TSharedRef<FAAHudWindow> AAGameWindows::MakeBuildMenu(AAAPlayerController& Player)

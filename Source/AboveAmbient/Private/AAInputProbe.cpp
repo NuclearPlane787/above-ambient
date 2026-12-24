@@ -654,7 +654,14 @@ namespace AAInputProbeParts
 				Tap(Tile.Key);
 				Look(Tile, &TookByKey, &WrongByKey);
 				Tap(EKeys::B);
-				ClickAt([Middle = Tile.Box.GetCenter()](FVector2D& Out) { Out = Middle; return true; });
+				ClickAt([this, Key = Tile.Key](FVector2D& Out)
+				{
+					// Where the open menu has it: the tiles are as high as their words.
+					const FAABuildMenuLayout* Open = AABuildMenu::GetOpenLayout(Windows());
+					const FAABuildMenuLayout::FTile* There = Open ? Open->FindTile(Key) : nullptr;
+					Out = There ? There->Box.GetCenter() : Out;
+					return There != nullptr;
+				});
 				Look(Tile, &TookByClick, &WrongByClick);
 				Tap(Tile.Key);
 				Look(Tile, &TookWithout, &WrongWithout);
