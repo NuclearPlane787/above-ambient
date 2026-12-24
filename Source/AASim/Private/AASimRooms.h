@@ -9,12 +9,20 @@ namespace AARooms
 	constexpr int32 CoordLimit = (1 << 19) - 64;
 	/** Cells or faces one call may build on: a square kilometre at 1 m cells. */
 	constexpr int64 MaxCellsPerCall = 1 << 20;
+	/** Places (FSite) that may be built on: 2 x 2 km, 16 m high, at 1 m cells. What would need more is refused: each takes 190 KiB. */
+	constexpr int32 MaxSites = 1 << 14;
+	/** Cells of one machine. */
+	constexpr int64 MaxMachineCells = 1 << 16;
 	/** Cells a room may have. What is larger is outdoors. */
 	constexpr int32 MaxRoomCells = 1 << 20;
 	/** Cells FindWayOut looks at before it gives up. */
 	constexpr int32 MaxWayCells = 1 << 20;
 	/** How far LooksOut looks. */
 	constexpr int32 SightCells = 64;
+	/** Open ground of more cells than this is no hole in a roof and no yard. */
+	constexpr int32 MaxPitCells = 1024;
+	/** How far up FindWayOut climbs out of one. */
+	constexpr int32 MaxPitDepth = 1024;
 	/** What a save may say a room's index is. */
 	constexpr int32 MaxRoomIndex = 1 << 20;
 	constexpr double GravityOnEarth = 9.81;  // m/s2
@@ -62,6 +70,8 @@ struct FAAHeatWorld::FRooms
 	int32 AddFoundation(const FAACellBox& Cells);
 	int32 RemoveFoundation(const FAACellBox& Cells);
 	int32 SetWalls(const FAACellBox& Cells, int32 Axis, int32 Type);
+	/** Whether walls on all six sides of a box can be built: all of them or none. */
+	bool CanBuildAround(const FAACellBox& Room) const;
 	int32 ClearWalls(const FAACellBox& Cells, int32 Axis);
 	/** Gives the world another table of wall types. Standing walls keep their temperature. */
 	void ChangeWallTypes(const FAAWallTable& NewTypes);
@@ -105,6 +115,7 @@ struct FAAHeatWorld::FRooms
 	int32 NumRooms();
 	const FAARoom& GetRoom(int32 Room);
 	bool FindWayOut(const FIntVector& Cell, TArray<FIntVector>& OutPath);
+	bool FindGap(const TArray<FIntVector>& Way, FIntVector& OutCell, int32& OutAxis) const;
 
 	// ---- Stepping -----------------------------------------------------------------------------
 
@@ -376,7 +387,8 @@ private:
 	// ---- Places ----
 	static uint64 CellKey(const FIntVector& Cell);
 	static bool CoordOk(const FIntVector& Cell);
-	static bool BuildBoxOk(const FAACellBox& Box);
+	/** Whether something may be built on this box: not absurd, and there is memory for its places. */
+	bool CanBuildOn(const FAACellBox& Box) const;
 	static FIntVector ToSite(const FIntVector& Cell) { return FIntVector(Cell.X >> 4, Cell.Y >> 4, Cell.Z >> 4); }
 	static int32 ToLocal(const FIntVector& Cell) { return (Cell.X & 15) | ((Cell.Y & 15) << 4) | ((Cell.Z & 15) << 8); }
 	FIntVector CellOf(const FRef& Ref) const;
@@ -427,6 +439,8 @@ private:
 	bool SeesSky(const FIntVector& Cell) const;
 	bool SeesSky(const FSite& Site, int32 Cell) const;
 	bool LooksOut(const FIntVector& Cell) const;
+	bool IsPit(const FIntVector& Cell) const;
+	bool IsBlocked(const FIntVector& From, int32 Face) const;
 	void FindRooms();
 	bool IsClosed(const FRef& Seed, uint32 Stamp, uint32 Outside);
 	void SortCells(TArray<FRef>& Cells) const;

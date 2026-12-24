@@ -639,11 +639,18 @@ public:
 	/**
 	 * Why this is no room: the shortest way from a cell outdoors, as cells that each share an open face with
 	 * the one before, from the cell itself to the first one with open sky above it. In a hut with a gap it
-	 * leads through the gap; in one without a floor, down through the ground cell and out under the wall.
+	 * leads through the gap; under a hole in the roof, up through the hole; in a hut without a floor, down through
+	 * the ground cell and out under the wall. A cell in the open is its own way out: a path of one cell.
 	 * A machine is no obstacle. False, with an empty path, if the cell is in a room or in a foundation, or if the
 	 * world has no rooms.
 	 */
 	bool FindWayOut(const FIntVector& Cell, TArray<FIntVector>& OutPath) const;
+	/**
+	 * The gap a way from FindWayOut leads through: the open face, named as a wall's is, where a piece of wall,
+	 * floor or roof is missing. (Where several are, the one the way goes through; closing it may lead to the next.)
+	 * It is the face whose neighbours in the same plane are closed. False for a way of one cell, and for cells that are no way.
+	 */
+	bool FindGap(const TArray<FIntVector>& Way, FIntVector& OutCell, EAAAxis& OutAxis) const;
 
 	// ---- Machines ----
 
@@ -666,7 +673,7 @@ public:
 	 * The index of a machine that was removed is used again (the lowest first).
 	 *
 	 * With rooms a machine must have a body (see GetBodyMaterial): a solid that does not melt. Refused as well
-	 * if a foundation or another machine is in one of its cells. Its body starts at the temperature of the air it
+	 * if a foundation or another machine is in one of its cells, or if it has more than 65,536. Its body starts at the temperature of the air it
 	 * replaces. It responds to the air around it (FAAMachine::MeanTemperature), not to its body.
 	 */
 	int32 AddMachine(const FAACellBox& Box, float WasteHeatWatts, float TWarn, float TTrip, float TReset, int32 BodyMaterial = -1);
@@ -695,6 +702,7 @@ public:
 	/**
 	 * Takes a machine away. Its cells turn back into air: of the room it stood in, at that room's mean
 	 * temperature, or of outdoors. The heat of its body leaves with it and is booked (FAAHeatBooks::FromBuilding).
+	 * (Without rooms the cells become material 0 as SetMaterial does it: at the temperature they have, and not booked.)
 	 * Its index is free again: the next AddMachine may return it. False if there is no such machine.
 	 */
 	bool RemoveMachine(int32 Index);
@@ -783,7 +791,7 @@ public:
 	/**
 	 * A number that goes up when a cell of the chunk has moved by RevisionThreshold (0.02 K) since it last
 	 * went up, when the outdoor temperature has, and when something in the chunk is built or removed. The
-	 * same number twice means that a copy made at the first is still good to 0.02 K. Works for every
+	 * same number twice means that a copy made at the first is still good to twice that, 0.04 K. Works for every
 	 * chunk, also one with nothing in it. It never goes back, not even after Init or loading a save (those raise
 	 * it), and it is not saved. Without rooms it goes up with every step in which the chunk is awake.
 	 */
