@@ -139,8 +139,8 @@ def build(k):
     for y, s in ((py - .455, -1), (py - .950, 1)): k.beam((px - AF + .02, y, .80), (px + AF - .02, y, .80), .07, "L", "paint", up=Z); [k.box((.07, .085, .028), "cast_iron", at=(px + e * .085, y + s * .030, .828), bevel=.004) for e in (-1, 1)]
     with k.moves("stream", (px, yp, .80), -Z, motion.slide(.17, CYCLE)): k.lathe([(0, .781), (.010, .783), (.014, .82), (.019, .901), (0, .901)], "steel", at=(px, yp, 0), n=10, cap=False, heat=1, frost=0, loose=True)
     # 6. the wheel's bed: a cast foot in the middle, a ring rail on ten soles
-    k.lathe([(0, 0), (.30, 0), (.30, .035), (.18, .065), (.12, .285), (0, .285)], "paint", at=C, n=22, cap=False);
-    k.lathe([(.757, .18), (.813, .18), (.800, .140), (.835, .036), (.735, .036), (.770, .140)], "steel", at=C, n=36, closed=True)
+    k.lathe([(0, 0), (.30, 0), (.30, .035), (.18, .065), (.12, .285), (0, .285)], "paint", at=C, n=16, cap=False)
+    k.lathe([(.757, .18), (.813, .18), (.800, .140), (.835, .036), (.735, .036), (.770, .140)], "steel", at=C, n=28, closed=True)
     for i in range(10):
         with k.place(C, 36 * i): k.box((.24, .13, .040), "paint", at=(.785, 0, 0), bevel=0); k.bolt((.872, 0, .040), Z, .012)
     [k.beam(C + way(36 * i + 18) * .24 + Z * .045, C + way(36 * i + 18) * .76 + Z * .045, .05, "O", "paint", wide=.08) for i in range(0, 10, 2)]
@@ -197,11 +197,15 @@ def build(k):
     for x in (1.5 - LW / 2 - .026, 1.5 + LW / 2 + .026): k.box((.040, .040, .030), "cast_iron", at=(x, 3.166, 1.105), bevel=.003)
     # 11. electricity: the switch, and pipes for the wires along the floor and up to the motors
     sw = V((.34, .36, 0)); k.switch_post(sw, -Y, "power", moves="main_switch", needle="load_needle"); k.hand("switch", (sw.x, .02, 1.40)); f, c = .035, .19
-    def wire(*p, bend=.05): k.pipe(p, .012, "steel", n=5, bend=bend)
+    def wire(*p, bend=.05, n=5):
+        """A steel pipe for wires, round its corners in three steps, but for flat ones; bend 0: with sharp ones, where nobody comes near."""
+        P = [V(q) for q in p]; k.pipe(P[:1] + [q for a, b, c in zip(P, P[1:], P[2:]) for u, v in [((a - b).normalized() * bend, (c - b).normalized() * bend)] for q in ((b + u, b + u * .5 + v * .134, b + u * .134 + v * .5, b + v) if u.dot(v) > -.8 * bend ** 2 else (b,))] + P[-1:], .012, "steel", n=n, bend=0)
     def saddle(x, y): k.box((.05, .05, .030), "cast_iron", at=(x, y, 0), bevel=0)
     mx, yb = .70, 3.74; box = lambda x, y: k.box((.11, .11, .075), "cast_iron", at=(x, y, 0), bevel=.008); wire(sw + V((.055, .03, 1.30)), sw + V((.055, .055, 1.22)), sw + V((.055, .055, f)), (sw.x + .055, C.y - .14, f), (mx, C.y - .14, f)); box(mx, C.y - .14)
-    wire((mx, C.y - .14, f), (.900, C.y - .14, f + .03), (.900, C.y - .14, .22), (.918, C.y - .09, .255), bend=0); wire((mx, C.y - .14, f), (mx, 2.78, f), (.95, 2.78, f), (.95, yb, f)); box(.95, yb); [saddle(*p) for p in ((mx, 2.05), (.95, 3.35), (1.80, yb), (2.75, yb))]
-    wire((.95, yb, f), (.60, yb, f), (.60, py + .435, f + .02), (.60, py + .435, .590), (.585, py + .33, .612), bend=0); k.box((.034, .050, .026), "cast_iron", at=(.60, py + .410, .28), bevel=0); lx = 1.5 - LW / 2 - .045; wire((.95, yb, f), (lx, yb, f), (lx, 3.635, f + .02), (lx, 3.635, up - .02), (lx - .15, 3.50, up + .06), (lx - .15, 3.42, up + .09), bend=0)
+    wire((.74, 1.468, .062), (.965, 1.468, .062), (.965, 1.468, .247), (.965, 1.545, .247), bend=.045, n=6); k.box((.044, .030, .020), "cast_iron", at=(.875, 1.468, .050), bevel=0)      # over the motor's bed and close by its side into the box on top
+    wire((mx, C.y - .14, f), (mx, 2.78, f), (.95, 2.78, f), (.95, yb, f)); box(.95, yb); [saddle(*p) for p in ((mx, 2.05), (.95, 3.35), (1.80, yb), (2.75, yb))]
+    wire((.91, yb, .047), (.685, yb, .047), (.685, py + .27, .047), (.685, py + .27, .604), (.590, py + .27, .604), bend=.045, n=6); k.box((.036, .044, .022), "cast_iron", at=(.678, py + .27, .28), bevel=0)      # up the side of the block that carries the motor
+    lx = 1.5 - LW / 2 - .045; wire((.95, yb, f), (lx, yb, f), (lx, 3.635, f + .02), (lx, 3.635, up - .02), (lx - .15, 3.50, up + .06), (lx - .15, 3.42, up + .09), bend=0)
     wire((lx, yb, f), (gx + .024, yb + .004, f), (gx + .024, yb + .004, zw + .11), (gx, yb - .10, zw + .11), bend=0); [k.box((.050, .034, .026), "cast_iron", at=(lx + .006, 3.625, z), bevel=0) for z in (.75, 1.55, 2.35, 2.95)]
     k.collide((0, 0, 0), (4, 4, 1.9)); k.collide((2.42, 2.36, 1.9), (3.46, 3.80, 2.12)); k.collide((1.0, 3.14, 1.9), (2.75, 3.66, 3.36))
     return k
