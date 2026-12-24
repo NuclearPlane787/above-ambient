@@ -25,6 +25,8 @@ struct ABOVEAMBIENT_API FAAGoods
 	void Add(const FAAGoods& Other, double Times = 1.0);
 	double Count(FName Item) const;
 	bool IsEmpty() const { return Lines.Num() == 0; }
+	/** What this list lacks of another, in the order of the other: a price against what a store has. */
+	FAAGoods Lacks(const FAAGoods& Wanted) const;
 	/** "27 bricks, 40 kg clay, 4 rods"; empty text for no goods. */
 	FText ToText() const;
 };
@@ -42,4 +44,6 @@ namespace AAGoods
 	ABOVEAMBIENT_API FText ItemName(FName Item, bool bMany = false);
 	/** "40 kg clay", "1 rod", "27 bricks". Kilograms are whole numbers from 10 up, with one digit below. */
 	ABOVEAMBIENT_API FText AmountText(FName Item, double Quantity);
+	/** "48 of 1,000 kg timber", "2 of 24 rods": what is asked, and what there is. */
+	ABOVEAMBIENT_API FText AmountOfText(FName Item, double Quantity, double There);
 }

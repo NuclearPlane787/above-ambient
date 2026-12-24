@@ -6,12 +6,51 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "AAEconomySubsystem.generated.h"
 
+class FJsonObject;
+
+/** The morning sledge has come. Its goods lie in the station's store already. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FAAOnSledge, const FAAGoods& /*Goods*/);
+
+/** How a piece would be paid for at a place. */
+struct FAAPayment
+{
+	bool bPossible = false;
+	/** The machine waits in its crate: nothing is taken from a store. */
+	bool bFromCrate = false;
+	FAAGoods Price;
+	/** The store that pays. If none can, the one that lacks least; 0 if none is within reach. */
+	int32 StoreId = 0;
+	/** What that store lacks. */
+	FAAGoods Missing;
+	/** Why it can't be paid ("27 bricks missing"); empty if it can. */
+	FText Why;
+};
+
+/** What comes back when a piece is removed. */
+struct FAARefund
+{
+	bool bPossible = false;
+	/** The machine goes back into its crate. */
+	bool bToCrate = false;
+	/** What was paid for it. Nothing for the station's own pieces, which nobody paid for. */
+	FAAGoods Paid;
+	/** What lies in it: the goods of a store, or a machine's batch and fuel. */
+	FAAGoods Inside;
+	/** The store that takes both; 0 if none is within reach. */
+	int32 StoreId = 0;
+	/** Why it can't be removed; empty if it can. */
+	FText Why;
+};
+
 /**
  * What building costs (spec 004, B4). Every piece the player places or removes goes through here:
  * UAABuildSubsystem only knows where pieces stand, not what they cost.
  *
- * Goods lie in stores. A price is paid from the nearest store within reach of the piece, or, for a
- * machine that came in a crate, with the crate. Removing gives back exactly what was paid.
+ * Goods lie in stores. A price is paid from the nearest store within reach of the piece that has all of
+ * it, never from two, or, for a machine that came in a crate, with the crate. Removing gives back exactly
+ * what was paid, and everything that was inside.
+ *
+ * The morning sledge is here too: it comes at 07:30 by the clock, looked at after every sim step.
  */
 UCLASS()
 class ABOVEAMBIENT_API UAAEconomySubsystem : public UWorldSubsystem
@@ -19,20 +58,36 @@ class ABOVEAMBIENT_API UAAEconomySubsystem : public UWorldSubsystem
 	GENERATED_BODY()
 
 public:
-	/** Metres from a store within which it serves: prices, machines' goods and fuel. */
+	/** Metres from a store within which it serves: prices, machines' goods and fuel. Middle to middle, on the ground. */
 	static constexpr double StoreReachMetres = 40.0;
+	/** The sledge comes every morning at this hour of the clock. */
+	static constexpr double SledgeHour = 7.5;
 
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
 
-	/** What a piece costs, for the whole piece (a timber wall is 16 m2). */
+	/** What a piece costs, for the whole piece (a timber wall is 16 m2). Nothing for what can't be built. */
 	static FAAGoods PriceOf(EAAPieceType Type);
+	/** False for the notice board: there is one, in the station. */
+	static bool CanBeBuilt(EAAPieceType Type) { return !PriceOf(Type).IsEmpty(); }
 
 	/** Machines waiting in their crates. */
 	int32 GetCrates(EAAPieceType Type) const;
+	/** Adds crates, or with a negative number takes them away. Only machines come in crates. */
 	void AddCrates(EAAPieceType Type, int32 Count);
 
+	/** The middle of a piece's footprint in grid metres: what distances to stores are measured from. */
+	static FVector FootprintMiddle(const FAAPiece& Piece);
 	/** The piece id of the nearest store within reach of a place (grid metres), or 0. */
 	int32 FindStore(const FVector& GridMetres) const;
+	/** The store of the field station, to which the sledge comes and which can't be removed; 0 if there is none. */
+	int32 GetStationStore() const;
+
+	/** How a piece would be paid for if the middle of its footprint were here (grid metres). Changes nothing. */
+	FAAPayment PlanPayment(EAAPieceType Type, const FVector& GridMetres) const;
+	/** What removing a piece would give back. Changes nothing. */
+	FAARefund PlanRefund(int32 PieceId) const;
 
 	/** Whether the piece could be paid for where it stands. If not, OutWhy says what is missing. */
 	bool CanAfford(const FAAPiece& Piece, FText* OutWhy = nullptr) const;
@@ -41,11 +96,38 @@ public:
 	/** Removes a piece and gives back what was paid and everything that was in it. False, with the reason, if that can't be done. */
 	bool Remove(int32 PieceId, FText* OutWhy = nullptr);
 
-	/** What the player arrives with: one of each machine in a crate, and the goods in the station's store. */
+	/**
+	 * What the player arrives with: one of each machine in a crate, and the goods in the station's store.
+	 * For the start of a new game. Only the first call counts, and none after a saved game was loaded.
+	 */
 	void GiveStartingGoods(int32 StorePieceId);
+	static FAAGoods StartingGoods();
 	/** The morning sledge: its goods, brought to the station's store at 07:30. */
 	static FAAGoods SledgeGoods();
+	/** Called when the sledge has come, with what it brought. */
+	FAAOnSledge OnSledge;
 
 private:
+	/** The stores within reach of a place, nearest first. */
+	TArray<int32> StoresNear(const FVector& GridMetres, int32 ExceptId = 0) const;
+	/** What lies inside a machine and must come back when it is removed. */
+	FAAGoods GoodsInside(int32 PieceId) const;
+
+	void HandleSimStepped(double DtSeconds);
+	/** The clock in hours since midnight before the first day. */
+	double GetClock() const;
+
+	TSharedRef<FJsonObject> Save() const;
+	static bool CheckSaved(const FJsonObject& Saved, FString& OutError);
+	void Load(const FJsonObject& Saved);
+
 	TMap<EAAPieceType, int32> Crates;
+	/** How each placed piece was paid for, by id: with goods, or from a crate. The station's pieces are in neither. */
+	TMap<int32, FAAGoods> PaidGoods;
+	TSet<int32> FromCrates;
+	bool bArrived = false;
+
+	/** Up to when the sledge has been looked after: every 07:30 before this has been served. */
+	double SledgeClock = 0.0;
+	FDelegateHandle SimSteppedHandle;
 };
