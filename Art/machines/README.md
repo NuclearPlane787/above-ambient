@@ -63,7 +63,7 @@ def build(k):
 - Loose ore, coal, slag: `k.heap` for a mound, `k.rubble(spot, rise, grid)` for a bed between slanting walls. `broken=True`: rock fresh from the rock face, ten faces a stone, for ore that lies in the open where one stands before it.
 - Shapes that grow or bend: `k.loft([ring, ring, ...], mat)`, with rings from `k.oblong(at, wide, deep, r)`: beds, hoods, tapered castings. A bar bent round corners: `k.band(points, wide, high)`. Timber: `k.balk`, `k.planks`; angle irons: `k.angle`.
 - Stones, bricks and cracks fall the same way every time, by their place: a change somewhere else doesn't move them. For chance of your own: `r = k.dice("what", at).uniform`.
-- A fire: `k.embers(spot, rise, grid)`, a bed of coals whose faces glow each in its own tone; `k.ember` is one lump, coal or iron.
+- A fire: `k.embers(spot, rise, grid)`, a bed of coals whose faces glow each in its own tone; `k.ember` is one lump, coal or iron; with `broken=True` it is sharp and angular, for coke and slag. `k.lump` is one stone broken from the rock.
 - A switch that opens when the machine is off: `k.switch_post(..., moves="main_switch", needle="load_needle")`; `opens=30` where there is little room before it (51 degrees is the usual); a needle the game sets: `k.gauge(..., name="pressure")`.
 - A window with something to see behind it stays open between its bars: `glass` is not clear.
 
@@ -78,6 +78,8 @@ def build(k):
 - A drive belt needs no `k.moves`: `k.belt_drive(a, ra, b, rb, axis, turns=60)` with axis and turns of the wheel at a; its surface runs by itself.
 - `per_minute` of two wheels on one belt goes against their radii. A crank that turns `per_minute` moves its piston, slide or jaw at the same `per_minute`; name them in each other's `mates`.
 - Every motor gets its wire: a steel pipe (`k.pipe`, radius .012) from the switch to its box.
+- `k.motor` is a smooth open motor with copper windings, as before 1930. In drafts, which play later, it gets cooling ribs by itself (`k.modern`).
+- The nameplate for pieces that may cost little, like belts: `k.mark(at, wide)`, a third of the triangles of `k.nameplate`.
 
 **Sets.** A file with several pieces that join, as the belts, has `PIECES` (each with `cells`, `build`, its own limit of `triangles`) in place of `CELLS` and `build`, and a `LAYOUT` for the pictures. Pieces join on the edge of a cell without a gap: what runs on ends exactly on the edge, and both sides have the same section there.
 

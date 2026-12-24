@@ -1,8 +1,8 @@
 """Fans, a set of three that move air: out of a hall that gets too hot, into a furnace that needs wind.
-wall_fan, 2 x 1 x 2 m, fills an opening in a wall, .3 m thick, in the middle of its cell: anchor bolts hold a frame of channel iron in the wall, and the housing of riveted sheet and angle iron is bolted to its two faces; four cast feet hold what stands on a floor. Six broad blades on the shaft of the motor draw the hall's air through the cream bell-mouth; the motor stands on a shelf in a cast ring, whose three arms end in the rim of the throat.
-Inside, where people are, a basket of rods keeps hands out; on the panel are the wire, its pipe and the switch. Outside six louvres hang on pins in cast blocks: the wind of the fan lifts them, their arms and the cream rod make them go together, and the rod's weight shuts them when the fan stands.
-roof_vent, 2 x 2 x 2 m, stands on a roof over a hole. Flange and curb of sheet keep rain and snow out, the propeller lies flat in the round throat and blows upwards; the air turns under the wide hood and leaves all round through the bird mesh.
-Six legs on the flange of the throat carry the hood, the motor hangs from its crown on a plate; under the bolted lid one gets at it, the eyes are for a crane, the step on the curb's side is for whoever climbs up there. The switch stands on a corner of the curb, a pipe takes the wire to the motor.
+wall_fan, 2 x 1 x 2 m, a disc fan of about 1915, fills an opening in a wall, .3 m thick, in the middle of its cell: anchor bolts hold a frame of channel iron in the wall; a plate towards the hall and a housing of riveted sheet and angle iron outside are bolted to its two faces; four cast feet hold what stands on a floor. On the plate sits a heavy cast ring with ribs and a round cream mouth. Eight blades of plate, riveted to the arms of a cast hub, draw the hall's air through it. Behind them the motor stands on a shelf in a cast ring, whose three arms end in the rim of the throat; before them three more cast arms carry the bearing at the end of the shaft.
+Inside, where people are, hoops and bars of flat iron, riveted where they cross, keep hands out; the wire comes in on a cast bracket, its pipe runs over the plate to the switch. Outside six louvres hang on pins in cast blocks: the wind of the fan lifts them, their arms and the cream rod make them go together, and the rod's weight shuts them when the fan stands.
+roof_vent, 2 x 2 x 2 m, stands on a roof over a hole. A curb of riveted plate and angle iron, stiffened by cast knees, keeps rain and snow out; the propeller lies flat in the riveted throat and blows upwards; the air turns under the wide hood and leaves all round through the bird mesh.
+A cast ring like the wall fan's ends the throat. Six cast brackets on its flange carry the hood, a cone of riveted plate, and the motor hangs from the crown on a plate: once the brackets are unbolted, a crane lifts it all off by the eye. The step on the curb's side is for whoever climbs up there. The switch stands on a corner of the curb, a pipe takes the wire to the motor.
 blower, 2 x 2 x 2 m, a steel plate blower for furnaces, about 1910. Air goes in at the eye, ten vanes that grow out of the hub throw it outwards, the casing grows on its way round and gathers it, and it leaves by the square mouth at the foot: past the damper, through the piece that turns square into round, into the pipe.
 The wheel hangs on the end of its shaft; two bearings on trestles carry it, between them is the pulley, and a flat belt comes up from the motor, which slides on rails to pull the belt tight. The small door in the casing is for cleaning, the dial by the lever shows the blast in the pipe."""
 FAMILY = "air"
@@ -22,63 +22,72 @@ def sq(r, z, c=.006): return [Vector((u * (r - c * (j == e)), v * (r - c * (j !=
 def rim(k, section, mat="paint", **q):
     """Rolled iron or sheet led round a square. section: pairs of (half the square's width, z), once round."""
     k.loft([sq(r, z) for r, z in section], mat, closed=True, **q)
+def stud(k, p, out, size=.0145, mat="paint"): k.lathe([(size, 0), (0, size * .66)], mat, at=p, rot=Vector(out).to_track_quat("Z", "Y").to_matrix(), n=6, cap=False, back=False)      # the head of a rivet, six triangles
 def rivets(k, r, z, out, along, sides=(0, 1, 2, 3), size=.0145, mat="paint"):
-    """Rivets on such a square, at the places `along` each side: 0 bottom, 1 right, 2 top, 3 left. out: the way they look, on the bottom side. Six triangles each."""
+    """Rivets on such a square, at the places `along` each side: 0 bottom, 1 right, 2 top, 3 left. out: the way they look, on the bottom side."""
     for i in sides:
-        with k.place((0, 0, 0), turn=90 * i): [k.lathe([(size, 0), (0, size * .74)], mat, at=(t, -r, z), rot=Vector(out).to_track_quat("Z", "Y").to_matrix(), n=6, cap=False, back=False) for t in along]
+        with k.place((0, 0, 0), turn=90 * i): [stud(k, (t, -r, z), out, size, mat) for t in along]
 
-def propeller(k, R, hub=.062, mat="trim"):
-    """Six broad blades, twisted and hollowed like spoons, on a cast spider. z looks to where the air comes from, and it turns about z. hub: half its length."""
-    def section(r, chord, thick, lift=0.0, m=5):
-        b = math.radians(50 - 29 * max(0, (r / R - .19) / .81) ** .8); out = []
-        for side in (1, -1):
-            for j in range(m): s = (2 * j / (m - 1) - 1) * side; a = turn + s * chord / 2 * math.cos(b) / r; out.append(Vector((r * math.cos(a), r * math.sin(a), s * chord / 2 * math.sin(b) + .050 * chord * (1 - s * s) + side * thick / 2 + lift)))
-        return out
-    for i in range(6):
-        turn = i * tau / 6 + .2; wide = lambda q: .50 * R * (.42 + 1.16 * q - .60 * q ** 2.2)
-        k.loft([section(R * q, wide(q) * e, .010) for q, e in ((.20, .80), (.32, 1), (.46, 1), (.60, 1), (.74, 1), (.87, .98), (.95, .86), (.985, .68), (1, .46))], mat)
-        k.loft([section(r, c, t, wide(r / R) * .05 + .011, 3) for r, c, t in ((.055, .085, .040), (R * .20, .078, .024), (R * .30, .066, .020), (R * .385, .046, .016))], "cast_iron")
-        for q in (.235, .33): p = section(R * q, .02, .0, wide(q) * .05 + .021, 3)[1]; k.rivet(p, (-.30 * math.sin(-turn), -.30 * math.cos(turn), 1), .011, "steel")
-    k.lathe([(0, -hub), (.066, -hub), (.074, -hub + .008), (.074, hub - .006), (.066, hub), (.040, hub + .004), (.036, hub + .022), (0, hub + .026)], "cast_iron", n=20, cap=False)
+def mouth(k, T, z, high, deep, ribs=16, skip=360, at=(0, 0, 0)):
+    """A cast ring round a throat of radius T. Its flange lies at height z on a plate, bolts and ribs stand in turn round its barrel; `high` above the plate it has a flat face, and inside that the round mouth in cream, whose lining goes `deep` below the plate. skip: no bolt at every so many degrees, something else stands there."""
+    W, F, L, top = T + .050, T + .165, T + .118, z + high
+    with k.place(at):
+        k.lathe([(F, z - .002), (F, z + .023), (F - .008, z + .031), (W + .014, z + .031), (W, z + .045), (W, top - .048), (W + .012, top - .036), (L, top - .036), (L, top - .009), (L - .009, top), (T + .050, top), (T + .050, top - .03), (T + .012, z - .002)], "paint", n=48, closed=True)
+        k.lathe([(T + .056, top - .012), (T + .056, top - .001), (T + .049, top + .004), (T + .034, top + .002), (T + .016, top - .013), (T + .004, top - .042), (T, top - .080), (T, z - deep), (T + .014, z - deep), (T + .016, top - .060)], "trim", n=48, closed=True)
+        for i in range(ribs):
+            with k.place((0, 0, 0), turn=360 / ribs * (i + .5)): k.casting([(W - .004, z + .026), (F - .004, z + .026), (F - .004, z + .042), (L - .010, top - .033), (W - .004, top - .033)], (0, .011, 0), (0, -.011, 0), up=Z, edge=.004)
+            if i * 360 / ribs % skip or skip == 360: k.bolt(way(360 / ribs * i, F - .036, z + .030), Z, .016)
+
+def propeller(k, R, hub=.062):
+    """Eight blades of plate, each riveted to an arm of the cast hub; their tips are round like the throat. z looks to where the air comes from, and it turns about z. hub: half its length."""
+    pitch = lambda r: math.radians(50 - 28 * max(0, (r / R - .2) / .8) ** .8); thick = lambda r: .036 - .030 * r / R; lift = lambda r: .02 * r + thick(r) / 2 + .003
+    def section(d, r, half, t, up=0.0, m=4):
+        """Across a blade or its arm at radius r. half: half the angle it covers, seen along the shaft."""
+        return [way(d + math.degrees(s * half), r, s * half * r * math.tan(pitch(r)) + .02 * r * (1 - s * s) * (up == 0) + side * t / 2 + up) for side in (1, -1) for j in range(m) for s in [(2 * j / (m - 1) - 1) * side]]
+    for i in range(8):
+        d = 45 * i + 11; k.loft([section(d, R * q, .285 * e, .010) for q, e in ((.25, .86), (.52, 1), (.955, 1), (1, .92))], "trim")
+        k.loft([section(d, r, c / 2 * math.cos(pitch(r)) / r, thick(r), lift(r), 3) for r, c in ((.070, .100), (R * .27, .078), (R * .48, .060), (R * .70, .044))], "cast_iron")
+        for q in (.33, .43, .53, .63): r = R * q; stud(k, way(d, r, lift(r) + thick(r) / 2 - .001), Z * math.cos(pitch(r)) - way(d + 90) * math.sin(pitch(r)), .0125, "steel")
+    k.lathe([(0, -hub), (.088, -hub), (.098, -hub + .010), (.098, hub - .010), (.088, hub), (.050, hub + .003), (.046, hub + .026), (0, hub + .028)], "cast_iron", n=20, cap=False)
 
 # ---- in a wall ----
 def wall_fan(k):
     with k.face((1, .5, 1), -Y):                                                                                    # x to the right, y up, z towards the hall; the wall reaches from z -.15 to .15
-        # 1. channel iron in the opening of the wall with its anchor bolts; before and behind it sheet with a flange, bolted on; its edges are angle iron, riveted
-        nine = [i * .21 for i in range(-4, 5)]; five = nine[::2]
+        # 1. channel iron in the opening of the wall with its anchor bolts; outside, sheet with a flange is bolted on, its edge is angle iron, riveted
+        nine = [i * .21 for i in range(-4, 5)]; five = nine[::2]; r, z = .945, .296
         rim(k, [(.997, -.150), (.997, -.139), (.972, -.136), (.972, .136), (.997, .139), (.997, .150), (.900, .150), (.900, -.150)])
-        for s, r, z in ((1, .935, .248), (-1, .945, .296)):
-            rim(k, [(q, s * h) for q, h in ((.992, .1495), (.992, .160), (r, .160), (r, z + .002), (r - .010, z + .002), (r - .010, .1495))])
-            rim(k, [(q, s * h) for q, h in ((r + .008, z - .036), (r + .008, z + .005), (r + .005, z + .008), (r - .040, z + .008), (r - .040, z - .001), (r - .001, z - .001), (r - .001, z - .036))])
-            rivets(k, r - .016, s * (z + .008), Z * s, nine); rivets(k, r + .008, s * (z - .015), -Y, nine, (1, 2, 3))
-            for i in (1, 2, 3):
-                with k.place((0, 0, 0), turn=90 * i): [k.bolt((t, -(r + 1.000) / 2, s * .160), Z * s, .012) for t in five]
+        rim(k, [(q, -h) for q, h in ((.992, .1495), (.992, .160), (r, .160), (r, z + .002), (r - .010, z + .002), (r - .010, .1495))])
+        rim(k, [(q, -h) for q, h in ((r + .008, z - .036), (r + .008, z + .005), (r + .005, z + .008), (r - .040, z + .008), (r - .040, z - .001), (r - .001, z - .001), (r - .001, z - .036))])
+        rivets(k, r - .016, -z - .008, -Z, nine); rivets(k, r + .008, .015 - z, -Y, nine, (1, 2, 3))
         for i in (1, 2, 3):
-            with k.place((0, 0, 0), turn=90 * i): [k.bolt((t, -.971, 0), -Y, .015) for t in (-.42, .42)]; k.box((.100, .009, .092), "paint", at=(0, -.9485, -.256), bevel=0)
-        for z in (-.07, .07): rivets(k, .972, z, -Y, (-.90, -.80, .80, .90), (1, 2, 3))
-        for z in (-.232, -.186): rivets(k, .953, z, -Y, (-.030, .030), (1, 2, 3))
-        # 2. panel with a round hole, plates in its corners, the bell-mouth
-        k.loft([square(1.868, 1.868, .236), circle(.830, .236), circle(.830, .248), square(1.868, 1.868, .248)], "paint", closed=True)
+            with k.place((0, 0, 0), turn=90 * i): [k.bolt((t, -(r + 1.000) / 2, -.160), -Z, .012) for t in five]; [k.bolt((t, -.971, 0), -Y, .015) for t in (-.42, .42)]; k.box((.100, .009, .092), "paint", at=(0, -.9485, -.256), bevel=0)
+        for q in (-.07, .07): rivets(k, .972, q, -Y, (-.90, -.80, .80, .90), (1, 2, 3))
+        for q in (-.232, -.186): rivets(k, .953, q, -Y, (-.030, .030), (1, 2, 3))
+        # 2. towards the hall a plate, flat iron riveted round its edge and bolted to the channel iron; on it the cast ring with its ribs and its round mouth
+        k.loft([square(1.98, 1.98, .1495), circle(.800, .1495), circle(.800, .1615), square(1.98, 1.98, .1615)], "paint", closed=True); rim(k, [(.994, .150), (.994, .171), (.991, .1745), (.929, .1745), (.926, .172), (.926, .1600)])
         for i in range(4):
-            with k.place((0, 0, 0), turn=90 * i): k.extrude([(.892, -.892), (.892, -.40)] + [tuple(way(-26 - 9.5 * j, .915).xy) for j in range(5)] + [(.40, -.892)], (0, 0, .246), (0, 0, .2545), "paint", up=Y, edge=0); [k.lathe([(.0145, 0), (0, .0107)], "paint", at=way(d, r, .2545), n=6, cap=False, back=False) for d, r in ((-45, 1.19), (-31, .955), (-59, .955)) if (i, d) != (1, -45)]
-        k.lathe([(.886, .243), (.886, .258), (.874, .264), (.852, .266), (.832, .256), (.816, .232), (.806, .195), (.800, .12), (.800, .0), (.814, .0), (.814, .16), (.838, .243)], "trim", n=48, closed=True)
-        # 3. basket of rods before it
-        k.lathe([(.850, .262), (.880, .262), (.880, .273), (.850, .273)], "steel", n=48, closed=True); [k.bolt(way(15 + 30 * i, .866, .272), Z, .011) for i in range(12)]
-        rise = lambda r: .420 - (r - .09) * .080
-        for i in range(12): k.pipe([way(30 * i, .06, rise(.06)), way(30 * i, .790, rise(.790)), way(30 * i, .838, .334), way(30 * i, .866, .266)], .007, "steel", n=5, bend=0)
-        for r, n in ((.22, 26), (.37, 32), (.52, 40), (.67, 46), (.81, 52)): torus(k, r, rise(r) - .011, .006, n=n, m=4)
-        k.lathe([(0, .408), (.095, .408), (.100, .413), (.100, .426), (.090, .434), (0, .438)], "paint", n=24, cap=False); [k.bolt(way(90 * i + 45, .062, .434), Z, .012, "brass") for i in range(4)]
+            with k.place((0, 0, 0), turn=90 * i): [k.bolt((t, -.960, .1740), Z, .0124) for t in (five if i else five[1:4])]
+        rivets(k, .960, .1740, Z, [t * .105 for t in range(-9, 10) if t % 4 and (abs(t) < 9)]); mouth(k, .735, .160, .185, .160)
+        # 3. three cast arms on the face of the ring carry the bearing before the propeller; between them the guard, three hoops and six bars of flat iron, riveted where they cross
+        for d in (30, 150, 270):
+            o, q = way(d), way(d + 90); k.loft([[o * u + q * w * a + Z * (h * b + e) for a, b in ((1, 0), (1, .4), (.30, .56), (.22, 1), (-.22, 1), (-.30, .56), (-1, .4), (-1, 0))] for u, w, h, e in ((.055, .066, .072, .312), (.20, .050, .066, .312), (.64, .034, .054, .312), (.735, .046, .042, .340), (.843, .056, .030, .340))], "cast_iron"); [k.bolt(o * .816 + q * e + Z * .3525, Z, .015) for e in (-.034, .034)]
+        k.lathe([(0, .296), (.068, .296), (.078, .306), (.078, .376), (.068, .386), (.048, .389), (.045, .406), (.038, .411), (0, .413)], "cast_iron", n=22, cap=False); [k.bolt(way(90 * i, .058, .3865), Z, .010) for i in range(4)]; k.oiler((0, .074, .341), Y)
+        for r, n in ((.21, 22), (.385, 34), (.56, 42)): k.lathe([(r + .016, .3145), (r + .016, .3230), (r - .016, .3230), (r - .016, .3145)], "steel", n=n, closed=True)
+        for d in (70, 110, 190, 230, 310, 350):
+            with k.place((0, 0, 0), rot=Matrix((way(d), Z, way(d - 90))).transposed()): k.band([(.196, .3265, 0), (.690, .3265, 0), (.750, .3525, 0), (.842, .3500, 0)], .009, .036, "steel", edge=0)
+            [stud(k, way(d, r, .3305), Z, .0145, "steel") for r in (.21, .385, .56)]; k.bolt(way(d, .816, .3545), Z, .0124)
         # 4. propeller; behind it the motor on its shelf in a cast ring, whose three arms end in the rim of the throat
         with k.moves("fan", (0, 0, .13), Z, motion.turn(180)):
-            with k.place((0, 0, .13)): propeller(k, .78)
+            k.rod((0, 0, .19), (0, 0, .300), .027, "steel", n=14)
+            with k.place((0, 0, .13)): propeller(k, .715)
         k.motor((0, 0, -.06), Z, r=.115, length=.23, shaft=.10, drop=.148); k.box((.30, .026, .148), "paint", at=(0, -.160, -.136), bevel=.005)
-        k.lathe([(.186, -.095), (.186, .020), (.216, .020), (.226, .010), (.226, -.085), (.216, -.095)], "paint", n=24, closed=True); k.lathe([(.798, .024), (.798, -.080), (.806, -.088), (.866, -.088), (.872, -.080), (.872, -.066), (.834, -.058), (.830, .024)], "paint", n=36, closed=True)
+        k.lathe([(.186, -.095), (.186, .020), (.216, .020), (.226, .010), (.226, -.085), (.216, -.095)], "paint", n=24, closed=True); k.lathe([(.733, .024), (.733, -.088), (.807, -.088), (.807, -.066), (.769, -.058), (.765, .024)], "paint", n=40, closed=True)
         for d in (30, 150, 270):
-            o, q = way(d), way(d + 90); k.loft([[o * u + q * w * a + Z * (h * b - .035) for a, b in ((1, .6), (.6, 1), (-.6, 1), (-1, .6), (-1, -.6), (-.6, -1), (.6, -1), (1, -.6))] for u, w, h in ((.205, .040, .055), (.30, .026, .048), (.70, .020, .038), (.81, .034, .045))], "paint"); [k.bolt(o * .845 + q * e + Z * -.088, -Z, .013) for e in (-.035, .035)]
-        # 5. the wire comes in at the upper left, its pipe is clipped to the angle iron on its way to the switch, and goes on behind the panel to the motor
-        k.box((.13, .10, .130), "cast_iron", at=(-.795, .762, .246), bevel=.010); [k.bolt((-.795 + e * .045, .762, .375), Z, .010, "brass") for e in (-1, 1)]; k.wire_port("power", (-.795, .811, .328), Y)
-        k.pipe([(-.735, .776, .305), (-.66, .776, .305), (-.60, .904, .281), (.690, .904, .281)], .012, "steel", n=8, bend=.05); [k.box((.030, .036, .042), "cast_iron", at=(x, .904, .255), bevel=.004) for x in (-.32, .32)]
-        k.pipe([(.79, .70, .275), (.79, .70, -.03), (.74, .478, -.03), (.17, .152, -.035), (.03, .150, -.05)], .012, "steel", n=8, bend=.05); [k.box((.20, .032, .030), "paint", at=(.775, y, .246), bevel=0) for y in (.655, .845)]
+            o, q = way(d), way(d + 90); k.loft([[o * u + q * w * a + Z * (h * b - .035) for a, b in ((1, .6), (.6, 1), (-.6, 1), (-1, .6), (-1, -.6), (-.6, -1), (.6, -1), (1, -.6))] for u, w, h in ((.205, .040, .055), (.30, .028, .050), (.64, .022, .040), (.75, .036, .045))], "paint"); [k.bolt(o * .782 + q * e + Z * -.088, -Z, .013) for e in (-.035, .035)]
+        # 5. the wire comes in at the upper left on a cast bracket, its pipe is clipped to the plate on its way to the switch, and goes on behind the panel to the motor
+        k.box((.13, .064, .215), "cast_iron", at=(-.795, .780, .160), bevel=.010); [k.bolt((-.795 + e * .045, .780, .374), Z, .010, "brass") for e in (-1, 1)]; k.wire_port("power", (-.795, .811, .328), Y); k.nameplate((-.800, .656, .1610), Z)
+        k.pipe([(-.735, .779, .300), (-.655, .779, .300), (-.600, .950, .207), (.570, .950, .207), (.625, .930, .272), (.680, .930, .272)], .012, "steel", n=8, bend=.05); [k.box((.030, .040, .036), "cast_iron", at=(x, .950, .1730), bevel=.004) for x in (-.32, .32)]
+        k.pipe([(.79, .70, .260), (.79, .70, -.099), (.640, .370, -.099), (.240, .139, -.106), (.020, .124, -.106), (.020, .124, -.080)], .012, "steel", n=8, bend=.05); [k.box((.25, .050, .092), "cast_iron", at=(.805, y, .160), bevel=.006) for y in (.650, .890)]
         # 6. louvres outside, curved sheets whose lips lie over each other; their pins turn in cast blocks; on the left (from the hall) the arms, the rod that joins them and its weight
         names = [f"louvre_{i + 1}" for i in range(6)]; h, r = -.222, .075; s, c = r * math.sin(math.radians(35)), r * math.cos(math.radians(35)); slat = [(.005, .030), (-.005, .030), (-.005, 0), (.008, -.09), (.020, -.18), (.026, -.250), (.044, -.276), (.050, -.268), (.036, -.243), (.030, -.178), (.018, -.088), (.005, 0)]
         for i, n in enumerate(names):
@@ -91,57 +100,65 @@ def wall_fan(k):
             k.bar((-.830, -.615 - s - .17, h - c - .007), (-.830, .885 - s + .03, h - c - .007), .042, .016, "trim", up=X, edge=0); k.rod((-.830, -.615 - s - .20, h - c - .007), (-.830, -.615 - s - .09, h - c - .007), .028, "cast_iron", n=14)
             for i in range(6): k.add([(-.8392, .885 - .30 * i - s + e * .0095, h - c - .007 + q * .0165) for q, e in ((1, -1), (1, 1), (-1, 1), (-1, -1))], [[0, 1, 2, 3]], "dark", back=False)
         for x, w in ((-.857, .166), (.903, .074)): k.box((w, 1.88, .008), "paint", at=(x, 0, -.209), bevel=0)
-        k.box((1.80, .055, .010), "paint", at=(0, -.915, -.2555), bevel=0); k.nameplate((.745, -.760, .2535), Z)
+        k.box((1.80, .055, .010), "paint", at=(0, -.915, -.2555), bevel=0)
         k.hand("switch", (.79, .70, .42), "+z")
-    k.switch_post((1.790, .228, 1.755), -Y, board=(.20, .28), post=False, wire=False, moves="switch", needle="load_needle", opens=30)
-    # 7. cast feet in front and behind, for a fan that stands on a floor
-    for x in (.27, 1.73):
-        for s, y, h in ((-1, .244, .170), (1, .804, .098)):
-            k.box((.15, .21, .022), "cast_iron", at=(x, y + s * .075, 0), bevel=.004); k.box((.13, .0255, h), "cast_iron", at=(x, y + s * .005, .002), bevel=0); k.extrude([(y + s * .014, .02), (y + s * .014, h - .012), (y + s * .165, .02)][::-s], (x - .009, 0, 0), (x + .009, 0, 0), "cast_iron", up=Z, edge=0)
-            [k.bolt((x + e * .050, y + s * .130, .022), Z, .0124) for e in (-1, 1)]; [k.bolt((x + e * .042, y + s * .017, h - .030), Y * s, .012) for e in (-1, 1)]
+    k.switch_post((1.805, .250, 1.775), -Y, post=False, wire=False, moves="switch", needle="load_needle")
+    # 7. cast feet for a fan that stands on a floor: heavy ones with ribs in front, bolted to the plate, two small ones behind
+    for x in (.19, 1.81):
+        k.box((.25, .235, .030), "cast_iron", at=(x, .2175, 0), bevel=.007); k.box((.23, .042, .235), "cast_iron", at=(x, .319, .010), bevel=.007); [k.casting([(.112, .026), (.302, .026), (.302, .228), (.268, .228), (.215, .110), (.112, .052)], (x + e - .010, 0, 0), (x + e + .010, 0, 0), "cast_iron", up=Z, edge=.004) for e in (-.055, .055)]
+        [k.bolt((x + e, .150, .029), Z, .015) for e in (-.095, .095)]; [k.bolt((x + e, .299, .195), -Y, .0124) for e in (-.092, 0, .092)]; k.bolt((x, .150, .029), Z, .015)
+        y = .804; k.box((.15, .21, .022), "cast_iron", at=(x, y + .075, 0), bevel=.004); k.box((.13, .0255, .098), "cast_iron", at=(x, y + .005, .002), bevel=0); k.extrude([(y + .165, .02), (y + .014, .086), (y + .014, .02)], (x - .009, 0, 0), (x + .009, 0, 0), "cast_iron", up=Z, edge=0)
+        [k.bolt((x + e * .050, y + .130, .022), Z, .0124) for e in (-1, 1)]; [k.bolt((x + e * .042, y + .017, .068), Y, .012) for e in (-1, 1)]
     k.collide((0, .06, 0), (2, 1, 2))
 
 # ---- on a roof ----
 def roof_vent(k):
-    c = Vector((1, 1, 0))
-    # 1. flange on the roof; curb of sheet, straps riveted over its joints, angle iron at its corners and round the edge of the deck; a step on its side
+    c = Vector((1, 1, 0)); half = lambda z: .893 - .078 * z                                                          # half: how far the curb's plates stand from the middle at height z; they lean inwards
+    # 1. flange on the roof; curb of plate with angle iron at its corners, straps over its joints and flat iron round its foot, all riveted; cast knees hold the deck, whose edge is angle iron; a step on its side
     for e in (-1, 1):
-        k.box((1.92, .12, .014), "paint", at=(1, 1 + e * .90, 0), bevel=.004); k.box((.12, 1.68, .014), "paint", at=(1 + e * .90, 1, 0), bevel=.004)
-        for t in (-.80, -.27, .27, .80): k.bolt((1 + t, 1 + e * .915, .014), Z, .015); k.bolt((1 + e * .915, 1 + t, .014), Z, .015)
+        k.box((1.97, .13, .016), "paint", at=(1, 1 + e * .92, 0), bevel=.004); k.box((.13, 1.72, .016), "paint", at=(1 + e * .92, 1, 0), bevel=.004)
+        for t in (-.80, -.27, .27, .80): k.bolt((1 + t, 1 + e * .948, .016), Z, .0124); k.bolt((1 + e * .948, 1 + t, .016), Z, .0124)
     with k.place(c):
-        k.loft([sq(.860, .004), sq(.850, .445)], "paint"); k.loft([sq(.892, .440), sq(.892, .474)], "paint"); rim(k, [(.902, .418), (.902, .479), (.899, .482), (.856, .482), (.856, .472), (.891, .472), (.891, .418)]); rivets(k, .902, .446, -Y, [i * .20 - .80 for i in range(9)]); rivets(k, .880, .482, Z, (-.80, -.60, -.40, -.22, .22, .40, .60, .80))
+        k.loft([sq(half(.004), .004), sq(half(.445), .445)], "paint"); k.loft([sq(.892, .440), sq(.892, .474)], "paint"); rim(k, [(.902, .412), (.902, .480), (.899, .4835), (.850, .4835), (.850, .472), (.890, .472), (.890, .412)]); rivets(k, .902, .444, -Y, [i * .18 - .81 for i in range(10)])
+        rim(k, [(half(.014) + .011, .012), (half(.085) + .011, .085), (half(.085) - .004, .087), (half(.014) - .004, .012)]); rivets(k, half(.052) + .011, .052, -Y, [i * .15 - .825 for i in range(12)])
         for i in range(4):
             with k.place((0, 0, 0), turn=90 * i):
-                for t in (-.42, .42): k.box((.070, .014, .425), "paint", at=(t, -.858, .010), bevel=0)
-                k.angle((.868, -.868, .012), (.859, -.859, .435), X, -Y, .060, edge=0)
-        for z in (.08, .22, .36): rivets(k, .8655, z, -Y, (-.440, -.400, .400, .440)); rivets(k, .8675 - .021 * z, z, -Y, (-.832, .832))
-    k.nameplate((1, 1 - .856, .22), wide=.28)
-    k.box((.108, .38, .016), "steel", at=(1.907, 1, .236), bevel=.004); [k.box((.012, .35, .005), "steel", at=(x, 1, .251), bevel=0) for x in (1.885, 1.910, 1.935)]
-    for y in (.85, 1.15): k.extrude([(1.852, .085), (1.862, .085), (1.950, .222), (1.950, .238), (1.852, .238)], (0, y + .006, 0), (0, y - .006, 0), "paint", up=Z, edge=0); k.box((.010, .062, .170), "paint", at=(1.861, y, .075), bevel=0); [k.lathe([(.0145, 0), (0, .0107)], "steel", at=(1.866, y + e * .019, z), rot=Matrix.Rotation(math.pi / 2, 3, "Y"), n=6, cap=False, back=False) for e in (-1, 1) for z in (.10, .20)]
-    # 2. throat with its cream lip; below it is dark
-    k.lathe([(.872, .468), (.872, .488), (.800, .494), (.766, .520), (.754, .560), (.754, .910), (.742, .910), (.742, .468)], "paint", at=c, n=48, closed=True); k.lathe([(.738, .905), (.756, .902), (.772, .906), (.788, .920), (.788, .934), (.770, .944), (.744, .938)], "trim", at=c, n=48, closed=True)
-    k.lathe([(0, .479), (.742, .479)], "dark", at=c, n=32, cap=False); [k.bolt(c + way(30 * i + 15, .838, .490), Z, .013) for i in range(12)]
-    # 3. six legs that stand on the flange of the throat, cast brackets, the mesh that keeps birds out
-    for i in range(6):
-        d = 60 * i; o, q = way(d), way(d + 90)
-        with k.place(c, turn=d - 90):                                                                               # y now points outwards
-            k.casting([(.742, .54), (.803, .605), (.803, .755), (.742, .775)], (-.032, 0, 0), (.032, 0, 0), up=Z, edge=.006); k.beam((0, .826, .492), (0, .826, 1.50), .050, "L", "paint", up=-Y); k.box((.120, .070, .012), "paint", at=(0, .830, .486), bevel=0); [k.bolt((x, .842, .498), Z, .012) for x in (-.042, .042)]; [k.bolt((.004, .851, z), Y, .012) for z in (.64, .71)]; k.box((.10, .09, .014), "paint", at=(0, .826, 1.492), rot=Matrix.Rotation(math.radians(-19), 3, "X"), bevel=.003)
-            k.bar((0, .28, 1.660), (0, .92, 1.440), .010, .045, "paint", up=(0, .33, 1)); [k.rivet((x, y, 1.481 + (.948 - y) * .3404), (0, .33, 1), .012) for x in (-.03, .03) for y in (.80, .85)]
-    n, z0, z1 = 32, .936, 1.495
-    for i in range(n):
-        for s in (-1, 1): k.pipe([c + way(360 / n * (i + s * 3.5 * j / 3), .772 + s * .004, z0 + (z1 - z0) * j / 3) for j in range(4)], .0056, "cast_iron", n=3, bend=0)
-    torus(k, .772, z1, .009, at=c, n=48, m=4)
-    # 4. hood: a wide low cone of sheet with standing seams, a riveted skirt with a rolled edge, a bolted lid on its crown with eyes for a crane
-    k.lathe([(.975, 1.345), (.984, 1.336), (.980, 1.326), (.964, 1.326), (.960, 1.440), (.940, 1.468), (.29, 1.692), (.29, 1.706), (.948, 1.482), (.974, 1.448)], "paint", at=c, n=48, closed=True)
-    for i in range(12): d = 15 + 30 * i; k.bar(c + way(d, .940, 1.490), c + way(d, .325, 1.702), .024, .024, "paint", up=way(d, .33, 1), edge=.004)
-    for i in range(24): k.rivet(c + way(15 * i + 7.5, .973, 1.405), way(15 * i + 7.5), .012)
-    k.lathe([(0, 1.660), (.335, 1.660), (.335, 1.678), (.300, 1.694), (.340, 1.694), (.340, 1.716), (.330, 1.722), (.292, 1.724), (.286, 1.775), (.262, 1.796), (0, 1.822)], "paint", at=c, n=32, cap=False); [k.bolt(c + way(45 * i + 22.5, .315, 1.721), Z, .013) for i in range(8)]
-    for e in (-1, 1): k.rod(c + X * e * .17 + Z * 1.795, c + X * e * .17 + Z * 1.830, .022, "steel", n=10); k.lathe([(.034 + .011 * math.cos(j * tau / 6), .011 * math.sin(j * tau / 6)) for j in range(6)], "steel", at=c + X * e * .17 + Z * 1.868, rot=Matrix.Rotation(math.pi / 2, 3, "X"), n=16, closed=True)
+                k.angle((half(.080) + .012, -half(.080) - .012, .080), (half(.430) + .012, -half(.430) - .012, .430), X, -Y, .085, edge=0)
+                for t in (-.40, .40): k.bar((t, -half(.080) - .005, .080), (t, -half(.430) - .005, .430), .090, .012, "paint", up=-Y, edge=0)
+                for t in (-.635, .635): k.casting([(-.965, .012), (-half(.012) + .010, .012), (-half(.42) + .010, .420), (-.888, .420), (-.888, .385), (-half(.30) - .040, .270), (-half(.13) - .044, .130), (-.965, .044)], (t - .020, 0, 0), (t + .020, 0, 0), "cast_iron", up=Z, edge=.006)
+        for z in (.140, .250, .360): rivets(k, half(z) + .011, z, -Y, (-.422, -.378, .378, .422, .035 - half(z), half(z) - .035))
+    k.nameplate((1, 1 - half(.245) + .0005, .245), (0, -1, .078), wide=.28)
+    k.box((.108, .38, .016), "steel", at=(1.918, 1, .236), bevel=.004); [k.box((.012, .35, .005), "steel", at=(1.918 + e, 1, .251), bevel=0) for e in (-.022, .003, .028)]
+    for y in (.85, 1.15): k.extrude([(1.862, .100), (1.888, .100), (1.962, .222), (1.962, .238), (1.862, .238)], (0, y + .006, 0), (0, y - .006, 0), "paint", up=Z, edge=0); k.box((.012, .062, .150), "paint", at=(1.880, y, .095), bevel=0); [stud(k, (1.8855, y + e * .020, z), X, .0145, "steel") for e in (-1, 1) for z in (.125, .210)]
+    with k.place(c):
+        # 2. throat of riveted plate, angle iron holds it on the deck; on its upper flange the cast ring with its ribs and its cream lip; below it is dark
+        T, z = .712, .810; k.lathe([(.782, .470), (.782, z + .003), (.764, z + .003), (.764, .470)], "paint", n=48, closed=True); k.lathe([(.872, .4715), (.872, .495), (.796, .498), (.793, .562), (.778, .562), (.778, .4715)], "paint", n=48, closed=True); k.lathe([(.877, z - .020), (.877, z + .001), (.778, z + .001), (.778, z - .020)], "paint", n=48, closed=True)
+        for i in range(24): stud(k, way(15 * i + 7.5, .793, .530), way(15 * i + 7.5)); stud(k, way(15 * i + 7.5, .781, z - .055), way(15 * i + 7.5))
+        for i in range(12): k.bolt(way(30 * i + 15, .838, .4955), Z, .0124)
+        for d in (30, 120, 210, 300): k.lathe([(.780, .555), (.7905, .555), (.7905, z - .015), (.780, z - .015)], "paint", n=2, a0=math.radians(d - 3.2), a1=math.radians(d + 3.2), closed=True); [stud(k, way(d + e, .790, h), way(d)) for e in (-1.7, 1.7) for h in (.60, .66, .72)]
+        mouth(k, T, z, .175, .325, ribs=18, skip=60); k.lathe([(0, .479), (.768, .479)], "dark", n=32, cap=False)
+        # 3. six cast brackets on the flange of the ring carry the hood; under each a cast knee; between ring and hood the mesh that keeps birds out
+        for i in range(6):
+            with k.place((0, 0, 0), turn=60 * i):                                                                   # x now points outwards
+                k.casting([(.832, z + .034), (.876, z + .034), (.873, .960), (.877, 1.080), (.894, 1.180), (.922, 1.265), (.952, 1.330), (.957, 1.392), (.868, 1.443), (.862, 1.330), (.842, 1.225), (.828, 1.100), (.831, .990)], (0, .025, 0), (0, -.025, 0), "cast_iron", up=Z, edge=.008)
+                k.box((.084, .150, .022), "cast_iron", at=(.834, 0, z + .029), bevel=.005); [k.bolt((.850, e * .052, z + .050), Z, .013) for e in (-1, 1)]; k.casting([(.779, .640), (.800, .640), (.872, z - .060), (.872, z - .018), (.779, z - .018)], (0, .014, 0), (0, -.014, 0), "cast_iron", up=Z, edge=.005)
+                k.bar((.28, 0, 1.782), (.92, 0, 1.387), .012, .050, "paint", up=(.6, 0, 1))
+            [k.bolt(way(60 * i + e, .9750, 1.372), way(60 * i + e), .0124) for e in (-1.7, 1.7)]
+        n, z0, z1 = 27, .978, 1.506
+        for i in range(n):
+            for s in (-1, 1): k.pipe([way(360 / n * (i + s * 3.5 * j / 3), .772 + s * .004, z0 + (z1 - z0) * j / 3) for j in range(4)], .0056, "cast_iron", n=3, bend=0)
+        # 4. hood: a steep cone of eight plates, straps riveted over their joints, a hoop of flat iron riveted round its edge, a cast crown with the eye for a crane
+        k.lathe([(.976, 1.332), (.976, 1.410), (.956, 1.410), (.956, 1.332)], "paint", n=48, closed=True); k.lathe([(.965, 1.392), (.965, 1.404), (.180, 1.8817), (.180, 1.8655), (.948, 1.392)], "paint", n=48, closed=True); slope = Vector((.815, 0, -.496)).normalized(); up = Vector((.496, 0, .815)).normalized(); top = Vector((.150, 0, 1.900))
+        for i in range(8):
+            with k.place((0, 0, 0), turn=45 * i + 22.5): k.bar(top + slope * .050 + up * .002, top + slope * .936 + up * .002, .100, .013, "paint", up=up, edge=0); [stud(k, top + slope * (.126 + .120 * j + .060 * (e > 0)) + Y * e * .028 + up * .008, up) for j in range(7) for e in (-1, 1) if j < 6 or e > 0]
+        for i in range(30): stud(k, way(12 * i + 6, .9745, 1.372), way(12 * i + 6))
+        k.lathe([(0, 1.80), (.206, 1.846), (.226, 1.853), (.226, 1.878), (.212, 1.888), (.130, 1.900), (.100, 1.925), (.066, 1.940), (0, 1.944)], "cast_iron", n=26, cap=False); [k.bolt(way(45 * i, .184, 1.891), Z, .0124) for i in range(8)]
+        k.lathe([(.029 + .011 * math.cos(j * tau / 6), .011 * math.sin(j * tau / 6)) for j in range(6)], "steel", at=(0, 0, 1.957), rot=Matrix.Rotation(math.pi / 2, 3, "X"), n=16, closed=True)
     # 5. propeller, flat in the throat; the motor hangs from the crown with its feet on a plate
     with k.face((1, 1, .895), -Z):
-        with k.moves("fan", (0, 0, 0), Z, motion.turn(160)): propeller(k, .70)
+        with k.moves("fan", (0, 0, 0), Z, motion.turn(160)): propeller(k, .692)
     with k.place(c, turn=-135):                                                                                     # y points to the corner in front on the right
-        k.motor((0, 0, 1.25), -Z, r=.14, length=.34, shaft=.21, drop=.18); k.box((.29, .026, .62), "paint", at=(0, -.192, 1.06), bevel=.005); [k.casting([(0, 0), (.11, 0), (0, -.20)], (s * .13 - .006, -.203, 1.664), (s * .13 + .006, -.203, 1.664), up=Z, edge=.002) for s in (-1, 1)]
+        k.motor((0, 0, 1.25), -Z, r=.14, length=.34, shaft=.21, drop=.18); k.box((.29, .026, .78), "paint", at=(0, -.192, 1.06), bevel=.005); [k.casting([(0, 0), (.11, 0), (0, -.24)], (s * .13 - .006, -.203, 1.838), (s * .13 + .006, -.203, 1.838), up=Z, edge=.002) for s in (-1, 1)]
         k.pipe([(0, 1.01, 1.255), (0, .19, 1.255)], .012, "steel", n=8); k.rod((0, .757, 1.255), (0, .788, 1.255), .032, "cast_iron", n=14)
         # 6. the switch on the corner of the curb, the wire on top of its post
         k.switch_post((0, 1.03, .474), Y, "power", high=.93, moves="switch", needle="load_needle", opens=30)
@@ -226,5 +243,5 @@ def blower(k):
     k.hand("switch", (.03, 1.08, 1.45), "-x"); k.hand("damper", (.70, .13, .92))
     k.collide((0, 0, 0), (2, 2, 1.9))
 
-PIECES = {"wall_fan": dict(cells=(2, 1, 2), build=wall_fan, triangles=14000, floor=False), "roof_vent": dict(cells=(2, 2, 2), build=roof_vent, triangles=14000), "blower": dict(cells=(2, 2, 2), build=blower, triangles=22000)}
+PIECES = {"wall_fan": dict(cells=(2, 1, 2), build=wall_fan, triangles=15000, floor=False), "roof_vent": dict(cells=(2, 2, 2), build=roof_vent, triangles=15000), "blower": dict(cells=(2, 2, 2), build=blower, triangles=22000)}
 LAYOUT = [("wall_fan", (0, 0, 0), 0), ("blower", (3, 0, 0), 0), ("roof_vent", (6, 0, 0), 0)]            # the blower in the middle: the picture `near` looks there

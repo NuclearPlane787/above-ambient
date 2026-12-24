@@ -17,7 +17,7 @@ Works machinery of about 1900 to 1930, looked after by people who are proud of i
 ## Shape
 - **You know it by its outline.** Two or three large shapes, one of them only this machine has. It fills its cells: at least 85 % of width and depth, and it reaches its full height.
 - **Heavy at the bottom.** It stands on feet, a skid, a plinth or a cast bed, bolted down. Weight visibly goes into the floor.
-- **Edges are round, never sharp:** bevel .012 on plates and frames, .014 to .025 on castings and stones, .004 on sheet and flat bars. Nothing thinner than 8 mm, no rod under 10 mm across.
+- **Edges are round, never sharp:** bevel .012 on plates and frames, .014 to .025 on castings, .014 to .016 on foundation stones (one size on every machine), .004 on sheet and flat bars. Nothing thinner than 8 mm, no rod under 10 mm across.
 - **Detail sits where something happens:** joints, doors, bearings, where a person puts a hand. Bolts stand where two parts are joined, in twos, fours, sixes. A third of the surface stays calm.
 - Three sizes of detail: large shapes to see at 30 m, working parts at 8 m, small things at 2 m. About 15,000 triangles all in all, lift and ports included (those cost 5,000); 25,000 if it is large or full of parts.
 - Left and right differ. A real machine has its drive on one side, its pipes on another.
@@ -77,7 +77,8 @@ Each machine was shown to somebody who didn't know it. These things came up agai
 - **What a person reads hangs before their eyes,** 1.6 m up, more on a platform. No hood, pipe or handle between.
 - **A shaft that meets a disc or a web has a boss there,** a lid has a shape that fits its hole, a foot is wider than its post.
 - **Broken stone is single stones,** no two alike, with dark gaps between them and a cone under the chute: `k.rubble`. A creased sheet reads as folded paper.
-- **The same thing looks the same on every machine.** Feet, arrow plates, switch, motor, nameplate, hopper, chain come from the kit as they are; one that is a little different is seen right beside the proper one.
+- **Machines of Eras 1 to 3 were built before 1930.** Motors are smooth and open at the ends, fans are cast and riveted. Cooling ribs, pressed sheet and wire guards belong to the drafts of later eras.
+- **The same thing looks the same on every machine.** Bricks of a wall one stands before are .17 to .21 high, railings 1.05. Feet, arrow plates, switch, motor, nameplate, hopper, chain come from the kit as they are; one that is a little different is seen right beside the proper one.
 - **No letters, and nothing that stands for them.** The nameplate carries the works' mark, gauges have strokes.
 - **The outline alone names it.** The lift is the highest thing on many machines and says nothing: let the parts the machine is known by stand clear of it, with light between.
 - **The back is a front too.** The belt comes in there, and a player walks past it.
