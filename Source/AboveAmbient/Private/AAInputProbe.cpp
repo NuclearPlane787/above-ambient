@@ -3,9 +3,16 @@
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
 #include "AAEconomySubsystem.h"
+#include "AAFastTime.h"
 #include "AAGameUserSettings.h"
+#include "AAGameViews.h"
+#include "AAGoods.h"
+#include "AAHUD.h"
 #include "AAHands.h"
+#include "AAHeatBridgeSubsystem.h"
+#include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AASaveSubsystem.h"
@@ -37,17 +44,12 @@ namespace AAInputProbeParts
 	 */
 	const TCHAR* const StillToCheck[] = {
 		TEXT("the key of a tile and a click on a tile take that piece into the hand, and no number picks a tool behind the window (AABuildMenu.cpp)"),
-		TEXT("a recipe chosen by its key and by a click, and the machine's switch, reach the bridge (AAMachineWindow.cpp)"),
-		TEXT("the store's own window opens at a store, and its goods are in it (AAMachineWindow.cpp)"),
-		TEXT("F lets go by itself when a machine stops, and has to be pressed again (AAFastTime.cpp)"),
 		TEXT("F7 brings goods, crates, the machines' orders, the clock and the player back too (AASaveSubsystem.cpp)"),
-		TEXT("the button held down lays a row (AABuildToolComponent.cpp)"),
 	};
 
-	/** Keys of the game that are coming and have no check yet: F3 shows numbers for developers. */
-	const FKey KeysStillToCheck[] = { EKeys::F3 };
-
-	constexpr double MaxProbeSeconds = 90.0;
+	constexpr double MaxProbeSeconds = 120.0;
+	/** A step that waits for something waits no longer than this. */
+	constexpr double MaxUntilSeconds = 3.0;
 	/** Frames that a key is down for a tap, and frames for the game to do what it does then. */
 	constexpr int32 TapFrames = 3;
 
@@ -96,7 +98,7 @@ namespace AAInputProbeParts
 				}
 				LastFrames = StepFrames;
 				LastSeconds = Now - StepStarted;
-				if (StepFrames < Step.Frames || LastSeconds < Step.Seconds)
+				if (StepFrames < Step.Frames || LastSeconds < Step.Seconds || (Step.Until && LastSeconds < MaxUntilSeconds && !Step.Until()))
 				{
 					return false;
 				}
@@ -126,6 +128,8 @@ namespace AAInputProbeParts
 		AAAPlayerCharacter* Avatar() const { return Player() ? Cast<AAAPlayerCharacter>(Player()->GetPawn()) : nullptr; }
 		UAABuildSubsystem* Build() const { return World.IsValid() ? World->GetSubsystem<UAABuildSubsystem>() : nullptr; }
 		UAATimeOfDaySubsystem* Clock() const { return World.IsValid() ? World->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr; }
+		UAAHeatBridgeSubsystem* Heat() const { return World->GetSubsystem<UAAHeatBridgeSubsystem>(); }
+		UAAEconomySubsystem* Economy() const { return World->GetSubsystem<UAAEconomySubsystem>(); }
 		UAABuildToolComponent* Tool() const { return Player()->GetBuildTool(); }
 		FAAWindows& Windows() const { return Player()->GetWindows(); }
 
@@ -148,6 +152,37 @@ namespace AAInputProbeParts
 
 		FString OpenWindow() const { return Windows().IsOpen() ? Windows().Get()->GetId().ToString() : FString(TEXT("none")); }
 
+		/** The words in the open window and where they stand, in units: drawn once more, by a painter that only writes down. */
+		TArray<FAAHudPainter::FMark> WordsInWindow() const
+		{
+			TArray<FAAHudPainter::FMark> Words;
+			FVector2D Pixels = FVector2D::ZeroVector;
+			if (Windows().IsOpen() && GEngine && GEngine->GameViewport)
+			{
+				GEngine->GameViewport->GetViewportSize(Pixels);
+				FAAHudPainter Painter(Pixels.X, Pixels.Y);
+				Windows().Get()->Draw(Painter, Windows().GetCursor());
+				Words = Painter.GetMarks().FilterByPredicate([](const FAAHudPainter::FMark& Mark) { return !Mark.Text.IsEmpty(); });
+			}
+			return Words;
+		}
+		bool HasWord(const FString& Word) const
+		{
+			return WordsInWindow().ContainsByPredicate([&Word](const FAAHudPainter::FMark& Mark) { return Mark.Text.Contains(Word); });
+		}
+
+		/** What a kind of goods comes to in all stores together. */
+		double InAllStores(FName Item) const
+		{
+			double Sum = 0.0;
+			for (const FAAPiece& Piece : Build()->GetPieces())
+			{
+				FAAGoods Goods;
+				Sum += Piece.Type == EAAPieceType::Store && Heat()->GetStoreGoods(Piece.Id, Goods) ? Goods.Count(Item) : 0.0;
+			}
+			return Sum;
+		}
+
 		/** Everything that stands, in an order of its own: two bases are the same if this is. */
 		FString Base() const
 		{
@@ -169,6 +204,8 @@ namespace AAInputProbeParts
 			int32 Frames = 0;
 			double Seconds = 0.0;
 			TFunction<void()> EachFrame;
+			/** And after this has come true, but not for ever: MaxUntilSeconds. */
+			TFunction<bool()> Until;
 		};
 
 		void Do(TFunction<void()> What, int32 Frames = 0, double Seconds = 0.0)
@@ -200,6 +237,46 @@ namespace AAInputProbeParts
 		{
 			EveryFrame([Counts]() { FAAFingers::MoveMouse(Counts); }, Frames);
 			Do(nullptr, TapFrames);
+		}
+
+		/** Moves the window's cursor to a place in it and clicks there, with the mouse alone. Where says no if there is no such place. */
+		void ClickAt(TFunction<bool(FVector2D& /*OutUnits*/)> Where)
+		{
+			FStep& Step = Steps.AddDefaulted_GetRef();
+			Step.Frames = 2 * TapFrames;
+			Step.EachFrame = [this, Where]()
+			{
+				// Not in every frame: first see where the last movement has brought it.
+				FVector2D To;
+				if (StepFrames % TapFrames == 1 && Where(To))
+				{
+					const FVector2D Counts = (To - Windows().GetCursor()) / FAAHands::GetCursorUnitsPerCount();
+					FAAFingers::MoveMouse(FIntPoint(FMath::RoundToInt32(FMath::Clamp(Counts.X, -2000.0, 2000.0)), FMath::RoundToInt32(FMath::Clamp(Counts.Y, -2000.0, 2000.0))));
+				}
+			};
+			Step.Until = [this, Where]()
+			{
+				FVector2D To;
+				return Where(To) && FVector2D::Distance(To, Windows().GetCursor()) < 2.0;
+			};
+			Tap(EKeys::LeftMouseButton);
+		}
+		/** Clicks on a word in the open window. Of several that are the same, on the lowest. */
+		void ClickOn(TFunction<FString()> Word)
+		{
+			ClickAt([this, Word](FVector2D& Out)
+			{
+				bool bFound = false;
+				for (const FAAHudPainter::FMark& Mark : WordsInWindow())
+				{
+					if (Mark.Text == Word() && (!bFound || Mark.Area.GetCenter().Y > Out.Y))
+					{
+						Out = Mark.Area.GetCenter();
+						bFound = true;
+					}
+				}
+				return bFound;
+			});
 		}
 
 		/** Looks at what the steps before have done, and says in OutSaw what it was. */
@@ -241,6 +318,8 @@ namespace AAInputProbeParts
 			AddTools();
 			AddWindows();
 			AddUsing();
+			AddMachineWindow();
+			AddRow();
 			AddFastTime();
 			AddSaving();
 			Go(-19.0, 9.0, FVector(-11.0, 19.0, 1.0));  // for the picture at the end
@@ -260,7 +339,7 @@ namespace AAInputProbeParts
 					++Count;
 					if (!Tried.Contains(Key))
 					{
-						(MakeArrayView(KeysStillToCheck).Contains(Key) ? NotTried : Forgotten) += TEXT(" ") + Key.ToString();
+						Forgotten += TEXT(" ") + Key.ToString();
 					}
 				}
 				Saw = Forgotten.IsEmpty() ? FString::Printf(TEXT("%d keys and buttons"), Count) : TEXT("not") + Forgotten;
@@ -373,7 +452,7 @@ namespace AAInputProbeParts
 			Do([this]()
 			{
 				PiecesBefore = Build()->GetPieces().Num();
-				World->GetSubsystem<UAAEconomySubsystem>()->AddCrates(EAAPieceType::Stove, 1);
+				Economy()->AddCrates(EAAPieceType::Stove, 1);
 			});
 			Tap(EKeys::Five);
 			Do([this]()
@@ -455,17 +534,30 @@ namespace AAInputProbeParts
 			CheckClosed(TEXT("B, then a click beside"));
 			Tap(EKeys::Q);
 
-			if (KeysOfTheGame().Contains(EKeys::H))
+			Tap(EKeys::H);
+			Do([this]() { WindowBetween = OpenWindow(); });
+			Tap(EKeys::H);
+			Check(TEXT("H, then H again"), [this](FString& Saw)
 			{
-				Tap(EKeys::H);
-				Do([this]() { WindowBetween = OpenWindow(); });
-				Tap(EKeys::H);
-				Check(TEXT("H, then H again"), [this](FString& Saw)
-				{
-					Saw = FString::Printf(TEXT("window: %s, then %s"), *WindowBetween, *OpenWindow());
-					return WindowBetween == TEXT("Keys") && !Windows().IsOpen();
-				});
-			}
+				Saw = FString::Printf(TEXT("window: %s, then %s"), *WindowBetween, *OpenWindow());
+				return WindowBetween == TEXT("Keys") && !Windows().IsOpen();
+			});
+
+			auto ShowsBox = [this]()
+			{
+				const AAAHUD* Hud = Cast<AAAHUD>(Player()->GetHUD());
+				return Hud && Hud->ShowsDeveloperBox();
+			};
+			Do([this, ShowsBox]() { bBoxBefore = ShowsBox(); });
+			Tap(EKeys::F3);
+			Do([this, ShowsBox]() { bBoxBetween = ShowsBox(); });
+			Tap(EKeys::F3);
+			Check(TEXT("F3, then F3 again"), [this, ShowsBox](FString& Saw)
+			{
+				auto Word = [](bool bOn) { return bOn ? TEXT("on") : TEXT("off"); };
+				Saw = FString::Printf(TEXT("the box for developers is %s, %s, %s"), Word(bBoxBefore), Word(bBoxBetween), Word(ShowsBox()));
+				return bBoxBetween != bBoxBefore && ShowsBox() == bBoxBefore;
+			});
 		}
 
 		/** Pieces to try E on, north of where the game begins, where nothing else stands. */
@@ -487,9 +579,10 @@ namespace AAInputProbeParts
 				DoorId = Place(EAAPieceType::DoorWall, FIntVector(-16, 14, 0), 3);     // its door: x -15 to -14
 				WallVentId = Place(EAAPieceType::WallVent, FIntVector(-12, 14, 0), 0);  // its vent: y 16 to 17, at the foot
 				RoofVentId = Place(EAAPieceType::RoofVent, FIntVector(-16, 14, 4), 0);  // its vent: x -15 to -13, y 15 to 16
-				Place(EAAPieceType::Press, FIntVector(-10, 22, 0), 0);
-				Place(EAAPieceType::Store, FIntVector(-6, 22, 0), 0);
+				PressId = Place(EAAPieceType::Press, FIntVector(-10, 22, 0), 0);
+				StoreId = Place(EAAPieceType::Store, FIntVector(-6, 22, 0), 0);
 				Place(EAAPieceType::Board, FIntVector(-2, 22, 0), 0);
+				Heat()->PutGoods(StoreId, { { TEXT("timber"), 777.0 }, { TEXT("coil"), 3.0 } });
 			}, 2);
 			Check(TEXT("Pieces to try E on"), [this](FString& Saw)
 			{
@@ -518,21 +611,121 @@ namespace AAInputProbeParts
 			TryOpening(TEXT("E, then E again, at a wall's vent"), &WallVentId, -9.0, 16.5, FVector(-12.0, 16.5, 0.5));
 			TryOpening(TEXT("E, then E again, below a roof's vent"), &RoofVentId, -14.0, 17.0, FVector(-14.0, 15.5, 4.1));
 
-			auto TryWindow = [this](const TCHAR* Name, FName Window, double X, const FVector& LookAt)
+			// Which window it is, and words that must be in it.
+			auto TryWindow = [this](const TCHAR* Name, FName Window, double X, const FVector& LookAt, const TArray<FString>& Words)
 			{
 				Go(X, 19.5, LookAt);
 				Tap(EKeys::E);
-				Do([this]() { WindowBetween = OpenWindow(); });
+				Do([this, Words]()
+				{
+					WindowBetween = OpenWindow();
+					WordsBetween.Reset();
+					for (const FString& Word : Words)
+					{
+						WordsBetween += FString::Printf(TEXT("%s '%s'"), HasWord(Word) ? TEXT(", with") : TEXT(", WITHOUT"), *Word);
+					}
+				});
 				Tap(EKeys::E);
 				Check(Name, [this, Window](FString& Saw)
 				{
-					Saw = FString::Printf(TEXT("window: %s, then %s"), *WindowBetween, *OpenWindow());
-					return WindowBetween == Window.ToString() && !Windows().IsOpen();
+					Saw = FString::Printf(TEXT("window: %s%s, then %s"), *WindowBetween, *WordsBetween, *OpenWindow());
+					return WindowBetween == Window.ToString() && !WordsBetween.Contains(TEXT("WITHOUT"), ESearchCase::CaseSensitive) && !Windows().IsOpen();
 				});
 			};
-			TryWindow(TEXT("E, then E again, at a press"), TEXT("Machine"), -9.0, FVector(-9.0, 23.0, 1.2));
-			TryWindow(TEXT("E, then E again, at a store"), TEXT("Machine"), -5.0, FVector(-5.0, 23.0, 1.2));
-			TryWindow(TEXT("E, then E again, at the board"), TEXT("Board"), -1.5, FVector(-1.5, 22.5, 1.4));
+			const FString Coils = AAGoods::ItemName(TEXT("coil"), /*bMany*/ true).ToString();
+			TryWindow(TEXT("E, then E again, at a press"), TEXT("Machine"), -9.0, FVector(-9.0, 23.0, 1.2), { AABuild::DisplayName(EAAPieceType::Press).ToString() });
+			TryWindow(TEXT("E, then E again, at a store"), TEXT("Machine"), -5.0, FVector(-5.0, 23.0, 1.2), { AABuild::DisplayName(EAAPieceType::Store).ToString(), Coils, TEXT("777") });
+			TryWindow(TEXT("E, then E again, at the board"), TEXT("Board"), -1.5, FVector(-1.5, 22.5, 1.4), {});
+		}
+
+		/** What a machine is told to make, by key and by click, and its switch. */
+		void AddMachineWindow()
+		{
+			auto Look = [this]()
+			{
+				FAAMachineView View;
+				Heat()->GetMachineView(PressId, View);
+				return View;
+			};
+			Go(-9.0, 19.5, FVector(-9.0, 23.0, 1.2));
+			Tap(EKeys::E);
+			Do([this, Look]()
+			{
+				AAPanels::FMachineScene Scene;
+				AAPanels::GatherMachine(*World, PressId, Scene);
+				Choices = AAPanels::ChoicesOf(Scene);
+				ToldBefore = Look().Recipes;
+			});
+			auto CheckTold = [this, Look](const TCHAR* Name, int32 Row)
+			{
+				Check(Name, [this, Look, Row](FString& Saw)
+				{
+					if (!Choices.IsValidIndex(1))
+					{
+						Saw = TEXT("the window has no two rows");
+						return false;
+					}
+					const TArray<FName> Told = Look().Recipes;
+					Saw = FString::Printf(TEXT("row %d is '%s'; the press was to make: %s; now: %s; in the hand: tool %d"), Row + 1, *Choices[Row].Name.ToString(),
+						*Listed(ToldBefore), *Listed(Told), Tool()->GetSlot());
+					const bool bNew = Told != ToldBefore;
+					ToldBefore = Told;
+					return bNew && Told == Choices[Row].Recipes && Tool()->GetSlot() == 0 && Windows().IsOpen(TEXT("Machine"));
+				});
+			};
+			Tap(EKeys::Two);
+			CheckTold(TEXT("2 in a press's window"), 1);
+			ClickOn([this]() { return Choices.Num() > 0 ? Choices[0].Name.ToString() : FString(); });
+			CheckTold(TEXT("A click on its first row"), 0);
+
+			Do([this, Look]() { bOnBefore = Look().bOn; });
+			Tap(EKeys::X);
+			Do([this, Look]() { bOnBetween = Look().bOn; });
+			ClickOn([this]() { return NSLOCTEXT("AboveAmbient", "Switch_Off", "Off").ToString(); });
+			Check(TEXT("X there, then a click on the switch"), [this, Look](FString& Saw)
+			{
+				auto Word = [](bool bOn) { return bOn ? TEXT("on") : TEXT("off"); };
+				Saw = FString::Printf(TEXT("the press is %s, %s, %s"), Word(bOnBefore), Word(bOnBetween), Word(Look().bOn));
+				return bOnBefore && !bOnBetween && Look().bOn;
+			});
+			Tap(EKeys::Q);
+		}
+		static FString Listed(const TArray<FName>& Names)
+		{
+			return Names.Num() > 0 ? FString::JoinBy(Names, TEXT(", "), [](const FName& Name) { return Name.ToString(); }) : FString(TEXT("nothing"));
+		}
+
+		/** Three foundations in one go: the button held down while the view turns. */
+		void AddRow()
+		{
+			Go(-30.0, 8.0, FVector(-25.0, 13.0, 0.0));
+			Do([this]() { PiecesBefore = Build()->GetPieces().Num(); TimberBefore = InAllStores(TEXT("timber")); });
+			Tap(EKeys::One);
+			Tried.AddUnique(EKeys::LeftMouseButton);
+			Do([this]() { Fingers.Press({ EKeys::LeftMouseButton }); }, TapFrames, 0.3);
+			// From 5 m to the left of straight ahead to 3 m to the right of it, 5 m away.
+			const int32 Counts = FMath::RoundToInt32(FMath::RadiansToDegrees(FMath::Atan2(5.0, 5.0) + FMath::Atan2(3.0, 5.0)) / 90.0 * FAAHands::GetCountsPerQuarterTurn());
+			EveryFrame([Counts]() { FAAFingers::MoveMouse(FIntPoint(Counts / 20, 0)); }, 20);
+			Do([this]() { PiecesBetween = Build()->GetPieces().Num(); Planned = Tool()->GetRow().Num(); }, TapFrames);
+			Do([this]() { Fingers.Release({ EKeys::LeftMouseButton }); }, 2 * TapFrames);
+			Check(TEXT("1, and the button held while the view turns"), [this](FString& Saw)
+			{
+				const int32 Pieces = Build()->GetPieces().Num();
+				const double Paid = TimberBefore - InAllStores(TEXT("timber"));
+				const double Price = UAAEconomySubsystem::PriceOf(EAAPieceType::Foundation).Count(TEXT("timber"));
+				FString Row;
+				bool bStraight = true;
+				for (int32 Index = PiecesBefore; Index < Pieces; ++Index)
+				{
+					// Each to the right of the one before, which is against X the way the player looks here.
+					const FAAPiece& Piece = Build()->GetPieces()[Index];
+					Row += FString::Printf(TEXT(" (%d, %d)"), Piece.Origin.X, Piece.Origin.Y);
+					bStraight &= Piece.Type == EAAPieceType::Foundation && Piece.Origin == Build()->GetPieces()[PiecesBefore].Origin - FIntVector((Index - PiecesBefore) * AABuild::FoundationSize, 0, 0);
+				}
+				Saw = FString::Printf(TEXT("%d stood when it went down, %d more were shown, %d were built:%s; %.0f kg timber paid"), PiecesBetween - PiecesBefore, Planned, Pieces - PiecesBefore, *Row, Paid);
+				return PiecesBetween == PiecesBefore + 1 && Planned >= 2 && Pieces == PiecesBefore + 1 + Planned && bStraight && FMath::IsNearlyEqual(Paid, Price * (1 + Planned), 0.01);
+			});
+			Tap(EKeys::Q);
 		}
 
 		void AddFastTime()
@@ -555,6 +748,31 @@ namespace AAInputProbeParts
 				Saw = FString::Printf(TEXT("speed %.0f while held, then %.0f; the clock went %.0f, %.0f, %.0f s a second"), SpeedFast, Speed, ClockBefore, ClockFast, ClockAfter);
 				return SpeedFast > 1.0 && Speed == 1.0 && ClockFast > ClockBefore * 2.0 && ClockAfter < ClockBefore * 1.5;
 			});
+
+			// A made-up press that works, and that the cold stops while the key is down.
+			Do([this]()
+			{
+				bPressWorks = true;
+				Player()->GetFastTime()->SetMachineSource([this](TArray<FAAMachineView>& Out)
+				{
+					FAAMachineView& View = Out.AddDefaulted_GetRef();
+					View.PieceId = PressId;
+					View.Type = EAAPieceType::Press;
+					View.Work = bPressWorks ? EAAWork::Working : EAAWork::TooCold;
+				});
+				Fingers.Press({ EKeys::F });
+			}, 1, 1.3);
+			Do([this]() { SpeedFast = Clock()->GetGameSpeed(); bPressWorks = false; }, TapFrames, 0.4);
+			Do([this]() { SpeedStopped = Clock()->GetGameSpeed(); Said = Player()->GetNotice(); Fingers.Release({ EKeys::F }); }, TapFrames);
+			Do([this]() { Fingers.Press({ EKeys::F }); }, 1, 1.3);
+			Do([this]() { SpeedAgain = Clock()->GetGameSpeed(); Fingers.Release({ EKeys::F }); }, TapFrames);
+			Check(TEXT("F while a machine stops, then F again"), [this](FString& Saw)
+			{
+				const double Speed = Clock()->GetGameSpeed();
+				Saw = FString::Printf(TEXT("speed %.0f, %.0f with the key still down ('%s'), %.0f once pressed again, then %.0f"), SpeedFast, SpeedStopped, *Said, SpeedAgain, Speed);
+				return SpeedFast > 1.0 && SpeedStopped == 1.0 && !Said.IsEmpty() && SpeedAgain > 1.0 && Speed == 1.0;
+			});
+			Do([this]() { Player()->GetFastTime()->SetMachineSource(nullptr); });
 		}
 
 		void AddSaving()
@@ -616,10 +834,6 @@ namespace AAInputProbeParts
 			for (const TCHAR* Text : StillToCheck)
 			{
 				Missing.Add(MakeShared<FJsonValueString>(Text));
-			}
-			if (!NotTried.IsEmpty())
-			{
-				Missing.Add(MakeShared<FJsonValueString>(TEXT("keys of the game without a check:") + NotTried));
 			}
 			Root->SetBoolField(TEXT("ok"), bOk);
 			Root->SetStringField(TEXT("problem"), Problem);
@@ -689,7 +903,21 @@ namespace AAInputProbeParts
 		double SpeedFast = 0.0;
 		FString BaseSaved;
 		FString BaseChanged;
-		FString NotTried;
+		int32 PressId = 0;
+		int32 StoreId = 0;
+		FString WordsBetween;
+		TArray<AAPanels::FChoice> Choices;
+		TArray<FName> ToldBefore;
+		bool bOnBefore = false;
+		bool bOnBetween = false;
+		bool bBoxBefore = false;
+		bool bBoxBetween = false;
+		double TimberBefore = 0.0;
+		int32 Planned = 0;
+		bool bPressWorks = false;
+		double SpeedStopped = 0.0;
+		double SpeedAgain = 0.0;
+		FString Said;
 
 		/** Metres; the middle of a cell on the snow. */
 		const FVector StoveSpot = FVector(-22.5, 1.5, 0.0);
