@@ -198,6 +198,7 @@ void UAAHeatBridgeSubsystem::StepOnce(float Dt)
 	Stats.LastStepMs = Ms;
 	Stats.MaxStepMs = FMath::Max(Stats.MaxStepMs, Ms);
 	TotalStepMs += Ms;
+	OnSimStepped.Broadcast(Dt);
 }
 
 int32 UAAHeatBridgeSubsystem::AdvanceSim(double SimSeconds, bool bAdvanceClock, int32 MaxSteps, double MaxWallSeconds)
@@ -662,6 +663,208 @@ void UAAHeatBridgeSubsystem::CopyLayerKelvin(int32 GridZ, TArray<float>& Out) co
 		Sim->Heat.CopySlice(GridZ + SimOffset.Z, 0, 0, BoxCellsX, BoxCellsY, Out);
 	}
 }
+
+// ---- STUBS (lead, spec 004): the B3 agent fills these in when the sim has rooms, fires and stores ----
+
+bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) const
+{
+	double Celsius = 0.0;
+	double Speed = 0.0;
+	bool bRunning = false;
+	if (!GetMachineState(PieceId, Celsius, bRunning, Speed))
+	{
+		return false;
+	}
+	Out = FAAMachineView();
+	Out.PieceId = PieceId;
+	Out.FeltCelsius = Out.BodyCelsius = Celsius;
+	Out.Speed = Speed;
+	if (const TArray<FName>* List = StandInRecipes.Find(PieceId))
+	{
+		Out.Recipes = *List;
+	}
+	Out.bOn = !StandInOff.Contains(PieceId);
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool /*bWithWayOut*/) const
+{
+	Out = FAARoomView();
+	Out.Celsius = GetCelsiusAt(WorldCm);
+	return bReady;
+}
+
+TArray<FAARecipeView> UAAHeatBridgeSubsystem::GetRecipesFor(EAAPieceType Type) const
+{
+	static const TMap<EAAPieceType, FString> Buildings = {
+		{ EAAPieceType::Kiln, TEXT("kiln") }, { EAAPieceType::Bloomery, TEXT("shaft_furnace") }, { EAAPieceType::Crusher, TEXT("crusher") },
+		{ EAAPieceType::Press, TEXT("press") }, { EAAPieceType::Assembler, TEXT("assembler") } };
+	static const TMap<FName, FText> Names = {
+		{ TEXT("charcoal"), NSLOCTEXT("AboveAmbient", "Recipe_charcoal", "Charcoal") },
+		{ TEXT("bricks"), NSLOCTEXT("AboveAmbient", "Recipe_bricks", "Bricks") },
+		{ TEXT("quicklime"), NSLOCTEXT("AboveAmbient", "Recipe_quicklime", "Quicklime") },
+		{ TEXT("crushed_ore"), NSLOCTEXT("AboveAmbient", "Recipe_crushed_ore", "Crushed ore") },
+		{ TEXT("iron_bloom"), NSLOCTEXT("AboveAmbient", "Recipe_iron_bloom", "Iron bloom") },
+		{ TEXT("wrought_iron"), NSLOCTEXT("AboveAmbient", "Recipe_wrought_iron", "Iron bars") },
+		{ TEXT("iron_plate_and_rod"), NSLOCTEXT("AboveAmbient", "Recipe_iron_plate_and_rod", "Plates and rods") },
+		{ TEXT("annealed_copper"), NSLOCTEXT("AboveAmbient", "Recipe_annealed_copper", "Soft copper") },
+		{ TEXT("copper_wire"), NSLOCTEXT("AboveAmbient", "Recipe_copper_wire", "Copper wire") },
+		{ TEXT("frame"), NSLOCTEXT("AboveAmbient", "Recipe_frame", "Frame") },
+		{ TEXT("coil"), NSLOCTEXT("AboveAmbient", "Recipe_coil", "Coil") } };
+
+	TArray<FAARecipeView> Result;
+	const FString* Building = Buildings.Find(Type);
+	FAAComponentTable Components;
+	FAAItemTable Items;
+	FAABuildingTable BuildingTable;
+	FAARecipeTable Recipes;
+	FString Error;
+	if (Building == nullptr || !Components.LoadDefault(Error) || !Items.LoadDefault(Components, Error) || !BuildingTable.LoadDefault(Error)
+		|| !Recipes.LoadDefault(Components, Items, BuildingTable, Error))
+	{
+		return Result;
+	}
+	for (int32 Index = 0; Index < Recipes.Num(); ++Index)
+	{
+		const FAARecipe& Recipe = Recipes[Index];
+		if (BuildingTable[Recipe.Building].Name != *Building)
+		{
+			continue;
+		}
+		FAARecipeView View;
+		View.Id = *Recipe.Name;
+		const FText* Name = Names.Find(View.Id);
+		View.Name = Name ? *Name : FText::FromString(Recipe.Name);
+		for (const FAARecipeInput& Input : Recipe.Inputs)
+		{
+			View.In.Add(*Items[Input.Item].Name, Input.Amount);
+		}
+		for (const FAARecipeOutput& Output : Recipe.Outputs)
+		{
+			View.Out.Add(*Items[Output.Item].Name, Output.Amount);
+		}
+		View.BatchSeconds = Recipe.BatchSeconds;
+		Result.Add(View);
+	}
+	return Result;
+}
+
+bool UAAHeatBridgeSubsystem::SetRecipes(int32 PieceId, const TArray<FName>& Recipes)
+{
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
+	if (Piece == nullptr || !AABuild::IsMachine(Piece->Type))
+	{
+		return false;
+	}
+	const TArray<FAARecipeView> Possible = GetRecipesFor(Piece->Type);
+	for (const FName Id : Recipes)
+	{
+		if (!Possible.ContainsByPredicate([Id](const FAARecipeView& View) { return View.Id == Id; }))
+		{
+			return false;
+		}
+	}
+	StandInRecipes.Add(PieceId, Recipes);
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::SetMachineOn(int32 PieceId, bool bOn)
+{
+	if (bOn)
+	{
+		StandInOff.Remove(PieceId);
+	}
+	else
+	{
+		StandInOff.Add(PieceId);
+	}
+	return true;
+}
+
+namespace
+{
+	bool IsStorePiece(const UWorld* World, int32 PieceId)
+	{
+		const UAABuildSubsystem* Build = World ? World->GetSubsystem<UAABuildSubsystem>() : nullptr;
+		const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
+		return Piece && Piece->Type == EAAPieceType::Store;
+	}
+
+	bool AreKnownAndPositive(const FAAGoods& Goods)
+	{
+		for (const FAAGoodsLine& Line : Goods.Lines)
+		{
+			if (!AAGoods::AllItems().Contains(Line.Item) || !(Line.Quantity > 0.0) || !FMath::IsFinite(Line.Quantity))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
+bool UAAHeatBridgeSubsystem::GetStoreGoods(int32 StorePieceId, FAAGoods& Out) const
+{
+	Out = FAAGoods();
+	if (!IsStorePiece(GetWorld(), StorePieceId))
+	{
+		return false;
+	}
+	if (const FAAGoods* Goods = StandInStores.Find(StorePieceId))
+	{
+		Out = *Goods;
+	}
+	return true;
+}
+
+double UAAHeatBridgeSubsystem::CountGoods(int32 StorePieceId, FName Item) const
+{
+	const FAAGoods* Goods = StandInStores.Find(StorePieceId);
+	return Goods ? Goods->Count(Item) : 0.0;
+}
+
+bool UAAHeatBridgeSubsystem::PutGoods(int32 StorePieceId, const FAAGoods& Goods)
+{
+	if (!IsStorePiece(GetWorld(), StorePieceId) || !AreKnownAndPositive(Goods))
+	{
+		return false;
+	}
+	StandInStores.FindOrAdd(StorePieceId).Add(Goods);
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::TakeGoods(int32 StorePieceId, const FAAGoods& Goods)
+{
+	if (!IsStorePiece(GetWorld(), StorePieceId) || !AreKnownAndPositive(Goods))
+	{
+		return false;
+	}
+	for (const FAAGoodsLine& Line : Goods.Lines)
+	{
+		if (CountGoods(StorePieceId, Line.Item) < Line.Quantity - AAGoods::Tolerance)
+		{
+			return false;
+		}
+	}
+	StandInStores.FindOrAdd(StorePieceId).Add(Goods, -1.0);
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::MoveAllGoods(int32 FromStorePieceId, int32 ToStorePieceId)
+{
+	if (FromStorePieceId == ToStorePieceId || !IsStorePiece(GetWorld(), FromStorePieceId) || !IsStorePiece(GetWorld(), ToStorePieceId))
+	{
+		return false;
+	}
+	FAAGoods Goods;
+	StandInStores.RemoveAndCopyValue(FromStorePieceId, Goods);
+	StandInStores.FindOrAdd(ToStorePieceId).Add(Goods);
+	return true;
+}
+
+double UAAHeatBridgeSubsystem::GetMadeSoFar(FName /*Item*/) const { return 0.0; }
+bool UAAHeatBridgeSubsystem::IsIronBeingMade() const { return false; }
 
 FAAHeatBridgeStats UAAHeatBridgeSubsystem::GetStats() const
 {

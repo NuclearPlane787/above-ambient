@@ -1,10 +1,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AAHudWindow.h"
 #include "GameFramework/PlayerController.h"
 #include "AAPlayerController.generated.h"
 
 class UAABuildToolComponent;
+class UAAFastTimeComponent;
 class UAAThermalVisorComponent;
 class UInputAction;
 class UInputMappingContext;
@@ -19,11 +21,16 @@ struct FKey;
  *   W A S D      move            mouse        look
  *   Left Shift   sprint          Space        jump
  *   1 to 7       build menu: foundation, wall, wall with door, roof, stove, bloomery, remove
+ *   B            build menu, with every piece and machine
  *   Left mouse   place or remove R            rotate the piece
- *   Q            put the tool away
- *   E            open or close the door under the crosshair
+ *   Q            put the tool away, or close a window
+ *   E            open or shut the door or vent under the crosshair; look at a machine, a store or the board
+ *   F (hold)     time runs faster
+ *   Escape       close a window
  *   V            thermal visor on and off
  *   F6           save the placed pieces       F7   load them again
+ *
+ * While a window is open the mouse moves its cursor, and keys go to the window first.
  */
 UCLASS()
 class ABOVEAMBIENT_API AAAPlayerController : public APlayerController
@@ -38,6 +45,16 @@ public:
 
 	UAABuildToolComponent* GetBuildTool() const { return BuildTool; }
 	UAAThermalVisorComponent* GetVisor() const { return Visor; }
+	UAAFastTimeComponent* GetFastTime() const { return FastTime; }
+
+	/** The windows over the game and their cursor. */
+	FAAWindows& GetWindows() { return Windows; }
+	/** B: opens the build menu, or closes it. */
+	void ToggleBuildMenu();
+	/** E: does what the thing under the crosshair is for. False if there is nothing to do. */
+	bool Interact();
+
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
 
 	/** F6: writes the placed pieces to the quick-save file. Returns false and says why in the notice if it fails. */
 	bool QuickSave();
@@ -71,17 +88,24 @@ private:
 	void OnPutAway(const FInputActionValue& Value);
 	void OnInteract(const FInputActionValue& Value);
 	void OnVisor(const FInputActionValue& Value);
+	void OnBuildMenu(const FInputActionValue& Value);
+	void OnFastStarted(const FInputActionValue& Value);
+	void OnFastCompleted(const FInputActionValue& Value);
 	void OnQuickSave(const FInputActionValue& Value);
 	void OnQuickLoad(const FInputActionValue& Value);
 
 	FString Notice;
 	double NoticeRealSeconds = 0.0;
+	FAAWindows Windows;
 
 	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
 	TObjectPtr<UAABuildToolComponent> BuildTool;
 
 	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
 	TObjectPtr<UAAThermalVisorComponent> Visor;
+
+	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
+	TObjectPtr<UAAFastTimeComponent> FastTime;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> MappingContext;
@@ -116,6 +140,12 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> VisorAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> BuildMenuAction;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputAction> FastAction;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputAction> QuickSaveAction;

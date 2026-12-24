@@ -98,7 +98,7 @@ int32 UAABuildSubsystem::PlacePiece(const FAAPiece& Piece, FString* OutReason)
 	FAAPiece Placed = Piece;
 	Placed.Id = NextId++;
 	Placed.Rotation &= 3;
-	if (Placed.Type != EAAPieceType::DoorWall)
+	if (!AABuild::HasOpening(Placed.Type))
 	{
 		Placed.bDoorOpen = false;
 	}
@@ -138,7 +138,7 @@ void UAABuildSubsystem::RemoveAllPieces()
 bool UAABuildSubsystem::SetDoorOpen(int32 Id, bool bOpen)
 {
 	FAAPiece* Piece = Pieces.FindByPredicate([Id](const FAAPiece& Candidate) { return Candidate.Id == Id; });
-	if (Piece == nullptr || Piece->Type != EAAPieceType::DoorWall)
+	if (Piece == nullptr || !AABuild::HasOpening(Piece->Type))
 	{
 		return false;
 	}
@@ -183,10 +183,10 @@ int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDi
 	for (const FAAPiece& Piece : Pieces)
 	{
 		AABuild::GetParts(Piece, Parts);
-		if (bDoorwaysCount && Piece.Type == EAAPieceType::DoorWall)
+		if (bDoorwaysCount && AABuild::HasOpening(Piece.Type))
 		{
-			// The doorway itself, as one more box.
-			const FAAGridBox Door = AABuild::GetDoorCells(Piece);
+			// The doorway or the hole of the vent itself, as one more box.
+			const FAAGridBox Door = AABuild::GetOpeningCells(Piece);
 			FAAPiecePart Doorway;
 			Doorway.Min = FVector(Door.Min);
 			Doorway.Max = FVector(Door.Max);
@@ -472,7 +472,7 @@ bool UAABuildSubsystem::LoadPiecesFromString(const FString& Text, FString& OutEr
 			return false;
 		}
 		Piece.Rotation = static_cast<uint8>(Rotation);
-		Piece.bDoorOpen = bDoorOpen && Piece.Type == EAAPieceType::DoorWall;
+		Piece.bDoorOpen = bDoorOpen && AABuild::HasOpening(Piece.Type);
 		Loaded.Add(Piece);
 	}
 

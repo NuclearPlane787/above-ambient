@@ -3,10 +3,14 @@
 #include "CoreMinimal.h"
 #include "AABuildSubsystem.h"
 #include "AABuildTypes.h"
+#include "AAGameViews.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "AAHeatBridgeSubsystem.generated.h"
 
 class FAASimWorld;
+
+/** Called right after every sim step, with the step's length in seconds of sim time. The clock has already moved on. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FAAOnSimStepped, double /*DtSeconds*/);
 
 /** Numbers about the sim's stepping, for the HUD and the report. Wall-clock milliseconds. */
 struct FAAHeatBridgeStats
@@ -122,6 +126,37 @@ public:
 	 */
 	void CopyLayerKelvin(int32 GridZ, TArray<float>& Out) const;
 
+	// ---- Machines, rooms, goods (spec 004). Piece ids are those of UAABuildSubsystem. ----
+
+	/** Everything the game shows about a placed machine. False if the piece is none. */
+	bool GetMachineView(int32 PieceId, FAAMachineView& Out) const;
+	/** The room, or the open air, at a place (world centimetres). bWithWayOut: also look for the gap if it is under an open roof (slower). */
+	bool GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut = false) const;
+
+	/** Every recipe a kind of machine can do, in the order of Data/recipes.json. */
+	TArray<FAARecipeView> GetRecipesFor(EAAPieceType Type) const;
+	/** What a machine is to make: the first in the list whose goods are there. A batch in hand of another recipe is given back. */
+	bool SetRecipes(int32 PieceId, const TArray<FName>& Recipes);
+	/** Switches a machine on or off; a stove burns while it is on. */
+	bool SetMachineOn(int32 PieceId, bool bOn);
+
+	/** What lies in a store. False if the piece is no store. */
+	bool GetStoreGoods(int32 StorePieceId, FAAGoods& Out) const;
+	double CountGoods(int32 StorePieceId, FName Item) const;
+	/** Puts fresh goods into a store, at the outdoor temperature. False (nothing put) if the store or an item is unknown. */
+	bool PutGoods(int32 StorePieceId, const FAAGoods& Goods);
+	/** Takes goods out of a store: all of them, or nothing and false. */
+	bool TakeGoods(int32 StorePieceId, const FAAGoods& Goods);
+	/** Moves everything from one store into another. For a store that is about to be removed. */
+	bool MoveAllGoods(int32 FromStorePieceId, int32 ToStorePieceId);
+
+	/** Pieces (or kg) of an item that machines have finished since the game began. Goes on over saves. */
+	double GetMadeSoFar(FName Item) const;
+	/** True if a bloomery moved on with a batch of iron in the last step. */
+	bool IsIronBeingMade() const;
+
+	FAAOnSimStepped OnSimStepped;
+
 	FAAHeatBridgeStats GetStats() const;
 	void ResetStats();
 
@@ -172,4 +207,9 @@ private:
 	TArray<FAAGridBox> OutdoorBoxes;
 
 	FDelegateHandle PieceChangedHandle;
+
+	// STAND-INS until the bridge uses the sim's stores and recipes (B3): goods by store piece, lists by machine piece.
+	TMap<int32, FAAGoods> StandInStores;
+	TMap<int32, TArray<FName>> StandInRecipes;
+	TSet<int32> StandInOff;
 };

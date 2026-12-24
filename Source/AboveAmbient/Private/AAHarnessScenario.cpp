@@ -2,7 +2,9 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAGameWindows.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAHudWindow.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAThermalVisorComponent.h"
@@ -17,7 +19,7 @@ namespace
 	const TCHAR* ScenarioSwitches[] = {
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
-		TEXT("AAOutdoorAir="),
+		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="),
 	};
 
 	bool ReadInt(const TCHAR* Switch, int32& OutValue)
@@ -153,6 +155,33 @@ void FAAHarnessScenario::Apply(UWorld* World)
 		const int32 Steps = Heat->AdvanceSim(Seconds, /*bAdvanceClock*/ false, 100000, 120.0);
 		UE_LOG(LogAboveAmbient, Display, TEXT("AAScenario: ran the sim %d steps ahead (%.0f s asked), mean %.3f ms per step"),
 			Steps, Seconds, Heat->GetStats().MeanStepMs > 0.0 ? Heat->GetStats().MeanStepMs : Before);
+	}
+
+	FString Window;
+	if (Controller && FParse::Value(FCommandLine::Get(), TEXT("AAWindow="), Window))
+	{
+		if (Window == TEXT("Build"))
+		{
+			Controller->ToggleBuildMenu();
+		}
+		else if (Window == TEXT("Board"))
+		{
+			Controller->GetWindows().Open(AAGameWindows::MakeBoardWindow(*Controller));
+		}
+		else if (Window != TEXT("Machine") || !Controller->Interact())
+		{
+			UE_LOG(LogAboveAmbient, Warning, TEXT("AAScenario: -AAWindow=%s opened nothing"), *Window);
+		}
+	}
+	FString CursorText;
+	if (Controller && FParse::Value(FCommandLine::Get(), TEXT("AACursor="), CursorText, false))
+	{
+		FString X;
+		FString Y;
+		if (CursorText.Split(TEXT(","), &X, &Y))
+		{
+			Controller->GetWindows().SetCursor(FVector2D(FCString::Atod(*X), FCString::Atod(*Y)));
+		}
 	}
 
 	if (Controller && ReadInt(TEXT("AAVisor="), Value))

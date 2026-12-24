@@ -46,7 +46,7 @@ public:
 	bool RemovePiece(int32 Id);
 	void RemoveAllPieces();
 
-	/** Opens or closes the door of a DoorWall. False if the id is not a DoorWall. */
+	/** Opens or shuts the door or vent of a piece. False if the piece has none. */
 	bool SetDoorOpen(int32 Id, bool bOpen);
 
 	const TArray<FAAPiece>& GetPieces() const { return Pieces; }

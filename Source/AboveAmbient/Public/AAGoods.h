@@ -1,0 +1,45 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+/**
+ * Goods as the game sees them: the name of an item in Data/items.json and a quantity, in kg for loose
+ * material and in pieces for parts. Plain data, no sim types: the heat bridge turns lots into these.
+ */
+struct FAAGoodsLine
+{
+	FName Item;
+	double Quantity = 0.0;
+};
+
+/** A list of goods: one line per item, in the order they were first added. */
+struct ABOVEAMBIENT_API FAAGoods
+{
+	TArray<FAAGoodsLine> Lines;
+
+	FAAGoods() = default;
+	FAAGoods(std::initializer_list<FAAGoodsLine> InLines);
+
+	/** Adds to (or, with a negative quantity, takes from) an item's line. A line that comes to nothing goes. */
+	void Add(FName Item, double Quantity);
+	void Add(const FAAGoods& Other, double Times = 1.0);
+	double Count(FName Item) const;
+	bool IsEmpty() const { return Lines.Num() == 0; }
+	/** "27 bricks, 40 kg clay, 4 rods"; empty text for no goods. */
+	FText ToText() const;
+};
+
+namespace AAGoods
+{
+	/** Quantities closer to each other than this are the same: the sim rounds to 1e-6. */
+	constexpr double Tolerance = 1.0e-5;
+
+	/** Every item the game knows, in the order lists show them. The names are those of Data/items.json. */
+	ABOVEAMBIENT_API const TArray<FName>& AllItems();
+	/** True for things counted in pieces, false for loose material weighed in kg. */
+	ABOVEAMBIENT_API bool IsPieces(FName Item);
+	/** "iron plate", "crushed ore". bMany: "iron plates" (loose material has no plural). */
+	ABOVEAMBIENT_API FText ItemName(FName Item, bool bMany = false);
+	/** "40 kg clay", "1 rod", "27 bricks". Kilograms are whole numbers from 10 up, with one digit below. */
+	ABOVEAMBIENT_API FText AmountText(FName Item, double Quantity);
+}

@@ -18,6 +18,8 @@ class UWorld;
  *   -AAVisor=1                switches the thermal visor on
  *   -AAOutdoorAir=1           switches the stand-in for wind on (0: off), whatever the config says
  *   -AAHud=0                  hides the HUD
+ *   -AAWindow=Build           opens a window: Build, Board, or Machine (the machine or store under the crosshair)
+ *   -AACursor=x,y             puts the window's cursor there (a screen 1,080 units high)
  *
  * (-AAHour and -AAGameSpeed are read by the clock itself.)
  */

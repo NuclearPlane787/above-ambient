@@ -39,6 +39,7 @@ FLinearColor AAAPieceRenderer::LookColor(EAAPartLook Look)
 	case EAAPartLook::Roof: return FLinearColor(0.20f, 0.21f, 0.23f);
 	case EAAPartLook::Door: return FLinearColor(0.36f, 0.30f, 0.24f);
 	case EAAPartLook::Machine: return FLinearColor(0.06f, 0.06f, 0.07f);
+	case EAAPartLook::Brick: return FLinearColor(0.32f, 0.14f, 0.10f);
 	default: return FLinearColor::Gray;
 	}
 }

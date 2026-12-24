@@ -370,7 +370,7 @@ bool UAABuildToolComponent::Interact(const FVector& Start, const FVector& Direct
 	}
 	const int32 Id = Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5, nullptr, /*bDoorwaysCount*/ true);
 	const FAAPiece* Piece = Id != 0 ? Build->FindPiece(Id) : nullptr;
-	if (Piece == nullptr || Piece->Type != EAAPieceType::DoorWall)
+	if (Piece == nullptr || !AABuild::HasOpening(Piece->Type))
 	{
 		return false;
 	}

@@ -2,6 +2,9 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAFastTime.h"
+#include "AAGameSettings.h"
+#include "AAGameWindows.h"
 #include "AAPlayerCharacter.h"
 #include "AAThermalVisorComponent.h"
 #include "AboveAmbient.h"
@@ -18,6 +21,7 @@ AAAPlayerController::AAAPlayerController()
 	// The controller must tick: APlayerController::TickActor is where key and mouse input is processed.
 	BuildTool = CreateDefaultSubobject<UAABuildToolComponent>(TEXT("BuildTool"));
 	Visor = CreateDefaultSubobject<UAAThermalVisorComponent>(TEXT("Visor"));
+	FastTime = CreateDefaultSubobject<UAAFastTimeComponent>(TEXT("FastTime"));
 }
 
 UInputAction* AAAPlayerController::MakeAction(const TCHAR* Name, bool bAxis2D)
@@ -89,6 +93,8 @@ void AAAPlayerController::BuildInputAssets()
 	PutAwayAction = MakeKeyAction(TEXT("IA_PutAway"), EKeys::Q);
 	InteractAction = MakeKeyAction(TEXT("IA_Interact"), EKeys::E);
 	VisorAction = MakeKeyAction(TEXT("IA_Visor"), EKeys::V);
+	BuildMenuAction = MakeKeyAction(TEXT("IA_BuildMenu"), EKeys::B);
+	FastAction = MakeKeyAction(TEXT("IA_Fast"), EKeys::F);
 	// F6 and F7: the engine keeps F1 to F5, F9 and F11 for its own debug keys in development builds
 	// (F5 switches to the shader complexity view), and F8 leaves the player in Play-in-editor.
 	QuickSaveAction = MakeKeyAction(TEXT("IA_QuickSave"), EKeys::F6);
@@ -128,6 +134,9 @@ void AAAPlayerController::SetupInputComponent()
 	Input->BindAction(PutAwayAction, ETriggerEvent::Started, this, &AAAPlayerController::OnPutAway);
 	Input->BindAction(InteractAction, ETriggerEvent::Started, this, &AAAPlayerController::OnInteract);
 	Input->BindAction(VisorAction, ETriggerEvent::Started, this, &AAAPlayerController::OnVisor);
+	Input->BindAction(BuildMenuAction, ETriggerEvent::Started, this, &AAAPlayerController::OnBuildMenu);
+	Input->BindAction(FastAction, ETriggerEvent::Started, this, &AAAPlayerController::OnFastStarted);
+	Input->BindAction(FastAction, ETriggerEvent::Completed, this, &AAAPlayerController::OnFastCompleted);
 	Input->BindAction(QuickSaveAction, ETriggerEvent::Started, this, &AAAPlayerController::OnQuickSave);
 	Input->BindAction(QuickLoadAction, ETriggerEvent::Started, this, &AAAPlayerController::OnQuickLoad);
 }
@@ -175,8 +184,32 @@ void AAAPlayerController::OnMove(const FInputActionValue& Value)
 	}
 }
 
+bool AAAPlayerController::InputKey(const FInputKeyEventArgs& Params)
+{
+	// A window comes first: a number typed into the build menu must not pick a tool as well. Only
+	// presses: a key let go is always passed on, so that nothing stays held down.
+	if (Windows.IsOpen() && Params.Event == IE_Pressed && Params.Key != EKeys::LeftMouseButton)
+	{
+		if (Windows.Key(Params.Key))
+		{
+			return true;
+		}
+		if (Params.Key == EKeys::Escape)
+		{
+			Windows.Close();
+			return true;
+		}
+	}
+	return Super::InputKey(Params);
+}
+
 void AAAPlayerController::OnLook(const FInputActionValue& Value)
 {
+	if (Windows.IsOpen())
+	{
+		Windows.MoveCursor(Value.Get<FVector2D>());
+		return;
+	}
 	if (AAAPlayerCharacter* Avatar = Cast<AAAPlayerCharacter>(GetPawn()))
 	{
 		Avatar->LookInput(Value.Get<FVector2D>());
@@ -227,23 +260,86 @@ void AAAPlayerController::OnRotate(const FInputActionValue& /*Value*/)
 
 void AAAPlayerController::OnPrimary(const FInputActionValue& /*Value*/)
 {
+	if (Windows.Click())
+	{
+		return;
+	}
 	BuildTool->PrimaryAction();
 }
 
 void AAAPlayerController::OnPutAway(const FInputActionValue& /*Value*/)
 {
+	if (Windows.IsOpen())
+	{
+		Windows.Close();
+		return;
+	}
 	BuildTool->SelectSlot(0);
 }
 
 void AAAPlayerController::OnInteract(const FInputActionValue& /*Value*/)
 {
-	if (const AAAPlayerCharacter* Avatar = Cast<AAAPlayerCharacter>(GetPawn()))
+	Interact();
+}
+
+bool AAAPlayerController::Interact()
+{
+	if (Windows.IsOpen(TEXT("Machine")) || Windows.IsOpen(TEXT("Board")))
 	{
-		FVector Start;
-		FVector Direction;
-		Avatar->GetAim(Start, Direction);
-		BuildTool->Interact(Start, Direction);
+		Windows.Close();  // E again: enough seen
+		return true;
 	}
+	const AAAPlayerCharacter* Avatar = Cast<AAAPlayerCharacter>(GetPawn());
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	if (Avatar == nullptr || Build == nullptr)
+	{
+		return false;
+	}
+	FVector Start;
+	FVector Direction;
+	Avatar->GetAim(Start, Direction);
+	const int32 Id = Build->PickPiece(Start, Direction, UAAGameSettings::Get().ReachDistance * 0.5, nullptr, /*bDoorwaysCount*/ true);
+	const FAAPiece* Piece = Id != 0 ? Build->FindPiece(Id) : nullptr;
+	if (Piece == nullptr)
+	{
+		return false;
+	}
+	if (AABuild::IsMachine(Piece->Type) || Piece->Type == EAAPieceType::Store)
+	{
+		Windows.Open(AAGameWindows::MakeMachineWindow(*this, Id));
+		return true;
+	}
+	if (Piece->Type == EAAPieceType::Board)
+	{
+		Windows.Open(AAGameWindows::MakeBoardWindow(*this));
+		return true;
+	}
+	return BuildTool->Interact(Start, Direction);  // doors and vents
+}
+
+void AAAPlayerController::ToggleBuildMenu()
+{
+	if (Windows.IsOpen(TEXT("Build")))
+	{
+		Windows.Close();
+		return;
+	}
+	Windows.Open(AAGameWindows::MakeBuildMenu(*this));
+}
+
+void AAAPlayerController::OnBuildMenu(const FInputActionValue& /*Value*/)
+{
+	ToggleBuildMenu();
+}
+
+void AAAPlayerController::OnFastStarted(const FInputActionValue& /*Value*/)
+{
+	FastTime->SetHeld(true);
+}
+
+void AAAPlayerController::OnFastCompleted(const FInputActionValue& /*Value*/)
+{
+	FastTime->SetHeld(false);
 }
 
 void AAAPlayerController::OnVisor(const FInputActionValue& /*Value*/)

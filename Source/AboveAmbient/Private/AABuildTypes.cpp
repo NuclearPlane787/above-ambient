@@ -53,7 +53,70 @@ const TCHAR* AABuild::TypeName(EAAPieceType Type)
 	case EAAPieceType::Roof: return TEXT("Roof");
 	case EAAPieceType::Stove: return TEXT("Stove");
 	case EAAPieceType::Bloomery: return TEXT("Bloomery");
+	case EAAPieceType::BrickWall: return TEXT("Brick wall");
+	case EAAPieceType::RoofVent: return TEXT("Roof with vent");
+	case EAAPieceType::WallVent: return TEXT("Wall with vent");
+	case EAAPieceType::Kiln: return TEXT("Kiln");
+	case EAAPieceType::Crusher: return TEXT("Crusher");
+	case EAAPieceType::Press: return TEXT("Press");
+	case EAAPieceType::Assembler: return TEXT("Assembler");
+	case EAAPieceType::Store: return TEXT("Store");
+	case EAAPieceType::Board: return TEXT("Board");
 	default: return TEXT("?");
+	}
+}
+
+FText AABuild::DisplayName(EAAPieceType Type)
+{
+	switch (Type)
+	{
+	case EAAPieceType::Foundation: return NSLOCTEXT("AboveAmbient", "Piece_Foundation", "Foundation");
+	case EAAPieceType::Wall: return NSLOCTEXT("AboveAmbient", "Piece_Wall", "Timber wall");
+	case EAAPieceType::DoorWall: return NSLOCTEXT("AboveAmbient", "Piece_DoorWall", "Timber wall with door");
+	case EAAPieceType::Roof: return NSLOCTEXT("AboveAmbient", "Piece_Roof", "Timber roof");
+	case EAAPieceType::Stove: return NSLOCTEXT("AboveAmbient", "Piece_Stove", "Stove");
+	case EAAPieceType::Bloomery: return NSLOCTEXT("AboveAmbient", "Piece_Bloomery", "Bloomery");
+	case EAAPieceType::BrickWall: return NSLOCTEXT("AboveAmbient", "Piece_BrickWall", "Brick wall");
+	case EAAPieceType::RoofVent: return NSLOCTEXT("AboveAmbient", "Piece_RoofVent", "Roof with vent");
+	case EAAPieceType::WallVent: return NSLOCTEXT("AboveAmbient", "Piece_WallVent", "Timber wall with vent");
+	case EAAPieceType::Kiln: return NSLOCTEXT("AboveAmbient", "Piece_Kiln", "Kiln");
+	case EAAPieceType::Crusher: return NSLOCTEXT("AboveAmbient", "Piece_Crusher", "Crusher");
+	case EAAPieceType::Press: return NSLOCTEXT("AboveAmbient", "Piece_Press", "Press");
+	case EAAPieceType::Assembler: return NSLOCTEXT("AboveAmbient", "Piece_Assembler", "Assembler");
+	case EAAPieceType::Store: return NSLOCTEXT("AboveAmbient", "Piece_Store", "Store");
+	case EAAPieceType::Board: return NSLOCTEXT("AboveAmbient", "Piece_Board", "Notice board");
+	default: return FText::GetEmpty();
+	}
+}
+
+FName AABuild::ModelName(EAAPieceType Type)
+{
+	switch (Type)
+	{
+	case EAAPieceType::Stove: return TEXT("stove");
+	case EAAPieceType::Bloomery: return TEXT("bloomery");
+	case EAAPieceType::Kiln: return TEXT("kiln");
+	case EAAPieceType::Crusher: return TEXT("crusher");
+	case EAAPieceType::Press: return TEXT("press");
+	case EAAPieceType::Assembler: return TEXT("assembler");
+	case EAAPieceType::Store: return TEXT("bin");
+	default: return NAME_None;
+	}
+}
+
+FIntVector AABuild::MachineCells(EAAPieceType Type)
+{
+	switch (Type)
+	{
+	case EAAPieceType::Stove: return FIntVector(1, 1, 1);
+	case EAAPieceType::Bloomery: return FIntVector(2, 2, 3);
+	case EAAPieceType::Kiln: return FIntVector(3, 3, 3);
+	case EAAPieceType::Crusher: return FIntVector(2, 3, 2);
+	case EAAPieceType::Press: return FIntVector(2, 2, 3);
+	case EAAPieceType::Assembler: return FIntVector(3, 3, 2);
+	case EAAPieceType::Store: return FIntVector(2, 2, 2);
+	case EAAPieceType::Board: return FIntVector(1, 1, 2);
+	default: return FIntVector::ZeroValue;
 	}
 }
 
@@ -68,6 +131,15 @@ const TCHAR* AABuild::TypeId(EAAPieceType Type)
 	case EAAPieceType::Roof: return TEXT("Roof");
 	case EAAPieceType::Stove: return TEXT("Stove");
 	case EAAPieceType::Bloomery: return TEXT("Bloomery");
+	case EAAPieceType::BrickWall: return TEXT("BrickWall");
+	case EAAPieceType::RoofVent: return TEXT("RoofVent");
+	case EAAPieceType::WallVent: return TEXT("WallVent");
+	case EAAPieceType::Kiln: return TEXT("Kiln");
+	case EAAPieceType::Crusher: return TEXT("Crusher");
+	case EAAPieceType::Press: return TEXT("Press");
+	case EAAPieceType::Assembler: return TEXT("Assembler");
+	case EAAPieceType::Store: return TEXT("Store");
+	case EAAPieceType::Board: return TEXT("Board");
 	default: return TEXT("");
 	}
 }
@@ -111,13 +183,25 @@ FAAGridBox AABuild::GetCells(const FAAPiece& Piece)
 	case EAAPieceType::Foundation:
 		return FAAGridBox(FIntVector(O.X, O.Y, O.Z - 1), FIntVector(O.X + FoundationSize, O.Y + FoundationSize, O.Z));
 	case EAAPieceType::Roof:
+	case EAAPieceType::RoofVent:
 		return FAAGridBox(O, FIntVector(O.X + FoundationSize, O.Y + FoundationSize, O.Z + 1));
 	case EAAPieceType::Stove:
-		return FAAGridBox(O, O + FIntVector(1, 1, 1));
 	case EAAPieceType::Bloomery:
-		return FAAGridBox(O, O + FIntVector(2, 2, 3));
+	case EAAPieceType::Kiln:
+	case EAAPieceType::Crusher:
+	case EAAPieceType::Press:
+	case EAAPieceType::Assembler:
+	case EAAPieceType::Store:
+	case EAAPieceType::Board:
+	{
+		// Turned by a quarter, a machine's width and depth change places.
+		const FIntVector Size = MachineCells(Piece.Type);
+		return FAAGridBox(O, O + ((Piece.Rotation & 1) == 0 ? Size : FIntVector(Size.Y, Size.X, Size.Z)));
+	}
 	case EAAPieceType::Wall:
 	case EAAPieceType::DoorWall:
+	case EAAPieceType::BrickWall:
+	case EAAPieceType::WallVent:
 	{
 		const FIntVector Normal = WallNormal(Piece.Rotation);
 		const FIntVector Along = WallAlong(Piece.Rotation);
@@ -146,6 +230,27 @@ FAAGridBox AABuild::GetDoorCells(const FAAPiece& Piece)
 	return FAAGridBox(Min, Max);
 }
 
+FAAGridBox AABuild::GetOpeningCells(const FAAPiece& Piece)
+{
+	switch (Piece.Type)
+	{
+	case EAAPieceType::DoorWall:
+		return GetDoorCells(Piece);
+	case EAAPieceType::WallVent:
+	{
+		const FIntVector Min = GetCells(Piece).Min + WallAlong(Piece.Rotation) * WallVentOffset;
+		return FAAGridBox(Min, Min + FIntVector(1, 1, 1));
+	}
+	case EAAPieceType::RoofVent:
+	{
+		const FIntVector Min = Piece.Origin + FIntVector(1, 1, 0);
+		return FAAGridBox(Min, Min + FIntVector(2, 1, 1));
+	}
+	default:
+		return FAAGridBox();
+	}
+}
+
 void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 {
 	OutParts.Reset();
@@ -163,6 +268,66 @@ void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 	case EAAPieceType::Wall:
 		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, 0.0, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
 		break;
+
+	case EAAPieceType::BrickWall:
+		OutParts.Add(WallPart(Piece, EAAPartLook::Brick, 0.0, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
+		break;
+
+	case EAAPieceType::WallVent:
+	{
+		// A hole of 1 x 1 m at the wall's foot, with a flap: down when shut, swung up and in when open.
+		const double Vent0 = WallVentOffset;
+		const double Vent1 = Vent0 + 1.0;
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, 0.0, Vent0, 0.0, WallThickness, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Vent1, WallWidth, 0.0, WallThickness, 0.0, WallHeight));
+		OutParts.Add(WallPart(Piece, EAAPartLook::Wall, Vent0, Vent1, 0.0, WallThickness, 1.0, WallHeight));
+		OutParts.Add(Piece.bDoorOpen
+			? WallPart(Piece, EAAPartLook::Door, Vent0, Vent1, WallThickness, WallThickness + 0.9, 1.0 - DoorLeafThickness, 1.0)
+			: WallPart(Piece, EAAPartLook::Door, Vent0, Vent1, 0.06, 0.06 + DoorLeafThickness, 0.0, 1.0));
+		break;
+	}
+
+	case EAAPieceType::RoofVent:
+	{
+		// Four strips round a hole of 2 x 1 m, with a lid: flat when shut, standing up when open.
+		const double F = FoundationSize;
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O, O + FVector(F, 1.0, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(0.0, 2.0, 0.0), O + FVector(F, F, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(0.0, 1.0, 0.0), O + FVector(1.0, 2.0, RoofThickness)));
+		OutParts.Add(BoxPart(EAAPartLook::Roof, O + FVector(3.0, 1.0, 0.0), O + FVector(F, 2.0, RoofThickness)));
+		OutParts.Add(Piece.bDoorOpen
+			? BoxPart(EAAPartLook::Door, O + FVector(1.0, 2.0, RoofThickness), O + FVector(3.0, 2.0 + DoorLeafThickness, RoofThickness + 1.0))
+			: BoxPart(EAAPartLook::Door, O + FVector(1.0, 1.0, RoofThickness - DoorLeafThickness), O + FVector(3.0, 2.0, RoofThickness)));
+		break;
+	}
+
+	case EAAPieceType::Kiln:
+	case EAAPieceType::Crusher:
+	case EAAPieceType::Press:
+	case EAAPieceType::Assembler:
+	case EAAPieceType::Store:
+	{
+		// Gray boxes, used only while Content/Machines is missing.
+		const FAAGridBox Cells = GetCells(Piece);
+		OutParts.Add(BoxPart(EAAPartLook::Machine, ToVector(Cells.Min) + FVector(0.05, 0.05, 0.0), ToVector(Cells.Max) - FVector(0.05, 0.05, 0.05)));
+		break;
+	}
+
+	case EAAPieceType::Board:
+	{
+		// Two posts and a panel, facing +Y before it is turned.
+		const bool bAlongX = (Piece.Rotation & 1) == 0;
+		auto Turned = [&O, bAlongX](double A0, double A1, double D0, double D1, double Z0, double Z1, EAAPartLook Look)
+		{
+			return bAlongX
+				? BoxPart(Look, O + FVector(A0, D0, Z0), O + FVector(A1, D1, Z1))
+				: BoxPart(Look, O + FVector(D0, A0, Z0), O + FVector(D1, A1, Z1));
+		};
+		OutParts.Add(Turned(0.06, 0.14, 0.46, 0.54, 0.0, 2.0, EAAPartLook::Door));
+		OutParts.Add(Turned(0.86, 0.94, 0.46, 0.54, 0.0, 2.0, EAAPartLook::Door));
+		OutParts.Add(Turned(0.0, 1.0, 0.44, 0.56, 0.9, 1.9, EAAPartLook::Wall));
+		break;
+	}
 
 	case EAAPieceType::DoorWall:
 	{

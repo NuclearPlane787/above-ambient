@@ -2,6 +2,8 @@
 
 #include "AABuildToolComponent.h"
 #include "AAGameSettings.h"
+#include "AAGameWindows.h"
+#include "AAHudPainter.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAPlayerController.h"
 #include "AAPlayerCharacter.h"
@@ -162,6 +164,16 @@ void AAAHUD::DrawHUD()
 	DrawBuildMenu(UiScale);
 	DrawVisorLegend(UiScale);
 	DrawVisorGhostOutline(UiScale);
+
+	// The game's panels and windows, each in a file of its own (AAGameWindows.h).
+	if (AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController()))
+	{
+		FAAHudPainter Painter(*Canvas);
+		AAGameWindows::DrawStatusPanel(*Controller, Painter);
+		AAGameWindows::DrawRoomPanel(*Controller, Painter);
+		AAGameWindows::DrawToolLine(*Controller, Painter);
+		Controller->GetWindows().Draw(Painter);
+	}
 }
 
 void AAAHUD::DrawBuildMenu(float UiScale)

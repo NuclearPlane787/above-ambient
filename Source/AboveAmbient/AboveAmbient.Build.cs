@@ -7,6 +7,6 @@ public class AboveAmbient : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "EngineSettings", "RHI", "RenderCore", "Json", "AASim" });
+		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "EngineSettings", "RHI", "RenderCore", "Json", "Slate", "SlateCore", "AASim" });
 	}
 }

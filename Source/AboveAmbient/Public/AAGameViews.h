@@ -1,0 +1,100 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AABuildTypes.h"
+#include "AAGoods.h"
+
+/**
+ * What the game may know about the simulation, as plain structs with no sim types: the heat bridge
+ * (AAHeatBridgeSubsystem) fills them in, everything else reads them. Temperatures are in degrees
+ * Celsius, heat in kilowatts on the game's clock, goods in kg or pieces.
+ */
+
+/** What a machine is doing, or why it does nothing. */
+enum class EAAWork : uint8
+{
+	Working,          // a batch is in hand and moves on, perhaps slowly: see Speed
+	WaitingForGoods,  // its recipe's goods are not in the store: see Missing
+	NoFuel,           // it has something to do (or, a stove, is switched on) and nothing to burn
+	HeatingUp,        // it burns, but its hearth is not hot enough yet
+	TooCold,          // stopped by the cold, until it feels RestartColdCelsius
+	TooHot,           // stopped by the heat, until it feels RestartHotCelsius
+	NoStore,          // no store within reach
+	NoRecipe,         // nothing chosen
+	Off,              // switched off by the player
+};
+
+/** One recipe as the player sees it. */
+struct FAARecipeView
+{
+	FName Id;                // its name in Data/recipes.json
+	FText Name;              // "Plates and rods"
+	FAAGoods In;             // for one batch
+	FAAGoods Out;
+	double BatchSeconds = 0.0;  // real seconds at full speed and normal game speed
+};
+
+struct FAAMachineView
+{
+	int32 PieceId = 0;
+	EAAPieceType Type = EAAPieceType::Stove;
+
+	EAAWork Work = EAAWork::NoRecipe;
+	FName Recipe;                 // the batch in hand; none if there is none
+	TArray<FName> Recipes;        // what it was told to make, first choice first
+	double Progress = 0.0;        // of the batch in hand, 0 to 1
+	double Speed = 1.0;           // 0 to 1, from the temperature it feels; 1 for a stove, kiln or bloomery
+	bool bHasWork = false;        // a batch in hand, or the goods for one in the store: what the night's test asks
+	FAAGoods Missing;             // WaitingForGoods: what its first recipe still needs
+
+	// What it feels: the air that touches it.
+	double FeltCelsius = 0.0;
+	double BodyCelsius = 0.0;     // its own cells, for frost and the visor
+	bool bHasLimits = false;      // false for a stove, kiln or bloomery: no cold or heat stops them
+	double SlowColdCelsius = 0.0, StopColdCelsius = 0.0, RestartColdCelsius = 0.0;
+	double SlowHotCelsius = 0.0, StopHotCelsius = 0.0, RestartHotCelsius = 0.0;
+
+	// Its fire, for a stove, kiln or bloomery.
+	bool bBurnsFuel = false;
+	bool bHasHearth = false;
+	double HearthCelsius = 0.0;
+	double WindowLowCelsius = 0.0, WindowHighCelsius = 0.0;  // of the recipe in hand or first in the list
+	double FireKilowatts = 0.0;
+	double FlueKilowatts = 0.0;
+	FAAGoods Fuel;                // what it can burn, in its store
+	double FuelKgPerMinute = 0.0; // burning now, per real minute
+
+	double RoomKilowatts = 0.0;   // what it gives to the room now
+	int32 StorePieceId = 0;       // 0: no store within reach
+	FAAGoods Inside;              // held in the machine: inputs of the batch in hand, remainders
+	int64 BatchesDone = 0;
+	bool bOn = true;
+};
+
+/** The air around a place. */
+struct FAARoomView
+{
+	enum class EKind : uint8
+	{
+		Outdoors,   // open sky
+		UnderRoof,  // a roof above, but not closed in: see WayOut
+		Room,
+	};
+	EKind Kind = EKind::Outdoors;
+	int32 Room = -1;               // the sim's number of the room; changes when pieces change
+	double Celsius = 0.0;          // mean of the room, or the outdoor air
+	double AirCubicMetres = 0.0;
+
+	// Where the heat goes, kW. Positive: into the room.
+	double FromMachines = 0.0;
+	double ThroughWalls = 0.0;     // walls and roof
+	double ThroughFloor = 0.0;
+	double ThroughOpenings = 0.0;  // doors and vents: air that comes and goes
+	double AirPerSecond = 0.0;     // m3/s of outdoor air
+	int32 Openings = 0;
+	int32 OpeningsOpen = 0;
+
+	/** UnderRoof: grid cells from here to the open air, and the middle of the gap they leave through (grid metres). */
+	TArray<FIntVector> WayOut;
+	FVector Gap = FVector::ZeroVector;
+};
