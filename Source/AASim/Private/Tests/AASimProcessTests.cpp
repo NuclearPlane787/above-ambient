@@ -70,16 +70,15 @@ namespace
 		}
 
 		/**
-		 * Adds a process machine with its idle heat turned off and its body at a given temperature.
+		 * Adds a process machine that makes one thing, its body at a given temperature.
 		 * The body is large (heat capacity 3.8 kJ/K per cell), so recipe heat moves it only a little.
 		 */
 		int32 AddMachine(FAAProcessSystem& Processes, FAAHeatWorld& Heat, const TCHAR* RecipeName, const FAACellBox& Box, float Kelvin) const
 		{
-			const int32 Index = Processes.AddMachine(Heat, Recipes.Find(RecipeName), Box, BodyMaterial);
-			if (Index >= 0)
+			const int32 Recipe = Recipes.Find(RecipeName);
+			const int32 Index = Recipe >= 0 ? Processes.AddMachine(Heat, Recipes[Recipe].Building, Box, BodyMaterial) : -1;
+			if (Index >= 0 && Processes.SetRecipes(Index, MakeArrayView(&Recipe, 1)))
 			{
-				const int32 HeatMachine = Processes.GetMachine(Index).HeatMachine;
-				Heat.SetMachineWatts(HeatMachine, 0.0f);
 				Heat.SetTemperature(Box, Kelvin);
 			}
 			return Index;

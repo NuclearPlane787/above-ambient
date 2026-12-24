@@ -347,13 +347,12 @@ bool FAABuildingTable::LoadFromJsonString(const FString& Json, FString& OutError
 		Read(TEXT("t_cold"), Type.Thresholds.TCold);
 		Read(TEXT("t_freeze"), Type.Thresholds.TFreeze);
 		Read(TEXT("freeze_reset_margin"), Type.Thresholds.FreezeResetMargin);
-		Entry.GetNumber(TEXT("idle_watts"), Type.IdleWatts);
 		double Batches = Type.BufferBatches;
 		Entry.GetNumber(TEXT("buffer_batches"), Batches);
 		Type.BufferBatches = FMath::IsFinite(Batches) ? static_cast<int32>(FMath::Clamp(Batches, -1.0, 1.0e6)) : -1;
 		if (!Entry.GetString(TEXT("name"), Type.Name) || Add(Type) < 0)
 		{
-			OutError = FString::Printf(TEXT("machines: type %d ('%s') is not usable: it needs a unique name, thresholds in order, idle_watts within limits and buffer_batches from 1 to %d"),
+			OutError = FString::Printf(TEXT("machines: type %d ('%s') is not usable: it needs a unique name, thresholds in order and buffer_batches from 1 to %d"),
 				Types.Num(), *Type.Name, AALimits::MaxBufferBatches);
 			Types.Reset();
 			return false;
@@ -385,7 +384,6 @@ bool FAABuildingTable::LoadDefault(FString& OutError)
 int32 FAABuildingTable::Add(const FAABuildingType& Type)
 {
 	if (Type.Name.IsEmpty() || Find(*Type.Name) >= 0 || Types.Num() >= AALimits::MaxBuildingTypes || !Type.Thresholds.IsUsable() ||
-		!AALimits::InRange(Type.IdleWatts, -static_cast<double>(AALimits::MaxMachineWatts), AALimits::MaxMachineWatts) ||
 		Type.BufferBatches < 1 || Type.BufferBatches > AALimits::MaxBufferBatches)
 	{
 		return -1;
@@ -424,7 +422,7 @@ void FAABuildingTable::Serialize(FArchive& Ar, bool& bOutOk)
 		FAABuildingType Type = Ar.IsLoading() ? FAABuildingType() : Types[Index];
 		Ar << Type.Name;
 		SerializeThresholds(Ar, Type.Thresholds);
-		Ar << Type.IdleWatts << Type.BufferBatches;
+		Ar << Type.BufferBatches;
 		if (Ar.IsLoading())
 		{
 			bOutOk = !Ar.IsError() && Add(Type) == Index;
@@ -694,6 +692,19 @@ int32 FAARecipeTable::Find(const TCHAR* Name) const
 	return -1;
 }
 
+TArray<int32> FAARecipeTable::FindByBuilding(int32 Building) const
+{
+	TArray<int32> Result;
+	for (int32 Index = 0; Index < Recipes.Num(); ++Index)
+	{
+		if (Recipes[Index].Building == Building)
+		{
+			Result.Add(Index);
+		}
+	}
+	return Result;
+}
+
 bool FAARecipeTable::RunBatch(const FAARecipe& Recipe, const FAAItemTable& Items, TConstArrayView<FAALot> InputLots, FAABatchResult& Out)
 {
 	Out = FAABatchResult();
@@ -925,6 +936,8 @@ void FAAProcessSystem::Reset()
 	Buildings = FAABuildingTable();
 	Recipes = FAARecipeTable();
 	Machines.Reset();
+	Stores.Reset();
+	FuelsOf.Reset();
 	TotalMassIn = 0.0;
 	TotalMassOut = 0.0;
 	TotalMassVented = 0.0;
@@ -932,23 +945,56 @@ void FAAProcessSystem::Reset()
 	VentedByComponent.Reset();
 }
 
-int32 FAAProcessSystem::AddMachine(FAAHeatWorld& Heat, int32 Recipe, const FAACellBox& Box, int32 BodyMaterial)
+TConstArrayView<int32> FAAProcessSystem::GetFuels(int32 Building) const
 {
-	if (!IsInitialized() || Recipe < 0 || Recipe >= Recipes.Num() || Machines.Num() >= AALimits::MaxProcessMachines)
+	return FuelsOf.IsValidIndex(Building) ? TConstArrayView<int32>(FuelsOf[Building]) : TConstArrayView<int32>();
+}
+
+int32 FAAProcessSystem::AddMachine(FAAHeatWorld& Heat, int32 Building, const FAACellBox& Box, int32 BodyMaterial)
+{
+	if (!IsInitialized() || Building < 0 || Building >= Buildings.Num() || Machines.Num() >= AALimits::MaxProcessMachines)
 	{
 		return -1;
 	}
-	const FAARecipe& R = Recipes[Recipe];
-	const FAABuildingType& Type = Buildings[R.Building];
-	const int32 HeatMachine = Heat.AddMachine(Box, static_cast<float>(Type.IdleWatts), Type.Thresholds, BodyMaterial);
+	const int32 HeatMachine = Heat.AddMachine(Box, 0.0f, Buildings[Building].Thresholds, BodyMaterial);
 	if (HeatMachine < 0)
 	{
 		return -1;
 	}
 	FAAProcessMachine Machine;
-	Machine.Building = R.Building;
-	Machine.Recipe = Recipe;
+	Machine.bAlive = true;
+	Machine.Building = Building;
 	Machine.HeatMachine = HeatMachine;
+	return Machines.Add(MoveTemp(Machine));
+}
+
+bool FAAProcessSystem::SetRecipes(int32 MachineIndex, TConstArrayView<int32> InRecipes, TArray<FAALot>* OutGoods)
+{
+	// STUB (interface first): takes the list of a machine that has not worked yet, and works only the first recipe.
+	if (!IsMachine(MachineIndex))
+	{
+		return false;
+	}
+	FAAProcessMachine& Machine = Machines[MachineIndex];
+	for (int32 Index = 0; Index < InRecipes.Num(); ++Index)
+	{
+		const int32 Recipe = InRecipes[Index];
+		if (Recipe < 0 || Recipe >= Recipes.Num() || Recipes[Recipe].Building != Machine.Building || InRecipes.Left(Index).Contains(Recipe))
+		{
+			return false;
+		}
+	}
+	if (Machine.Recipe >= 0)
+	{
+		return false;
+	}
+	Machine.Recipes = TArray<int32>(InRecipes);
+	if (InRecipes.Num() == 0)
+	{
+		return true;
+	}
+	Machine.Recipe = InRecipes[0];
+	const FAARecipe& R = Recipes[Machine.Recipe];
 	Machine.Inputs.SetNum(R.Inputs.Num());
 	Machine.Outputs.SetNum(R.Outputs.Num());
 	for (int32 Index = 0; Index < R.Inputs.Num(); ++Index)
@@ -959,8 +1005,221 @@ int32 FAAProcessSystem::AddMachine(FAAHeatWorld& Heat, int32 Recipe, const FAACe
 	{
 		Machine.Outputs[Index].Item = R.Outputs[Index].Item;
 	}
-	return Machines.Add(MoveTemp(Machine));
+	Machine.State = EAAProcessState::WaitingForInput;
+	return true;
 }
+
+bool FAAProcessSystem::RemoveMachine(FAAHeatWorld& Heat, int32 MachineIndex, TArray<FAALot>& OutGoods)
+{
+	return false;  // STUB
+}
+
+bool FAAProcessSystem::SetMachineOn(FAAHeatWorld& Heat, int32 MachineIndex, bool bOn)
+{
+	if (!IsMachine(MachineIndex))
+	{
+		return false;
+	}
+	Heat.SetMachineEnabled(Machines[MachineIndex].HeatMachine, bOn);
+	return true;
+}
+
+bool FAAProcessSystem::IsMachineOn(const FAAHeatWorld& Heat, int32 MachineIndex) const
+{
+	return IsMachine(MachineIndex) && Machines[MachineIndex].HeatMachine < Heat.NumMachines() && Heat.GetMachine(Machines[MachineIndex].HeatMachine).bEnabled;
+}
+
+bool FAAProcessSystem::LinkStore(int32 MachineIndex, int32 Store)
+{
+	if (!IsMachine(MachineIndex) || (Store != -1 && !IsStore(Store)))
+	{
+		return false;
+	}
+	Machines[MachineIndex].Store = Store;  // STUB: the machine does not use it yet
+	return true;
+}
+
+int32 FAAProcessSystem::FindMissingInput(int32 MachineIndex, int32 Recipe) const
+{
+	return -1;  // STUB
+}
+
+double FAAProcessSystem::GetHearthKelvin(int32 MachineIndex) const
+{
+	return 0.0;  // STUB
+}
+
+double FAAProcessSystem::GetFuel(int32 MachineIndex, int32 Item) const
+{
+	return 0.0;  // STUB
+}
+
+double FAAProcessSystem::GetBurntKg(int32 MachineIndex, int32 Item) const
+{
+	return 0.0;  // STUB
+}
+
+int64 FAAProcessSystem::GetMachineBatches(int32 MachineIndex, int32 Recipe) const
+{
+	return IsMachine(MachineIndex) && Machines[MachineIndex].Recipe == Recipe ? Machines[MachineIndex].Batches : 0;  // STUB
+}
+
+double FAAProcessSystem::GetHearthJoules() const
+{
+	return 0.0;  // STUB
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stores
+// ---------------------------------------------------------------------------------------------
+
+int32 FAAProcessSystem::AddStore()
+{
+	if (!IsInitialized())
+	{
+		return -1;
+	}
+	int32 Index = 0;
+	while (Index < Stores.Num() && Stores[Index].bAlive)
+	{
+		++Index;
+	}
+	if (Index >= AALimits::MaxStores)
+	{
+		return -1;
+	}
+	if (Index == Stores.Num())
+	{
+		Stores.AddDefaulted();
+	}
+	Stores[Index] = FAAStore();
+	Stores[Index].bAlive = true;
+	return Index;
+}
+
+bool FAAProcessSystem::RemoveStore(int32 StoreIndex, TArray<FAALot>& OutGoods)
+{
+	if (!IsStore(StoreIndex))
+	{
+		return false;
+	}
+	OutGoods.Append(Stores[StoreIndex].Lots);
+	Stores[StoreIndex] = FAAStore();
+	for (FAAProcessMachine& Machine : Machines)
+	{
+		if (Machine.Store == StoreIndex)
+		{
+			Machine.Store = -1;
+		}
+	}
+	return true;
+}
+
+double FAAProcessSystem::Put(int32 StoreIndex, FAALot& Lot)
+{
+	if (!IsStore(StoreIndex) || Lot.Item < 0 || Lot.Item >= Items.Num() || !(Lot.Quantity > 0.0) || !AALots::IsValid(Lot, NumComponents))
+	{
+		return 0.0;
+	}
+	TArray<FAALot>& Lots = Stores[StoreIndex].Lots;
+	int32 Index = 0;
+	while (Index < Lots.Num() && Lots[Index].Item < Lot.Item)
+	{
+		++Index;
+	}
+	if (Index == Lots.Num() || Lots[Index].Item != Lot.Item)
+	{
+		FAALot Empty;
+		Empty.Item = Lot.Item;
+		Lots.Insert(Empty, Index);
+	}
+	const double Fits = FMath::Min(Lot.Quantity, AALimits::MaxLotQuantity - Lots[Index].Quantity);
+	FAALot Rest = Lot;
+	const FAALot Part = AALots::Split(Rest, FMath::Max(Fits, 0.0));
+	if (!(Part.Quantity > 0.0) || !AALots::TryMerge(Lots[Index], Part, Lots[Index]))
+	{
+		if (Lots[Index].Quantity == 0.0)
+		{
+			Lots.RemoveAt(Index);
+		}
+		return 0.0;
+	}
+	Lot = Rest;
+	return Part.Quantity;
+}
+
+FAALot FAAProcessSystem::Take(int32 StoreIndex, int32 Item, double Quantity)
+{
+	if (!IsStore(StoreIndex) || !(Quantity > 0.0) || !FMath::IsFinite(Quantity))
+	{
+		return FAALot();
+	}
+	TArray<FAALot>& Lots = Stores[StoreIndex].Lots;
+	for (int32 Index = 0; Index < Lots.Num(); ++Index)
+	{
+		if (Lots[Index].Item == Item)
+		{
+			const bool bAll = Lots[Index].Quantity - Quantity < QuantityTolerance;
+			const FAALot Taken = AALots::Split(Lots[Index], bAll ? Lots[Index].Quantity : Quantity);
+			if (!(Lots[Index].Quantity > 0.0))
+			{
+				Lots.RemoveAt(Index);
+			}
+			return Taken;
+		}
+	}
+	return FAALot();
+}
+
+double FAAProcessSystem::Count(int32 StoreIndex, int32 Item) const
+{
+	if (IsStore(StoreIndex))
+	{
+		for (const FAALot& Lot : Stores[StoreIndex].Lots)
+		{
+			if (Lot.Item == Item)
+			{
+				return Lot.Quantity;
+			}
+		}
+	}
+	return 0.0;
+}
+
+bool FAAProcessSystem::Has(int32 StoreIndex, int32 Item, double Quantity) const
+{
+	return IsStore(StoreIndex) && Count(StoreIndex, Item) >= Quantity - QuantityTolerance;
+}
+
+double FAAProcessSystem::GetMassInStores() const
+{
+	double Total = 0.0;
+	for (const FAAStore& Store : Stores)
+	{
+		for (const FAALot& Lot : Store.Lots)
+		{
+			Total += Items.MassOf(Lot);
+		}
+	}
+	return Total;
+}
+
+double FAAProcessSystem::GetEnergyInStores() const
+{
+	double Total = 0.0;
+	for (const FAAStore& Store : Stores)
+	{
+		for (const FAALot& Lot : Store.Lots)
+		{
+			Total += Lot.Energy;
+		}
+	}
+	return Total;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Buffers and batches
+// ---------------------------------------------------------------------------------------------
 
 double FAAProcessSystem::InputCapacity(const FAAProcessMachine& Machine, int32 InputIndex) const
 {
@@ -974,7 +1233,7 @@ double FAAProcessSystem::OutputCapacity(const FAAProcessMachine& Machine, int32 
 
 double FAAProcessSystem::GetInputRoom(int32 MachineIndex, int32 Item) const
 {
-	if (!Machines.IsValidIndex(MachineIndex))
+	if (!IsMachine(MachineIndex) || Machines[MachineIndex].Recipe < 0)
 	{
 		return 0.0;
 	}
@@ -992,7 +1251,7 @@ double FAAProcessSystem::GetInputRoom(int32 MachineIndex, int32 Item) const
 
 double FAAProcessSystem::OfferInput(int32 MachineIndex, FAALot& Lot)
 {
-	if (!Machines.IsValidIndex(MachineIndex) || Lot.Item < 0 || !AALots::IsValid(Lot, NumComponents) || !(Lot.Quantity > 0.0))
+	if (!IsMachine(MachineIndex) || Machines[MachineIndex].Recipe < 0 || Lot.Item < 0 || !AALots::IsValid(Lot, NumComponents) || !(Lot.Quantity > 0.0))
 	{
 		return 0.0;
 	}
@@ -1111,6 +1370,11 @@ void FAAProcessSystem::Step(float Dt, FAAHeatWorld& Heat)
 		if (Machine.HeatMachine < 0 || Machine.HeatMachine >= Heat.NumMachines())
 		{
 			Machine.State = EAAProcessState::Stopped;
+			continue;
+		}
+		if (Machine.Recipe < 0)
+		{
+			Machine.State = EAAProcessState::NoRecipe;
 			continue;
 		}
 		const FAAMachine& Body = Heat.GetMachine(Machine.HeatMachine);
@@ -1311,17 +1575,27 @@ bool FAAProcessSystem::Serialize(FArchive& Ar, int32 NumHeatMachines)
 		Ar << Machine.MassIn << Machine.MassOut << Machine.MassVented << Machine.HeatJoules << Machine.LotHeatJoules << Machine.EnergyVented;
 		if (bLoading)
 		{
-			if (Ar.IsError() || Machine.Recipe < 0 || Machine.Recipe >= Recipes.Num() || Machine.Building != Recipes[Machine.Recipe].Building ||
+			if (Ar.IsError() || Machine.Building < 0 || Machine.Building >= Buildings.Num() || Machine.Recipe < -1 || Machine.Recipe >= Recipes.Num() ||
+				(Machine.Recipe >= 0 && Machine.Building != Recipes[Machine.Recipe].Building) ||
 				Machine.HeatMachine < 0 || Machine.HeatMachine >= NumHeatMachines || !AALimits::InRange(Machine.Progress, 0.0, 1.0) ||
-				State > static_cast<uint8>(EAAProcessState::Stopped) || Machine.Batches < 0 ||
+				State > static_cast<uint8>(EAAProcessState::NoRecipe) || Machine.Batches < 0 ||
 				!IsMass(Machine.MassIn) || !IsMass(Machine.MassOut) || !IsMass(Machine.MassVented) || !FMath::IsFinite(Machine.HeatJoules) ||
 				!FMath::IsFinite(Machine.LotHeatJoules) || !IsMass(Machine.EnergyVented))
 			{
 				return Fail();
 			}
+			Machine.bAlive = true;
 			Machine.State = static_cast<EAAProcessState>(State);
-			Machine.Inputs.SetNum(Recipes[Machine.Recipe].Inputs.Num());
-			Machine.Outputs.SetNum(Recipes[Machine.Recipe].Outputs.Num());
+			if (Machine.Recipe >= 0)
+			{
+				Machine.Recipes.Add(Machine.Recipe);
+				Machine.Inputs.SetNum(Recipes[Machine.Recipe].Inputs.Num());
+				Machine.Outputs.SetNum(Recipes[Machine.Recipe].Outputs.Num());
+			}
+		}
+		if (Machine.Recipe < 0)
+		{
+			continue;
 		}
 		const FAARecipe& R = Recipes[Machine.Recipe];
 		for (int32 Index = 0; Index < Machine.Inputs.Num(); ++Index)
