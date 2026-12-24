@@ -318,13 +318,14 @@ bool FAAToolLineTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	Rig.AddStore(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 1.0 } }));
+	double FrontY = 300.0;  // where the front of a machine is on the screen: from the middle to the bottom
 	auto Look = [&](const TCHAR* State)
 	{
 		FString Last;
 		for (const FVector2D& Screen : Screens)
 		{
 			FAAHudPainter Painter(Screen.X, Screen.Y);
-			Painter.SetProjection([](const FVector&, FVector2D& Out) { Out = FVector2D(300.0, 300.0); return true; });
+			Painter.SetProjection([&](const FVector&, FVector2D& Out) { Out = FVector2D(FrontY > 300.0 ? Painter.Width() * 0.5 : 300.0, FrontY); return true; });
 			AAGameWindows::DrawToolLine(*Rig.Controller, Painter);
 			// At the bottom, but for the word at a machine's front.
 			CheckTexts(*this, FString::Printf(TEXT("%s, %.0f x %.0f"), State, Screen.X, Screen.Y), Painter, FBox2D(FVector2D(0.0, 280.0), FVector2D(Painter.Width(), 1080.0)));
@@ -374,6 +375,14 @@ bool FAAToolLineTest::RunTest(const FString& Parameters)
 	Rig.Look(-30.0, 0.0);
 	Rig.Tap(EKeys::Six);
 	Says(TEXT("Crate"), Look(TEXT("Crate")), { TEXT("Bloomery"), TEXT("1 crate left: free"), TEXT("front"), TEXT("turns it") });
+	FrontY = 800.0;
+	Says(TEXT("Front near the line"), Look(TEXT("Front near the line")), { TEXT("front") });
+	for (const double Y : { 930.0, 985.0, 1015.0, 1045.0, 1075.0 })
+	{
+		FrontY = Y;
+		TestFalse(FString::Printf(TEXT("The word does not lie over the line, at %.0f"), Y), Look(TEXT("Front in the line")).Contains(TEXT("front")));
+	}
+	FrontY = 300.0;
 	Rig.Tap(EKeys::LeftMouseButton);
 	TestEqual(TEXT("It is placed"), Rig.Build->CountPieces(EAAPieceType::Bloomery), 1);
 

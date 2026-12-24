@@ -440,8 +440,8 @@ namespace AAToolLine
 		}
 	}
 
-	/** What is in the hand: its name, what it costs or gives back, its keys, and in red why it can't be placed. */
-	void DrawHand(FAAHudPainter& Painter, const UAABuildToolComponent& Tool, const UWorld* World, double Bottom)
+	/** What is in the hand: its name, what it costs or gives back, its keys, and in red why it can't be placed. Returns its box. */
+	FBox2D DrawHand(FAAHudPainter& Painter, const UAABuildToolComponent& Tool, const UWorld* World, double Bottom)
 	{
 		FRow Main;
 		FRow Keys;
@@ -510,7 +510,8 @@ namespace AAToolLine
 		const double Tall = 80.0 + (Reason.Num() > 0 ? 34.0 : 0.0);
 		const double Middle = Painter.Width() * 0.5;
 		double Y = Bottom - Tall;
-		Painter.Box(Middle - Wide * 0.5, Y, Wide, Tall, FAAHudPainter::Panel());
+		const FBox2D Area(FVector2D(Middle - Wide * 0.5, Y), FVector2D(Middle + Wide * 0.5, Bottom));
+		Painter.Box(Area.Min.X, Y, Wide, Tall, FAAHudPainter::Panel());
 		Y += 11.0;
 		if (Reason.Num() > 0)
 		{
@@ -519,6 +520,7 @@ namespace AAToolLine
 		}
 		Draw(Painter, Main, MainSize, Middle - Width(Painter, Main, MainSize) * 0.5, Y);
 		Draw(Painter, Keys, KeysSize, Middle - Width(Painter, Keys, KeysSize) * 0.5, Y + 36.0);
+		return Area;
 	}
 }
 
@@ -535,16 +537,20 @@ void AAGameWindows::DrawToolLine(AAAPlayerController& Player, FAAHudPainter& Pai
 	{
 		return;
 	}
-	AAToolLine::DrawHand(Painter, *Tool, Player.GetWorld(), SlotsTop - 16.0);
+	const FBox2D Hand = AAToolLine::DrawHand(Painter, *Tool, Player.GetWorld(), SlotsTop - 16.0);
 
-	// The word at the arrow that points out of a machine's front.
+	// The word at the arrow that points out of a machine's front, unless it would lie over the lines above.
 	FVector Mark;
 	FVector2D At;
 	if (Tool->GetFrontMark(Mark) && Painter.Project(Mark, At))
 	{
 		const FText Front = NSLOCTEXT("AboveAmbient", "Tool_Front", "front");
 		const FVector2D Size = Painter.Measure(Front, 18.0);
-		Painter.Box(At.X - Size.X * 0.5 - 7.0, At.Y - 13.0, Size.X + 14.0, 27.0, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.7));
-		Painter.Text(At.X, At.Y - 11.0, Front, 18.0, FAAHudPainter::Ink(), EAAAlign::Center);
+		const FBox2D Plate(FVector2D(At.X - Size.X * 0.5 - 7.0, At.Y - 13.0), FVector2D(At.X + Size.X * 0.5 + 7.0, At.Y + 14.0));
+		if (!Plate.Intersect(Hand) && Plate.Max.Y < Hand.Max.Y)
+		{
+			Painter.Box(Plate.Min.X, Plate.Min.Y, Plate.GetSize().X, Plate.GetSize().Y, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.7));
+			Painter.Text(At.X, At.Y - 11.0, Front, 18.0, FAAHudPainter::Ink(), EAAAlign::Center);
+		}
 	}
 }
