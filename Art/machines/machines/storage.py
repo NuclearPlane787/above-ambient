@@ -18,11 +18,25 @@ from kit.shared import onto
 
 X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1))
 
-def planks(k, a, b, c, d, rows=1, thick=.045, gap=0, **q):
-    """Planks one above the other. a, b, c, d: corners of the wall's inner face as seen from outside, from the lower left one round to the upper left. gap: how far apart they lie."""
+def crack(k, p, q, wide, out):
+    """A thin dark crack in a timber from p to q, widest two fifths along, on the face that looks to `out`: 2 triangles."""
+    p, q, out = Vector(p), Vector(q), Vector(out); s = (q - p).cross(out).normalized() * wide / 2; m = p.lerp(q, .4); k.add([v + out * .0018 for v in (p, m + s, q, m - s)], [[0, 1, 2, 3]], "timber", soot=1, tone=0, back=False)
+
+def nail(k, at, u, v, r=.0075, n=6):
+    """The flat head of a nail, u and v along the face it sits in. n=4: a square one, as cut nails have."""
+    at = Vector(at) + u.cross(v) * .0022; k.add([at + (u * math.cos((i + .5) * math.tau / n) + v * math.sin((i + .5) * math.tau / n)) * r for i in range(n)], [list(range(n))], "steel", soot=.45, tone=.3, back=False)
+
+def planks(k, a, b, c, d, rows=1, thick=.045, gap=0, cracks=None, nails=(), **q):
+    """Planks one above the other, each of its own shade, with cracks along the grain. a, b, c, d: corners of the wall's inner face as seen from outside, from the lower left one round to the upper left. gap: how far apart they lie.
+    cracks: how many in each, else about two a metre. nails: how far from the left end (from the right one if negative) a pair of them goes through each plank."""
     a, b, c, d = (Vector(p) for p in (a, b, c, d)); u = (b - a).normalized(); n = u.cross(d - a).normalized(); v = n.cross(u); e = gap / (d - a).dot(v)
     for i in range(rows):
-        s, t = i * (1 + e) / rows, (i + 1) * (1 + e) / rows - e; p = (a.lerp(d, s), b.lerp(c, s), b.lerp(c, t), a.lerp(d, t)); k.casting([((r - a).dot(u), (r - a).dot(v)) for r in p], a, a + n * thick, "timber", up=v, edge=.010, **q)
+        s, t = i * (1 + e) / rows, (i + 1) * (1 + e) / rows - e; p = (a.lerp(d, s), b.lerp(c, s), b.lerp(c, t), a.lerp(d, t)); r = k.dice("plank", p[0], p[2]).uniform
+        k.casting([((w - a).dot(u), (w - a).dot(v)) for w in p], a, a + n * thick, "timber", up=v, edge=.010, tone=r(.05, .95), soot=r(0, .38), **q); m = max(1, round((b - a).length * 2.2)) if cracks is None else cracks
+        for j in range(m):
+            left, right = ((p[g] - a).dot(u) for g in (0, 1)); far, high = right - left, (p[3] - p[0]).dot(v); g = min(r(.16, .42), far * .7); x = left + .03 + (far - g - .06) * min(1, max(0, (j + r(0, 1)) / m)); y = high * (.16 + .68 * ((j * .37 + r(0, .5)) % 1)); base = p[0] - u * left + n * thick
+            crack(k, base + u * x + v * y, base + u * (x + g) + v * (y + r(-.007, .007)), r(.0035, .0065), n)
+        for x in nails: w = (p[0] if x >= 0 else p[1]) + u * x + n * thick; [nail(k, w + v * (p[3] - p[0]).dot(v) * h + u * r(-.004, .004), u, v) for h in (.27, .73)]
 
 def angle(k, a, b, h, g, long=.10, wide=None, **q):
     """An angle iron. Its outer edge runs from a to b and looks out along h and g; its legs reach back from there, `long` against h and `wide` against g."""
@@ -31,7 +45,7 @@ def angle(k, a, b, h, g, long=.10, wide=None, **q):
 
 def crust(k, x0, x1, y, z0, z1, grid=(8, 1)):
     """The side of a heap as it presses into a row of gaps: a wall of single stones that looks to the front."""
-    k.rubble(lambda u, v, h: (x0 + (x1 - x0) * u, y + .030 - h, z0 + (z1 - z0) * v), lambda u, v: .030, grid, (.04, .05), 0, "ore", .007, heat=.1, broken=True)
+    k.rubble(lambda u, v, h: (x0 + (x1 - x0) * u, y + .054 - (h if h < .030 else .080 - .050 * math.exp((.030 - h) / .07)), z0 + (z1 - z0) * v), lambda u, v: .030, grid, (.04, .05), 0, "ore", .007, heat=.1, broken=True)
 
 def along(t, *line):
     """Straight lines through the points (t, value), level beyond the last ones."""
@@ -51,13 +65,18 @@ def crate(k):
     # 1. runners with sledge noses, boards across them, walls
     for y in (.110, .890): k.casting([(.12, 0), (.88, 0), (.94, .06), (.94, .112), (.06, .112), (.06, .06)], (0, y + .055, 0), (0, y - .055, 0), "timber", up=Z)
     for i in range(4): k.box((.195, .83, .025), "timber", at=(.5 + (i - 1.5) * .1975, .5, .111), bevel=0)
-    planks(k, (x0, b0, .100), (x1, b0, .100), (x1, b0, top), (x0, b0, top), 5, T, .05); planks(k, (x1, b1, .111), (x0, b1, .111), (x0, b1, top), (x1, b1, top), 5, T)
-    planks(k, (a0, b1, .111), (a0, b0, .111), (a0, b0, top), (a0, b1, top), 5, T); planks(k, (a1, b0, .111), (a1, b1, .111), (a1, b1, top), (a1, b0, top), 5, T)
+    planks(k, (x0, b0, .100), (x1, b0, .100), (x1, b0, top), (x0, b0, top), 5, T, .05, cracks=1); planks(k, (x1, b1, .111), (x0, b1, .111), (x0, b1, top), (x1, b1, top), 5, T, cracks=1)
+    planks(k, (a0, b1, .111), (a0, b0, .111), (a0, b0, top), (a0, b1, top), 5, T, cracks=1); planks(k, (a1, b0, .111), (a1, b1, .111), (a1, b1, top), (a1, b0, top), 5, T, cracks=1)
+    r = k.dice("runners").uniform
+    for y in (.110, .890):
+        for s, x in ((-1, .06), (1, .94)): c = Vector((x, y + r(-.02, .02), .088)); crack(k, c, c + Vector((0, r(.022, .034), r(-.012, .012))), .007, X * s); crack(k, c, c + Vector((0, -r(.016, .030), r(-.014, .014))), .006, X * s)      # the ends have split from the heart
+        s = -1 if y < .5 else 1; crack(k, (r(.16, .24), y + s * .055, r(.05, .07)), (r(.60, .78), y + s * .055, r(.05, .07)), .006, Y * s)
     # 2. iron: corners, a band on the rim
     for sx, x in ((-1, x0), (1, x1)):
         for sy, y in ((-1, y0), (1, y1)):
             angle(k, (x + sx * .008, y + sy * .008, .10), (x + sx * .008, y + sy * .008, top), X * sx, Y * sy, .09)
             for z in (.18, .91): k.rivet((x - sx * .045, y + sy * .008, z), Y * sy, .013, "steel"); k.rivet((x + sx * .008, y - sy * .045, z), X * sx, .013, "steel")
+            for z in (.375, .550, .725): nail(k, (x - sx * .045, y + sy * .008, z), X * -sy, Z, .010, 4); nail(k, (x + sx * .008, y - sy * .045, z), Y * sx, Z, .010, 4)
     for y in (y0 + T / 2, y1 - T / 2): k.bar((x0 - .006, y, top + .003), (x1 + .006, y, top + .003), T + .012, .008, "paint", up=Z)
     for x in (x0 + T / 2, x1 - T / 2): k.bar((x, b0 + .004, top + .003), (x, b1 - .004, top + .003), T + .012, .008, "paint", up=Z)
     # 3. rope handles, each through a cleat with a knot at both ends
@@ -83,9 +102,9 @@ def bin_(k):
     cuts = [.544 + (turn - .544) * i / 4 for i in range(4)] + [turn + (rim - turn) * i / 4 for i in range(5)]
     for i, (p, q) in enumerate(zip(cuts, cuts[1:])):
         l, m, r, s = side(p, -1), side(q, -1), side(p, 1), side(q, 1)
-        for e in ([(l, 1.30, 1.30, m), (1.70, r, s, 1.70)] if i < 2 else [(l, r, s, m)] if i < 4 else [(l, 1.41, 1.41, m), (1.59, r, s, 1.59)]): planks(k, (e[0], b0, p), (e[1], b0, p), (e[2], b0, q), (e[3], b0, q))
-    planks(k, (a0, b1, turn), (a0, b0, turn), (a0, b0, rim), (a0, b1, rim), 4); planks(k, (x1, b1, turn), (x0, b1, turn), (x0, b1, rim), (x1, b1, rim), 4); planks(k, (a1, b0, turn), (a1, b1, turn), (a1, b1, rim), (a1, b0, rim), 4)
-    planks(k, (g0, gy, sill), (g0, b0, sill), (a0, b0, turn), (a0, b1, turn), 6); planks(k, (g1, gy, sill), (g0, gy, sill), (a0, b1, turn), (a1, b1, turn), 6); planks(k, (g1, b0, sill), (g1, gy, sill), (a1, b1, turn), (a1, b0, turn), 4)
+        for e in ([(l, 1.30, 1.30, m), (1.70, r, s, 1.70)] if i < 2 else [(l, r, s, m)] if i < 4 else [(l, 1.41, 1.41, m), (1.59, r, s, 1.59)]): planks(k, (e[0], b0, p), (e[1], b0, p), (e[2], b0, q), (e[3], b0, q), nails=[x - e[0] for x in ((l + .07, 1.215, 1.785) if i < 4 else (.430, 1.355, 1.645, 1.820)) if e[0] + .03 < x < e[1] - .03])
+    planks(k, (a0, b1, turn), (a0, b0, turn), (a0, b0, rim), (a0, b1, rim), 4, nails=(.085, -.085)); planks(k, (x1, b1, turn), (x0, b1, turn), (x0, b1, rim), (x1, b1, rim), 4, nails=(.130, -.130)); planks(k, (a1, b0, turn), (a1, b1, turn), (a1, b1, rim), (a1, b0, rim), 4, nails=(.085, -.085))
+    planks(k, (g0, gy, sill), (g0, b0, sill), (a0, b0, turn), (a0, b1, turn), 6, cracks=1); planks(k, (g1, gy, sill), (g0, gy, sill), (a0, b1, turn), (a1, b1, turn), 6, cracks=2); planks(k, (g1, b0, sill), (g1, gy, sill), (a1, b1, turn), (a1, b0, turn), 4, cracks=1)
     nl, nb, nr = Vector((sill - turn, 0, a0 - g0)).normalized(), Vector((0, turn - sill, gy - b1)).normalized(), Vector((turn - sill, 0, g1 - a1)).normalized()
     for g, a, n in ((g0, a0, nl), (g1, a1, nr)): o = (n + nb) * (T / 2 + .004); k.bar(Vector((g, gy, sill)) + o, Vector((a, b1, turn)) + o, .10, .012, "paint", up=n + nb)
     for x, w in ((.875 + .0025, 1.065), (1.7475, .315)): k.box((w, .008, rim - turn), "steel", at=(x, b0 + .004, turn), bevel=0)
@@ -126,7 +145,9 @@ def bin_(k):
     k.box((.06, .018, .08), "cast_iron", at=(gx, .188, gz - .04), bevel=.004); k.casting([(.118, -.10), (.197, -.10), (.197, -.066), (.150, -.066), (.150, .066), (.197, .066), (.197, .10), (.118, .10)], (gx - .026, 0, gz), (gx + .026, 0, gz), "cast_iron", up=Z, edge=.005)
     k.oiler((gx, .135, gz + .098))
     with k.moves("gate_wheel", (gx, .075, gz), -Y, motion.setting(0, round(math.degrees(up / .045), 1), run=1), bearing=.05, mates=("gate",)):
-        k.gear((gx, .1675, gz), -Y, .045, .020, 10); k.rod((gx, .190, gz), (gx, .09, gz), .013, "steel"); k.wheel((gx, .075, gz), -Y, .15)
+        k.gear((gx, .1675, gz), -Y, .045, .020, 10); k.rod((gx, .190, gz), (gx, .09, gz), .013, "steel"); w = .0195
+        k.lathe([(.15 + w * math.cos(i * math.tau / 10), w * math.sin(i * math.tau / 10)) for i in range(10)], "trim", at=(gx, .075, gz), rot=onto(-Y), n=44, closed=True); k.lathe([(0, -.0525), (.030, -.0525), (.030, .026), (.025, .031), (0, .031)], "trim", at=(gx, .075, gz), rot=onto(-Y), n=20, cap=False)      # rounder than k.wheel: one stands right before it
+        for i in range(5): a = i * math.tau / 5; k.rod((gx, .075, gz), (gx + .15 * math.sin(a), .075, gz + .15 * math.cos(a)), .0110, "trim", n=8, bevel=0)
     # 4. slot: a cream frame, a cross bar for each quarter, two rods that keep the load in
     for x in (1.40, 1.60): k.box((.032, .024, .62), "trim", at=(x, y0 - .010, 1.28), bevel=.005)
     k.box((.236, .036, .036), "trim", at=(1.5, y0 - .014, 1.252), bevel=.006); k.box((.236, .028, .058), "trim", at=(1.5, y0 - .014, 1.872), bevel=.005)
@@ -137,9 +158,22 @@ def bin_(k):
         ore(k, lambda u, v: (a0 + .003 + (a1 - a0 - .006) * u, .299 + (b1 - .302) * v), lambda x, y: high - .015 + .150 * max(0, 1 - math.hypot((x - .52) / 1.05, (y - .80) / .80)), (17, 11), .09, .022, (5, .12, .16))
         with k.face((1.5, .318, high - .600), -Y): ore(k, lambda u, v: (.30 * u - .15, (.63 + .016 * math.sin(17 * u)) * v), lambda x, y: 0, (4, 9), .05, .012)
     with slid("gate_ore", (0, -.9304, -.3665), .213), k.place((0, .1982, .0781)):                                                      # made as it lies in front of the open gate, then set back behind it: on its way it keeps under the gate's edge, to 2 cm
-        half = lambda y: along(y, (.022, .10), (.07, .20), (.10, .232), (.128, .216), (.18, .216), (.196, .197)); floor = lambda x, y: along(y, (.122, .503), (.128, .520), (.208, .577), (.210, .581), (.36, .581), (.40, .613))
-        def lie(x, y): f = floor(x, y); return f + (along(y, (.022, .515), (.07, .548), (.12, .590), (.212, .672), (.33, .760)) - f) * (1 - along(y, (.022, 1), (.10, .85), (.13, .55), (.196, .25), (.24, .10)) * min(1, abs(x - 1.5) / half(y)) ** 2.2)
-        ore(k, lambda u, v: (1.5 + (2 * u - 1) * half(.022 + .308 * v), .036 + .294 * v + .014 * (1 - v) * math.sin(11 * u)), lie, (6, 6), floor, .012, (14, .045, .075))
+        r = k.dice("what runs out").uniform; floor = lambda y: along(y, (.122, .4965), (.128, .518), (.208, .574), (.210, .5785), (.36, .5785), (.40, .612)); half = lambda y: along(y, (.034, .022), (.050, .060), (.080, .110), (.120, .162), (.160, .200), (.196, .195)); mid = lambda y: along(y, (.034, 1.476), (.10, 1.488), (.16, 1.5))
+        def lie(x, y):
+            """How high the slope lies there, by 40 degrees; at its sides it runs out to the floor in front of the gate, and leans against the guides under it."""
+            return floor(y) + max(0, along(y, (.030, .500), (.070, .535), (.120, .578), (.212, .655), (.330, .765)) - floor(y)) * (1 - along(y, (.10, 1), (.13, .80), (.196, .30), (.24, .10)) * min(1, abs(x - mid(y)) / half(y)) ** 2)
+        n, us, ys = 13, [e / 5 for e in range(-5, 6)], [.034, .042, .055, .070, .090, .110, .127, .145, .165, .185, .212, .260, .330]; k.add([(x, y, max(floor(y) + .0015, lie(x, y) - r(.012, .018))) for u in us for y in ys for x in [mid(y) + u * half(y)]], [[c + n, c, c + 1, c + n + 1] for i in range(len(us) - 1) for j in range(n - 1) for c in [i * n + j]], "rust", soot=.55, tone=.1, loose=True, back=False)      # what shows between the stones
+        def stone(x, y, z, s, low):
+            """One broken stone: it stays above `low`, inside the cheeks and guides, and under the gate's edge."""
+            V, F = k._rock(r); m = Matrix.Rotation(r(0, math.tau), 3, "Z") @ Matrix.Rotation(r(-.6, .6), 3, "X"); d = Vector((r(.85, 1.1), r(.70, .95), r(.60, .85))) * s / 2; V = [Vector((x, y, z)) + m @ Vector((v.x * d.x, v.y * d.y, v.z * d.z)) for v in V]
+            if low is None: f = .4965 - min(v.z for v in V); V = [v + Z * f for v in V]
+            k.add([(1.5 + max(-1, min(1, (v.x - 1.5) / w)) * w, max(.0205, v.y), min(.734 if .19 < v.y < .25 else 9, max(floor(v.y) + r(.0012, .0030), v.z))) for v in V for w in [.196 if v.y > .185 else .224]], F, "ore", soot=r(0, .35) if r(0, 1) < .66 else r(.65, .90), tone=r(0, 1), loose=True, back=False)
+        got = []
+        for lo, hi, many in ((.060, .078, 9), (.042, .056, 46), (.027, .038, 170), (.015, .023, 200)):                                          # the large ones first, the small ones in the gaps
+            for _ in range(many * 30):
+                s, y = r(lo, hi), .036 + .27 * r(0, 1) ** 1.15; x = mid(y) + r(-1, 1) * max(.01, half(y) - s * .25)
+                if many and all((Vector((x, y)) - g).length > (.40 if s > .04 else .36) * (s + q) for g, q in got) and (s < .060 or y > .085): got.append((Vector((x, y)), s)); many -= 1; stone(x, y, lie(x, y) + s * .30 - .017, s, 0)
+        for x, y, s in ((1.334, .088, .042), (1.368, .044, .022), (1.318, .056, .018), (1.652, .066, .046), (1.690, .100, .030), (1.690, .044, .022), (1.606, .042, .028)): stone(x, y, .55, s, None)      # these have rolled on
     # 6. ports and lift: boards lead things from the rollers into its mouth; switch, wire and conduits; the chute, bolted to its head and carried by two struts
     k.item_port("+y", 1, "in", "in", deep=.255, arrow=-1); k.item_port("-y", 1, "out", "out", deep=.28, arrow=-1, fine=True)
     with k.on("+y", 1.5):

@@ -158,8 +158,8 @@ def build(k):
         for e in (38, 56, 74, 92):
             with k.place(C, e + 90 * i): k.rivet(cone(2.235, -.001), n)
         with k.place(C, 65 + 90 * i): k.extrude([(.350, 1.997), (.396, 1.997), (.396, 2.010), (.413, 2.140), (.394, 2.140)], (0, .007, 0), (0, -.007, 0), "paint", up=Z, edge=0, heat=.15)
-    k.heap(C + Z * 2.235, .42, .42, .20, "limestone", 0, (.12, .18), soot=.45)
-    for i in range(18): p = way(137.5 * i) * .37 * math.sqrt((i + .5) / 18); broken(k, C + p + Z * (2.255 + .19 * (1 - (p.length / .42) ** 1.7)), rnd(.10, .15), soot=.4)
+    k.heap(C + Z * 2.235, .42, .42, .19, "limestone", 0, (.06, .08), broken=True, soot=.45)
+    for i in range(44): p = way(137.5 * i) * .385 * math.sqrt((i + .5) / 44); broken(k, C + p + Z * (2.248 + .19 * (1 - (p.length / .42) ** 1.7)), rnd(.075, .115), soot=.4)      # of the size that comes up the lift
     # 7. lift: from the rollers at the back to the hopper; a slanting board narrows the way to its mouth, a trough turns to the crown
     zl = 3.46; L = Vector((2.73, 2.62, 0)); k.item_port("+y", 0, "charge", "in", deep=.38, arrow=-1)
     with k.on("+y", .5): k.bar((.330, .06, .565), (-.080, .390, .565), .12, .012, "steel", up=(.33, .41, 0))
