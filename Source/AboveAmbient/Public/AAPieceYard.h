@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AABuildTypes.h"
 
 class UAABuildSubsystem;
 class UWorld;
@@ -14,6 +15,9 @@ class UWorld;
  * x = 14, 24, 34, 44, each a quarter turn on from the last. Each has a wall with a door, a brick wall,
  * a wall with a vent, a plain wall, and a roof with a vent. Behind them, at y = 0, 6, 12 and 18, the
  * machines, the store and the board, a row for each way they can be turned.
+ *
+ * `-AAWorkshop=1` puts the workshop up east of the station, with its corner at WorkshopOrigin: a hut of
+ * 8 x 12 m with all it takes to make frames of ore, at work. 2: its door stands open; 3: its roof vent too.
  */
 class FAAPieceYard
 {
@@ -33,4 +37,14 @@ public:
 	static constexpr int32 StoveHutPieces = 18;
 	/** Timber in that store, kg. The stove burns 1.44 kg a minute at normal game speed, 58 kg a day. */
 	static constexpr double StoveHutTimber = 400.0;
+
+	/**
+	 * The timber hut of the first evenings, table 4 of spec 004: 8 x 12 m, a door in the middle of the -X
+	 * side, a vent in the roof, both shut; a bloomery, a crusher, a press and an assembler in its corners, and
+	 * a store at the +X side. The pieces in the order in which one would build them.
+	 */
+	static TArray<FAAPiece> GetWorkshop(const FIntVector& Origin);
+	/** Builds it, with ore and charcoal for days in its store. Returns the number of pieces placed. */
+	static int32 PlaceWorkshop(UAABuildSubsystem& Build, const FIntVector& Origin);
+	inline static const FIntVector WorkshopOrigin = FIntVector(6, -6, 0);
 };

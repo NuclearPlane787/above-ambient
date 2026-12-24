@@ -237,7 +237,8 @@ bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 	}
 	Game.Clock->SetGameSpeed(8.0);
 	Copy.Clock->SetGameSpeed(8.0);
-	Frames(Game, 200, 1);
+	Game.Heat->PutGoods(Game.Find(EAAPieceType::Store), { { TEXT("crushed_hematite"), 80.0 }, { TEXT("charcoal"), 150.0 } });  // the hut's, nearest to the bloomery
+	Frames(Game, 500, 1);
 	for (const int32 Vent : Vents)
 	{
 		TestTrue(TEXT("Vent opened"), Game.Build->SetDoorOpen(Vent, true));
@@ -246,6 +247,9 @@ bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 	Game.Heat->PutGoods(Game.Build->GetStationStore(), { { TEXT("brick"), 27.0 }, { TEXT("clay"), 40.123456 } });
 	TestTrue(TEXT("Recipes set"), Game.Heat->SetRecipes(Game.Find(EAAPieceType::Bloomery), { TEXT("iron_bloom") }));
 	TestTrue(TEXT("The stove is switched off"), Game.Heat->SetMachineOn(Game.Find(EAAPieceType::Stove), false));
+	FAAMachineView InTheGame;
+	TestTrue(TEXT("There is a batch in the bloomery, and fuel in its fire or a hearth hot enough"), Game.Heat->GetMachineView(Game.Find(EAAPieceType::Bloomery), InTheGame)
+		&& InTheGame.Recipe == TEXT("iron_bloom") && InTheGame.Progress > 0.0 && InTheGame.HearthCelsius > 1000.0);
 
 	// In the middle of a step.
 	const FString Saved = Game.Saves->SaveToString();
@@ -264,6 +268,7 @@ bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The same goods"), Copy.Heat->GetStoreGoods(Copy.Build->GetStationStore(), Goods) && Goods.Count(TEXT("clay")) == 40.123456 && Goods.Count(TEXT("brick")) == 27.0);
 	FAAMachineView View;
 	TestTrue(TEXT("The same recipes"), Copy.Heat->GetMachineView(Copy.Find(EAAPieceType::Bloomery), View) && View.Recipes == TArray<FName>({ TEXT("iron_bloom") }) && View.bOn);
+	TestTrue(TEXT("The same batch, as far on, and as hot"), View.Recipe == InTheGame.Recipe && View.Progress == InTheGame.Progress && View.HearthCelsius == InTheGame.HearthCelsius && View.Inside.ToText().EqualTo(InTheGame.Inside.ToText()));
 	TestTrue(TEXT("The stove is off"), Copy.Heat->GetMachineView(Copy.Find(EAAPieceType::Stove), View) && !View.bOn);
 
 	// Both go on through the same frames, and through the same changes.

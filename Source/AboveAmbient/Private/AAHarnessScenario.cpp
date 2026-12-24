@@ -27,7 +27,7 @@ namespace
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
 		TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
-		TEXT("AAShowView="), TEXT("AAYard="), TEXT("AAShowStore="), TEXT("AAShowHand="), TEXT("AAShowSweep="),
+		TEXT("AAShowView="), TEXT("AAYard="), TEXT("AAWorkshop="), TEXT("AAShowStore="), TEXT("AAShowHand="), TEXT("AAShowSweep="),
 	};
 
 	bool ReadInt(const TCHAR* Switch, int32& OutValue)

@@ -450,6 +450,10 @@ void UAAHeatBridgeSubsystem::StepOnce(double Dt, bool bAdvanceClock)
 {
 	const double Start = FPlatformTime::Seconds();
 
+	// Rooms that pieces have closed in since the last step hold the outdoor air of then. The sim works rooms
+	// out when it is asked for one: left to the step itself, their air would depend on whether somebody asked.
+	Sim->Heat.NumRooms();
+
 	// The clock counts the sim's steps. The outdoor temperature follows it, and goes to the sim before every step.
 	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
 	{
@@ -914,7 +918,8 @@ namespace
 		{
 			return EAAWork::Working;  // also without a store: a batch in hand goes on
 		}
-		const bool bStove = Processes.GetBuildings()[Machine.Building].Fire.Exists() && !Processes.GetBuildings()[Machine.Building].Fire.HasHearth();
+		const FAAFire& Fire = Processes.GetBuildings()[Machine.Building].Fire;
+		const bool bStove = Fire.Exists() && !Fire.HasHearth();
 		if (Machine.Recipes.Num() == 0 && !bStove)
 		{
 			return EAAWork::NoRecipe;
@@ -923,28 +928,35 @@ namespace
 		{
 			return EAAWork::NoStore;
 		}
-		switch (Machine.State)
+		if (Machine.State == EAAProcessState::HeatingUp || Machine.State == EAAProcessState::OutsideWindow)
 		{
-		case EAAProcessState::NoFuel:
-			return EAAWork::NoFuel;
-		case EAAProcessState::HeatingUp:
-		case EAAProcessState::OutsideWindow:  // the hearth is still too hot, after a hotter recipe
-			return EAAWork::HeatingUp;
-		case EAAProcessState::Stopped:
-		case EAAProcessState::NoRecipe:
-		{
-			// Switched on, told what to make or placed since the last step: what the next one will find.
-			if (bStove)
-			{
-				const TConstArrayView<int32> Fuels = Processes.GetFuels(Machine.Building);
-				return Algo::AnyOf(Fuels, [&](int32 Fuel) { return Processes.Count(Machine.Store, Fuel) > 0.0; }) ? EAAWork::Working : EAAWork::NoFuel;
-			}
-			const bool bGoods = Machine.Batch.Num() > 0 || Algo::AnyOf(Machine.Recipes, [&](int32 Recipe) { return Processes.FindMissingInput(Index, Recipe) < 0; });
-			return !bGoods ? EAAWork::WaitingForGoods : Processes.GetBuildings()[Machine.Building].Fire.HasHearth() ? EAAWork::HeatingUp : EAAWork::Working;
+			return EAAWork::HeatingUp;  // outside: the hearth is still too hot, after a hotter recipe
 		}
-		default:
+
+		// It stood still in the last step. Goods, fuel or the player's orders may have come since then, and a
+		// window must not go on saying what is missing when it is there: this is what the next step will find.
+		const bool bFuel = Algo::AnyOf(Machine.Firebox, [](const FAALot& Lot) { return Lot.Quantity > 0.0; })
+			|| Algo::AnyOf(Processes.GetFuels(Machine.Building), [&](int32 Fuel) { return Processes.Count(Machine.Store, Fuel) > 0.0; });
+		if (bStove)
+		{
+			return bFuel ? EAAWork::Working : EAAWork::NoFuel;
+		}
+		int32 Next = Machine.Batch.Num() > 0 ? Machine.Recipe : INDEX_NONE;
+		for (int32 Turn = 0; Turn < Machine.Recipes.Num() && Next < 0; ++Turn)
+		{
+			Next = Processes.FindMissingInput(Index, Machine.Recipes[Turn]) < 0 ? Machine.Recipes[Turn] : INDEX_NONE;
+		}
+		if (Next < 0)
+		{
 			return EAAWork::WaitingForGoods;
 		}
+		if (Fire.HasHearth())
+		{
+			const double Hearth = Processes.GetHearthKelvin(Index);
+			const FAARecipe& Recipe = Processes.GetRecipes()[Next];
+			return Hearth >= Recipe.TMin && Hearth <= Recipe.TMax ? EAAWork::Working : bFuel || Hearth > Recipe.TMax ? EAAWork::HeatingUp : EAAWork::NoFuel;
+		}
+		return EAAWork::Working;
 	}
 }
 
@@ -1188,6 +1200,35 @@ void UAAHeatBridgeSubsystem::CopyLayerKelvin(int32 GridZ, TArray<float>& Out) co
 	}
 }
 
+namespace
+{
+	/**
+	 * What the machines in a room give it, watts. The sim's own FAARoom::WattsFromMachines also has the heat of
+	 * goods that leave a machine warmer or colder than they came: it comes in one lump at the end of a batch,
+	 * up to 150 kW for a tenth of a second, and would make the panel flicker. The machines' windows don't show
+	 * it either, so the panel's number is the sum of theirs.
+	 */
+	double WattsOfMachinesIn(const FAASimWorld& Sim, int32 Room)
+	{
+		double Watts = 0.0;
+		for (int32 Index = 0; Index < Sim.Processes.NumMachines(); ++Index)
+		{
+			const FAAProcessMachine& Machine = Sim.Processes.GetMachine(Index);
+			if (!Machine.bAlive || Machine.HeatMachine >= Sim.Heat.NumMachines())
+			{
+				continue;
+			}
+			// The cell on top of it is air of the room it stands in: walls are higher than any machine.
+			const FAAMachine& Body = Sim.Heat.GetMachine(Machine.HeatMachine);
+			if (Sim.Heat.GetRoomAt(FIntVector(Body.Box.Min.X, Body.Box.Min.Y, Body.Box.Max.Z)) == Room)
+			{
+				Watts += Machine.BodyWatts + Body.WasteHeatWatts * Body.Speed;
+			}
+		}
+		return Watts;
+	}
+}
+
 bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut) const
 {
 	Out = FAARoomView();
@@ -1209,7 +1250,7 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 		Out.Kind = FAARoomView::EKind::Room;
 		Out.Celsius = Room.MeanKelvin - KelvinOffset;
 		Out.AirCubicMetres = Room.Volume;
-		Out.FromMachines = Room.WattsFromMachines / 1000.0;
+		Out.FromMachines = WattsOfMachinesIn(*Sim, Out.Room) / 1000.0;
 		Out.ThroughWalls = Room.WattsThroughWalls / 1000.0;
 		Out.ThroughFloor = Room.WattsThroughFloor / 1000.0;
 		Out.ThroughOpenings = Room.WattsThroughOpenings / 1000.0;
@@ -1236,6 +1277,12 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 			// The middle of a face: half a cell on in the two directions it lies in.
 			LastWayOut.Gap = FVector(GapCell - SimOffset) + FVector(0.5);
 			LastWayOut.Gap[static_cast<int32>(GapAxis)] -= 0.5;
+		}
+		else if (LastWayOut.Way.Num() > 1)
+		{
+			// Nothing stands beside the gap to know it by, as in a yard without any roof: the last face on the way,
+			// there the one level with the top of the walls.
+			LastWayOut.Gap = (FVector(LastWayOut.Way.Last() - SimOffset) + FVector(LastWayOut.Way.Last(1) - SimOffset)) * 0.5 + FVector(0.5);
 		}
 		for (FIntVector& Step : LastWayOut.Way)
 		{

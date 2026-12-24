@@ -87,7 +87,7 @@ struct FAARoomView
 	enum class EKind : uint8
 	{
 		Outdoors,   // open sky
-		UnderRoof,  // a roof above, but not closed in: see WayOut
+		UnderRoof,  // walls or a roof round it, but not closed in: see WayOut. A yard with no roof is one too
 		Room,
 	};
 	EKind Kind = EKind::Outdoors;
