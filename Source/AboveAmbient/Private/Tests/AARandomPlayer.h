@@ -148,6 +148,7 @@ namespace AARandom
 		double StepMs = 0.0;    // the mean
 		double WorstStepMs = 0.0;  // the highest mean over one stretch of time
 		double WorstActMs = 0.0;   // the slowest placing or removing, with the step after it
+		FString WorstAct;
 		double WorstKg = 0.0;
 		double Seconds = 0.0;
 		/** What went wrong, with the last twenty things he did; empty if nothing did. */

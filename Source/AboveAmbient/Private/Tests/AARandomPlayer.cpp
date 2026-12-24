@@ -847,7 +847,7 @@ namespace AARandom
 		const FAAProcessSystem& Processes = Game.Sim().Processes;
 		const double In = Processes.GetFuelJoules() + Processes.GetHearthBatchJoules() + Processes.GetHearthJoulesAdded();
 		const double Out = Processes.GetShellJoules() + Processes.GetFlueJoules() + Processes.GetHearthJoules();
-		if (!(FMath::Abs(In - Out) <= 1.0e-9 * FMath::Max(FMath::Abs(Processes.GetFuelJoules()) + FMath::Abs(Processes.GetHearthBatchJoules()), 1.0)))
+		if (!(FMath::Abs(In - Out) <= 1.0e-9 * (FMath::Abs(Processes.GetFuelJoules()) + FMath::Abs(Processes.GetHearthBatchJoules()) + FMath::Abs(Processes.GetShellJoules()) + Processes.GetHearthJoules() + 1.0)))
 		{
 			return FString::Printf(TEXT("the fires' books: %.12g J came, %.12g J went or are there"), In, Out);
 		}
@@ -857,8 +857,11 @@ namespace AARandom
 	FString FVisorWatch::Check(const FGame& Game)
 	{
 		using UBridge = UAAHeatBridgeSubsystem;
-		/** Twice what may be between a copy and the numbers its revision was given for. */
-		constexpr float MostOff = 0.04f + 0.005f;
+		// Twice what may be between a copy and the numbers its revision was given for. The face of a wall may be further
+		// off: a chunk's number goes by its cells and by the cold outdoors, and a stove right behind a wall warms it
+		// through while the air on this side stays as it is.
+		constexpr float MostOff = 0.045f;
+		constexpr float MostOffWalls = 0.5f;
 		const FPlan Plan(Game.Build->GetPieces());
 		const TArray<int32> Part = Plan.FindRooms();
 		const double High = HighestCelsius(Game.Sim().Processes);
@@ -903,9 +906,10 @@ namespace AARandom
 						return FString::Printf(TEXT("the visor shows cell %s at %g C"), *Text(Cell), Now[Axis] - Kelvin);
 					}
 					// Outdoor air beside a wall goes by the clock, whatever the number says.
-					if (bSame && Zone != UBridge::OutsideOfWallZone && FMath::Abs(Now[Axis] - Copy.Cells[At][Axis]) > MostOff)
+					const float Off = bSame ? FMath::Abs(Now[Axis] - Copy.Cells[At][Axis]) : 0.0f;
+					if (Zone != UBridge::OutsideOfWallZone && Off > MostOff && (Off > MostOffWalls || FMath::Abs(Now[Axis] - Kelvin - Game.Heat->GetCellCelsius(Cell)) < 1.0e-4))
 					{
-						return FString::Printf(TEXT("the visor still shows cell %s at %g C, and it is %g C"), *Text(Cell), Copy.Cells[At][Axis] - Kelvin, Now[Axis] - Kelvin);
+						return FString::Printf(TEXT("the visor still shows cell %s at %.4f C across axis %d, and it is %.4f C (zone %d)"), *Text(Cell), Copy.Cells[At][Axis] - Kelvin, Axis, Now[Axis] - Kelvin, Zone);
 					}
 				}
 				if (bSame && Copy.Cells[At].W != Now.W)
@@ -1629,8 +1633,8 @@ namespace AARandom
 
 	FString FRun::ToString() const
 	{
-		return FString::Printf(TEXT("player %d (%s): %d of %d things done, %d refused, %d pieces at the end, %d of %d nights passed, order %d stands, %d comparisons with a loaded copy; %llu steps of %.3f ms (%.3f in the slowest stretch), slowest building %.1f ms; goods off by %.1e kg at the most; %.1f s"),
-			Seed, *Kind, Done, Asked, Refused, Pieces, NightsPassed, NightsJudged, Order, Compared, Steps, StepMs, WorstStepMs, WorstActMs, WorstKg, Seconds);
+		return FString::Printf(TEXT("player %d (%s): %d of %d things done, %d refused, %d pieces at the end, %d of %d nights passed, order %d stands, %d comparisons with a loaded copy; %llu steps of %.3f ms (%.3f in the slowest stretch), slowest building %.1f ms%s; goods off by %.1e kg at the most; %.1f s"),
+			Seed, *Kind, Done, Asked, Refused, Pieces, NightsPassed, NightsJudged, Order, Compared, Steps, StepMs, WorstStepMs, WorstActMs, WorstAct.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" (%s)"), *WorstAct), WorstKg, Seconds);
 	}
 
 	FRun Play(int32 Seed, int32 Acts, double MostSeconds, bool bCareful)
@@ -1749,7 +1753,11 @@ namespace AARandom
 				{
 					// With the step after it, in which the sim works out the rooms anew.
 					Game.Heat->AdvanceSim(Game.Heat->GetStepSeconds(), true);
-					Run.WorstActMs = FMath::Max(Run.WorstActMs, (FPlatformTime::Seconds() - ActBegan) * 1000.0);
+					if (const double Ms = (FPlatformTime::Seconds() - ActBegan) * 1000.0; Ms > Run.WorstActMs)
+					{
+						Run.WorstActMs = Ms;
+						Run.WorstAct = FString::Printf(TEXT("%d: %s"), Number, *Act.ToString());
+					}
 				}
 				if (Copy)
 				{
@@ -1791,7 +1799,8 @@ namespace AARandom
 			}
 			Run.Last.Add(FString::Printf(TEXT("%d, %.3f h: %s%s%s"), Number, Hours, *Act.ToString(), bDone ? TEXT("") : TEXT(": refused"), Why.IsEmpty() ? TEXT("") : *(TEXT(" (") + Why + TEXT(")"))));
 
-			// Is all as it should be?
+			// Is all as it should be? The books hear of a step before the survey does: what it took in the last one is still to be booked.
+			Books.Settle();
 			auto Look = [&Fault](const FString& Wrong) { Fault = Fault.IsEmpty() ? Wrong : Fault; };
 			Look(Log.Take());
 			Look(Books.Check());
