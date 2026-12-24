@@ -324,6 +324,39 @@ namespace AAPlacing
 		return true;
 	}
 
+	/**
+	 * A machine that would stand half inside something goes beside it: to the nearest free place that still holds
+	 * the point one aims at. So it stands right against a wall, or in a corner, without aiming to the decimetre.
+	 * If there is no such place, it stays where it was aimed, and the reason it can't stand there is shown.
+	 */
+	void MoveClear(const UAABuildSubsystem& Build, const FVector& P, FAAPiece& Piece)
+	{
+		if (Build.CanPlace(Piece))
+		{
+			return;
+		}
+		const FAAPiece Aimed = Piece;
+		const FAAGridBox At = AABuild::GetCells(Aimed);
+		// Of what is upright, the foot: the point itself may lie a little inside its cells.
+		const FVector2D Held(FMath::Clamp(P.X, double(At.Min.X), double(At.Max.X)), FMath::Clamp(P.Y, double(At.Min.Y), double(At.Max.Y)));
+		const FVector2D Half((At.Max.X - At.Min.X) * 0.5, (At.Max.Y - At.Min.Y) * 0.5);
+		double Nearest = TNumericLimits<double>::Max();
+		for (int32 X = -1; X <= 1; ++X)
+		{
+			for (int32 Y = -1; Y <= 1; ++Y)
+			{
+				const FVector2D Off = Held - FVector2D(At.Min.X + X, At.Min.Y + Y) - Half;
+				FAAPiece Moved = Aimed;
+				Moved.Origin += FIntVector(X, Y, 0);
+				if (FMath::Abs(Off.X) <= Half.X && FMath::Abs(Off.Y) <= Half.Y && Off.SizeSquared() < Nearest && Build.CanPlace(Moved))
+				{
+					Nearest = Off.SizeSquared();
+					Piece = Moved;
+				}
+			}
+		}
+	}
+
 	/** Whether a foundation lies under all of a roof, or at the foot of all of a wall. */
 	bool HasFoundation(const FPieces& Pieces, const FAAPiece& Piece)
 	{
@@ -633,7 +666,12 @@ bool UAABuildToolComponent::ComputePlacement(EAAPieceType Type, uint8 InRotation
 	{
 		return PlaceWall(Pieces, Under, P, Level, bOnTop, OutPiece);
 	}
-	return PlaceMachine(Under, P, Normal, Level, OutPiece);
+	PlaceMachine(Under, P, Normal, Level, OutPiece);
+	if (Build)
+	{
+		MoveClear(*Build, P, OutPiece);
+	}
+	return true;
 }
 
 bool UAABuildToolComponent::GetViewRay(FVector& OutStart, FVector& OutDirection) const

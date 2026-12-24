@@ -483,6 +483,75 @@ bool FAAToolAgainstThingsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolCornerTest, "AboveAmbient.Tool.MachinesFitIntoCorners", AATests::Flags)
+bool FAAToolCornerTest::RunTest(const FString& Parameters)
+{
+	// An empty room of 8 x 8 m. Wherever one points at its floor, or at the foot of its walls, a machine has room.
+	AATests::FTestWorld World(/*bWithFloor*/ false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	Build->SetVisualsEnabled(false);
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(Index % 2 * 4, Index / 2 * 4, 0)));
+		Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(Index / 2 * 8, Index % 2 * 4, 0), Index < 2 ? 2 : 0));
+		Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(Index % 2 * 4, Index / 2 * 8, 0), Index < 2 ? 3 : 1));
+	}
+	const double Half = AABuild::GetHalfThickness(EAAPieceType::Wall);
+	FRandomStream Random(1704);
+	const TArray<EAAPieceType> Machines = { EAAPieceType::Stove, EAAPieceType::Bloomery, EAAPieceType::Kiln, EAAPieceType::Crusher, EAAPieceType::Press, EAAPieceType::Assembler, EAAPieceType::Store };
+	int32 Moved = 0;
+	for (int32 Try = 0; Try < 600; ++Try)
+	{
+		const EAAPieceType Type = Machines[Try % Machines.Num()];
+		const uint8 Rotation = static_cast<uint8>(Random.RandRange(0, 3));
+		FVector At(Random.FRandRange(Half, 8.0 - Half), Random.FRandRange(Half, 8.0 - Half), 0.0);
+		FVector Normal = Up;
+		if (Try % 3 == 0)
+		{
+			// At the inside of a wall.
+			const int32 Axis = Random.RandRange(0, 1);
+			const bool bHigh = Random.RandRange(0, 1) == 1;
+			At[Axis] = bHigh ? 8.0 - Half : Half;
+			At.Z = Random.FRandRange(0.0, 3.9);
+			Normal = FVector::ZeroVector;
+			Normal[Axis] = bHigh ? -1.0 : 1.0;
+		}
+		FAAPiece Piece;
+		FString Why;
+		const bool bFits = Aim(Type, Rotation, At, Normal, Build, Piece) && Build->CanPlace(Piece, &Why);
+		const FAAGridBox Cells = AABuild::GetCells(Piece);
+		const bool bHoldsPoint = At.X >= Cells.Min.X && At.X <= Cells.Max.X && At.Y >= Cells.Min.Y && At.Y <= Cells.Max.Y;
+		if (!bFits || !bHoldsPoint || Piece.Rotation != Rotation)
+		{
+			AddError(FString::Printf(TEXT("Pointed at %s: %s (%s)"), *At.ToString(), *ToText(Piece), *Why));
+			return false;
+		}
+		// It goes no farther than it must: without the walls it would stand at most a metre away.
+		FAAPiece Free;
+		Aim(Type, Rotation, At, Normal, nullptr, Free);
+		const FIntVector Step = Piece.Origin - Free.Origin;
+		TestTrue(TEXT("At most a metre"), FMath::Abs(Step.X) <= 1 && FMath::Abs(Step.Y) <= 1);
+		TestTrue(TEXT("and only if something is in the way"), Step == FIntVector::ZeroValue || !Build->CanPlace(Free) || Normal != Up);
+		Moved += Step != FIntVector::ZeroValue ? 1 : 0;
+	}
+	TestTrue(TEXT("That happens"), Moved > 100);
+
+	// Between two machines with two metres between them, a press finds its place, and an assembler does not.
+	Build->PlacePiece(FAAPiece(EAAPieceType::Press, FIntVector(0, 0, 0)));
+	Build->PlacePiece(FAAPiece(EAAPieceType::Press, FIntVector(4, 0, 0)));
+	for (double X = 2.05; X < 4.0; X += 0.1)
+	{
+		FAAPiece Piece;
+		Aim(EAAPieceType::Press, 0, FVector(X, 0.4, 0.0), Up, Build, Piece);
+		TestEqual(TEXT("Between the two"), ToText(Piece), ToText(FAAPiece(EAAPieceType::Press, FIntVector(2, 0, 0))));
+		Aim(EAAPieceType::Assembler, 0, FVector(X, 0.4, 0.0), Up, Build, Piece);
+		FString Why;
+		TestTrue(TEXT("No room"), !Build->CanPlace(Piece, &Why));
+		TestTrue(FString::Printf(TEXT("and why: %s"), *Why), Why.StartsWith(TEXT("In the way: ")));
+	}
+	return true;
+}
+
 /** The hut of the spec, 8 x 12 m, built by a player who stands in two places. Returns the pieces and the goods it left. */
 static bool BuildHut(FAutomationTestBase& Test, FToolRig& Rig, bool bInRows)
 {
@@ -807,12 +876,18 @@ bool FAAToolReasonsTest::RunTest(const FString& Parameters)
 		Rig.Build->RemovePiece(Id);
 	}
 
-	// What stands in the way comes before what is missing.
-	Tool->SelectPiece(EAAPieceType::Crusher);
-	Rig.LookAt(0.0, -1.2, 0.0);
+	// What stands in the way comes before what is missing: two metres are free there, and an assembler takes three.
+	const int32 Beside = Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Press, FIntVector(3, -1, 0)));
+	Tool->SelectPiece(EAAPieceType::Assembler);
+	Rig.LookAt(2.0, 0.0, 0.0);
 	Rig.Wait(0.05);
 	const FString Blocked = Tool->GetBlockedReason();
-	TestFalse(TEXT("Blocked by the bloomery: ") + Blocked, Tool->IsCandidateValid() || Blocked.IsEmpty() || Blocked.Contains(TEXT("missing")));
+	TestTrue(TEXT("Blocked by the bloomery or the press: ") + Blocked, !Tool->IsCandidateValid() && Blocked.StartsWith(TEXT("In the way: ")));
+	Rig.Build->RemovePiece(Beside);
+	Tool->SelectPiece(EAAPieceType::Press);
+	Rig.LookAt(0.0, -1.2, 0.0);
+	Rig.Wait(0.05);
+	TestTrue(TEXT("Beside the bloomery there is room: ") + Tool->GetBlockedReason(), !Tool->IsCandidateValid() && Tool->GetBlockedReason().Contains(TEXT("missing")));
 
 	// Which pieces R turns where the crosshair is.
 	TestTrue(TEXT("R turns a machine"), Tool->CanTurn());
