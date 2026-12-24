@@ -307,14 +307,16 @@ const FAARoomView* AAPanels::FRoomWatch::Look(const UWorld& World, const FVector
 	if (Heat && bDue)
 	{
 		++TimesAsked;
-		const int32 Before = Seen.Room;
-		const bool bSamePieces = Revision == LastRevision;
+		// Another room has another number, but so has the same one after a piece was placed: that is no reason to change its scale.
+		const bool bStays = Seen.Kind == FAARoomView::EKind::Room && Revision != LastRevision;
 		LastSeconds = NowSeconds;
 		LastRevision = Revision;
 		bKnown = Heat->GetRoomView(WorldCm, Seen, /*bWithWayOut*/ true);
-		// Another room has another number, but so has the same one after a piece was placed: that is no reason to change the scale.
-		const bool bStays = bKnown && Seen.Kind == FAARoomView::EKind::Room && (Seen.Room == Before || !bSamePieces);
-		FullBar = FMath::Max(bStays ? FullBar : 0.0, FullBarFor(Seen));
+		if (bKnown && Seen.Kind == FAARoomView::EKind::Room)
+		{
+			FullBar = FMath::Max(bStays || Seen.Room == BarRoom ? FullBar : 0.0, FullBarFor(Seen));
+			BarRoom = Seen.Room;
+		}
 	}
 	return Heat && bKnown ? &Seen : nullptr;
 }

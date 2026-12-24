@@ -859,6 +859,7 @@ bool FAAPanelRoomScaleTest::RunTest(const FString& Parameters)
 	// number beside it: as long as the scale stays, both grow alike. Before, +14 kW was drawn as long as +26 kW.
 	Stage.Heat->SetPaused(true);
 	Stage.Build->PlaceSmallHut(FIntVector(0, 0, 0));
+	Stage.Build->PlaceSmallHut(FIntVector(0, 16, 0));
 	const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(8, 0, 0));
 	Stage.Heat->PutGoods(Store, { { TEXT("timber"), 5000.0 } });
 	TArray<int32> Stoves;
@@ -866,6 +867,7 @@ bool FAAPanelRoomScaleTest::RunTest(const FString& Parameters)
 	{
 		Stoves.Add(Stage.Place(EAAPieceType::Stove, At));
 	}
+	Stage.Heat->SetMachineOn(Stage.Place(EAAPieceType::Stove, FIntVector(0, 16, 0)), true);  // in the other hut
 	const FVector Inside(200.0, 200.0, 95.0);
 	Stage.Avatar->SetActorLocation(Inside);
 	struct FSeen { double Kilowatts = 0.0; double Bar = 0.0; };
@@ -907,7 +909,10 @@ bool FAAPanelRoomScaleTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Outdoors there are no bars"), Look().Bar, 0.0);
 	Stage.Avatar->SetActorLocation(Inside);
 	const FSeen Again = Look();
-	TestTrue(TEXT("Who comes in again gets the scale that will do: ") + Says(Again), Same(Seen[0], Again));
+	TestTrue(TEXT("Who comes in again finds the scale as it was: ") + Says(Again), Same(Seen[3], Again));
+	Stage.Avatar->SetActorLocation(Inside + FVector(0.0, 1600.0, 0.0));
+	const FSeen Other = Look();
+	TestTrue(TEXT("Another room has a scale of its own: ") + Says(Other), Other.Kilowatts < 15.0 && Same(Seen[0], Other));
 
 	// The steps are far apart: a scale is no use that changes with every stove.
 	FAARoomView View;

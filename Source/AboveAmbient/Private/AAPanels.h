@@ -193,14 +193,15 @@ namespace AAPanels
 		void Pretend(const FAARoomView& View) { Seen = View; bPretend = true; bKnown = true; }
 		int32 GetTimesAsked() const { return TimesAsked; }
 		/**
-		 * What a whole bar stands for, kW. It only grows for as long as one is in the room, so that a longer bar is more heat:
-		 * with a scale of its own for every moment, 14 kW were once drawn as long as 26 kW a little later.
+		 * What a whole bar stands for, kW. For one room it only grows, also when one goes out and comes in again, so that a longer
+		 * bar is more heat: with a scale of its own for every moment, 14 kW were once drawn as long as 26 kW a little later.
 		 */
 		double GetFullBar() const { return FullBar; }
 
 	private:
 		FAARoomView Seen;
 		double FullBar = 0.0;
+		int32 BarRoom = -1;               // the room that is for: the one that one is in, or was in last
 		bool bKnown = false;
 		bool bPretend = false;
 		double LastSeconds = 0.0;
