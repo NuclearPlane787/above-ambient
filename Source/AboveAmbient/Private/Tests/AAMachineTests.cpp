@@ -213,8 +213,8 @@ bool FAAMachineDescriptionsTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("%s: the light of its fire stands before it"), Row.Name), !Real->bHasFire
 			|| (Real->Fire.Y > Real->Size.Max.Y + 0.05 && Real->Fire.Y < Real->Size.Max.Y + 0.2 && Real->Fire.X > Real->Size.Min.X && Real->Fire.X < Real->Size.Max.X));
 		TestTrue(FString::Printf(TEXT("%s: and shines away from it"), Row.Name), !Real->bHasFire || Real->FireWay.Equals(FVector::YAxisVector));
-		// Models built before there was ice have none. A crate never has any.
-		TestTrue(FString::Printf(TEXT("%s: icicles above frost 0.7"), Row.Name), !Real->HasIce() || (Real->IceAbove == 0.7 && Real->Name != TEXT("crate")));
+		// Whether a machine has an edge that icicles hang from, its model says by itself: Art/machines/kit/ice.py.
+		TestTrue(FString::Printf(TEXT("%s: icicles above frost 0.7"), Row.Name), !Real->HasIce() || Real->IceAbove == 0.7);
 		int32 Goods = 0;
 		const FBox Footprint(FVector::ZeroVector, FVector(Real->Cells) + FVector(0.0, 0.0, 1.0));
 		for (const FAAMachinePort& Port : Real->Ports)
