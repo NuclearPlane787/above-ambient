@@ -28,7 +28,7 @@ namespace AABoardTests
 
 	const FIntPoint Screens[] = { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3440, 1440 }, { 1280, 1024 } };
 
-	/** What is wrong with a drawing: outside the screen or its panel, too small to read, or one text over another. Empty if nothing is. */
+	/** What is wrong with a drawing: outside the screen or its panel, too small to read, one text over another, or a line where nothing is. Empty if all is well. */
 	FString FaultsOf(const TArray<FDrawn>& Drawn, const FIntPoint& Screen)
 	{
 		const double Wide = 1080.0 * Screen.X / Screen.Y;
@@ -42,6 +42,11 @@ namespace AABoardTests
 			}
 			if (One.Text.IsEmpty())
 			{
+				// The painter makes at least a pixel of anything that isn't quite nothing.
+				if (One.Area.GetSize().GetMin() < 0.05)
+				{
+					Faults.Add(FString::Printf(TEXT("a line where nothing is: %s"), *One.Area.ToString()));
+				}
 				continue;
 			}
 			if (One.TextSize < 15.0)
@@ -170,6 +175,41 @@ namespace AABoardTests
 		TestFalse(TEXT("A click beside it closes it"), Windows.IsOpen());
 		DrawStatus();
 		TestTrue(TEXT("The status panel is back, with tonight's test"), Says(Drawn, TEXT("Slowest: Press")) && Says(Drawn, TEXT("1 of 3")));
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardNoIronTest, "AboveAmbient.Night.Board.NoIronAtAll", AATests::Flags)
+	bool FAABoardNoIronTest::RunTest(const FString& /*Parameters*/)
+	{
+		const FIntPoint Screen(1920, 1080);
+		// The clock adds up small steps: the first one of a night ends at 17:30, or a hair before or after it.
+		for (const double Hair : { 0.0, 1.0e-12, -1.0e-12 })
+		{
+			FBoardWorld Game(*this);
+			if (Game.Player == nullptr)
+			{
+				return false;
+			}
+			const TSharedRef<FAAHudWindow> Board = AAGameWindows::MakeBoardWindow(*Game.Player);
+			auto PlayTo = [&Game, Hair, Step = 0](int32 LastStep) mutable
+			{
+				for (; Step <= LastStep; ++Step)
+				{
+					FAANightSample Nothing;
+					Nothing.Hours = AANight::FromHour + Hair + Step * AANight::SlotHours;
+					Game.Night->StepNight(Nothing);
+				}
+			};
+			auto Draw = [&Board, &Screen]() { return DrawBlind(Screen, [&Board](FAAHudPainter& Painter) { Board->Draw(Painter, FVector2D::ZeroVector); }); };
+			PlayTo(270);
+			TArray<FDrawn> Drawn = Draw();
+			TestEqual(TEXT("Half an hour before the end"), FaultsOf(Drawn, Screen), FString());
+			TestTrue(TEXT("It says how long is left"), Says(Drawn, TEXT("It is 07:00: 30 min to go.")));
+			PlayTo(281);
+			Drawn = Draw();
+			TestEqual(TEXT("In the morning"), FaultsOf(Drawn, Screen), FString());
+			TestTrue(TEXT("It says why"), Says(Drawn, TEXT("0 % of the night")) && Says(Drawn, TEXT("No iron all night: no bloomery was set up.")));
+		}
 		return true;
 	}
 
