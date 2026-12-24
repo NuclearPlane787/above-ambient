@@ -273,6 +273,9 @@ namespace AAHandsParts
 	constexpr int32 TapSteps = 3;
 	/** After an action the world goes on until the player stands still, for at most this many steps. */
 	constexpr int32 MaxRestSteps = 45;
+	/** And at least this many: after a click so long that the next one is not taken for the second half of a double click. */
+	constexpr int32 MinRestSteps = 2;
+	constexpr int32 MinRestStepsAfterClick = 9;
 	/** With the world standing still, frames until the picture is clean (temporal anti-aliasing and light build up). */
 	constexpr int32 SettleFrames = 16;
 	/** The same for the first picture, and after steps that were not drawn: indirect light follows the sun slowly. */
@@ -382,7 +385,8 @@ namespace AAHandsParts
 			case EPhase::Resting:
 			case EPhase::LettingGo:
 				Fingers.Hold(StepSeconds);
-				if (Frames >= 2 && (Fingers.GetDown().Num() > 0 || Frames >= MaxRestSteps || IsAtRest(*World)))
+				if (Frames >= (Actions.IsValidIndex(ActionIndex) && Actions[ActionIndex].Keys.Contains(EKeys::LeftMouseButton) ? MinRestStepsAfterClick : MinRestSteps)
+					&& (Fingers.GetDown().Num() > 0 || Frames >= MaxRestSteps || IsAtRest(*World)))
 				{
 					World->SetShouldTick(false);
 					if (Phase == EPhase::LettingGo)

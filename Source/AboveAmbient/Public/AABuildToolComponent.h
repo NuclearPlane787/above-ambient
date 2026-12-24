@@ -196,6 +196,8 @@ private:
 	bool bOnLastPlaced = false;
 	int32 RemoveTargetId = 0;
 	FAARefund Refund;
+	/** The world's time from which on a click removes the next piece. */
+	double NextRemovalAt = 0.0;
 
 	/** The row being laid: its first piece, which stands already, and the others. */
 	bool bRow = false;

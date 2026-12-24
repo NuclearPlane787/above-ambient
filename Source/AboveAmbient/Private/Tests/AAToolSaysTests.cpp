@@ -388,6 +388,81 @@ bool FAARoofOutOfViewTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAADoubleClickRemovesOneTest, "AboveAmbient.Tool.ADoubleClickRemovesOnePiece", AATests::Flags)
+bool FAADoubleClickRemovesOneTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 1000.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// The press behind a wall, and behind that two walls more, one after another in the same look.
+	auto Stands = [&Rig](EAAPieceType Type) { return Rig.Build->CountPieces(Type); };
+	auto Set = [&]()
+	{
+		Rig.Tool->PutAway();
+		for (const FAAPiece& Piece : { FAAPiece(EAAPieceType::Wall, FIntVector(-2, 0, 0), 1), FAAPiece(EAAPieceType::Press, FIntVector(-1, 1, 0)),
+			FAAPiece(EAAPieceType::DoorWall, FIntVector(-2, 5, 0), 1), FAAPiece(EAAPieceType::BrickWall, FIntVector(-2, 7, 0), 1) })
+		{
+			if (Stands(Piece.Type) == 0)
+			{
+				TestTrue(TEXT("It stands: ") + ToText(Piece), Rig.Build->PlacePiece(Piece) != 0);
+			}
+		}
+	};
+	auto Click = [&Rig](double Hold, double Then)
+	{
+		Rig.Press(EKeys::LeftMouseButton);
+		Rig.Wait(Hold);
+		Rig.Release(EKeys::LeftMouseButton);
+		Rig.Wait(Then);
+	};
+	Set();
+	Rig.WalkTo(0.0, -3.0);
+	Rig.LookAt(0.0, 2.0, 1.2);
+	Rig.Tap(EKeys::Seven);
+	TestTrue(TEXT("The wall is in the way"), Rig.Tool->GetRemoveTargetId() != 0 && Rig.Build->FindPiece(Rig.Tool->GetRemoveTargetId())->Type == EAAPieceType::Wall);
+
+	// Double clicks of every speed a hand has: the wall goes, the press stays, though it is under the crosshair at once.
+	for (const double Between : { 0.05, 0.1, 0.15, 0.2, 0.28 })
+	{
+		Set();
+		Rig.Tap(EKeys::Seven);
+		const FString What = FString::Printf(TEXT("Two clicks %.2f s apart: "), Between);
+		Click(Between * 0.5, Between * 0.5);
+		TestTrue(What + TEXT("the wall is gone, and the press is aimed at"), Stands(EAAPieceType::Wall) == 0 && Rig.Build->FindPiece(Rig.Tool->GetRemoveTargetId())->Type == EAAPieceType::Press);
+		Click(0.05, 0.05);
+		TestEqual(What + TEXT("the press stands"), Stands(EAAPieceType::Press), 1);
+	}
+	// A button held down is one click, however long.
+	Set();
+	Rig.Tap(EKeys::Seven);
+	Click(1.5, 0.1);
+	TestTrue(TEXT("Held for a second and a half: one piece"), Stands(EAAPieceType::Wall) == 0 && Stands(EAAPieceType::Press) == 1);
+	// Whoever clicks on purpose gets on: one after another, half a second apart.
+	Set();
+	Rig.Tap(EKeys::Seven);
+	for (const EAAPieceType Type : { EAAPieceType::Wall, EAAPieceType::Press, EAAPieceType::DoorWall, EAAPieceType::BrickWall })
+	{
+		TestEqual(FString(TEXT("Before the click: ")) + AABuild::TypeId(Type), Stands(Type), 1);
+		Click(0.1, 0.4);
+		TestEqual(FString(TEXT("Clicks half a second apart: ")) + AABuild::TypeId(Type), Stands(Type), 0);
+	}
+	// A click beside everything starts no pause, and the key that takes the remover anew ends one.
+	Set();
+	Rig.Tap(EKeys::Seven);
+	Rig.LookAt(0.0, -4.0, 6.0);
+	Click(0.05, 0.05);
+	Rig.LookAt(0.0, 2.0, 1.2);
+	Click(0.05, 0.05);
+	TestEqual(TEXT("After a click at nothing"), Stands(EAAPieceType::Wall), 0);
+	Rig.Tool->SelectRemove();
+	Rig.Wait(0.05);
+	Click(0.05, 0.05);
+	TestEqual(TEXT("The remover taken anew"), Stands(EAAPieceType::Press), 0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWallBeforeAFloorTest, "AboveAmbient.Tool.BeforeAFloorAWallGoesToItsEdge", AATests::Flags)
 bool FAAWallBeforeAFloorTest::RunTest(const FString& Parameters)
 {

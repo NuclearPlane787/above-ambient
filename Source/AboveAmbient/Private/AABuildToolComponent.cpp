@@ -643,6 +643,8 @@ namespace
 	constexpr double RowDelaySeconds = 0.25;
 	/** Longest row. Reach is 12 m, so there are never that many. */
 	constexpr int32 MaxRowPieces = 16;
+	/** For so long after a piece was removed a click removes nothing: of a double click the second would take what stood behind. */
+	constexpr double RemovePauseSeconds = 1.0 / 3.0;
 }
 
 UAABuildToolComponent::UAABuildToolComponent()
@@ -762,6 +764,7 @@ void UAABuildToolComponent::PutAway()
 {
 	Selected = EAAPieceType::Count;
 	bRemoving = false;
+	NextRemovalAt = 0.0;
 	LastPlaced = FAAPiece();
 	EndRow();
 	ClearAim();
@@ -1044,10 +1047,15 @@ bool UAABuildToolComponent::PrimaryAction()
 	}
 	if (bRemoving)
 	{
+		const double Now = GetWorld()->GetRealTimeSeconds();
 		UAAEconomySubsystem* Economy = GetWorld()->GetSubsystem<UAAEconomySubsystem>();
-		const bool bRemoved = RemoveTargetId != 0 && Economy && Economy->Remove(RemoveTargetId);
+		if (Now < NextRemovalAt || RemoveTargetId == 0 || Economy == nullptr || !Economy->Remove(RemoveTargetId))
+		{
+			return false;
+		}
 		RemoveTargetId = 0;
-		return bRemoved;
+		NextRemovalAt = Now + RemovePauseSeconds;
+		return true;
 	}
 	const FAAPiece* Replaced = Build->FindPiece(Payment.ReplacedId);
 	const EAAPieceType GaveWay = Replaced ? Replaced->Type : EAAPieceType::Count;
