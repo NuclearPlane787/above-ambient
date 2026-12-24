@@ -72,6 +72,7 @@ namespace AALimits
 	/** Inputs, outputs or reactions of one recipe. */
 	constexpr int32 MaxRecipeParts = 16;
 	constexpr int32 MaxProcessMachines = 1 << 20;
+	constexpr int32 MaxStores = 1 << 20;
 	/** Batches an input or output buffer of a process machine holds. */
 	constexpr int32 MaxBufferBatches = 1024;
 	/** Batches one machine may finish in one step (a step is at most 60 s). */

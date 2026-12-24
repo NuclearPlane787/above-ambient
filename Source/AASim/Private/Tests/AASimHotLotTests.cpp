@@ -581,7 +581,9 @@ bool FAAHotChargingTest::RunTest(const FString& Parameters)
 		FAAProcessSystem Processes;
 		Processes.Init(D.Components, D.Items, D.Buildings, D.Recipes);
 		const FAACellBox Box = HBox(4, 4, 4, 6, 6, 6);
-		const int32 Machine = Processes.AddMachine(Heat, D.Recipes.Find(TEXT("wrought_iron")), Box, BodyMaterial);
+		const int32 Recipe = D.Recipes.Find(TEXT("wrought_iron"));
+		const int32 Machine = Processes.AddMachine(Heat, D.Recipes[Recipe].Building, Box, BodyMaterial);
+		Processes.SetRecipes(Machine, MakeArrayView(&Recipe, 1));
 		Heat.SetTemperature(Box, 293.15f);
 		const double WorldStart = Heat.GetTotalEnergy();
 		FAALot Charge = D.Items.MakeLot(Bloom, 1.0, BloomKelvin);

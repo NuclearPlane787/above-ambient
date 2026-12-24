@@ -1745,7 +1745,9 @@ namespace
 
 			const bool bTables = World.Processes.Init(Components, Items, Buildings, Recipes);
 			const FAACellBox CrusherBox = HostileBox(4, 4, 1, 6, 6, 3);
-			Crusher = World.Processes.AddMachine(Heat, Recipes.Find(TEXT("crushed_ore")), CrusherBox, Body(Materials));
+			const int32 Crushing = Recipes.Find(TEXT("crushed_ore"));
+			Crusher = Crushing >= 0 ? World.Processes.AddMachine(Heat, Recipes[Crushing].Building, CrusherBox, Body(Materials)) : -1;
+			World.Processes.SetRecipes(Crusher, MakeArrayView(&Crushing, 1));
 			Heat.SetTemperature(CrusherBox, 293.15f);
 
 			FAAFluidSystem& F = World.Fluids;
