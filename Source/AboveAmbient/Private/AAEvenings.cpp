@@ -255,10 +255,17 @@ TArray<FAAEveningAct> FAAEvening::PlanOf(const FAAEveningChoice& Choice)
 	{
 		He.Put(EAAPieceType::Press, FIntVector(bTwo ? 3 : 4, 0, 0));
 	}
+	if (bBetween)
+	{
+		// From the middle of the hut the crusher hides the corners beside it.
+		He.WalkTo(Site.X + Wide - 1.5, Site.Y + 4.5);
+	}
 	He.Put(EAAPieceType::Assembler, FIntVector(Wide - 3, 0, 0));
 	if (bBetween)
 	{
+		He.WalkTo(Site.X + 1.5, Site.Y + 4.5);
 		He.Put(EAAPieceType::Kiln, FIntVector(0, 0, 0));
+		He.WalkTo(MiddleX, MiddleY);
 	}
 	else
 	{
