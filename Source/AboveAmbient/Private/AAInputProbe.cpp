@@ -2,6 +2,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAEconomySubsystem.h"
 #include "AAGameUserSettings.h"
 #include "AAHands.h"
 #include "AAHudWindow.h"
@@ -366,11 +367,20 @@ namespace AAInputProbeParts
 				return Slots == TEXT("1 2 3 4 5 6 7 ") && Tool()->GetSlot() == 0;
 			});
 
-			// A stove on the snow west of everything, turned, and taken away again.
+			// A stove on the snow west of everything, turned, and taken away again. It comes in a crate: nothing is
+			// built for free, and there may be no store near.
 			Go(-20.0, 1.5, StoveSpot);
-			Do([this]() { PiecesBefore = Build()->GetPieces().Num(); });
+			Do([this]()
+			{
+				PiecesBefore = Build()->GetPieces().Num();
+				World->GetSubsystem<UAAEconomySubsystem>()->AddCrates(EAAPieceType::Stove, 1);
+			});
 			Tap(EKeys::Five);
-			Do([this]() { TurnBefore = Tool()->GetRotation(); bFits = Tool()->IsCandidateValid(); });
+			Do([this]()
+			{
+				TurnBefore = Tool()->GetRotation();
+				WhyBlocked = Tool()->IsCandidateValid() ? FString() : FString::Printf(TEXT("; before the click it was blocked: '%s'"), *Tool()->GetBlockedReason());
+			});
 			Tap(EKeys::R);
 			Tap(EKeys::LeftMouseButton);
 			Check(TEXT("5, R and a click"), [this](FString& Saw)
@@ -381,9 +391,8 @@ namespace AAInputProbeParts
 					return false;
 				}
 				const FAAPiece& Last = Build()->GetPieces().Last();
-				Saw = FString::Printf(TEXT("%d pieces, then %d; the last: %s, turned from %d to %d"), PiecesBefore, Build()->GetPieces().Num(), AABuild::TypeName(Last.Type), TurnBefore, Last.Rotation)
-					+ (bFits ? TEXT("") : TEXT("; it did not fit there"));
-				return bFits && Build()->GetPieces().Num() == PiecesBefore + 1 && Last.Type == EAAPieceType::Stove && Last.Rotation == ((TurnBefore + 1) & 3);
+				Saw = FString::Printf(TEXT("%d pieces, then %d; the last: %s, turned from %d to %d"), PiecesBefore, Build()->GetPieces().Num(), AABuild::TypeName(Last.Type), TurnBefore, Last.Rotation) + WhyBlocked;
+				return WhyBlocked.IsEmpty() && Build()->GetPieces().Num() == PiecesBefore + 1 && Last.Type == EAAPieceType::Stove && Last.Rotation == ((TurnBefore + 1) & 3);
 			});
 			Go(-20.0, 1.5, StoveSpot + FVector(0.0, 0.0, 0.4));
 			Tap(EKeys::Seven);
@@ -666,7 +675,7 @@ namespace AAInputProbeParts
 		int32 PiecesBefore = 0;
 		int32 PiecesBetween = 0;
 		uint8 TurnBefore = 0;
-		bool bFits = false;
+		FString WhyBlocked;
 		FString NotPlaced;
 		int32 DoorId = 0;
 		int32 WallVentId = 0;
