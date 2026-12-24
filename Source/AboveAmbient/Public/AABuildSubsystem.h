@@ -72,7 +72,8 @@ public:
 	int32 CountPieces(EAAPieceType Type) const;
 
 	/**
-	 * The first piece a ray hits, tested against the pieces' gray-box shapes. Start and direction
+	 * The first piece a ray hits, tested against the pieces' gray-box shapes; a machine, a store and the
+	 * board count with all their cells, so one can look through a gap in them. Start and direction
 	 * are in world centimetres. Returns the piece id, or 0. OutDistance (optional) is in centimetres.
 	 * With bDoorwaysCount an open doorway counts as part of its wall, so a door can be found by
 	 * pointing through it.

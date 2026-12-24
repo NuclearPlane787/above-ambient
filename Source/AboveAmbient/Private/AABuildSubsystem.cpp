@@ -283,6 +283,15 @@ int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDi
 			AABuild::GetOpeningHole(Piece, Doorway.Min, Doorway.Max);
 			Parts.Add(Doorway);
 		}
+		if (AABuild::MachineCells(Piece.Type) != FIntVector::ZeroValue)
+		{
+			// A press is open in the middle and the board is thin: whoever looks through means the thing itself.
+			const FAAGridBox Cells = AABuild::GetCells(Piece);
+			FAAPiecePart Whole;
+			Whole.Min = FVector(Cells.Min);
+			Whole.Max = FVector(Cells.Max);
+			Parts.Add(Whole);
+		}
 		for (const FAAPiecePart& Part : Parts)
 		{
 			// Slab test of the ray against the part's box.
