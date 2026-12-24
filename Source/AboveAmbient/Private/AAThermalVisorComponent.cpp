@@ -17,17 +17,13 @@
 
 namespace
 {
-	// The sim box in cells; must match UAAHeatBridgeSubsystem::GetSimBox (checked in EnsureResources).
-	constexpr int32 VisorSizeX = 128;
-	constexpr int32 VisorSizeY = 128;
-	constexpr int32 VisorSizeZ = 32;
-	constexpr int32 VisorChunkCells = 16;
-	constexpr int32 VisorChunksX = VisorSizeX / VisorChunkCells;
-	constexpr int32 VisorChunksY = VisorSizeY / VisorChunkCells;
-	constexpr int32 VisorChunksZ = VisorSizeZ / VisorChunkCells;
-	constexpr int32 VisorLayerCells = VisorSizeX * VisorSizeY;
+	constexpr int32 ChunkCells = UAAHeatBridgeSubsystem::ChunkCells;
+	constexpr int32 CellsPerChunk = UAAHeatBridgeSubsystem::CellsPerChunk;
 
-	/** A chunk is uploaded again when one of its cells has moved this far from what the texture holds. The palette's steps are 0.35 K wide. */
+	/**
+	 * A chunk is uploaded again when one of its cells has moved this far from what the texture holds.
+	 * The palette's steps are 0.35 K wide.
+	 */
 	constexpr float ChangeThresholdKelvin = 0.02f;
 
 	/** Game-thread milliseconds per frame the visor may spend reading the sim: while it shows, and while it is off (so it is not stale when switched on). */
@@ -66,15 +62,39 @@ double UAAThermalVisorComponent::ScaleOfCelsius(double Celsius)
 	return FMath::Clamp((Celsius - Settings.VisorMinCelsius) / Range, 0.0, 1.0);
 }
 
-int32 UAAThermalVisorComponent::IndexOfCell(const FIntVector& GridCell)
+namespace
 {
-	const FAAGridBox Box = UAAHeatBridgeSubsystem::GetSimBox();
-	if (!Box.ContainsCell(GridCell))
+	/** Place of a grid cell among the uploaded values, or -1 outside the sim box. */
+	int32 IndexOfCell(const FIntVector& GridCell)
 	{
-		return -1;
+		const FAAGridBox Box = UAAHeatBridgeSubsystem::GetSimBox();
+		if (!Box.ContainsCell(GridCell))
+		{
+			return -1;
+		}
+		const FIntVector Local = GridCell - Box.Min;
+		const FIntVector Chunk(Local.X / ChunkCells, Local.Y / ChunkCells, Local.Z / ChunkCells);
+		const FIntVector In = Local - Chunk * ChunkCells;
+		const FIntVector Count = UAAHeatBridgeSubsystem::GetChunkCount();
+		return CellsPerChunk * (Chunk.X + Count.X * (Chunk.Y + Count.Y * Chunk.Z)) + In.X + ChunkCells * (In.Y + ChunkCells * In.Z);
 	}
-	const FIntVector Local = GridCell - Box.Min;
-	return Local.X + VisorSizeX * (Local.Y + VisorSizeY * Local.Z);
+}
+
+double UAAThermalVisorComponent::GetShownCelsius(const FIntVector& GridCell) const
+{
+	const int32 Index = IndexOfCell(GridCell);
+	if (Uploaded.IsValidIndex(Index) && Uploaded[Index].Y > 0.0f)
+	{
+		return Uploaded[Index].X - 273.15;
+	}
+	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
+	return Heat ? Heat->GetAmbientCelsius() : 0.0;
+}
+
+int32 UAAThermalVisorComponent::GetShownZone(const FIntVector& GridCell) const
+{
+	const int32 Index = IndexOfCell(GridCell);
+	return Uploaded.IsValidIndex(Index) ? FMath::RoundToInt32(Uploaded[Index].Y) : 0;
 }
 
 void UAAThermalVisorComponent::SetVisorEnabled(bool bEnabled)
@@ -90,28 +110,29 @@ void UAAThermalVisorComponent::SetVisorEnabled(bool bEnabled)
 
 void UAAThermalVisorComponent::EnsureResources()
 {
+	const FIntVector Count = UAAHeatBridgeSubsystem::GetChunkCount();
+	const int32 Chunks = Count.X * Count.Y * Count.Z;
 	if (Uploaded.Num() == 0)
 	{
-		const FAAGridBox Box = UAAHeatBridgeSubsystem::GetSimBox();
-		check(Box.Max.X - Box.Min.X == VisorSizeX && Box.Max.Y - Box.Min.Y == VisorSizeY && Box.Max.Z - Box.Min.Z == VisorSizeZ);
-		// 0 K everywhere: the first pass finds every chunk changed and uploads it.
-		Uploaded.Init(0.0f, VisorLayerCells * VisorSizeZ);
-		Latest.Init(0.0f, VisorLayerCells * VisorSizeZ);
-		DirtyChunks.Init(false, VisorChunksX * VisorChunksY * VisorChunksZ);
+		// 0 K and outdoors, as the texture is made; no chunk has revision 0, so the first round copies them all.
+		Uploaded.Init(FVector2f::ZeroVector, Chunks * CellsPerChunk);
+		Revisions.Init(0, Chunks);
+		KelvinScratch.SetNumZeroed(CellsPerChunk);
+		ZoneScratch.SetNumZeroed(CellsPerChunk);
 	}
 
 	if (VolumeTexture == nullptr)
 	{
-		// One 32-bit float per sim cell, in kelvin. 2 MB.
-		VolumeTexture = UVolumeTexture::CreateTransient(VisorSizeX, VisorSizeY, VisorSizeZ, PF_R32_FLOAT);
+		// Two 32-bit floats per sim cell: kelvin and zone. 4 MB. The material reads single texels: no filter.
+		VolumeTexture = UVolumeTexture::CreateTransient(Count.X * ChunkCells, Count.Y * ChunkCells, Count.Z * ChunkCells, PF_G32R32F);
 		if (VolumeTexture)
 		{
 			VolumeTexture->SRGB = false;
-			VolumeTexture->Filter = TF_Bilinear;
+			VolumeTexture->Filter = TF_Nearest;
 			VolumeTexture->NeverStream = true;
 			FTexture2DMipMap& Mip = VolumeTexture->GetPlatformData()->Mips[0];
-			float* Data = static_cast<float*>(Mip.BulkData.Lock(LOCK_READ_WRITE));
-			FMemory::Memzero(Data, sizeof(float) * VisorLayerCells * VisorSizeZ);
+			void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
+			FMemory::Memzero(Data, sizeof(FVector2f) * Uploaded.Num());
 			Mip.BulkData.Unlock();
 			VolumeTexture->UpdateResource();
 		}
@@ -168,23 +189,33 @@ void UAAThermalVisorComponent::ApplyBlendWeight()
 	}
 }
 
-void UAAThermalVisorComponent::UploadChunk(int32 ChunkX, int32 ChunkY, int32 ChunkZ)
+void UAAThermalVisorComponent::RefreshChunk(const UAAHeatBridgeSubsystem& Heat, const FIntVector& Chunk)
 {
-	// Copy the chunk from Latest into Uploaded, and the same values into a block for the GPU.
-	TArray<float> Block;
-	Block.SetNumUninitialized(VisorChunkCells * VisorChunkCells * VisorChunkCells);
-	float* Out = Block.GetData();
-	for (int32 Z = 0; Z < VisorChunkCells; ++Z)
+	if (!Heat.CopyChunk(Chunk, KelvinScratch, ZoneScratch))
 	{
-		for (int32 Y = 0; Y < VisorChunkCells; ++Y)
-		{
-			const int32 Row = ChunkX * VisorChunkCells + VisorSizeX * ((ChunkY * VisorChunkCells + Y) + VisorSizeY * (ChunkZ * VisorChunkCells + Z));
-			FMemory::Memcpy(Uploaded.GetData() + Row, Latest.GetData() + Row, sizeof(float) * VisorChunkCells);
-			FMemory::Memcpy(Out, Latest.GetData() + Row, sizeof(float) * VisorChunkCells);
-			Out += VisorChunkCells;
-		}
+		return;
 	}
-	++PassChunks;
+	++PassCopied;
+	++Stats.ChunksCopied;
+
+	// Outdoors the material shows the clock's temperature, whatever was uploaded: only the rest can look different.
+	const FIntVector Count = UAAHeatBridgeSubsystem::GetChunkCount();
+	FVector2f* Held = Uploaded.GetData() + CellsPerChunk * (Chunk.X + Count.X * (Chunk.Y + Count.Y * Chunk.Z));
+	bool bDifferent = false;
+	for (int32 Index = 0; Index < CellsPerChunk && !bDifferent; ++Index)
+	{
+		const float Zone = ZoneScratch[Index];
+		bDifferent = Held[Index].Y != Zone || (Zone > 0.0f && FMath::Abs(Held[Index].X - KelvinScratch[Index]) > ChangeThresholdKelvin);
+	}
+	if (!bDifferent)
+	{
+		return;
+	}
+	for (int32 Index = 0; Index < CellsPerChunk; ++Index)
+	{
+		Held[Index] = FVector2f(KelvinScratch[Index], ZoneScratch[Index]);
+	}
+	++PassUploaded;
 	++Stats.ChunksUploaded;
 
 	FTextureResource* Resource = VolumeTexture ? VolumeTexture->GetResource() : nullptr;
@@ -192,13 +223,13 @@ void UAAThermalVisorComponent::UploadChunk(int32 ChunkX, int32 ChunkY, int32 Chu
 	{
 		return;  // headless: the values above are still kept, so tests can check them
 	}
-	const FUpdateTextureRegion3D Region(ChunkX * VisorChunkCells, ChunkY * VisorChunkCells, ChunkZ * VisorChunkCells, 0, 0, 0, VisorChunkCells, VisorChunkCells, VisorChunkCells);
+	const FUpdateTextureRegion3D Region(Chunk.X * ChunkCells, Chunk.Y * ChunkCells, Chunk.Z * ChunkCells, 0, 0, 0, ChunkCells, ChunkCells, ChunkCells);
 	ENQUEUE_RENDER_COMMAND(AAVisorUploadChunk)(
-		[Resource, Region, Block = MoveTemp(Block)](FRHICommandListImmediate& RHICmdList)
+		[Resource, Region, Block = TArray<FVector2f>(Held, CellsPerChunk)](FRHICommandListImmediate& RHICmdList)
 		{
 			if (FRHITexture* Texture = Resource->GetTexture3DRHI())
 			{
-				RHICmdList.UpdateTexture3D(Texture, 0, Region, VisorChunkCells * sizeof(float), VisorChunkCells * VisorChunkCells * sizeof(float),
+				RHICmdList.UpdateTexture3D(Texture, 0, Region, ChunkCells * sizeof(FVector2f), ChunkCells * ChunkCells * sizeof(FVector2f),
 					reinterpret_cast<const uint8*>(Block.GetData()));
 			}
 		});
@@ -213,92 +244,38 @@ bool UAAThermalVisorComponent::UpdateTexture(double BudgetMs)
 	}
 	EnsureResources();
 
-	// A new pass starts when the sim has stepped since the last one began.
+	// A new round starts when something has happened in the sim since the last one began.
 	if (!bPassActive)
 	{
-		if (Heat->GetStepCount() == SimStepAtLastPass)
+		if (Heat->GetStateNumber() == StateAtLastPass)
 		{
 			return false;
 		}
-		SimStepAtLastPass = Heat->GetStepCount();
+		StateAtLastPass = Heat->GetStateNumber();
 		bPassActive = true;
-		PassLayer = 0;
-		PassChunks = 0;
+		PassChunk = 0;
+		PassCopied = 0;
+		PassUploaded = 0;
 		PassMs = 0.0;
 		PassFrames = 0;
-		DirtyChunks.Init(false, VisorChunksX * VisorChunksY * VisorChunksZ);
 	}
 
+	// Count cap: at most one round per call. Time cap: the budget (one chunk is always looked at).
 	const double Start = FPlatformTime::Seconds();
-	const FAAGridBox Box = UAAHeatBridgeSubsystem::GetSimBox();
-	bool bFinished = false;
-	// Count cap: at most one whole pass per call. Time cap: the budget (one layer is always read).
-	for (int32 Guard = 0; Guard < VisorSizeZ; ++Guard)
+	const FIntVector Count = UAAHeatBridgeSubsystem::GetChunkCount();
+	do
 	{
-		// Read one horizontal layer and note which chunks of it changed.
-		Heat->CopyLayerKelvin(Box.Min.Z + PassLayer, LayerScratch);
-		if (LayerScratch.Num() == VisorLayerCells)
+		const FIntVector Chunk(PassChunk % Count.X, (PassChunk / Count.X) % Count.Y, PassChunk / (Count.X * Count.Y));
+		const uint32 Revision = Heat->GetChunkRevision(Chunk);
+		if (Revision != Revisions[PassChunk])
 		{
-			float* LatestLayer = Latest.GetData() + VisorLayerCells * PassLayer;
-			const float* UploadedLayer = Uploaded.GetData() + VisorLayerCells * PassLayer;
-			FMemory::Memcpy(LatestLayer, LayerScratch.GetData(), sizeof(float) * VisorLayerCells);
-			const int32 ChunkZ = PassLayer / VisorChunkCells;
-			for (int32 ChunkY = 0; ChunkY < VisorChunksY; ++ChunkY)
-			{
-				for (int32 ChunkX = 0; ChunkX < VisorChunksX; ++ChunkX)
-				{
-					const int32 ChunkIndex = ChunkX + VisorChunksX * (ChunkY + VisorChunksY * ChunkZ);
-					if (DirtyChunks[ChunkIndex])
-					{
-						continue;
-					}
-					bool bChanged = false;
-					for (int32 Y = 0; Y < VisorChunkCells && !bChanged; ++Y)
-					{
-						const int32 Row = ChunkX * VisorChunkCells + VisorSizeX * (ChunkY * VisorChunkCells + Y);
-						for (int32 X = 0; X < VisorChunkCells; ++X)
-						{
-							if (FMath::Abs(LatestLayer[Row + X] - UploadedLayer[Row + X]) > ChangeThresholdKelvin)
-							{
-								bChanged = true;
-								break;
-							}
-						}
-					}
-					if (bChanged)
-					{
-						DirtyChunks[ChunkIndex] = true;
-					}
-				}
-			}
+			Revisions[PassChunk] = Revision;
+			RefreshChunk(*Heat, Chunk);
 		}
-		++PassLayer;
-
-		// A slab of chunks is complete: upload the ones that changed.
-		if (PassLayer % VisorChunkCells == 0)
-		{
-			const int32 ChunkZ = PassLayer / VisorChunkCells - 1;
-			for (int32 ChunkY = 0; ChunkY < VisorChunksY; ++ChunkY)
-			{
-				for (int32 ChunkX = 0; ChunkX < VisorChunksX; ++ChunkX)
-				{
-					if (DirtyChunks[ChunkX + VisorChunksX * (ChunkY + VisorChunksY * ChunkZ)])
-					{
-						UploadChunk(ChunkX, ChunkY, ChunkZ);
-					}
-				}
-			}
-		}
-		if (PassLayer >= VisorSizeZ)
-		{
-			bFinished = true;
-			break;
-		}
-		if ((FPlatformTime::Seconds() - Start) * 1000.0 >= BudgetMs)
-		{
-			break;
-		}
+		++PassChunk;
 	}
+	while (PassChunk < Revisions.Num() && (FPlatformTime::Seconds() - Start) * 1000.0 < BudgetMs);
+	const bool bFinished = PassChunk >= Revisions.Num();
 
 	const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
 	PassMs += Ms;
@@ -312,7 +289,8 @@ bool UAAThermalVisorComponent::UpdateTexture(double BudgetMs)
 	{
 		bPassActive = false;
 		++Stats.Passes;
-		Stats.LastPassChunks = PassChunks;
+		Stats.LastPassCopied = PassCopied;
+		Stats.LastPassChunks = PassUploaded;
 		Stats.LastPassMs = PassMs;
 		Stats.LastPassFrames = PassFrames;
 	}
@@ -321,15 +299,15 @@ bool UAAThermalVisorComponent::UpdateTexture(double BudgetMs)
 
 void UAAThermalVisorComponent::UpdateTextureNow(int32 MaxPasses)
 {
-	// A pass in progress may have read some layers before the sim's last step: finish it, then run
-	// a fresh one. Caps: MaxPasses passes, each at most one call per layer.
+	// A round in progress may have passed some chunks before the sim's last step: finish it, then run a
+	// fresh one. Caps: MaxPasses rounds, each at most one call per chunk.
 	for (int32 Pass = 0; Pass < FMath::Clamp(MaxPasses, 1, 8); ++Pass)
 	{
 		if (!bPassActive)
 		{
-			SimStepAtLastPass = MAX_uint64;  // force a new pass even if the sim has not stepped
+			StateAtLastPass = 0;  // force a new round even if nothing has happened
 		}
-		for (int32 Call = 0; Call < VisorSizeZ && !UpdateTexture(1000.0); ++Call)
+		for (int32 Call = 0; Call < FMath::Max(1, Revisions.Num()) && !UpdateTexture(1000.0); ++Call)
 		{
 		}
 	}
@@ -347,7 +325,7 @@ void UAAThermalVisorComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 		{
 			if (const UAAHeatBridgeSubsystem* Heat = GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>())
 			{
-				// Everything outside the sim box, the sky included, shows at the ambient temperature.
+				// Everything outdoors, the sky included, shows the clock's temperature.
 				VisorMaterial->SetScalarParameterValue(TEXT("AmbientKelvin"), static_cast<float>(Heat->GetAmbientCelsius() + 273.15));
 			}
 		}

@@ -192,26 +192,46 @@ def make_ghost():
 
 
 # The visor's pixel code. Inputs: WorldPosIn (only there so the material computes the pixel's world
-# position), Normal (scene world normal), HeatVolume (kelvin per sim cell), and the parameters.
+# position), Normal (scene world normal), Depth and Picture (the pixel's own; their neighbours are looked
+# up in the code), HeatVolume (kelvin and zone per sim cell), and the parameters.
 VISOR_HLSL = r"""
 float3 N = Normal.xyz;
 float NLength = length(N);
-N = NLength > 0.5 ? N / NLength : float3(0.0, 0.0, 1.0);
+bool bSky = NLength <= 0.5;
+N = bSky ? float3(0.0, 0.0, 1.0) : N / NLength;
 
-// The sim cell 5 cm behind the surface: a wall shows the wall's temperature, not the air's.
+// The sim cell 5 cm behind the surface: a machine shows its own temperature, not the air's around it.
 float3 P = LWCToFloat(GetWorldPosition(Parameters)) - N * 5.0;
 float3 Dims = BoxSize.xyz / CellSize;
 float3 Cell = (P - BoxMin.xyz) / CellSize;
 
+// Outdoors, beyond the sim's box and in the sky: the clock's temperature.
 float Kelvin = AmbientKelvin;
-if (all(Cell >= 0.0) && all(Cell < Dims))
+if (!bSky && all(Cell >= 0.0) && all(Cell < Dims))
 {
-    // Exactly one cell deep along the axis the surface faces; smooth across the other two.
-    float3 A = abs(N);
-    if (A.x >= A.y && A.x >= A.z) { Cell.x = floor(Cell.x) + 0.5; }
-    else if (A.y >= A.z) { Cell.y = floor(Cell.y) + 0.5; }
-    else { Cell.z = floor(Cell.z) + 0.5; }
-    Kelvin = Texture3DSampleLevel(HeatVolume, HeatVolumeSampler, Cell / Dims, 0).r;
+    float2 Own = HeatVolume.Load(int4(int3(Cell), 0)).rg;
+    if (Own.g > 0.5)
+    {
+        // Exactly one cell deep along the axis the surface faces, smooth across the other two. Only cells
+        // of the same zone run into each other: no warmth seems to go through a wall or out of a machine.
+        float3 A = abs(N);
+        float3 Flat = (A.x >= A.y && A.x >= A.z) ? float3(0.0, 1.0, 1.0) : (A.y >= A.z ? float3(1.0, 0.0, 1.0) : float3(1.0, 1.0, 0.0));
+        float3 Corner = floor(Cell - 0.5 * Flat);
+        float3 Part = (Cell - 0.5 * Flat - Corner) * Flat;
+        float Sum = 0.0;
+        float Weight = 0.0;
+        for (int Index = 0; Index < 8; ++Index)
+        {
+            float3 Side = float3(Index & 1, (Index >> 1) & 1, (Index >> 2) & 1);
+            float3 Shares = lerp(1.0 - Part, Part, Side);
+            float Share = Shares.x * Shares.y * Shares.z;
+            float2 There = HeatVolume.Load(int4(int3(clamp(Corner + Side, 0.0, Dims - 1.0)), 0)).rg;
+            Share *= abs(There.g - Own.g) < 0.5 ? 1.0 : 0.0;
+            Sum += There.r * Share;
+            Weight += Share;
+        }
+        Kelvin = Weight > 0.0001 ? Sum / Weight : Own.r;
+    }
 }
 
 // Inferno (perceptually uniform, safe for colour-blind viewers), ten stops, as display colours.
@@ -221,12 +241,51 @@ const float3 Stops[10] = {
     float3(0.929, 0.412, 0.145), float3(0.984, 0.604, 0.024), float3(0.969, 0.816, 0.235),
     float3(0.988, 1.000, 0.643) };
 float T = saturate((Kelvin - MinKelvin) / max(MaxKelvin - MinKelvin, 0.001)) * 9.0;
-int Index = min((int)floor(T), 8);
-float3 Color = lerp(Stops[Index], Stops[Index + 1], T - Index);
+int Stop = min((int)floor(T), 8);
+float3 Color = lerp(Stops[Stop], Stops[Stop + 1], T - Stop);
 
 // A little shading from the surface normal, so shapes can still be told apart.
-float Shade = 0.70 + 0.30 * saturate(dot(N, normalize(float3(0.35, 0.25, 0.90))));
-return Color * Shade;
+Color *= 0.70 + 0.30 * saturate(dot(N, normalize(float3(0.35, 0.25, 0.90))));
+
+// Faint outlines of the normal picture. Shapes from depth and normals: they are there at night too.
+// What is only drawn on a surface (boards, bricks, papers) from the picture itself, fainter still.
+const int DepthId = 1;     // PPI_SceneDepth
+const int NormalId = 8;    // PPI_WorldNormal
+const int PictureId = 14;  // PPI_PostProcessInput0
+const float3 Grey = float3(0.30, 0.59, 0.11);
+float2 UV = GetViewportUV(Parameters);
+float2 Pixel = max(1.0, GetSceneTextureViewSize(DepthId).y / 1000.0) * GetSceneTextureViewSize(DepthId).zw;
+const float2 Ways[4] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0) };
+float Near = 1.0 / max(Depth.r, 1.0);  // of a flat surface this runs evenly over the screen
+float Nearest = Near;
+float Turn = 0.0;
+float4 Nears;
+float4 Lights;
+for (int Way = 0; Way < 4; ++Way)
+{
+    float2 At = saturate(UV + Ways[Way] * Pixel);
+    float2 AtBuffer = ClampSceneTextureUV(ViewportUVToSceneTextureUV(At, DepthId), DepthId);
+    Nears[Way] = 1.0 / max(SceneTextureLookup(AtBuffer, DepthId, false).r, 1.0);
+    Nearest = max(Nearest, Nears[Way]);
+    float3 Other = SceneTextureLookup(AtBuffer, NormalId, false).xyz;
+    float OtherLength = length(Other);
+    Turn = max(Turn, bSky || OtherLength <= 0.5 ? 0.0 : 1.0 - dot(N, Other / OtherLength));
+    float2 AtPicture = ClampSceneTextureUV(ViewportUVToSceneTextureUV(At, PictureId), PictureId);
+    Lights[Way] = dot(SceneTextureLookup(AtPicture, PictureId, true).rgb, Grey);
+}
+float Jump = (abs(Nears.x + Nears.y - 2.0 * Near) + abs(Nears.z + Nears.w - 2.0 * Near)) / Nearest;
+float Shape = max(smoothstep(0.04, 0.14, Jump), smoothstep(0.08, 0.45, Turn));
+float Mean = dot(Lights, 0.25) + 0.03;
+float Drawn = smoothstep(0.08, 0.50, (abs(Lights.x - Lights.y) + abs(Lights.z - Lights.w)) / Mean);
+// Far off, a thing is made of nothing but edges: they get fainter with the distance. And boards end where
+// a pixel covers more than a few centimetres of them, by the distance or because they are seen from the side.
+float3 ToEye = normalize(ResolvedView.TranslatedWorldCameraOrigin - GetTranslatedWorldPosition(Parameters));
+float Covered = Depth.r * 2.0 * GetSceneTextureViewSize(DepthId).z / max(abs(dot(N, ToEye)), 0.05);  // cm, for a view about 90 degrees wide
+float Close = saturate(1.4 - Covered / 3.0);
+float Away = lerp(0.45, 1.0, saturate(1.25 - Depth.r / 24000.0));
+float Line = max(Shape * Away, Drawn * 0.4 * Close) * OutlineStrength;
+float Light = dot(Color, Grey);
+return lerp(Color, Light < 0.45 ? float3(0.72, 0.78, 0.86) : float3(0.05, 0.03, 0.05), saturate(Line));
 """
 
 
@@ -237,8 +296,14 @@ def make_thermal_visor():
     material.set_editor_property("blendable_location", unreal.BlendableLocation.BL_SCENE_COLOR_AFTER_TONEMAPPING)
 
     world = mel.create_material_expression(material, unreal.MaterialExpressionWorldPosition, -900, -300)
-    normal = mel.create_material_expression(material, unreal.MaterialExpressionSceneTexture, -900, -150)
-    normal.set_editor_property("scene_texture_id", unreal.SceneTextureId.PPI_WORLD_NORMAL)
+    def scene_texture(texture_id, y):
+        node = mel.create_material_expression(material, unreal.MaterialExpressionSceneTexture, -900, y)
+        node.set_editor_property("scene_texture_id", texture_id)
+        return node
+
+    normal = scene_texture(unreal.SceneTextureId.PPI_WORLD_NORMAL, -150)
+    depth = scene_texture(unreal.SceneTextureId.PPI_SCENE_DEPTH, -600)
+    picture = scene_texture(unreal.SceneTextureId.PPI_POST_PROCESS_INPUT0, -450)
 
     volume = mel.create_material_expression(material, unreal.MaterialExpressionTextureObjectParameter, -900, 50)
     volume.set_editor_property("parameter_name", "HeatVolume")
@@ -258,6 +323,7 @@ def make_thermal_visor():
     min_kelvin = scalar_parameter(material, "MinKelvin", 243.15, -900, 750)
     max_kelvin = scalar_parameter(material, "MaxKelvin", 333.15, -900, 850)
     ambient = scalar_parameter(material, "AmbientKelvin", 268.15, -900, 950)
+    outlines = scalar_parameter(material, "OutlineStrength", 0.45, -900, 1050)
 
     custom = mel.create_material_expression(material, unreal.MaterialExpressionCustom, -300, 0)
     custom.set_editor_property("code", VISOR_HLSL)
@@ -267,6 +333,7 @@ def make_thermal_visor():
         ("WorldPosIn", world, ""), ("Normal", normal, "Color"), ("HeatVolume", volume, ""),
         ("BoxMin", box_min, ""), ("BoxSize", box_size, ""), ("CellSize", cell_size, ""),
         ("MinKelvin", min_kelvin, ""), ("MaxKelvin", max_kelvin, ""), ("AmbientKelvin", ambient, ""),
+        ("Depth", depth, "Color"), ("Picture", picture, "Color"), ("OutlineStrength", outlines, ""),
     ]
     inputs = []
     for name, _, _ in wires:

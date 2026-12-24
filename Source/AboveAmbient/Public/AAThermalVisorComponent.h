@@ -11,25 +11,29 @@ class UVolumeTexture;
 /** Numbers about the visor's texture updates, for tests and the report. Wall-clock milliseconds. */
 struct FAAVisorStats
 {
-	uint64 Passes = 0;               // complete read-and-upload passes over the sim box
-	int32 LastPassChunks = 0;        // chunks uploaded by the last complete pass (of 128)
-	uint64 ChunksUploaded = 0;       // chunks uploaded since the start
-	double LastPassMs = 0.0;         // game-thread time of the last pass, summed over its frames
-	int32 LastPassFrames = 0;        // frames the last pass was spread over
+	uint64 Passes = 0;               // complete rounds over the chunks of the sim box
+	int32 LastPassCopied = 0;        // chunks copied from the sim in the last round (of 128): those with a new revision
+	int32 LastPassChunks = 0;        // chunks uploaded in the last round: those of them that look different now
+	uint64 ChunksCopied = 0;
+	uint64 ChunksUploaded = 0;       // since the start
+	double LastPassMs = 0.0;         // game-thread time of the last round, summed over its frames
+	int32 LastPassFrames = 0;        // frames the last round was spread over
 	double MaxFrameMs = 0.0;         // the most game-thread time one frame spent on the visor
 	double MeanFrameMs = 0.0;        // mean over the frames that did any work
 };
 
 /**
  * The thermal visor (key V): a thermal-camera view in which every surface is coloured by the heat
- * sim's temperature.
+ * sim's temperature. Outdoors that is the clock's. Faint outlines of the normal picture stay, so that
+ * one finds the way with it on.
  *
- * How it works: the sim box (128 x 128 x 32 cells) is kept in a volume texture of kelvin values.
- * The component reads the sim through the heat bridge a few layers per frame, within a time budget,
- * and uploads only the 16 x 16 x 16 chunks whose temperatures changed. A post-process material on
- * the player's camera (Content/Materials/M_AA_ThermalVisor) colours each pixel from the texture at
- * that pixel's world position, with the inferno palette from VisorMinCelsius to VisorMaxCelsius
- * (-30 to 60 by default). The HUD draws the legend.
+ * How it works: the sim box (128 x 128 x 32 cells) is kept in a volume texture, one texel per cell with
+ * its temperature in kelvin and its zone (UAAHeatBridgeSubsystem::CopyChunk). The component goes round
+ * the 128 chunks of 16 x 16 x 16 cells within a time budget per frame, copies those whose revision has
+ * changed, and uploads those that look different. A post-process material on the player's camera
+ * (Content/Materials/M_AA_ThermalVisor) colours each pixel from the texture at that pixel's world
+ * position, with the inferno palette from VisorMinCelsius to VisorMaxCelsius (-30 to 60 by default),
+ * and draws the outlines. The HUD draws the legend.
  */
 UCLASS()
 class ABOVEAMBIENT_API UAAThermalVisorComponent : public UActorComponent
@@ -50,20 +54,23 @@ public:
 	static double ScaleOfCelsius(double Celsius);
 
 	/**
-	 * Does up to BudgetMs of update work now: reads layers of the sim and uploads changed chunks.
-	 * TickComponent calls it every frame. Returns true if this call finished a pass.
+	 * Does up to BudgetMs of update work now: copies and uploads chunks that changed. TickComponent calls it
+	 * every frame. Returns true if this call finished a round.
 	 */
 	bool UpdateTexture(double BudgetMs);
 
-	/** Runs passes until the texture matches the sim (at most MaxPasses). For tests and captures. */
+	/** Runs rounds until the texture matches the sim (at most MaxPasses). For tests and captures. */
 	void UpdateTextureNow(int32 MaxPasses = 2);
 
 	UVolumeTexture* GetVolumeTexture() const { return VolumeTexture; }
 	UMaterialInstanceDynamic* GetVisorMaterial() const { return VisorMaterial; }
-	/** The kelvin values as last uploaded: 128 x 128 x 32, x innermost, then y, then z. */
-	const TArray<float>& GetUploadedKelvin() const { return Uploaded; }
-	/** Index into GetUploadedKelvin for a grid cell, or -1 outside the sim box. */
-	static int32 IndexOfCell(const FIntVector& GridCell);
+	/**
+	 * What the visor shows in the middle of a grid cell, in degrees Celsius, by the values last uploaded:
+	 * the clock's temperature for zone 0 and outside the sim box.
+	 */
+	double GetShownCelsius(const FIntVector& GridCell) const;
+	/** The zone of a grid cell as last uploaded; 0 outside the sim box. */
+	int32 GetShownZone(const FIntVector& GridCell) const;
 
 	const FAAVisorStats& GetStats() const { return Stats; }
 	void ResetStats() { Stats = FAAVisorStats(); FramesWithWork = 0; TotalFrameMs = 0.0; }
@@ -75,7 +82,8 @@ private:
 	void EnsureResources();
 	void AttachToCamera();
 	void ApplyBlendWeight();
-	void UploadChunk(int32 ChunkX, int32 ChunkY, int32 ChunkZ);
+	/** Copies a chunk from the bridge and uploads it if it looks different from what the texture holds. */
+	void RefreshChunk(const class UAAHeatBridgeSubsystem& Heat, const FIntVector& Chunk);
 
 	bool bVisorEnabled = false;
 
@@ -87,19 +95,21 @@ private:
 
 	TWeakObjectPtr<UCameraComponent> Camera;
 
-	/** What the texture holds, and the freshest values read from the sim. */
-	TArray<float> Uploaded;
-	TArray<float> Latest;
-	TArray<float> LayerScratch;
-	TBitArray<> DirtyChunks;
+	/** What the texture holds, chunk after chunk (x innermost, then y, then z, inside a chunk and among them): kelvin and zone. */
+	TArray<FVector2f> Uploaded;
+	/** The revision of each chunk when it was last copied. */
+	TArray<uint32> Revisions;
+	TArray<float> KelvinScratch;
+	TArray<uint8> ZoneScratch;
 
-	// The pass in progress.
+	// The round in progress.
 	bool bPassActive = false;
-	int32 PassLayer = 0;
-	int32 PassChunks = 0;
+	int32 PassChunk = 0;
+	int32 PassCopied = 0;
+	int32 PassUploaded = 0;
 	double PassMs = 0.0;
 	int32 PassFrames = 0;
-	uint64 SimStepAtLastPass = MAX_uint64;
+	uint64 StateAtLastPass = 0;
 
 	FAAVisorStats Stats;
 	uint64 FramesWithWork = 0;

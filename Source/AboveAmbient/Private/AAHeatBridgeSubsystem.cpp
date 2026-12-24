@@ -28,6 +28,9 @@ namespace
 
 	constexpr double KelvinOffset = 273.15;
 
+	/** A copy of a chunk is out of date when a cell has moved this far. The visor's palette has steps of 0.35 K. */
+	constexpr float ChunkRevisionKelvin = 0.02f;
+
 	const FName SimSectionName(TEXT("sim"));
 	constexpr int32 SimSectionOrder = 20;  // after the pieces it speaks of
 	/** A save that claims to unpack to more than this is taken as damage. The box takes about 7 MB. */
@@ -121,6 +124,7 @@ void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Stats = FAAHeatBridgeStats();
 	TotalStepMs = 0.0;
 	MachineOfPiece.Reset();
+	ChunkWatches.Reset();
 	bOutdoorAir = UAAGameSettings::Get().bOutdoorAirFollowsAmbient;
 	bOutdoorBoxesDirty = true;
 	StepsSinceOutdoorPass = 0;
@@ -302,6 +306,7 @@ void UAAHeatBridgeSubsystem::StepOnce(double Dt, bool bAdvanceClock)
 	MixOpenings();
 	ApplyOutdoorAir();
 	Sim->Step(static_cast<float>(Dt));
+	++StateNumber;
 
 	const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
 	++Stats.Steps;
@@ -610,6 +615,7 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 	{
 		return;  // the sim of a saved game knows the pieces that come with it
 	}
+	++StateNumber;
 	const FAAGridBox Cells = Clip(StandInCells(Piece), GetSimBox());
 	const UAAGameSettings& Settings = UAAGameSettings::Get();
 
@@ -790,6 +796,98 @@ void UAAHeatBridgeSubsystem::CopyLayerKelvin(int32 GridZ, TArray<float>& Out) co
 	{
 		Sim->Heat.CopySlice(GridZ + SimOffset.Z, 0, 0, BoxCellsX, BoxCellsY, Out);
 	}
+}
+
+FIntVector UAAHeatBridgeSubsystem::GetChunkCount()
+{
+	static_assert(ChunkCells == FAAHeatWorld::ChunkSize, "the visor's chunks are the sim's");
+	return FIntVector(BoxCellsX / ChunkCells, BoxCellsY / ChunkCells, BoxCellsZ / ChunkCells);
+}
+
+bool UAAHeatBridgeSubsystem::CopyChunk(const FIntVector& Chunk, TArrayView<float> OutKelvin, TArrayView<uint8> OutZones) const
+{
+	const FIntVector Count = GetChunkCount();
+	if (!bReady || Chunk.X < 0 || Chunk.Y < 0 || Chunk.Z < 0 || Chunk.X >= Count.X || Chunk.Y >= Count.Y || Chunk.Z >= Count.Z
+		|| OutKelvin.Num() != CellsPerChunk || OutZones.Num() != CellsPerChunk)
+	{
+		return false;
+	}
+	// STAND-IN: the new sim gives a chunk with the outdoors as it should be, and knows its rooms. Here a cell
+	// is outdoors if it is air with open sky above it, or ground under open sky, and every material is a zone.
+	const float Outdoors = Sim->Heat.GetParams().AmbientTemperature;
+	const FIntVector First = Chunk * ChunkCells;
+	int32 HighestFloor = GroundTopZ;
+	for (int32 Y = First.Y; Y < First.Y + ChunkCells; ++Y)
+	{
+		for (int32 X = First.X; X < First.X + ChunkCells; ++X)
+		{
+			HighestFloor = FMath::Max(HighestFloor, static_cast<int32>(SkyFloor[Y * BoxCellsX + X]));
+		}
+	}
+	TArray<float> Layer;
+	int32 Index = 0;
+	for (int32 Z = First.Z; Z < First.Z + ChunkCells; ++Z)
+	{
+		const int32 GridZ = Z - SimOffset.Z;
+		if (GridZ >= HighestFloor || (GridZ < GroundTopZ && HighestFloor <= GroundTopZ))
+		{
+			// Nothing built here: the sim need not be asked.
+			for (const int32 End = Index + ChunkCells * ChunkCells; Index < End; ++Index)
+			{
+				OutKelvin[Index] = Outdoors;
+				OutZones[Index] = 0;
+			}
+			continue;
+		}
+		Layer.Reset();
+		Sim->Heat.CopySlice(Z, First.X, First.Y, First.X + ChunkCells, First.Y + ChunkCells, Layer);
+		int32 InLayer = 0;
+		for (int32 Y = First.Y; Y < First.Y + ChunkCells; ++Y)
+		{
+			for (int32 X = First.X; X < First.X + ChunkCells; ++X, ++Index, ++InLayer)
+			{
+				const int32 Floor = SkyFloor[Y * BoxCellsX + X];
+				const bool bOutdoors = GridZ >= Floor || (GridZ < GroundTopZ && Floor <= GroundTopZ);
+				OutZones[Index] = bOutdoors ? 0 : static_cast<uint8>(FMath::Clamp(1 + Sim->Heat.GetMaterial(FIntVector(X, Y, Z)), 1, 255));
+				OutKelvin[Index] = bOutdoors || !Layer.IsValidIndex(InLayer) ? Outdoors : Layer[InLayer];
+			}
+		}
+	}
+	return true;
+}
+
+uint32 UAAHeatBridgeSubsystem::GetChunkRevision(const FIntVector& Chunk) const
+{
+	const FIntVector Count = GetChunkCount();
+	if (!bReady || Chunk.X < 0 || Chunk.Y < 0 || Chunk.Z < 0 || Chunk.X >= Count.X || Chunk.Y >= Count.Y || Chunk.Z >= Count.Z)
+	{
+		return 0;
+	}
+	// STAND-IN: look whether the chunk is still what it was, once for every state of the sim.
+	ChunkWatches.SetNum(Count.X * Count.Y * Count.Z);
+	FChunkWatch& Watch = ChunkWatches[Chunk.X + Count.X * (Chunk.Y + Count.Y * Chunk.Z)];
+	if (Watch.LookedAt == StateNumber)
+	{
+		return Watch.Revision;
+	}
+	Watch.LookedAt = StateNumber;
+	TArray<float> Kelvin;
+	TArray<uint8> Zones;
+	Kelvin.SetNumUninitialized(CellsPerChunk);
+	Zones.SetNumUninitialized(CellsPerChunk);
+	CopyChunk(Chunk, Kelvin, Zones);
+	bool bChanged = Watch.Kelvin.Num() != CellsPerChunk || FMemory::Memcmp(Watch.Zones.GetData(), Zones.GetData(), CellsPerChunk) != 0;
+	for (int32 Index = 0; Index < CellsPerChunk && !bChanged; ++Index)
+	{
+		bChanged = FMath::Abs(Watch.Kelvin[Index] - Kelvin[Index]) >= ChunkRevisionKelvin;
+	}
+	if (bChanged)
+	{
+		++Watch.Revision;
+		Watch.Kelvin = MoveTemp(Kelvin);
+		Watch.Zones = MoveTemp(Zones);
+	}
+	return Watch.Revision;
 }
 
 // ---- STUBS (lead, spec 004): the B3 agent fills these in when the sim has rooms, fires and stores ----
@@ -1304,6 +1402,7 @@ void UAAHeatBridgeSubsystem::Load(FSavedSim& Saved)
 	}
 	UpdateSkyFloor(GetSimBox());
 	bOutdoorBoxesDirty = true;
+	++StateNumber;
 	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
 	{
 		Clock->SetSecondsSinceStep(Accumulator);

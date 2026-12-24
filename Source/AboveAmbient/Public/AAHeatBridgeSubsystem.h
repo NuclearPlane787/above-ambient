@@ -125,9 +125,31 @@ public:
 
 	/**
 	 * Copies one horizontal layer of the sim box (grid z = GridZ) as kelvin, 128 x 128 values, row by
-	 * row (y outer, x inner), into Out. For the thermal visor.
+	 * row (y outer, x inner), into Out.
 	 */
 	void CopyLayerKelvin(int32 GridZ, TArray<float>& Out) const;
+
+	// ---- The sim by chunks of 16 x 16 x 16 cells, for the thermal visor ----
+
+	static constexpr int32 ChunkCells = 16;
+	static constexpr int32 CellsPerChunk = ChunkCells * ChunkCells * ChunkCells;
+	/** Chunks of the sim box along x, y and z: 8 x 8 x 2. Chunk (0, 0, 0) starts at the lowest corner of GetSimBox. */
+	static FIntVector GetChunkCount();
+	/**
+	 * Copies a chunk, x innermost, then y, then z: the temperature of every cell in kelvin, and its zone.
+	 * Zone 0 is outdoors: everything there has the clock's temperature, the snow and the outside of a wall
+	 * included. Other cells of the same zone run into each other; between cells of two zones stands a wall
+	 * or the side of a machine. False, and nothing is written, for a chunk outside the box or arrays that
+	 * don't hold CellsPerChunk values.
+	 */
+	bool CopyChunk(const FIntVector& Chunk, TArrayView<float> OutKelvin, TArrayView<uint8> OutZones) const;
+	/**
+	 * A number that goes up when a cell of the chunk has moved by 0.02 K since it last went up, and when its
+	 * zones change. The same number twice means that an earlier copy is still good.
+	 */
+	uint32 GetChunkRevision(const FIntVector& Chunk) const;
+	/** Goes up with every step, with every piece that changes and with a load. While it stays, no revision has changed. */
+	uint64 GetStateNumber() const { return StateNumber; }
 
 	// ---- Machines, rooms, goods (spec 004). Piece ids are those of UAABuildSubsystem. ----
 
@@ -163,7 +185,7 @@ public:
 	FAAHeatBridgeStats GetStats() const;
 	void ResetStats();
 
-	/** Sim steps taken since the world began (ResetStats does not reset it). The visor uploads when it changes. */
+	/** Sim steps taken since the game began: goes on over saves, and ResetStats does not reset it. */
 	uint64 GetStepCount() const;
 
 private:
@@ -224,6 +246,17 @@ private:
 	TArray<FAAGridBox> OutdoorBoxes;
 
 	FDelegateHandle PieceChangedHandle;
+
+	uint64 StateNumber = 1;
+	/** STAND-IN: the last copy of each chunk, to tell whether it changed. The new sim counts for itself. */
+	struct FChunkWatch
+	{
+		uint32 Revision = 0;
+		uint64 LookedAt = 0;  // the state number then
+		TArray<float> Kelvin;
+		TArray<uint8> Zones;
+	};
+	mutable TArray<FChunkWatch> ChunkWatches;
 
 	// STAND-INS until the bridge uses the sim's stores and recipes (B3): goods by store piece, lists by machine piece.
 	TMap<int32, FAAGoods> StandInStores;

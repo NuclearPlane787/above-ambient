@@ -108,10 +108,22 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Texture width"), Texture->GetSizeX(), 128);
 		TestEqual(TEXT("Texture height"), Texture->GetSizeY(), 128);
 		TestEqual(TEXT("Texture depth"), Texture->GetSizeZ(), 32);
-		TestTrue(TEXT("Texture format: one float per cell"), Texture->GetPixelFormat() == PF_R32_FLOAT);
+		TestTrue(TEXT("Texture format: two floats per cell, kelvin and zone"), Texture->GetPixelFormat() == PF_G32R32F);
 	}
 
-	// What the texture holds against what the sim holds, at cells spread over the whole box.
+	// What the visor shows against what the sim holds, at cells spread over the whole box. Outdoors it shows
+	// the clock's temperature, whatever this sim has made of the air there.
+	int32 Outdoors = 0;
+	auto ErrorAt = [&](const FIntVector& Cell)
+	{
+		const double Shown = Visor->GetShownCelsius(Cell);
+		if (Visor->GetShownZone(Cell) == 0)
+		{
+			++Outdoors;
+			return FMath::Abs(Shown - Clock->GetAmbientCelsius());
+		}
+		return FMath::Abs(Shown - Heat->GetCellCelsius(Cell));
+	};
 	auto LargestError = [&]()
 	{
 		double Largest = 0.0;
@@ -125,16 +137,18 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 			const int32 Y = Box.Min.Y + static_cast<int32>((Seed >> 8) % 128u);
 			Seed = Seed * 1664525u + 1013904223u;
 			const int32 Z = Box.Min.Z + static_cast<int32>((Seed >> 8) % 32u);
-			const FIntVector Cell(X, Y, Z);
-			const double InTexture = Visor->GetUploadedKelvin()[UAAThermalVisorComponent::IndexOfCell(Cell)] - 273.15;
-			Largest = FMath::Max(Largest, FMath::Abs(InTexture - Heat->GetCellCelsius(Cell)));
+			Largest = FMath::Max(Largest, ErrorAt(FIntVector(X, Y, Z)));
 		}
-		// And the cells that matter most: the stove, and the air around it.
-		for (int32 DX = -1; DX <= 1; ++DX)
+		// And the cells that matter most: every one of the hut, floor, walls, stove, air and roof.
+		for (int32 Z = -1; Z <= 4; ++Z)
 		{
-			const FIntVector Cell(1 + DX, -2, 0);
-			const double InTexture = Visor->GetUploadedKelvin()[UAAThermalVisorComponent::IndexOfCell(Cell)] - 273.15;
-			Largest = FMath::Max(Largest, FMath::Abs(InTexture - Heat->GetCellCelsius(Cell)));
+			for (int32 Y = -4; Y < 4; ++Y)
+			{
+				for (int32 X = -4; X < 4; ++X)
+				{
+					Largest = FMath::Max(Largest, ErrorAt(FIntVector(X, Y, Z)));
+				}
+			}
 		}
 		return Largest;
 	};
@@ -143,10 +157,18 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 	Heat->AdvanceSim(60.0, false, 600, 60.0);
 	Visor->ResetStats();
 	Visor->UpdateTextureNow(1);
-	TestEqual(TEXT("First pass uploads every chunk"), Visor->GetStats().LastPassChunks, 128);
+	TestEqual(TEXT("The first round copies every chunk"), Visor->GetStats().LastPassCopied, 128);
+	TestEqual(TEXT("...and uploads the four that hold a part of the hut: the rest is outdoors, as the texture is made"), Visor->GetStats().LastPassChunks, 4);
 	TestTrue(FString::Printf(TEXT("After the first pass the texture matches the sim (largest error %.4f K)"), LargestError()), LargestError() <= 0.021);
-	TestEqual(TEXT("The stove is hot in the texture"), Visor->GetUploadedKelvin()[UAAThermalVisorComponent::IndexOfCell(FIntVector(1, -2, 0))] - 273.15,
-		Heat->GetCellCelsius(FIntVector(1, -2, 0)), 0.021);
+	TestTrue(FString::Printf(TEXT("Most cells are outdoors (%d of 4,384 looked at)"), Outdoors), Outdoors > 3500);
+	TestEqual(TEXT("The stove is hot in the texture"), Visor->GetShownCelsius(FIntVector(1, -2, 0)), Heat->GetCellCelsius(FIntVector(1, -2, 0)), 0.021);
+	// Zones: the snow, the air over the roof and before the wall are outdoors; the stove is not the air beside it.
+	TestEqual(TEXT("Zone of the snow"), Visor->GetShownZone(FIntVector(20, 20, -1)), 0);
+	TestEqual(TEXT("Zone of the sky"), Visor->GetShownZone(FIntVector(0, 0, 10)), 0);
+	TestEqual(TEXT("Zone in front of the wall"), Visor->GetShownZone(FIntVector(5, 0, 1)), 0);
+	TestTrue(TEXT("The room is not outdoors"), Visor->GetShownZone(FIntVector(0, 0, 1)) != 0);
+	TestTrue(TEXT("The stove is a zone of its own"), Visor->GetShownZone(FIntVector(1, -2, 0)) != 0 && Visor->GetShownZone(FIntVector(1, -2, 0)) != Visor->GetShownZone(FIntVector(0, 0, 1)));
+	TestEqual(TEXT("Far outside the box: the clock's temperature"), Visor->GetShownCelsius(FIntVector(5000, 0, 0)), Clock->GetAmbientCelsius(), 1.0e-4);
 	TestTrue(TEXT("The stove is far above ambient"), Heat->GetCellCelsius(FIntVector(1, -2, 0)) > 50.0);
 
 	// Nothing stepped: no new pass, nothing uploaded.
@@ -160,7 +182,16 @@ bool FAAVisorTextureTest::RunTest(const FString& Parameters)
 	const int32 ChunksAfterOneSecond = Visor->GetStats().LastPassChunks;
 	AddInfo(FString::Printf(TEXT("After one more sim second: %d of 128 chunks uploaded"), ChunksAfterOneSecond));
 	TestTrue(TEXT("Some chunks changed"), ChunksAfterOneSecond >= 1);
-	TestTrue(TEXT("Only the changed chunks went up, not the whole box"), ChunksAfterOneSecond <= 16);
+	TestTrue(TEXT("Only the changed chunks went up, not the whole box"), ChunksAfterOneSecond <= 4);
+	TestTrue(TEXT("...and no others were copied"), Visor->GetStats().LastPassCopied <= 4);
+
+	// The night comes: nothing is uploaded for the outdoors, and it shows the clock's temperature at once.
+	Clock->SetHours(3.0);
+	Heat->AdvanceSim(0.1, false);
+	TestEqual(TEXT("Outdoors follows the clock without an upload"), Visor->GetShownCelsius(FIntVector(20, 20, -1)), Clock->GetAmbientCelsius(), 1.0e-4);
+	TestTrue(TEXT("...which is colder now"), Clock->GetAmbientCelsius() < -10.0);
+	Visor->UpdateTextureNow(1);
+	TestTrue(TEXT("The empty chunks stay as they are"), Visor->GetStats().LastPassChunks <= 4);
 	TestTrue(FString::Printf(TEXT("The texture still matches the sim (largest error %.4f K)"), LargestError()), LargestError() <= 0.021);
 
 	// In play: sixty frames a second, the sim at 10 Hz, the visor on. No frame may spend 5 ms on it.
