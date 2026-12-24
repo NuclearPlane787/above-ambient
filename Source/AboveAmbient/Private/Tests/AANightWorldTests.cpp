@@ -370,6 +370,46 @@ namespace AANightWorldTests
 		return true;
 	}
 
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldFramesTest, "AboveAmbient.Night.World.TheThirdFrameIsSaidOnce", AATests::Flags)
+	bool FAANightWorldFramesTest::RunTest(const FString& /*Parameters*/)
+	{
+		const FString Words = AANight::FramesText().ToString();
+		TestEqual(TEXT("Its words"), Words, TEXT("3 frames: what the night asks for."));
+		FNightWorld Game;
+		// Two frames were made by day: they don't count. From 18:00 on there is one more every hour, without a break in the iron.
+		auto Play = [&Game](double From, double To, bool bIron = true)
+		{
+			for (double Hours = From + 0.05; Hours < To + 0.001; Hours += 0.05)
+			{
+				FAANightSample Sample;
+				Sample.Hours = Hours;
+				Sample.bIron = bIron;
+				Sample.Frames = 2.0 + FMath::Max(0.0, FMath::FloorToDouble(Hours - 17.0 + 1.0e-6));
+				Game.Night->StepNight(Sample);
+			}
+		};
+		auto TimesSaid = [&Game, &Words]() { return Game.Night->GetNews().FilterByPredicate([&Words](const FAAMessage& Message) { return Message.Text.ToString() == Words; }).Num(); };
+		Play(17.0, 19.9);
+		const uint32 Moments = Game.Night->CountMoments();
+		TestTrue(TEXT("Two of three: not yet"), Game.Night->GetTonight() && Game.Night->GetTonight()->Frames == 2 && TimesSaid() == 0);
+		Play(19.9, 20.1);
+		TestTrue(TEXT("The third: said"), Game.Night->GetTonight()->Frames == 3 && TimesSaid() == 1);
+		TestNearlyEqual(TEXT("At 20:00"), Game.Night->GetNews().Last().Hours, 20.0, 1.0e-6);
+		TestTrue(TEXT("Fast time goes on"), Game.Night->CountMoments() == Moments);
+		Play(20.1, 23.0);
+		FString Error;
+		TestTrue(TEXT("Loads"), Game.Saves->LoadFromString(Game.Saves->SaveToString(), Error));
+		Play(23.0, 41.0);
+		TestTrue(TEXT("Not with every frame, and not after a load"), Game.Night->GetNights().Num() == 1 && Game.Night->GetNights()[0].bPassed && TimesSaid() == 1);
+		Play(41.0, 48.0);
+		TestEqual(TEXT("The next night has frames of its own"), TimesSaid(), 2);
+		// When the night can't be passed any more, three frames are not what it lacks.
+		Play(48.0, 65.45);
+		Play(65.45, 72.0, /*bIron*/ false);
+		TestTrue(TEXT("Not in a night that is lost"), Game.Night->GetTonight() && Game.Night->GetTonight()->Frames > 3 && Game.Night->GetTonight()->IsLost() && TimesSaid() == 2);
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldSaidTest, "AboveAmbient.Night.World.WhatTheSurveySays", AATests::Flags)
 	bool FAANightWorldSaidTest::RunTest(const FString& /*Parameters*/)
 	{
@@ -395,7 +435,7 @@ namespace AANightWorldTests
 		}
 		TestEqual(TEXT("The first that passed"), Night(2, true), TEXT("Night 2 passed. Iron all night, 28 frames, and no machine below 80 %. That was the survey's test. The nights go on."));
 		TestEqual(TEXT("The next"), Night(3, true), TEXT("Night 3 passed. Iron all night, 28 frames, and no machine below 80 %."));
-		TestEqual(TEXT("One message a night from then on"), Game.Night->GetMessages().Num(), 5);
+		TestEqual(TEXT("Two messages a night from then on: it has its frames, and the verdict"), Game.Night->GetMessages().Num(), 7);
 		for (int32 Day = 4; Day <= 46; ++Day)
 		{
 			Night(Day, false);

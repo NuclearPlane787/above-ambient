@@ -37,7 +37,12 @@ namespace
 				Now.Frames = FMath::FloorToDouble(Made);
 				What(*this);
 				const bool bPassedBefore = Scene.Nights.CountPassed() > 0;
+				const bool bHadItsFrames = Scene.Nights.HasItsFrames();
 				const FAANightBook::EEvent Event = Scene.Nights.Step(Now);
+				if (!bHadItsFrames && Scene.Nights.HasItsFrames())
+				{
+					Say(AANight::FramesText());
+				}
 				if (Event == FAANightBook::EEvent::Lost)
 				{
 					Say(AANight::LostText(*Scene.Nights.GetTonight()));

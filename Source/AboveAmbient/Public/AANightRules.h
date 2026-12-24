@@ -188,6 +188,8 @@ public:
 
 	/** The night under way, or null in the daytime. */
 	const FAANightResult* GetTonight() const { return bOn ? &Tonight : nullptr; }
+	/** Tonight has the frames it asks for, and can still be passed. */
+	bool HasItsFrames() const { return bOn && Tonight.Frames >= AANight::LeastFrames && !Tonight.IsLost(); }
 	/** Nights that are over, oldest first: the last forty. */
 	const TArray<FAANightResult>& GetNights() const { return Nights; }
 	/** All nights that were judged, and how many of them passed, however long ago. */
@@ -230,6 +232,8 @@ namespace AANight
 	/** The same in one breath: what the survey says on the first day, and when the first test begins. */
 	ABOVEAMBIENT_API FText AnnouncementText();
 	ABOVEAMBIENT_API FText FirstBeginsText();
+	/** What is said once a night, when it has the frames it asks for. */
+	ABOVEAMBIENT_API FText FramesText();
 	/** What went wrong so far in a night under way, the first thing first; nothing as long as it can still be passed. */
 	ABOVEAMBIENT_API TArray<FText> WhatWentWrong(const FAANightResult& Tonight);
 	/** What is said when the test can't be passed any more: which demand, why, when, and that the night goes on. */

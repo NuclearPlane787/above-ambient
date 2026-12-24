@@ -464,6 +464,11 @@ FText AANight::FirstBeginsText()
 	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_FirstBegins", "The night's test has begun. It goes on until {0}: {1}."), ClockText(ToHour), AskedInShort());
 }
 
+FText AANight::FramesText()
+{
+	return FText::Format(NSLOCTEXT("AboveAmbient", "Night_HasItsFrames", "{0} frames: what the night asks for."), FText::AsNumber(LeastFrames));
+}
+
 FText AANight::VerdictInShort(const FAANightResult& Night)
 {
 	return FText::Format(Night.bPassed ? NSLOCTEXT("AboveAmbient", "Night_Passed", "Night {0} passed.") : NSLOCTEXT("AboveAmbient", "Night_Failed", "Night {0} not passed."),

@@ -236,6 +236,7 @@ void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 {
 	const bool bPassedBefore = State.Nights.CountPassed() > 0;
 	const bool bFirst = State.Nights.CountJudged() == 0;
+	const bool bHadItsFrames = State.Nights.HasItsFrames();
 	const FAANightBook::EEvent Event = State.Nights.Step(Sample);
 	if (Event == FAANightBook::EEvent::Began)
 	{
@@ -244,6 +245,10 @@ void UAANightSubsystem::StepNight(const FAANightSample& Sample)
 			SayAt(Sample.Hours, AANight::FirstBeginsText());
 		}
 		MarkMoment(FText::Format(NSLOCTEXT("AboveAmbient", "Moment_Begins", "{0}: the night's test has begun."), AANight::ClockText(AANight::FromHour)));
+	}
+	if (!bHadItsFrames && State.Nights.HasItsFrames())
+	{
+		SayAt(Sample.Hours, AANight::FramesText());  // no moment that ends fast time: nothing is left to do for it
 	}
 	if (Event == FAANightBook::EEvent::Lost)
 	{
