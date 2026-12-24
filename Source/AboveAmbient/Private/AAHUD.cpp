@@ -8,6 +8,7 @@
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AAMachineModels.h"
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
@@ -37,6 +38,22 @@ namespace AAHudParts
 	private:
 		FBox2D Area = FBox2D(ForceInit);
 	};
+
+	/** Bottom right, where nothing else is: how to build the models, if whoever runs the game from its source has not done it. */
+	void DrawMissingModels(FAAHudPainter& Painter)
+	{
+		const FText Missing = FAAMachineModels::Get().GetMissingText();
+		if (Missing.IsEmpty())
+		{
+			return;
+		}
+		constexpr double Wide = 380.0;
+		constexpr double Tall = 82.0;
+		const double X = Painter.Width() - 20.0 - Wide;
+		const double Y = Painter.Height() - 20.0 - Tall;
+		Painter.Box(X, Y, Wide, Tall, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
+		Painter.Paragraph(X + 12.0, Y + 8.0, Wide - 24.0, Missing, 15.0, FAAHudPainter::Ink());
+	}
 }
 
 const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
@@ -351,6 +368,7 @@ void AAAHUD::DrawAll(FAAHudPainter& Painter)
 	{
 		DrawVisorScale(Painter, *Controller);
 		AAGameWindows::DrawStatusPanel(*Controller, Painter);
+		AAHudParts::DrawMissingModels(Painter);
 	}
 	AAGameWindows::DrawToolLine(*Controller, Painter);
 	DrawTopMiddle(Painter, *Controller);
