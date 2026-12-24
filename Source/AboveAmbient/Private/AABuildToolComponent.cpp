@@ -542,6 +542,66 @@ namespace AAPlacing
 		return bFound;
 	}
 
+	/**
+	 * Whether any of a roof's place is in the picture and neither a wall nor another roof is before it; doors and
+	 * vents count as shut. All in metres. Half is half the picture's width and height at a distance of one metre.
+	 */
+	bool IsRoofInView(const FPieces& Pieces, const FAAPiece& Roof, const FVector& Eye, const FVector& Direction, const FVector2D& Half)
+	{
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(Roof, Parts);
+		FBox Whole(ForceInit);
+		for (const FAAPiecePart& Part : Parts)
+		{
+			Whole += FBox(Part.Min, Part.Max);
+		}
+		const FMatrix View = FRotationMatrix::MakeFromX(Direction);
+		auto IsInPicture = [&](const FVector& Point)
+		{
+			const FVector Off = Point - Eye;
+			const double Ahead = Off | View.GetScaledAxis(EAxis::X);
+			return Ahead > 0.0 && FMath::Abs(Off | View.GetScaledAxis(EAxis::Y)) <= Ahead * Half.X && FMath::Abs(Off | View.GetScaledAxis(EAxis::Z)) <= Ahead * Half.Y;
+		};
+		auto IsHidden = [&](const FVector& Point)
+		{
+			return Pieces.ContainsByPredicate([&](const FAAPiece& Piece)
+			{
+				if (!AABuild::IsWall(Piece.Type) && !AABuild::IsRoof(Piece.Type))
+				{
+					return false;
+				}
+				// Where the look passes the piece's plane.
+				const int32 Across = AABuild::IsRoof(Piece.Type) ? 2 : (Piece.Rotation & 1);
+				const double From = Eye[Across] - Piece.Origin[Across];
+				const double To = Point[Across] - Piece.Origin[Across];
+				if (From * To >= 0.0)
+				{
+					return false;
+				}
+				FVector At = Eye + (Point - Eye) * (From / (From - To));
+				At[Across] = Piece.Origin[Across];
+				const FAAGridBox Area = AABuild::GetCells(Piece);
+				return FBox(FVector(Area.Min), FVector(Area.Max)).IsInsideOrOn(At);
+			});
+		};
+		constexpr int32 Steps = 12;
+		for (int32 X = 0; X <= Steps; ++X)
+		{
+			for (int32 Y = 0; Y <= Steps; ++Y)
+			{
+				for (const double Z : { Whole.Min.Z, Whole.Max.Z })
+				{
+					const FVector Point(FMath::Lerp(Whole.Min.X, Whole.Max.X, double(X) / Steps), FMath::Lerp(Whole.Min.Y, Whole.Max.Y, double(Y) / Steps), Z);
+					if (IsInPicture(Point) && !IsHidden(Point))
+					{
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
 	/** A point of an unturned machine, measured from its lowest corner, after it was turned. */
 	FVector Turned(const FVector& P, const FIntVector& Cells, uint8 Rotation)
 	{
@@ -870,6 +930,36 @@ void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised
 	bCandidateValid = BlockedReason.IsEmpty() && Payment.bPossible;
 }
 
+void UAABuildToolComponent::RemarkIfOutOfView()
+{
+	const UAABuildSubsystem* Build = GetWorld()->GetSubsystem<UAABuildSubsystem>();
+	if (!bHasCandidate || !AABuild::IsRoof(Candidate.Type))
+	{
+		return;
+	}
+	// As the engine does it for screens of any shape: the angle from top to bottom stays that of a 16:9 picture.
+	constexpr double Wide = 16.0 / 9.0;
+	const APlayerController* Player = Cast<APlayerController>(GetOwner());
+	int32 X = 0;
+	int32 Y = 0;
+	if (Player)
+	{
+		Player->GetViewportSize(X, Y);
+	}
+	const double Degrees = Player && Player->PlayerCameraManager ? Player->PlayerCameraManager->GetFOVAngle() : 90.0;
+	const double Up = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Degrees, 5.0, 170.0) * 0.5)) / Wide;
+	const FVector Eye = AABuild::WorldToGrid(View.Origin);
+	if (AAPlacing::IsRoofInView(Build->GetPieces(), Candidate, Eye, View.Direction, FVector2D(Up * (X > 0 && Y > 0 ? double(X) / Y : Wide), Up)))
+	{
+		return;
+	}
+	const bool bAbove = Candidate.Origin.Z > Eye.Z;
+	const FText Where = IsOnLastPlaced()
+		? (bAbove ? NSLOCTEXT("AboveAmbient", "Tool_PlacedAbove", "placed above, out of view") : NSLOCTEXT("AboveAmbient", "Tool_PlacedOutOfView", "placed, out of view"))
+		: (bAbove ? NSLOCTEXT("AboveAmbient", "Tool_Above", "above, out of view") : NSLOCTEXT("AboveAmbient", "Tool_OutOfView", "out of view"));
+	Remark = Remark.IsEmpty() ? Where : FText::Format(NSLOCTEXT("AboveAmbient", "Tool_TwoRemarks", "{0}, {1}"), Remark, Where);
+}
+
 void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direction)
 {
 	ClearAim();
@@ -915,6 +1005,7 @@ void UAABuildToolComponent::UpdateAim(const FVector& Start, const FVector& Direc
 		return;
 	}
 	JudgeCandidate();
+	RemarkIfOutOfView();
 	FAAPiece Other;
 	bCanTurn = AAPlacing::HasFront(Selected)
 		|| (FindPlacement(Selected, Rotation + 1, Start, Direction, Found, Other) && !AAPlacing::SamePlace(Candidate, Other));
@@ -1082,6 +1173,7 @@ void UAABuildToolComponent::ContinueRow(const FVector& Start, const FVector& Dir
 	bOnLastPlaced = Row.Num() == 0;
 	JudgeCandidate();
 	Remark = GivingWay > 0 ? AABuild::InPlaceOfText(RowReplaces, GivingWay) : FText::GetEmpty();
+	RemarkIfOutOfView();
 }
 
 int32 UAABuildToolComponent::FinishRow()

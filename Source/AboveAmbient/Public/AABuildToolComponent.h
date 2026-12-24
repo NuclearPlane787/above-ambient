@@ -158,6 +158,8 @@ private:
 	bool FindPlacement(EAAPieceType Type, uint8 InRotation, const FVector& Start, const FVector& Direction, const FAASight* Hit, FAAPiece& OutPiece) const;
 	/** Whether the candidate can be placed and paid, and if not, why. Promised as for UAAEconomySubsystem::PlanPayment. */
 	void JudgeCandidate(const TMap<int32, FAAGoods>* Promised = nullptr);
+	/** Adds to the remark that the candidate's place can't be seen: a roof goes far above the wall or the floor one aims at. */
+	void RemarkIfOutOfView();
 	/** Builds the candidate. */
 	bool PlaceCandidate();
 	/** Where the ray points, counted in pieces from the first of the row. */

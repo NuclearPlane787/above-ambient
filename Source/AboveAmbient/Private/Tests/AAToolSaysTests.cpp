@@ -242,6 +242,152 @@ bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+	/** Where a ray enters a box, in multiples of its direction; negative if it doesn't, or starts inside. */
+	double Enters(const FBox& Box, const FVector& From, const FVector& Along)
+	{
+		double In = 0.0;
+		double Out = 1.0e9;
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			if (FMath::Abs(Along[Axis]) < 1.0e-12)
+			{
+				if (From[Axis] < Box.Min[Axis] || From[Axis] > Box.Max[Axis])
+				{
+					return -1.0;
+				}
+				continue;
+			}
+			const double A = (Box.Min[Axis] - From[Axis]) / Along[Axis];
+			const double B = (Box.Max[Axis] - From[Axis]) / Along[Axis];
+			In = FMath::Max(In, FMath::Min(A, B));
+			Out = FMath::Min(Out, FMath::Max(A, B));
+		}
+		return In <= Out && In > 0.0 ? In : -1.0;
+	}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARoofOutOfViewTest, "AboveAmbient.Tool.SaysWhenARoofGoesOutOfView", AATests::Flags)
+bool FAARoofOutOfViewTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 100.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// A hut of 4 x 8 m with half its roof, and beside it a floor with one wall.
+	for (const FAAPiece& Piece : {
+		FAAPiece(EAAPieceType::Foundation, FIntVector(0, 0, 0)), FAAPiece(EAAPieceType::Foundation, FIntVector(0, 4, 0)), FAAPiece(EAAPieceType::Foundation, FIntVector(-8, 0, 0)),
+		FAAPiece(EAAPieceType::DoorWall, FIntVector(0, 0, 0), 3), FAAPiece(EAAPieceType::Wall, FIntVector(0, 8, 0), 1), FAAPiece(EAAPieceType::Wall, FIntVector(0, 0, 0), 2),
+		FAAPiece(EAAPieceType::WallVent, FIntVector(0, 4, 0), 2), FAAPiece(EAAPieceType::Wall, FIntVector(4, 0, 0), 0), FAAPiece(EAAPieceType::BrickWall, FIntVector(4, 4, 0), 0),
+		FAAPiece(EAAPieceType::Roof, FIntVector(0, 4, 4)), FAAPiece(EAAPieceType::Wall, FIntVector(-8, 0, 0), 2) })
+	{
+		TestTrue(TEXT("It stands: ") + ToText(Piece), Rig.Build->PlacePiece(Piece) != 0);
+	}
+	auto SaysOutOfView = [&Rig]() { return ToolLine(Rig).Contains(TEXT("out of view")); };
+
+	// Against a picture of 64 x 36 rays: what each of them meets first.
+	TArray<FBox> Solid;
+	TArray<FAAPiecePart> Parts;
+	for (const FAAPiece& Piece : Rig.Build->GetPieces())
+	{
+		if (Piece.Type != EAAPieceType::Store)
+		{
+			AABuild::GetParts(Piece, Parts);
+			for (const FAAPiecePart& Part : Parts)
+			{
+				Solid.Add(FBox(Part.Min, Part.Max));
+			}
+		}
+	}
+	FRandomStream Random(108);
+	int32 Seen = 0;
+	int32 Unseen = 0;
+	int32 Slivers = 0;
+	int32 Faults = 0;
+	Rig.Tool->SelectPiece(EAAPieceType::Roof);
+	for (int32 Look = 0; Look < 2400 && Faults < 10; ++Look)
+	{
+		if (Look == 1200)
+		{
+			Rig.Tool->SelectPiece(EAAPieceType::RoofVent);
+		}
+		const FVector Eye(Random.FRandRange(-12.0, 9.0), Random.FRandRange(-6.0, 13.0), Random.RandRange(0, 5) == 0 ? 6.0 : 1.7);
+		const FVector Direction = FRotator(Random.FRandRange(-60.0, 60.0), Random.FRandRange(0.0, 360.0), 0.0).Vector();
+		if (Solid.ContainsByPredicate([&Eye](const FBox& Box) { return Box.ExpandBy(0.1).IsInside(Eye); }))
+		{
+			continue;
+		}
+		Rig.Tool->UpdateAim(AABuild::GridToWorld(Eye), Direction);
+		if (!Rig.Tool->HasCandidate())
+		{
+			TestFalse(TEXT("No place at all: that is said, not that it can't be seen"), SaysOutOfView());
+			continue;
+		}
+		AABuild::GetParts(Rig.Tool->GetCandidate(), Parts);
+		const FVector Right = FVector(-Direction.Y, Direction.X, 0.0).GetSafeNormal();
+		const FVector Up = Direction ^ Right;
+		int32 Hits = 0;
+		for (int32 X = 0; X < 64; ++X)
+		{
+			for (int32 Y = 0; Y < 36; ++Y)
+			{
+				const FVector Along = Direction + Right * ((X + 0.5) / 32.0 - 1.0) + Up * ((Y + 0.5) / 32.0 - 0.5625);
+				double Ghost = 1.0e9;
+				for (const FAAPiecePart& Part : Parts)
+				{
+					const double At = Enters(FBox(Part.Min, Part.Max), Eye, Along);
+					Ghost = At > 0.0 ? FMath::Min(Ghost, At) : Ghost;
+				}
+				Hits += Ghost < 1.0e9 && !Solid.ContainsByPredicate([&](const FBox& Box)
+				{
+					const double At = Enters(Box, Eye, Along);
+					return At > 0.0 && At < Ghost - 0.02;
+				}) ? 1 : 0;
+			}
+		}
+		const FString What = FString::Printf(TEXT("%s from (%.2f, %.2f, %.1f) at pitch %.1f, yaw %.1f, %d of 2304 rays meet it"), *ToText(Rig.Tool->GetCandidate()),
+			Eye.X, Eye.Y, Eye.Z, Direction.Rotation().Pitch, Direction.Rotation().Yaw, Hits);
+		if (Hits > 20)
+		{
+			++Seen;
+			Faults += SaysOutOfView() ? 1 : 0;
+			TestFalse(What + TEXT(": in view"), SaysOutOfView());
+		}
+		else if (Hits == 0 && SaysOutOfView())
+		{
+			++Unseen;
+			TestEqual(What, ToolLine(Rig).Contains(TEXT("above, out of view")), Rig.Tool->GetCandidate().Origin.Z > Eye.Z);
+		}
+		else
+		{
+			++Slivers;  // a strip narrower than a ray: either is right
+		}
+	}
+	AddInfo(FString::Printf(TEXT("A roof's place: %d times in view, %d times not, %d times as good as not"), Seen, Unseen, Slivers));
+	TestTrue(TEXT("Enough of both, and few in between"), Seen > 100 && Unseen > 100 && Slivers < (Seen + Unseen) / 10);
+
+	// The way of the player who found it: a wall is set, then the roof taken, and he looks up at the wall before him.
+	Rig.WalkTo(2.0, -1.4);
+	Rig.Tap(EKeys::Four);
+	Rig.LookAt(2.4, 0.0, 2.2);
+	TestTrue(TEXT("Below the wall: ") + ToolLine(Rig), Rig.Tool->IsCandidateValid() && ToolLine(Rig).Contains(TEXT("Timber roof\nabove, out of view\n48 of 1,000 kg timber")));
+	Rig.Click();
+	TestEqual(TEXT("It is placed"), Rig.Build->CountPieces(EAAPieceType::Roof), 2);
+	TestTrue(TEXT("And that is said: ") + ToolLine(Rig), ToolLine(Rig).Contains(TEXT("Timber roof\nplaced above, out of view\n48 of 952 kg timber")) && !SaysNo(Rig));
+	// Another kind in its place, and from farther away, where one sees its edge.
+	Rig.Tap(EKeys::Zero);
+	TestTrue(TEXT("In place of the roof he doesn't see: ") + ToolLine(Rig), ToolLine(Rig).Contains(TEXT("in place of the timber roof, above, out of view")));
+	Rig.WalkTo(2.0, -8.0);
+	Rig.LookAt(2.0, 0.0, 2.2);
+	TestTrue(TEXT("From farther away: ") + ToolLine(Rig), Rig.Tool->IsCandidateValid() && ToolLine(Rig).Contains(TEXT("in place of the timber roof\n")) && !SaysOutOfView());
+	// Inside, at the floor before his feet, and up.
+	Rig.WalkTo(2.0, 2.0);
+	Rig.LookAt(2.0, 3.0, 0.0);
+	TestTrue(TEXT("Inside, looking down: ") + ToolLine(Rig), SaysOutOfView());
+	Rig.LookAt(2.0, 3.0, 4.0);
+	TestFalse(TEXT("Inside, looking up: ") + ToolLine(Rig), SaysOutOfView());
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWallBeforeAFloorTest, "AboveAmbient.Tool.BeforeAFloorAWallGoesToItsEdge", AATests::Flags)
 bool FAAWallBeforeAFloorTest::RunTest(const FString& Parameters)
 {
