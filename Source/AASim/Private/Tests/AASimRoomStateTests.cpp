@@ -623,6 +623,23 @@ bool FAARoomsSpeedTest::RunTest(const FString& Parameters)
 	const double Out = Best(20, [&] { World.Heat.FindWayOut(Inside, Way); });
 	AddInfo(FString::Printf(TEXT("The way out of a hut with a hole in the far corner of its roof, %d cells: %.3f ms"), Way.Num(), Out));
 	TestTrue(TEXT("A step takes less than 3 ms, on one thread or more"), Step < 3.0 && Alone < 3.0);
+
+	// The same huts on one platform: all of it passes heat to all of it, so it is one part and put together as one.
+	World.Heat.SetWall(FIntVector(7, 11, 5), EAAAxis::Z, World.Timber);
+	World.Heat.AddFoundation(Box(-4, -4, 0, 60, 60, 1));
+	TestEqual(TEXT("On one platform all of it is one part"), World.Heat.GetStats().NumAwake + World.Heat.GetStats().NumAsleep, 1);
+	const double Platform = Best(20, [&]
+	{
+		for (int32 Index = 0; Index < 50; ++Index)
+		{
+			World.Heat.Step(0.1f);
+		}
+	}) / 50.0;
+	AddInfo(FString::Printf(TEXT("On one platform of 64 x 64 m: %.3f ms a step"), Platform));
+	Change(TEXT("...a piece of roof taken out"), [&] { World.Heat.ClearWall(FIntVector(2, 5, 5), EAAAxis::Z); }, [&] { World.Heat.SetWall(FIntVector(2, 5, 5), EAAAxis::Z, World.Timber); });
+	Change(TEXT("...a machine set down"), [&] { Machine = World.Machine(Box(3, 6, 1, 5, 8, 3), 100.0, 300.0); }, [&] { World.Heat.RemoveMachine(Machine); });
+	Change(TEXT("...a wall in the open"), [&] { World.Heat.SetWall(FIntVector(10, 3, 2), EAAAxis::X, World.Brick); }, [&] { World.Heat.ClearWall(FIntVector(10, 3, 2), EAAAxis::X); });
+	Change(TEXT("...a wall on the platform"), [&] { World.Heat.SetWall(FIntVector(10, 3, 1), EAAAxis::X, World.Brick); }, [&] { World.Heat.ClearWall(FIntVector(10, 3, 1), EAAAxis::X); });
 	return true;
 }
 

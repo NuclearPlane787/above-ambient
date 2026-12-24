@@ -744,6 +744,18 @@ double FAAHeatWorld::GetMaxStableDt() const
 	return MaxStableDt;
 }
 
+double FAAHeatWorld::GetStabilityLimit() const
+{
+	GetMaxStableDt();
+	return StabilityLimit;
+}
+
+double FAAHeatWorld::GetMaxDiffusivity() const
+{
+	GetMaxStableDt();
+	return MaxDiffusivity;
+}
+
 void FAAHeatWorld::RebuildWallDerived()
 {
 	// A wall across one face: its thickness over its conductivity and the face's area, K/W.
