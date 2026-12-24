@@ -638,7 +638,9 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	FText Foot;
 	if (!bStove)
 	{
-		Foot = FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Batches", "{0} {0}|plural(one=batch,other=batches) done"), FText::AsNumber(View.BatchesDone));
+		// Two texts, and not one with |plural(): that goes by the locale of the PC, which need not be the text's.
+		Foot = View.BatchesDone == 1 ? NSLOCTEXT("AboveAmbient", "Machine_OneBatch", "1 batch done")
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Batches", "{0} batches done"), FText::AsNumber(View.BatchesDone));
 		if (const FText Inside = View.Inside.ToText(); !Inside.IsEmpty())
 		{
 			Foot = FText::Format(NSLOCTEXT("AboveAmbient", "Machine_BatchesInside", "{0}.  In it: {1}."), Foot, Inside);

@@ -212,6 +212,36 @@ bool FAAPanelNumbersTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelBatchesTest, "AboveAmbient.Panels.OneBatchTwoBatches", AATests::Flags)
+bool FAAPanelBatchesTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	AATests::FTestWorld World;
+	FMachineScene Scene;
+	if (!TestTrue(TEXT("a press"), AAShowView::MakeMachine(*World.Get(), TEXT("Press"), Scene)))
+	{
+		return false;
+	}
+	// Whatever language the PC speaks: Korean has no plural, and there the window once said "1 batches".
+	FInternationalization::FCultureStateSnapshot Before;
+	FInternationalization::Get().BackupCultureState(Before);
+	for (const TCHAR* Culture : { TEXT("ko-KR"), TEXT("en-US"), TEXT("de-DE") })
+	{
+		TestTrue(FString(Culture) + TEXT(" can be set"), FInternationalization::Get().SetCurrentLanguageAndLocale(Culture));
+		for (const TPair<int64, const TCHAR*>& Case : { TPair<int64, const TCHAR*>(0, TEXT("0 batches done")), TPair<int64, const TCHAR*>(1, TEXT("1 batch done")), TPair<int64, const TCHAR*>(2, TEXT("2 batches done")) })
+		{
+			Scene.View.BatchesDone = Case.Key;
+			Scene.View.Inside = FAAGoods();
+			FAAHudPainter Painter(1920.0, 1080.0);
+			TArray<FButton> Buttons;
+			DrawMachine(Painter, Scene, FVector2D::ZeroVector, Buttons);
+			TestTrue(FString::Printf(TEXT("%s: '%s'"), Culture, Case.Value), Painter.GetMarks().ContainsByPredicate([&Case](const FAAHudPainter::FMark& Mark) { return Mark.Text == Case.Value; }));
+		}
+	}
+	FInternationalization::Get().RestoreCultureState(Before);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelReasonsTest, "AboveAmbient.Panels.ReasonLineNamesTheNumber", AATests::Flags)
 bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 {
