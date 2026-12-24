@@ -511,13 +511,14 @@ bool AAAPlayerController::QuickLoad()
 
 void AAAPlayerController::SetNotice(const FString& Text)
 {
+	// PLACEHOLDER: at least four seconds, and longer the more there is to read, as for the survey's messages.
+	// By the world's time: a picture that stands still, while the PC is busy or in a harness run, takes nothing from it.
 	Notice = Text;
-	NoticeRealSeconds = FPlatformTime::Seconds();
+	NoticeUntil = (GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0) + FMath::Max(4.0, 2.0 + Text.Len() / 13.0);
 	UE_LOG(LogAboveAmbient, Display, TEXT("%s"), *Text);
 }
 
 FString AAAPlayerController::GetNotice() const
 {
-	// PLACEHOLDER: a notice stays for four seconds.
-	return FPlatformTime::Seconds() - NoticeRealSeconds < 4.0 ? Notice : FString();
+	return GetWorld() && GetWorld()->GetTimeSeconds() < NoticeUntil ? Notice : FString();
 }

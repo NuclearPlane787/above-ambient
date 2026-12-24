@@ -1155,6 +1155,20 @@ bool FAAHudKeysTest::RunTest(const FString& Parameters)
 	Stage.Player->SetNotice(FString());
 	TestTrue(TEXT("and then the keys again"), Shows(DrawHud(Stage), LastOfLine));
 
+	// A message stays as long as it takes to read: four seconds, a long one longer.
+	const FString Short = TEXT("Game saved");
+	const FString Long = TEXT("Assembler 2: Waits for 4 iron plate, 6 iron rod and 2 coil. And 3 more.");
+	Stage.Player->SetNotice(Short);
+	Stage.World.Tick(210);
+	TestEqual(TEXT("three and a half seconds later"), Stage.Player->GetNotice(), Short);
+	Stage.World.Tick(60);
+	TestEqual(TEXT("and a second later"), Stage.Player->GetNotice(), FString());
+	Stage.Player->SetNotice(Long);
+	Stage.World.Tick(360);
+	TestEqual(TEXT("six seconds for a long one"), Stage.Player->GetNotice(), Long);
+	Stage.World.Tick(240);
+	TestEqual(TEXT("not ten"), Stage.Player->GetNotice(), FString());
+
 	// H, and every way to close the list.
 	for (const FKey& Closes : { EKeys::H, EKeys::E, EKeys::Q, EKeys::Escape })
 	{

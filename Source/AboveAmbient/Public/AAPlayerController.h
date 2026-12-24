@@ -68,7 +68,7 @@ public:
 	/** F7: puts the saved game in place of the present one. Returns false, changing nothing, if there is none or it is damaged. */
 	bool QuickLoad();
 
-	/** A short message for the HUD ("Game saved"), or empty once it is older than a few seconds. */
+	/** A short message for the HUD ("Game saved"), or empty once there has been time to read it. */
 	FString GetNotice() const;
 	void SetNotice(const FString& Text);
 
@@ -107,7 +107,7 @@ private:
 	void OnQuickLoad(const FInputActionValue& Value);
 
 	FString Notice;
-	double NoticeRealSeconds = 0.0;
+	double NoticeUntil = 0.0;  // the world's time in seconds
 	FAAWindows Windows;
 
 	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
