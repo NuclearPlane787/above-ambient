@@ -282,7 +282,19 @@ bool FAASimWorld::SerializeBody(FArchive& Ar)
 		}
 	}
 
-	return Belts.Serialize(Ar) && Processes.Serialize(Ar, Heat.NumMachines()) && !Ar.IsError();
+	if (!Belts.Serialize(Ar) || !Processes.Serialize(Ar, Heat.NumMachines()) || Ar.IsError())
+	{
+		return false;
+	}
+	// A process machine stands on a machine of the heat world that is there.
+	for (int32 Index = 0; Index < Processes.NumMachines(); ++Index)
+	{
+		if (Processes.IsMachine(Index) && !Heat.GetMachine(Processes.GetMachine(Index).HeatMachine).bAlive)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 bool FAASimWorld::Save(TArray<uint8>& OutBytes)

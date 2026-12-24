@@ -421,7 +421,9 @@ public:
 	/**
 	 * Adds a machine of a building type (an index into GetBuildings, NOT a recipe as before spec 004)
 	 * on a box of cells, and its machine in the heat world. It is switched on, has no recipes and no
-	 * store. Its hearth is as warm as the cells it stands in. BodyMaterial fills the box if it is not -1.
+	 * store. Its hearth is as warm as the cells it stands in.
+	 * BodyMaterial fills the box if it is not -1. In a world with rooms, -1 means the body its type says
+	 * (HeatMassKg, by FAAHeatWorld::GetBodyMaterial).
 	 * Returns its index, or -1 if refused.
 	 */
 	int32 AddMachine(FAAHeatWorld& Heat, int32 Building, const FAACellBox& Box, int32 BodyMaterial = -1);

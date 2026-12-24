@@ -346,16 +346,11 @@ TConstArrayView<int32> FAAProcessSystem::GetFuels(int32 Building) const
 namespace AAProcess
 {
 	/** Takes a machine out of the heat world: its index is free there and its cells are air again. */
-	template <typename HeatWorldType>
-	void RemoveHeatMachine(HeatWorldType& Heat, int32 Machine)
+	void RemoveHeatMachine(FAAHeatWorld& Heat, int32 Machine)
 	{
-		if constexpr (requires { Heat.RemoveMachine(Machine); })
+		if (!Heat.RemoveMachine(Machine))
 		{
-			Heat.RemoveMachine(Machine);
-		}
-		else
-		{
-			Heat.SetMachineEnabled(Machine, false);  // until the heat world can remove machines (spec 004, A4)
+			Heat.SetMachineEnabled(Machine, false);  // what can't be removed must at least stand still
 		}
 	}
 }
@@ -376,6 +371,10 @@ int32 FAAProcessSystem::AddMachine(FAAHeatWorld& Heat, int32 Building, const FAA
 		return -1;
 	}
 	const FAABuildingType& Type = Buildings[Building];
+	if (BodyMaterial < 0 && Heat.HasRooms() && Type.HeatMassKg > 0.0)
+	{
+		BodyMaterial = Heat.GetBodyMaterial(Type.HeatMassKg, Box.NumCells());
+	}
 	const int32 HeatMachine = Heat.AddMachine(Box, 0.0f, Type.Thresholds, BodyMaterial);
 	if (HeatMachine < 0)
 	{

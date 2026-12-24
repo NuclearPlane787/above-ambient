@@ -364,8 +364,7 @@ bool FAABuildingTable::LoadFromJsonString(const FString& Json, FString& OutError
 		if (Entry.GetBool(TEXT("temperature_limits"), bLimits) && !bLimits)
 		{
 			// Nothing slows it or stops it: it is built to be hot and does not mind the cold.
-			Type.Thresholds.TWarn = Type.Thresholds.TTrip = Type.Thresholds.TReset = AALimits::MaxTemperature;
-			Type.Thresholds.TCold = Type.Thresholds.TFreeze = Type.Thresholds.FreezeResetMargin = 0.0f;
+			Type.Thresholds = FAAMachineThresholds::NoLimits();
 		}
 		double Batches = Type.BufferBatches;
 		Entry.GetNumber(TEXT("buffer_batches"), Batches);

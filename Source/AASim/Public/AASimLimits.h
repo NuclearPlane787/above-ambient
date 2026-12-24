@@ -114,9 +114,6 @@ namespace AALimits
 	constexpr double MaxHearthHeatCapacity = 1.0e9;
 	/** W/K. From a hearth to the machine around it. */
 	constexpr double MaxShellConductance = 1.0e6;
-	/** kg. What a machine weighs to the heat solver (0: what its body material says). */
-	constexpr double MinHeatMass = 1.0e-3;
-	constexpr double MaxHeatMass = 1.0e9;
 
 	/** Kinds of wall a world may have (walls on cell faces, spec 003a). */
 	constexpr int32 MaxWallTypes = 64;
