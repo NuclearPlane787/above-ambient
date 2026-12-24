@@ -168,6 +168,8 @@ bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError, do
 	for (const FAAJsonValue& Entry : List->Items)
 	{
 		FAAWallType Type;
+		double Store = 0.0;
+		double Layers = 1.0;
 		if (!Entry.GetString(TEXT("name"), Type.Name) || !Entry.GetNumber(TEXT("thickness"), Type.Thickness) ||
 			!Entry.GetNumber(TEXT("conductivity"), Type.Conductivity))
 		{
@@ -175,6 +177,18 @@ bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError, do
 			Types.Reset();
 			return false;
 		}
+		// Optional: what the wall stores (0 without it) and in how many layers. Like all that stores heat it is
+		// divided by the time scale.
+		const bool bStore = !Entry.Find(TEXT("store")) || Entry.GetNumber(TEXT("store"), Store);
+		const bool bLayers = !Entry.Find(TEXT("layers")) || Entry.GetNumber(TEXT("layers"), Layers);
+		if (!bStore || !bLayers || !AALimits::InRange(Layers, 1.0, AALimits::MaxWallLayers) || Layers != FMath::FloorToDouble(Layers))
+		{
+			OutError = FString::Printf(TEXT("walls: '%s': 'store' must be a number and 'layers' a whole number from 1 to %d"), *Type.Name, AALimits::MaxWallLayers);
+			Types.Reset();
+			return false;
+		}
+		Type.HeatCapacity = Store / InTimeScale;
+		Type.Layers = static_cast<int32>(Layers);
 		if (Find(*Type.Name) >= 0 || Add(Type) < 0)
 		{
 			OutError = FString::Printf(TEXT("walls: '%s' is a duplicate, has unusable values, or the table is full"), *Type.Name);
@@ -215,7 +229,9 @@ bool FAAWallTable::LoadDefault(FString& OutError)
 int32 FAAWallTable::Add(const FAAWallType& Type)
 {
 	const bool bUsable = AALimits::InRange(Type.Thickness, AALimits::MinWallThickness, AALimits::MaxWallThickness) &&
-		AALimits::InRange(Type.Conductivity, 0.0, AALimits::MaxConductivity);
+		AALimits::InRange(Type.Conductivity, 0.0, AALimits::MaxConductivity) &&
+		(Type.HeatCapacity == 0.0 || AALimits::InRange(Type.HeatCapacity, AALimits::MinWallHeatCapacity, AALimits::MaxWallHeatCapacity)) &&
+		Type.Layers >= 1 && Type.Layers <= AALimits::MaxWallLayers;
 	if (!bUsable || Types.Num() >= AALimits::MaxWallTypes)
 	{
 		return -1;
@@ -238,6 +254,15 @@ int32 FAAWallTable::Find(const TCHAR* Name) const
 // ---------------------------------------------------------------------------------------------
 // Machine thresholds
 // ---------------------------------------------------------------------------------------------
+
+FAAMachineThresholds FAAMachineThresholds::NoLimits()
+{
+	// It would slow down only at the highest temperature the sim knows, and it has no cold band.
+	FAAMachineThresholds T;
+	T.TWarn = T.TTrip = T.TReset = AALimits::MaxTemperature;
+	T.TCold = T.TFreeze = T.FreezeResetMargin = 0.0f;
+	return T;
+}
 
 bool FAAMachineThresholds::IsUsable() const
 {
@@ -561,6 +586,11 @@ struct FAAHeatWorld::FChunk
 	int32 QuietSteps = 0;
 	float MaxDelta = 0.0f;  // largest distance of any cell from its reference temperature, after the last tick
 	double TickLoss = 0.0;  // joules lost to ambient in the last tick
+};
+
+/** A world with rooms (spec 004, part A). */
+struct FAAHeatWorld::FRooms
+{
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1411,6 +1441,7 @@ int32 FAAHeatWorld::AddMachine(const FAACellBox& Box, float WasteHeatWatts, floa
 	Machine.TWarn = FMath::Min(TWarn, TTrip);
 	Machine.TReset = FMath::Min(TReset, TTrip);
 	Machine.MeanTemperature = static_cast<float>(GetMeanTemperature(Box));
+	Machine.BodyTemperature = Machine.MeanTemperature;
 	CollectMachineChunks(Machine);
 	for (const int32 Index : Machine.Chunks)
 	{
@@ -1949,6 +1980,7 @@ void FAAHeatWorld::UpdateMachines()
 void FAAHeatWorld::RespondToTemperature(FAAMachine& Machine, float Mean)
 {
 	Machine.MeanTemperature = Mean;
+	Machine.BodyTemperature = Mean;
 	const bool bColdBand = Machine.HasColdBand();
 	const EAAMachineState OldState = Machine.State;
 

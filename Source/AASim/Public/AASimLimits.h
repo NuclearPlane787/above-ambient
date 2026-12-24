@@ -101,6 +101,23 @@ namespace AALimits
 	/** Metres. Thickness of a wall: from foil to a rampart. */
 	constexpr double MinWallThickness = 1.0e-5;
 	constexpr double MaxWallThickness = 100.0;
+	/** Layers a wall may hold its heat in (spec 004). The data uses 4, and 1 for sheet steel. */
+	constexpr int32 MaxWallLayers = 8;
+	/** J/(m2 K), divided by the time scale: what a wall that holds heat stores at least and at most (a metre of water, real: 4e6). */
+	constexpr double MinWallHeatCapacity = 1.0e-3;
+	constexpr double MaxWallHeatCapacity = 1.0e12;
+	/** m2 K/W. Surface films, floors and the way to the deep ground. */
+	constexpr double MaxSurfaceResistance = 1.0e6;
+	/** Openings in one world, and faces of one opening. */
+	constexpr int32 MaxOpenings = 1 << 20;
+	constexpr int32 MaxOpeningFaces = 4096;
+	/** m2 and m. The largest door there is could let an airship out. */
+	constexpr double MinOpeningArea = 1.0e-6;
+	constexpr double MaxOpeningArea = 1.0e6;
+	constexpr double MaxOpeningHeight = 1.0e3;
+	/** kg. The part of a machine that warms and cools with the room. */
+	constexpr double MinHeatMass = 1.0e-3;
+	constexpr double MaxHeatMass = 1.0e12;
 	/** Cells. Most cells one CopySlice call returns: a 4096 x 4096 picture, 64 MB of floats. */
 	constexpr int64 MaxSliceCells = 4096 * 4096;
 
