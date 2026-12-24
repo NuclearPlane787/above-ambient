@@ -1,5 +1,7 @@
 #include "AABuildSubsystem.h"
 
+#include "AAHeatBridgeSubsystem.h"
+#include "AAMachineRenderer.h"
 #include "AAPieceRenderer.h"
 #include "AASaveSubsystem.h"
 #include "Dom/JsonObject.h"
@@ -58,6 +60,7 @@ void UAABuildSubsystem::Deinitialize()
 	OnPieceChanged.Clear();
 	Pieces.Reset();
 	Renderer = nullptr;
+	MachineRenderer = nullptr;
 	Super::Deinitialize();
 }
 
@@ -413,6 +416,10 @@ void UAABuildSubsystem::RefreshVisuals()
 		{
 			Renderer->Rebuild(TArray<FAAPiece>());
 		}
+		if (MachineRenderer)
+		{
+			MachineRenderer->RemoveAllMachines();
+		}
 		return;
 	}
 	if (Renderer == nullptr)
@@ -421,9 +428,60 @@ void UAABuildSubsystem::RefreshVisuals()
 		Params.ObjectFlags |= RF_Transient;
 		Renderer = World->SpawnActor<AAAPieceRenderer>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	}
+	if (MachineRenderer == nullptr && AAAMachineRenderer::IsAvailable())
+	{
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		MachineRenderer = World->SpawnActor<AAAMachineRenderer>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+		if (UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>())
+		{
+			Heat->OnSimStepped.AddUObject(this, &UAABuildSubsystem::StepMachineLooks);
+		}
+	}
+
+	// What has a model is drawn by the machine renderer, the rest as boxes.
+	TSet<int32> DrawnAsModels;
+	if (MachineRenderer)
+	{
+		TArray<FAAPlacedMachine> Machines;
+		for (const FAAPiece& Piece : Pieces)
+		{
+			if (const FName Model = AABuild::ModelName(Piece.Type); !Model.IsNone())
+			{
+				Machines.Add({ Piece.Id, Model, Piece.Origin, Piece.Rotation, GetStandingHeight(Piece) - Piece.Origin.Z });
+			}
+		}
+		MachineRenderer->ShowMachines(Machines);
+		for (const FAAPlacedMachine& Machine : Machines)
+		{
+			if (MachineRenderer->HasMachine(Machine.PieceId))
+			{
+				DrawnAsModels.Add(Machine.PieceId);
+			}
+		}
+	}
 	if (Renderer)
 	{
-		Renderer->Rebuild(Pieces);
+		Renderer->Rebuild(Pieces, DrawnAsModels);
+	}
+}
+
+void UAABuildSubsystem::StepMachineLooks(double SimSeconds)
+{
+	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
+	if (Heat == nullptr || MachineRenderer == nullptr)
+	{
+		return;
+	}
+	const double Seconds = bSettleMachineLooks ? AAAMachineRenderer::SettledSeconds : SimSeconds;
+	bSettleMachineLooks = false;
+	for (const FAAPiece& Piece : Pieces)
+	{
+		FAAMachineLook Look;
+		if (MachineRenderer->HasMachine(Piece.Id) && Heat->GetMachineLook(Piece.Id, Look))
+		{
+			MachineRenderer->StepMachine(Piece.Id, Look, Seconds);
+		}
 	}
 }
 
@@ -555,6 +613,7 @@ void UAABuildSubsystem::Load(const FSavedPieces& Saved)
 	NextId = Saved.NextId;
 	StationStoreId = Saved.StationStoreId;
 	StationBoardId = Saved.StationBoardId;
+	bSettleMachineLooks = true;
 	bLoading = false;
 	EndVisualsBatch();
 }

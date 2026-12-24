@@ -999,8 +999,8 @@ namespace AAPlacing
 	/** The ghost of a model is this much larger than the machine, so that it does not flicker against one it covers. */
 	constexpr double GhostScale = 1.01;
 
-	/** The meshes and places of a piece that is drawn by a model; empty for boxes, and if the models are not built. */
-	void GetModelMeshes(const FAAPiece& Piece, TArray<TPair<UStaticMesh*, FTransform>>& Out)
+	/** The meshes and places of a piece that is drawn by a model, Lift metres above its cells; empty for boxes, and if the models are not built. */
+	void GetModelMeshes(const FAAPiece& Piece, double Lift, TArray<TPair<UStaticMesh*, FTransform>>& Out)
 	{
 		Out.Reset();
 		const FName Name = AABuild::ModelName(Piece.Type);
@@ -1011,7 +1011,7 @@ namespace AAPlacing
 			return;
 		}
 		TArray<FAAMachineMesh> Meshes;
-		AAMachine::GetMeshes(*Model, Piece.Origin, Piece.Rotation, Meshes);
+		AAMachine::GetMeshes(*Model, Piece.Origin, Piece.Rotation, Meshes, Lift);
 		const FAAGridBox Cells = AABuild::GetCells(Piece);
 		const FVector Middle = AABuild::GridToWorld((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5);
 		const FTransform Larger(FQuat::Identity, Middle * (1.0 - GhostScale), FVector(GhostScale));
@@ -1160,10 +1160,11 @@ void UAABuildToolComponent::UpdateGhost()
 	};
 	int32 Used = 0;
 	int32 UsedFront = 0;
+	const UAABuildSubsystem* Placed = World->GetSubsystem<UAABuildSubsystem>();
 	auto ShowPiece = [&](const FAAPiece& Piece, UMaterialInterface* Material)
 	{
 		TArray<TPair<UStaticMesh*, FTransform>> Meshes;
-		AAPlacing::GetModelMeshes(Piece, Meshes);
+		AAPlacing::GetModelMeshes(Piece, Placed ? Placed->GetStandingHeight(Piece) - Piece.Origin.Z : 0.0, Meshes);
 		for (const TPair<UStaticMesh*, FTransform>& Mesh : Meshes)
 		{
 			Show(GhostParts, Used++, Mesh.Key, Mesh.Value, Material);

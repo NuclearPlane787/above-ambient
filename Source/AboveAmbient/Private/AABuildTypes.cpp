@@ -1,5 +1,7 @@
 #include "AABuildTypes.h"
 
+#include "AAMachineModels.h"
+
 namespace
 {
 	// Gray-box shape numbers, metres. Placeholders.
@@ -442,6 +444,20 @@ TArray<int32> AABuild::StoresWithin(const TArray<FAAPiece>& Pieces, const FVecto
 void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 {
 	OutParts.Reset();
+
+	// A machine that is drawn as a model has the shape of the model's collision boxes.
+	const FAAMachineModels& Models = FAAMachineModels::Get();
+	if (const FAAMachineModel* Model = Models.IsAvailable() ? Models.Find(ModelName(Piece.Type)) : nullptr)
+	{
+		TArray<FBox> Boxes;
+		AAMachine::GetBoxes(*Model, Piece.Origin, Piece.Rotation, Boxes);
+		for (const FBox& Box : Boxes)
+		{
+			OutParts.Add(BoxPart(EAAPartLook::Machine, Box.Min, Box.Max));
+		}
+		return;
+	}
+
 	const FVector O = ToVector(Piece.Origin);
 	const double F = FoundationSize;
 	// A wall reaches half its thickness past both ends, so that walls close where they meet at a corner.

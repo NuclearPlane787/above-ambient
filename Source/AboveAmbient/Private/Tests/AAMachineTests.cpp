@@ -2,13 +2,17 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "AABuildTypes.h"
+#include "AABuildSubsystem.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AAMachineModels.h"
 #include "AAMachineMotion.h"
 #include "AAMachineRenderer.h"
+#include "AAPieceRenderer.h"
+#include "AASaveSubsystem.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Dom/JsonObject.h"
 #include "Engine/HitResult.h"
+#include "EngineUtils.h"
 #include "HAL/FileManager.h"
 #include "Math/RandomStream.h"
 #include "Misc/FileHelper.h"
@@ -1258,7 +1262,7 @@ bool FAAMachineBadCallsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("the id is taken"), Renderer->AddMachine(1, TEXT("mill"), FIntVector(5, 5, 0), 0));
 	TestFalse(TEXT("nothing to remove"), Renderer->RemoveMachine(2));
 	TestFalse(TEXT("nothing to move"), Renderer->MoveMachine(2, FIntVector::ZeroValue, 0));
-	TestFalse(TEXT("nothing to step"), Renderer->StepMachine(2, FAAMachineState(), 1.0));
+	TestFalse(TEXT("nothing to step"), Renderer->StepMachine(2, FAAMachineLook(), 1.0));
 	TestFalse(TEXT("nothing to set"), Renderer->SetNumbers(2, FAAMachineNumbers()) || Renderer->SetLevel(2, 1.0));
 	FAAMachineNumbers Numbers;
 	TestFalse(TEXT("nothing to get"), Renderer->GetNumbers(2, Numbers));
@@ -1320,7 +1324,7 @@ bool FAAMachineRunningTest::RunTest(const FString& Parameters)
 		}
 	};
 
-	FAAMachineState On;
+	FAAMachineLook On;
 	On.Speed = 1.0;
 	On.BodyCelsius = 10.0;
 	Renderer->StepMachine(1, On, 0.1);
@@ -1339,7 +1343,7 @@ bool FAAMachineRunningTest::RunTest(const FString& Parameters)
 	{
 		if (Frame == 300)
 		{
-			Renderer->StepMachine(1, FAAMachineState(), 0.1);
+			Renderer->StepMachine(1, FAAMachineLook(), 0.1);
 		}
 		World.Tick(1);
 		Renderer->GetNumbers(1, Numbers);
@@ -1434,7 +1438,7 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 	};
 
 	// Out in the cold. The sim steps ten times a second, the game draws six frames a step.
-	FAAMachineState Cold;
+	FAAMachineLook Cold;
 	Cold.BodyCelsius = -18.0;
 	double Seconds = 0.0;
 	double IceAt = -1.0;
@@ -1469,7 +1473,7 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("the ice moves with the machine"), IceShown(1));
 
 	// In the warm.
-	FAAMachineState Warm;
+	FAAMachineLook Warm;
 	Warm.BodyCelsius = 12.0;
 	Warm.HearthCelsius = 825.0;
 	for (int32 Step = 0; Step < 303; ++Step)
@@ -1482,10 +1486,10 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("its hearth glows"), Drawn[0], 0.5f, 1.0e-6f);
 
 	// A stove's fire has no temperature, only a strength. It comes up and dies down, and shines around it.
-	FAAMachineState Stove;
+	FAAMachineLook Stove;
 	Stove.BodyCelsius = 12.0;
 	Stove.Fire = 1.0;
-	Renderer->StepMachine(1, FAAMachineState(), 1000.0);
+	Renderer->StepMachine(1, FAAMachineLook(), 1000.0);
 	World.Tick(1);
 	TestEqual(TEXT("the fire is out"), Renderer->GetFireLight(1), 0.0);
 	for (int32 Step = 0; Step < 50; ++Step)
@@ -1503,10 +1507,10 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("a machine without a fire gives none"), Renderer->GetFireLight(2), 0.0);
 
 	// A game that was loaded: everything is where it belongs at once, without a tick.
-	FAAMachineState Loaded;
+	FAAMachineLook Loaded;
 	Loaded.Speed = 1.0;
 	Loaded.BodyCelsius = -9.5;
-	Loaded.Level = 0.5;
+	Loaded.Fill = 0.5;
 	Renderer->StepMachine(1, Loaded, AAAMachineRenderer::SettledSeconds);
 	TestTrue(TEXT("frost, run and ice at once"), Renderer->GetDrawnNumbers(1, 0, Drawn) && Drawn[1] == 0.75f && Drawn[2] == 1.0f && IceShown(1));
 
@@ -1518,7 +1522,7 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 		return Meshes[4].Transform.GetLocation().Z;
 	};
 	TestEqual(TEXT("half full"), ContentsZ(), 110.0, 1.0e-3);
-	Loaded.Level = 1.0;
+	Loaded.Fill = 1.0;
 	Renderer->StepMachine(1, Loaded, 0.1);
 	World.Tick(30);
 	const double OnTheWay = ContentsZ();
@@ -1657,6 +1661,107 @@ bool FAAMachineFireLightTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachinePlacedTest, "AboveAmbient.Machines.PlacedPiecesShowWhatTheSimSays", AATests::Flags)
+bool FAAMachinePlacedTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World;
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+	UAASaveSubsystem* Saves = World->GetSubsystem<UAASaveSubsystem>();
+	if (!TestTrue(TEXT("a world with pieces, heat and saves"), Build && Heat && Heat->IsReady() && Saves))
+	{
+		return false;
+	}
+	Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(20, 20, 0)));
+	const int32 Stove = Build->PlacePiece(FAAPiece(EAAPieceType::Stove, FIntVector(21, 21, 0), 1));
+	const int32 Store = Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(26, 20, 0)));
+	const int32 Crusher = Build->PlacePiece(FAAPiece(EAAPieceType::Crusher, FIntVector(30, 20, 0), 3));
+	AAAMachineRenderer* Renderer = Build->GetMachineRenderer();
+	if (!AAAMachineRenderer::IsAvailable())
+	{
+		AddInfo(TEXT("Content/Machines is not built: the pieces are gray boxes"));
+		return TestTrue(TEXT("no machine renderer without models"), Renderer == nullptr);
+	}
+	if (!TestTrue(TEXT("drawn by their models"), Renderer && Renderer->HasMachine(Stove) && Renderer->HasMachine(Store) && Renderer->HasMachine(Crusher)))
+	{
+		return false;
+	}
+
+	// A machine stands on top of the foundation, which is a little higher than the ground.
+	auto StandsAt = [Renderer](int32 Id)
+	{
+		TArray<FAAMachineMesh> Meshes;
+		Renderer->GetDrawnMeshes(Id, Meshes);
+		return Meshes.Num() > 0 ? Meshes[0].Transform.GetLocation().Z : -1.0;
+	};
+	TestEqual(TEXT("the stove stands on the foundation"), StandsAt(Stove), AABuild::FoundationLip * 100.0, 1.0e-6);
+	TestEqual(TEXT("the store on the ground"), StandsAt(Store), 0.0, 1.0e-6);
+	auto PieceUnder = [&World, Renderer](double X, double Y)
+	{
+		FHitResult Hit;
+		return World->LineTraceSingleByChannel(Hit, FVector(X, Y, 900.0), FVector(X, Y, -20.0), ECC_Visibility) ? Renderer->GetPieceFromHit(Hit) : 0;
+	};
+	TestEqual(TEXT("one bumps into the stove"), PieceUnder(2150.0, 2150.0), Stove);
+
+	// Nothing to burn and nothing to crush. What stands there at the first step has the frost of long ago.
+	Heat->AdvanceSim(0.1);
+	World.Tick(2);
+	FAAMachineNumbers Numbers;
+	const double Outdoors = Heat->GetAmbientCelsius();
+	TestTrue(FString::Printf(TEXT("the store has the frost of %.1f C"), Outdoors), Renderer->GetNumbers(Store, Numbers) && FMath::Abs(Numbers.Frost - AAFrost::Target(Outdoors)) < 0.01);
+	TestTrue(TEXT("a stove without a fire is dark"), Renderer->GetNumbers(Stove, Numbers) && Numbers.Heat == 0.0 && Renderer->GetFireLight(Stove) == 0.0);
+	TestTrue(TEXT("a crusher without ore stands"), Renderer->GetNumbers(Crusher, Numbers) && Numbers.Run == 0.0);
+
+	// Timber and ore.
+	Heat->PutGoods(Store, { { TEXT("timber"), 300.0 }, { TEXT("hematite_ore"), 2000.0 } });
+	Heat->SetMachineOn(Stove, true);
+	Heat->SetMachineOn(Crusher, true);
+	Heat->AdvanceSim(60.0);
+	World.Tick(150);
+	FAAMachineLook Look;
+	TestTrue(TEXT("the stove burns"), Heat->GetMachineLook(Stove, Look) && Look.Fire > 0.5);
+	TestTrue(TEXT("and glows as high as it burns"), Renderer->GetNumbers(Stove, Numbers) && FMath::Abs(Numbers.Heat - Look.Fire * AAFrost::Glow(AAFrost::StoveCelsius)) < 0.02);
+	TestTrue(TEXT("and gives light"), Renderer->GetFireLight(Stove) > 0.0);
+	TestTrue(TEXT("the crusher works"), Heat->GetMachineLook(Crusher, Look) && Look.Speed > 0.0);
+	TestTrue(TEXT("and turns as fast as it works"), Renderer->GetNumbers(Crusher, Numbers) && FMath::Abs(Numbers.Run - Look.Speed) < 0.03);
+
+	// In another game that loads this one everything looks like this at the first step.
+	{
+		AATests::FTestWorld Other;
+		UAAHeatBridgeSubsystem* OtherHeat = Other->GetSubsystem<UAAHeatBridgeSubsystem>();
+		UAABuildSubsystem* OtherBuild = Other->GetSubsystem<UAABuildSubsystem>();
+		OtherHeat->AdvanceSim(1.0);
+		FString Error;
+		TestTrue(TEXT("the game loads"), Other->GetSubsystem<UAASaveSubsystem>()->LoadFromString(Saves->SaveToString(), Error));
+		OtherHeat->AdvanceSim(0.1);
+		const AAAMachineRenderer* Loaded = OtherBuild->GetMachineRenderer();
+		for (const int32 Id : { Stove, Store, Crusher })
+		{
+			FAAMachineNumbers Now;
+			const bool bThere = Loaded && Loaded->GetNumbers(Id, Now) && OtherHeat->GetMachineLook(Id, Look);
+			TestTrue(TEXT("the same machine"), bThere);
+			TestEqual(TEXT("its frost at once"), Now.Frost, AAFrost::Target(Look.BodyCelsius), 0.01);
+			TestEqual(TEXT("its speed at once"), Now.Run, Look.Speed, 0.03);
+		}
+		TestTrue(TEXT("the stove glows at once"), Loaded && Loaded->GetNumbers(Stove, Numbers) && Numbers.Heat > 0.3);
+	}
+
+	// What changes: only lanterns are left to the renderer of the other pieces, and a removed machine is gone.
+	for (TActorIterator<AAAPieceRenderer> It(World.Get()); It; ++It)
+	{
+		TestEqual(TEXT("no other light but the lanterns"), It->GetGlowLightCount(), Build->CountPieces(EAAPieceType::DoorWall));
+	}
+	TestTrue(TEXT("the stove is removed"), Build->RemovePiece(Stove));
+	TestTrue(TEXT("and gone from the picture"), !Renderer->HasMachine(Stove) && PieceUnder(2150.0, 2150.0) == 0);
+	World.Tick(2);
+	TestEqual(TEXT("and its light"), Renderer->GetFireLight(Stove), 0.0);
+	Build->SetVisualsEnabled(false);
+	TestEqual(TEXT("nothing is drawn while visuals are off"), Renderer->GetMachineCount(), 0);
+	Build->SetVisualsEnabled(true);
+	TestTrue(TEXT("and everything after that"), Renderer->HasMachine(Store) && Renderer->HasMachine(Crusher));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachineSeenTest, "AboveAmbient.Machines.OnlyWhatIsSeenMoves", AATests::Flags)
 bool FAAMachineSeenTest::RunTest(const FString& Parameters)
 {
@@ -1677,7 +1782,7 @@ bool FAAMachineSeenTest::RunTest(const FString& Parameters)
 	Renderer->AddMachine(2, TEXT("saw"), FIntVector(-40, 0, 0), 0);
 	Renderer->AddMachine(3, TEXT("saw"), FIntVector(-8, 0, 0), 0);
 	Renderer->AddMachine(4, TEXT("saw"), FIntVector(300, 0, 0), 0);
-	FAAMachineState On;
+	FAAMachineLook On;
 	On.Speed = 1.0;
 	for (int32 Id = 1; Id <= 4; ++Id)
 	{

@@ -473,19 +473,19 @@ void AAAMachineRenderer::PlaceMachine(FMachine& Machine)
 // Look
 // ---------------------------------------------------------------------------------------------------
 
-bool AAAMachineRenderer::StepMachine(int32 PieceId, const FAAMachineState& State, double SimSeconds)
+bool AAAMachineRenderer::StepMachine(int32 PieceId, const FAAMachineLook& Look, double SimSeconds)
 {
 	FMachine* Machine = Machines.Find(PieceId);
 	if (Machine == nullptr)
 	{
 		return false;
 	}
-	Machine->Fire = AAFrost::StepFire(Machine->Fire, FMath::Clamp(State.Fire, 0.0, 1.0), SimSeconds);
-	Machine->Numbers.Heat = FMath::Max(AAFrost::Glow(State.HearthCelsius), Machine->Fire * AAFrost::Glow(AAFrost::StoveCelsius));
-	Machine->Numbers.Frost = AAFrost::Step(Machine->Numbers.Frost, State.BodyCelsius, SimSeconds);
+	Machine->Fire = AAFrost::StepFire(Machine->Fire, FMath::Clamp(Look.Fire, 0.0, 1.0), SimSeconds);
+	Machine->Numbers.Heat = FMath::Max(AAFrost::Glow(Look.HearthCelsius), Machine->Fire * AAFrost::Glow(AAFrost::StoveCelsius));
+	Machine->Numbers.Frost = AAFrost::Step(Machine->Numbers.Frost, Look.BodyCelsius, SimSeconds);
 	// A machine that only just turns still turns: its lamps are lit.
-	Machine->RunTarget = State.Speed > 0.0 ? FMath::Clamp(FMath::GridSnap(State.Speed, MachineSpeedStep), MachineSpeedStep, 1.0) : 0.0;
-	Machine->LevelTarget = FMath::Clamp(State.Level, 0.0, 1.0);
+	Machine->RunTarget = Look.Speed > 0.0 ? FMath::Clamp(FMath::GridSnap(Look.Speed, MachineSpeedStep), MachineSpeedStep, 1.0) : 0.0;
+	Machine->LevelTarget = FMath::Clamp(Look.Fill, 0.0, 1.0);
 
 	if (SimSeconds >= SettledSeconds)
 	{

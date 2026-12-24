@@ -4,6 +4,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildTypes.h"
+#include "AAMachineRenderer.h"
 #include "AAPieceRenderer.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "EngineUtils.h"
@@ -411,7 +412,16 @@ bool FAAPieceDrawnFollowsTest::RunTest(const FString& Parameters)
 		{
 			return false;
 		}
-		Fresh->Rebuild(Build->GetPieces());
+		// Machines are drawn as models by another actor, if Content/Machines is there.
+		TSet<int32> DrawnAsModels;
+		for (const FAAPiece& Piece : Build->GetPieces())
+		{
+			if (Build->GetMachineRenderer() && Build->GetMachineRenderer()->HasMachine(Piece.Id))
+			{
+				DrawnAsModels.Add(Piece.Id);
+			}
+		}
+		Fresh->Rebuild(Build->GetPieces(), DrawnAsModels);
 		const TArray<FString> A = DrawnLines(Drawn);
 		const TArray<FString> B = DrawnLines(Fresh);
 		if (!TestTrue(FString::Printf(TEXT("round %d: %d shapes drawn as %d drawn afresh"), Round, A.Num(), B.Num()), A == B))

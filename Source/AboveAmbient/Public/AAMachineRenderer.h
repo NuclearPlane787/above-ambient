@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AAGameViews.h"
 #include "AAMachineModels.h"
 #include "Containers/BitArray.h"
 #include "GameFramework/Actor.h"
@@ -23,21 +24,6 @@ struct FAAPlacedMachine
 	uint8 QuarterTurns = 0;
 	/** How far above the level of Origin it stands, metres: a foundation's top is a little higher than the ground. */
 	double Lift = 0.0;
-};
-
-/** What the sim says about one machine. The renderer makes its look from it. */
-struct FAAMachineState
-{
-	/** The share of its full speed it works at, 0 to 1. 0: it stands, its lamps are dark. */
-	double Speed = 0.0;
-	/** Mean temperature of the machine's own cells. Below -2 C it frosts over. */
-	double BodyCelsius = 0.0;
-	/** Temperature of its hearth. From 450 C on it glows. Leave it for machines without one. */
-	double HearthCelsius = 0.0;
-	/** A stove has a fire but no hearth of a known temperature: the share of its full fire it burns at, 0 to 1. */
-	double Fire = 0.0;
-	/** How full it is, 0 to 1. Only stores and crates show it. */
-	double Level = 0.0;
 };
 
 /** The four numbers each mesh of a machine carries for the material, in its order. See Art/machines/README.md. */
@@ -105,10 +91,11 @@ public:
 
 	/**
 	 * What the sim says about a machine now, and how much sim time has passed since the last call for it.
-	 * Call it whenever the sim has stepped. Frost comes and goes in sim time; running up and down, and the
-	 * contents of a store, follow over the next frames.
+	 * Call it whenever the sim has stepped. Below -2 C of its body it frosts over; from 450 C on its hearth
+	 * glows, and a fire glows by its share of a full one, since a stove has no hearth. Frost and glow come and
+	 * go in sim time; running up and down, and the contents of a store, follow over the next frames.
 	 */
-	bool StepMachine(int32 PieceId, const FAAMachineState& State, double SimSeconds);
+	bool StepMachine(int32 PieceId, const FAAMachineLook& Look, double SimSeconds);
 
 	/** Sets the four numbers at once, for pictures and tests. The machine goes on running at that speed. */
 	bool SetNumbers(int32 PieceId, const FAAMachineNumbers& Numbers);

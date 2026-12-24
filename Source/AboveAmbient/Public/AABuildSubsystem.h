@@ -5,6 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "AABuildSubsystem.generated.h"
 
+class AAAMachineRenderer;
 class AAAPieceRenderer;
 class FJsonObject;
 
@@ -131,8 +132,13 @@ public:
 	void BeginVisualsBatch();
 	void EndVisualsBatch();
 
+	/** Draws the machines and stores with their models. Null without Content/Machines, and before the first piece is drawn. */
+	AAAMachineRenderer* GetMachineRenderer() const { return MachineRenderer; }
+
 private:
 	void RefreshVisuals();
+	/** After each step of the sim: what it says about each machine becomes its frost, glow, speed and filling. */
+	void StepMachineLooks(double SimSeconds);
 	bool IsPieceOfType(int32 Id, EAAPieceType Type) const;
 	static FText GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others);
 	TSharedRef<FJsonObject> Save() const;
@@ -150,4 +156,8 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<AAAPieceRenderer> Renderer;
+	UPROPERTY(Transient)
+	TObjectPtr<AAAMachineRenderer> MachineRenderer;
+	/** What stands there at the first step of the sim, or comes from a save, has stood there for long: no frost has to grow on it first. */
+	bool bSettleMachineLooks = true;
 };

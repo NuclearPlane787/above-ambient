@@ -32,8 +32,8 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Replaces everything drawn with the given pieces. */
-	void Rebuild(const TArray<FAAPiece>& Pieces);
+	/** Replaces everything drawn with the given pieces, but for those that the machine renderer draws and lights. */
+	void Rebuild(const TArray<FAAPiece>& Pieces, const TSet<int32>& DrawnAsModels = TSet<int32>());
 
 	/** Drawn shapes, not counting the invisible ones that only stop things. */
 	int32 GetInstanceCount() const;
@@ -67,7 +67,7 @@ private:
 	/** Transform of a moving part of a shut piece while the piece stands open by this share. */
 	static FTransform SwungTransform(const FAAPiecePart& ShutPart, double Open);
 
-	void PlaceGlowLights(const TArray<FAAPiece>& Pieces);
+	void PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSet<int32>& DrawnAsModels);
 
 	UPROPERTY(Transient)
 	TMap<int32, TObjectPtr<UInstancedStaticMeshComponent>> Components;

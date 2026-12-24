@@ -130,7 +130,7 @@ UInstancedStaticMeshComponent* AAAPieceRenderer::GetOrCreateComponent(int32 Key)
 	return Component;
 }
 
-void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces)
+void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces, const TSet<int32>& DrawnAsModels)
 {
 	// Gather what each component should draw, then change only the components that differ.
 	TMap<int32, TArray<FTransform>> Wanted;
@@ -142,6 +142,10 @@ void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces)
 	TArray<FAAPiecePart> Parts;
 	for (const FAAPiece& Piece : Pieces)
 	{
+		if (DrawnAsModels.Contains(Piece.Id))
+		{
+			continue;
+		}
 		FSwing Swing;
 		if (AABuild::HasOpening(Piece.Type))
 		{
@@ -216,7 +220,7 @@ void AAAPieceRenderer::Rebuild(const TArray<FAAPiece>& Pieces)
 		Old = New;
 	}
 
-	PlaceGlowLights(Pieces);
+	PlaceGlowLights(Pieces, DrawnAsModels);
 	SetActorTickEnabled(bAnyOnItsWay);
 }
 
@@ -247,12 +251,16 @@ void AAAPieceRenderer::Tick(float DeltaSeconds)
 	SetActorTickEnabled(bAnyOnItsWay);
 }
 
-void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces)
+void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSet<int32>& DrawnAsModels)
 {
 	// The glow of each fire, and the lantern beside each door. PLACEHOLDER strengths, in candelas.
 	int32 LightIndex = 0;
 	for (const FAAPiece& Piece : Pieces)
 	{
+		if (DrawnAsModels.Contains(Piece.Id))
+		{
+			continue;
+		}
 		FVector Place;
 		float Strength = 0.0f;
 		const FLinearColor Color = Piece.Type == EAAPieceType::DoorWall ? FLinearColor(1.0f, 0.74f, 0.46f) : FLinearColor(1.0f, 0.55f, 0.22f);
