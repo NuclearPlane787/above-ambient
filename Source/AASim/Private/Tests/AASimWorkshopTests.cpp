@@ -110,6 +110,12 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 	bool bWhole = true;
 	bool bNoHoard = true;
 	bool bNoGap = true;
+	// What the machines gave their cells in the last step by their own account, joules, against what the
+	// room says a step later. Goods leave the crusher, the press and the assembler as warm as the machine:
+	// at the end of a batch that heat comes in one lump, which BodyWatts does not show and the room does.
+	double Given = 0.0;
+	double WorstGiven = 0.0;
+	double LotHeat[4] = {};
 	double Times[5] = { -1.0, -1.0, -1.0, -1.0, -1.0 };  // the first crushed ore, bloom, bars, plate and frame
 	const int32 Firsts[5] = { S.Data.Recipes.Find(TEXT("crushed_ore")), S.Data.Recipes.Find(TEXT("iron_bloom")), S.Data.Recipes.Find(TEXT("wrought_iron")), S.Data.Recipes.Find(TEXT("iron_plate_and_rod")), S.Data.Recipes.Find(TEXT("frame")) };
 	double Warmest = 0.0;
@@ -124,6 +130,8 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		Time += Dt;
+		WorstGiven = FMath::Max(WorstGiven, FMath::Abs(Heat.GetRoom(Heat.GetRoomAt(FIntVector(3, 3, 2))).WattsFromMachines * Dt - Given));
+		Given = 0.0;
 		for (const FAALot& Lot : P.GetStore(S.Store).Lots)
 		{
 			bWhole &= Items[Lot.Item].Kind != EAAItemKind::Part || IsWhole(Lot.Quantity);
@@ -131,6 +139,8 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 		for (int32 Index = 0; Index < P.NumMachines(); ++Index)
 		{
 			const FAAProcessMachine& M = P.GetMachine(Index);
+			Given += M.BodyWatts * Dt + (Index != S.Bloomery ? M.LotHeatJoules - LotHeat[Index] : 0.0);
+			LotHeat[Index] = M.LotHeatJoules;
 			for (const FAALot& Lot : M.Outputs)
 			{
 				bWhole &= Lot.Quantity < (Items[Lot.Item].Kind == EAAItemKind::Part ? 1.0 : FAAProcessSystem::QuantityTolerance);
@@ -181,6 +191,7 @@ bool FAAWorkshopOreToFrameTest::RunTest(const FString& Parameters)
 	TestTrue(FString::Printf(TEXT("Every kilogram, at every second (%.1e)"), WorstMass), WorstMass <= 1.0e-12);
 	TestTrue(FString::Printf(TEXT("Every joule, at every second (%.1e)"), WorstHeat), WorstHeat <= 1.0e-9);
 	TestTrue(FString::Printf(TEXT("The bloomery's own books (%.1e)"), WorstHearth), WorstHearth <= 1.0e-9);
+	TestTrue(FString::Printf(TEXT("The room gets from its machines what they say they give (%.1e J a step off at most)"), WorstGiven), WorstGiven <= 1.0e-3);
 	// The order of things: the crusher's 20 s (longer in the cold), 72 s to get hot, 240 for a bloom, 90 for bars, twice 60 for plates, 90 for a frame.
 	TestTrue(FString::Printf(TEXT("The first frame comes when it can: after %.0f s"), Times[4]), Times[4] >= 20.0 + 71.0 + 240.0 + 90.0 + 120.0 + 90.0 && Times[4] <= 760.0);
 	TestTrue(TEXT("Between two blooms the bloomery does not stand still for a single step"), bNoGap);
