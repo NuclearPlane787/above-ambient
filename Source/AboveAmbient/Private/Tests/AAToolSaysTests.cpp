@@ -157,6 +157,111 @@ bool FAAJustPlacedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+namespace AAToolSaysTest
+{
+	/** A row of machines of every kind, all with work from the one store, and what became of them. */
+	struct FWorkshop
+	{
+		const TArray<EAAPieceType> Kinds = { EAAPieceType::Stove, EAAPieceType::Bloomery, EAAPieceType::Kiln, EAAPieceType::Crusher, EAAPieceType::Press, EAAPieceType::Assembler };
+
+		explicit FWorkshop(FToolRig& InRig) : Rig(InRig)
+		{
+			Rig.Heat->SetPaused(true);
+		}
+
+		/** One of each kind side by side towards +Y, with work to do. */
+		TArray<int32> Place(int32 X, uint8 Turns, bool bOnFloor)
+		{
+			TArray<int32> Ids;
+			int32 Y = -16;
+			for (const EAAPieceType Kind : Kinds)
+			{
+				if (bOnFloor)
+				{
+					Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(X, Y, 0)));
+				}
+				const int32 Id = Rig.Build->PlacePiece(FAAPiece(Kind, FIntVector(X, Y, 0), Turns));
+				Ids.Add(Id);
+				const TArray<FAARecipeView> Recipes = Rig.Heat->GetRecipesFor(Kind);
+				if (Recipes.Num() > 0)
+				{
+					FAAGoods Goods;
+					Goods.Add(Recipes[0].In, 24.0);  // more than one of them uses up here
+					Rig.Heat->PutGoods(Rig.StoreId, Goods);
+					Rig.Heat->SetRecipes(Id, { Recipes[0].Id });
+				}
+				Rig.Heat->PutGoods(Rig.StoreId, { { TEXT("charcoal"), 40.0 }, { TEXT("timber"), 60.0 } });
+				Rig.Heat->SetMachineOn(Id, true);
+				Y += 5;
+			}
+			return Ids;
+		}
+
+		FAAMachineView See(int32 Id) const
+		{
+			FAAMachineView View;
+			Rig.Heat->GetMachineView(Id, View);
+			return View;
+		}
+
+		FToolRig& Rig;
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFrontTest, "AboveAmbient.Tool.AMachineWorksFacingAnyWay", AATests::Flags)
+bool FAAFrontTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// The line at the bottom says so: whatever hangs on the front one day, it has to say then.
+	AAToolSaysTest::FWorkshop Workshop(Rig);
+	TArray<TArray<int32>> Rows;
+	for (uint8 Turns = 0; Turns < 4; ++Turns)
+	{
+		Rows.Add(Workshop.Place(20 + 6 * Turns, Turns, /*bOnFloor*/ false));
+	}
+	for (int32 Look = 0; Look < 8; ++Look)
+	{
+		Rig.Heat->AdvanceSim(Look == 0 ? 5.0 : 45.0, false);
+		for (int32 Kind = 0; Kind < Workshop.Kinds.Num(); ++Kind)
+		{
+			const FAAMachineView First = Workshop.See(Rows[0][Kind]);
+			for (int32 Turns = 1; Turns < 4; ++Turns)
+			{
+				const FAAMachineView View = Workshop.See(Rows[Turns][Kind]);
+				const FString What = FString::Printf(TEXT("%s turned %d, look %d: work %d and %d, progress %.4f and %.4f, %lld and %lld done, hearth %.2f and %.2f, room %.4f and %.4f kW, body %.2f and %.2f"),
+					AABuild::TypeId(Workshop.Kinds[Kind]), Turns, Look, int32(First.Work), int32(View.Work), First.Progress, View.Progress, First.BatchesDone, View.BatchesDone,
+					First.HearthCelsius, View.HearthCelsius, First.RoomKilowatts, View.RoomKilowatts, First.BodyCelsius, View.BodyCelsius);
+				TestTrue(What, View.PieceId != 0 && View.Work == First.Work && View.BatchesDone == First.BatchesDone && View.StorePieceId == First.StorePieceId
+					&& FMath::IsNearlyEqual(View.Speed, First.Speed, 1.0e-6) && FMath::IsNearlyEqual(View.Progress, First.Progress, 1.0e-3)
+					&& FMath::IsNearlyEqual(View.HearthCelsius, First.HearthCelsius, 0.1) && FMath::IsNearlyEqual(View.FireKilowatts, First.FireKilowatts, 0.01)
+					&& FMath::IsNearlyEqual(View.RoomKilowatts, First.RoomKilowatts, 0.01) && FMath::IsNearlyEqual(View.BodyCelsius, First.BodyCelsius, 0.1));
+			}
+		}
+	}
+	for (int32 Kind = 0; Kind < Workshop.Kinds.Num(); ++Kind)
+	{
+		const FAAMachineView View = Workshop.See(Rows[0][Kind]);
+		TestTrue(FString::Printf(TEXT("%s was at work: %lld batches, %.0f kW of fire"), AABuild::TypeId(Workshop.Kinds[Kind]), View.BatchesDone, View.FireKilowatts), View.BatchesDone > 0 || View.Progress > 0.0 || View.FireKilowatts > 5.0);
+		// E finds it from every side.
+		for (int32 Turns = 0; Turns < 4; ++Turns)
+		{
+			const FAAPiece Piece = *Rig.Build->FindPiece(Rows[Turns][Kind]);
+			const FVector Middle = AABuild::GetFootprintMiddle(Piece);
+			for (int32 Side = 0; Side < 4; ++Side)
+			{
+				const FVector Eye = Middle + FRotator(0.0, 90.0 * Side, 0.0).RotateVector(FVector(2.4, 0.0, 1.6));
+				const FVector To = Middle + FVector(0.0, 0.0, 0.7) - Eye;
+				TestEqual(FString::Printf(TEXT("%s turned %d, from side %d"), AABuild::TypeId(Piece.Type), Turns, Side), Rig.Build->PickForUse(AABuild::GridToWorld(Eye), To, 300.0), Piece.Id);
+			}
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWhatItStandsOnTest, "AboveAmbient.Tool.SaysWhatAMachineStandsOn", AATests::Flags)
 bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
 {

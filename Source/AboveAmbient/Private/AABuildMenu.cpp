@@ -651,7 +651,9 @@ namespace AAToolLine
 				}
 				if (Tool.CanTurn())
 				{
-					AddKey(Keys, EKeys::R.GetDisplayName(false), NSLOCTEXT("AboveAmbient", "Tool_Turns", "turns it"));
+					// The arrow at its front looks as if something hung on it.
+					AddKey(Keys, EKeys::R.GetDisplayName(false), AABuild::IsMachine(Type) || Type == EAAPieceType::Store
+						? NSLOCTEXT("AboveAmbient", "Tool_TurnsAnyWay", "turns it: it works facing any way") : NSLOCTEXT("AboveAmbient", "Tool_Turns", "turns it"));
 				}
 			}
 		}

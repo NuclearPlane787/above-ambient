@@ -75,7 +75,7 @@ const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
 		{ { KeyText(TEXT("Z")), KeyText(TEXT("X")), KeyText(TEXT("C")), KeyText(TEXT("T")), KeyText(TEXT("G")) }, NSLOCTEXT("AboveAmbient", "Keys_Letters", "Take a kiln, crusher, press, assembler or store") },
 		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Place", "Place the piece, or remove the one under the crosshair") },
 		{ { NSLOCTEXT("AboveAmbient", "Key_LeftMouse", "Left mouse") }, NSLOCTEXT("AboveAmbient", "Keys_Row", "Held: a row of foundations, walls or roofs") },
-		{ { KeyText(TEXT("R")) }, NSLOCTEXT("AboveAmbient", "Keys_Turn", "Turn the piece") },
+		{ { KeyText(TEXT("R")) }, NSLOCTEXT("AboveAmbient", "Keys_Turn", "Turn the piece; a machine works facing any way") },
 		{ { KeyText(TEXT("Q")) }, NSLOCTEXT("AboveAmbient", "Keys_Away", "Put the piece away") },
 		{ {}, NSLOCTEXT("AboveAmbient", "Keys_Game", "The game") },
 		{ { KeyText(TEXT("F6")) }, NSLOCTEXT("AboveAmbient", "Keys_Save", "Save") },

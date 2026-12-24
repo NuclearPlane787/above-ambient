@@ -847,6 +847,7 @@ bool FAAToolLineTest::RunTest(const FString& Parameters)
 	FString All = Look(TEXT("Wall"));
 	Says(TEXT("Wall"), All, { TEXT("Timber wall"), TEXT("48 of 1,000 kg timber"), TEXT("turns it"), TEXT("a row"), TEXT("puts it away") });
 	TestFalse(TEXT("Wall: nothing is wrong"), All.Contains(TEXT("missing")) || All.Contains(TEXT("there)")));
+	TestFalse(TEXT("Wall: which way it faces is seen"), All.Contains(TEXT("facing any way")));
 
 	Rig.Tap(EKeys::Three);
 	Says(TEXT("Door"), Look(TEXT("Door")), { TEXT("Timber wall with door"), TEXT("58 of 1,000 kg timber"), TEXT("2 rods (1 there)"), TEXT("1 rod missing") });
@@ -871,7 +872,7 @@ bool FAAToolLineTest::RunTest(const FString& Parameters)
 	Rig.Economy->AddCrates(EAAPieceType::Bloomery, 1);
 	Rig.Look(-30.0, 0.0);
 	Rig.Tap(EKeys::Six);
-	Says(TEXT("Crate"), Look(TEXT("Crate")), { TEXT("Bloomery"), TEXT("1 crate left: free"), TEXT("front"), TEXT("turns it") });
+	Says(TEXT("Crate"), Look(TEXT("Crate")), { TEXT("Bloomery"), TEXT("1 crate left: free"), TEXT("front"), TEXT("turns it: it works facing any way") });
 	FrontY = 800.0;
 	Says(TEXT("Front near the line"), Look(TEXT("Front near the line")), { TEXT("front") });
 	for (const double Y : { 930.0, 985.0, 1015.0, 1045.0, 1075.0 })
