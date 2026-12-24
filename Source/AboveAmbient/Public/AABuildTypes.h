@@ -220,6 +220,12 @@ namespace AABuild
 
 	/** The middle of a piece's footprint in grid metres, at its Origin's height: what distances to a store are measured from. */
 	ABOVEAMBIENT_API FVector GetFootprintMiddle(const FAAPiece& Piece);
+	/**
+	 * The stores whose middle is at most so many metres from a place, measured on the ground: the nearest
+	 * first, and of two at the same distance the one with the lower id. Which store pays for a piece and
+	 * which one a machine works from both go by this.
+	 */
+	ABOVEAMBIENT_API TArray<int32> StoresWithin(const TArray<FAAPiece>& Pieces, const FVector& GridMetres, double Metres, int32 ExceptId = 0);
 
 	/**
 	 * The gray-box shape of a piece as it is now, open or shut: boxes and cylinders, in metres. This is

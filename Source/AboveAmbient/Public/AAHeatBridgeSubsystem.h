@@ -23,30 +23,30 @@ struct FAAHeatBridgeStats
 	uint64 Frames = 0;            // frames in which the bridge ticked
 	uint64 FramesBehind = 0;      // frames in which the sim could not keep up within its budget
 	double SimSecondsDropped = 0.0;  // sim time skipped because of that: the sim ran slow by this much
-	int32 Chunks = 0;
-	int32 ChunksAwake = 0;
+	int32 Chunks = 0;             // blocks of 16 x 16 x 16 m in which something is built: only they cost time
+	int32 ChunksAwake = 0;        // parts of the base that pass heat to each other (a hut with all that is in it) and are not at rest
 	int32 Machines = 0;
 };
 
 /**
  * The heat bridge: the ONE place where the game talks to the simulation (module AASim).
  *
- * It owns the FAASimWorld for a box around the base: 8 x 8 x 2 chunks of 16 cells at 1 m, that is
- * 128 x 128 m around the world origin and 32 m of height, of which the lowest 2 m are ground. Sim
- * cells are the build grid's cells, shifted by a fixed offset.
+ * It owns the FAASimWorld. The base stands in a box of 128 x 128 m around the world origin and 32 m of
+ * height, of which the lowest 2 m are ground. Sim cells are the build grid's cells, 1 m, shifted by a
+ * fixed offset. The sim keeps only what is built: the air of rooms, foundations, machines and walls.
+ * Everything else is outdoors, and there the clock's temperature holds.
  *
  * It steps the sim at a fixed rate (10 Hz of sim time), separately from rendering and with a time
  * cap per frame: if the sim cannot keep up it runs slow, and the frame is never held up. The game
  * clock moves on with every step and by nothing else, so clock and sim run slow together. The bridge
- * feeds the clock's ambient temperature into the sim before every step, and it mirrors the placed
- * pieces of UAABuildSubsystem into sim cells and machines.
- *
- * Mapping (placeholders, all in the .cpp):
- *  - foundations fill their cells with the insulation placeholder (set in config);
- *  - walls and roofs lie on cell faces, but this sim is still given cells: a wall is the row of cells
- *    along its inside, a roof the layer above its underside. STAND-IN until the sim has rooms;
- *  - a door or vent is an opening: its cells are air while it is open, wall material while shut;
- *  - a stove is a machine of 10 kW, a bloomery one of 60 kW.
+ * gives the clock's outdoor temperature to the sim before every step, and it mirrors the placed
+ * pieces of UAABuildSubsystem into the sim:
+ *  - foundations are concrete cells with a floor on top and the ground below;
+ *  - walls and roofs are panels on cell faces, of timber or of brick, that hold heat;
+ *  - a door, a wall's vent or a roof's vent is an opening, shut by a timber panel of its own;
+ *  - a machine is a process machine with its body, its fire and its recipes, and it takes its goods from
+ *    the nearest store within reach (UAAEconomySubsystem::StoreReachMetres);
+ *  - a store is a store. Its cells, and those of the notice board, are air.
  */
 UCLASS()
 class ABOVEAMBIENT_API UAAHeatBridgeSubsystem : public UTickableWorldSubsystem
@@ -65,10 +65,10 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual TStatId GetStatId() const override;
 
-	/** False if the sim could not be set up (Data/materials.json missing or broken). */
+	/** False if the sim could not be set up (a file in Data is missing or broken). */
 	bool IsReady() const { return bReady; }
 
-	/** The grid cells the sim covers: x and y from -64 to 64, z from -2 (ground) to 30. */
+	/** The grid cells the base may stand in: x and y from -64 to 64, z from -2 (ground) to 30. */
 	static FAAGridBox GetSimBox();
 	/** Grid cells below this z are ground. */
 	static constexpr int32 GroundTopZ = 0;
@@ -78,22 +78,11 @@ public:
 
 	/**
 	 * Steps the sim right now by this much sim time, ignoring the per-frame budget. For tests and
-	 * for the capture scenarios. If bAdvanceClock is set the game clock moves along, so the ambient
+	 * for the capture scenarios. If bAdvanceClock is set the game clock moves along, so the outdoor
 	 * temperature follows; without it the clock stands still meanwhile, which a game never does.
 	 * Caps: MaxSteps steps and MaxWallSeconds of real time. Returns steps taken.
 	 */
 	int32 AdvanceSim(double SimSeconds, bool bAdvanceClock = false, int32 MaxSteps = 200000, double MaxWallSeconds = 120.0);
-
-	/**
-	 * STAND-IN, off by default (bOutdoorAirFollowsAmbient in config). The sim on main couples only the
-	 * outer faces of its box to the ambient temperature, so the air around a base does not follow the
-	 * clock. While this is on, the bridge sets every air cell with open sky above it to the ambient
-	 * temperature every few steps, as wind would. Air under a roof is left to the sim.
-	 */
-	void SetOutdoorAirFollowsAmbient(bool bOn) { bOutdoorAir = bOn; }
-	bool GetOutdoorAirFollowsAmbient() const { return bOutdoorAir; }
-	/** Lowest grid z of a column from which there is only air up to the top of the sim box. */
-	int32 GetSkyFloor(int32 GridX, int32 GridY) const;
 
 	/** Stops and restarts the stepping done by Tick, and with it the clock. AdvanceSim works either way. */
 	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
@@ -101,51 +90,57 @@ public:
 
 	// ---- Reading temperatures (degrees Celsius) ----
 
-	/** Temperature of a grid cell. Cells outside the sim box read as ambient. */
+	/** Temperature of a grid cell: of a room's air, a machine's body, a foundation; outdoors the clock's. */
 	double GetCellCelsius(const FIntVector& GridCell) const;
 	/** Temperature at a world position (centimetres). */
 	double GetCelsiusAt(const FVector& WorldCm) const;
 	/**
-	 * Temperature of the surface at a world position with the given outward normal: read 5 cm behind
-	 * the surface, so a wall shows the wall's temperature and not the air's. The thermal visor uses
-	 * the same rule.
+	 * Temperature of the surface at a world position with the given outward normal. A machine shows its
+	 * own. Everything else is thin, and shows what belongs to the cell one looks from: the near face of a
+	 * wall, a roof or a floor, and otherwise the air. The thermal visor goes by the same rule.
 	 */
 	double GetSurfaceCelsius(const FVector& WorldCm, const FVector& Normal) const;
 	/** Mean temperature of the air cells in a box of grid cells. bOutAny is false if it holds no air cell. */
 	double GetMeanAirCelsius(const FAAGridBox& GridBox, bool* bOutAny = nullptr) const;
+	/** The outdoor temperature. */
 	double GetAmbientCelsius() const;
 
-	/** True if the grid cell is air in the sim (false for solids and outside the sim box). */
+	/** True if the grid cell is air (false for the ground, foundations, machines, and outside the box). Walls take up no cell. */
 	bool IsAirCell(const FIntVector& GridCell) const;
-	/** Name of the sim material in a grid cell ("air" outside the box). */
-	FString GetCellMaterialName(const FIntVector& GridCell) const;
-
-	/** Machine of a placed stove or bloomery: its mean temperature and whether it is running. False if the piece has none. */
-	bool GetMachineState(int32 PieceId, double& OutCelsius, bool& bOutRunning, double& OutSpeed) const;
 
 	/**
-	 * Copies one horizontal layer of the sim box (grid z = GridZ) as kelvin, 128 x 128 values, row by
+	 * Copies one horizontal layer of the box (grid z = GridZ) as kelvin, 128 x 128 values, row by
 	 * row (y outer, x inner), into Out.
 	 */
 	void CopyLayerKelvin(int32 GridZ, TArray<float>& Out) const;
 
-	// ---- The sim by chunks of 16 x 16 x 16 cells, for the thermal visor ----
+	// ---- By chunks of 16 x 16 x 16 cells, for the thermal visor ----
 
 	static constexpr int32 ChunkCells = 16;
 	static constexpr int32 CellsPerChunk = ChunkCells * ChunkCells * ChunkCells;
-	/** Chunks of the sim box along x, y and z: 8 x 8 x 2. Chunk (0, 0, 0) starts at the lowest corner of GetSimBox. */
+	/** Chunks of the box along x, y and z: 8 x 8 x 2. Chunk (0, 0, 0) starts at the lowest corner of GetSimBox. */
 	static FIntVector GetChunkCount();
+
+	// Zones. Cells of one zone run into each other in the picture; between two zones stands something.
+	static constexpr int32 OutdoorZone = 0;           // the clock's temperature, whatever the numbers say
+	static constexpr int32 FirstRoomZone = 1;         // to 120: the air of a room
+	static constexpr int32 NumRoomZones = 120;
+	static constexpr int32 FirstMachineZone = 128;    // to 227: a machine
+	static constexpr int32 NumMachineZones = 100;
+	static constexpr int32 FoundationZone = 250;
+	static constexpr int32 OutsideOfWallZone = 251;   // outdoors, with a wall or a roof beside it that is seen from here
+
 	/**
-	 * Copies a chunk, x innermost, then y, then z: the temperature of every cell in kelvin, and its zone.
-	 * Zone 0 is outdoors: everything there has the clock's temperature, the snow and the outside of a wall
-	 * included. Other cells of the same zone run into each other; between cells of two zones stands a wall
-	 * or the side of a machine. False, and nothing is written, for a chunk outside the box or arrays that
-	 * don't hold CellsPerChunk values.
+	 * Copies what the visor shows in a chunk, x innermost, then y, then z, four numbers a cell. X, Y and Z:
+	 * the kelvin that a surface shows which is seen from this cell and is square to that axis (three
+	 * because two walls and a floor meet in a corner's cell). W: the cell's zone. False, and nothing is
+	 * written, for a chunk outside the box or an array that doesn't hold CellsPerChunk values.
 	 */
-	bool CopyChunk(const FIntVector& Chunk, TArrayView<float> OutKelvin, TArrayView<uint8> OutZones) const;
+	bool CopyChunk(const FIntVector& Chunk, TArrayView<FVector4f> Out) const;
 	/**
-	 * A number that goes up when a cell of the chunk has moved by 0.02 K since it last went up, and when its
-	 * zones change. The same number twice means that an earlier copy is still good.
+	 * A number that goes up when something in the chunk has moved by 0.02 K since it last went up, when
+	 * its zones change and when a game is loaded. The same number twice means that an earlier copy is
+	 * still good. It stays as it is in a chunk where everything is outdoors.
 	 */
 	uint32 GetChunkRevision(const FIntVector& Chunk) const;
 	/** Goes up with every step, with every piece that changes and with a load. While it stays, no revision has changed. */
@@ -155,11 +150,15 @@ public:
 
 	/** Everything the game shows about a placed machine. False if the piece is none. */
 	bool GetMachineView(int32 PieceId, FAAMachineView& Out) const;
-	/** The room, or the open air, at a place (world centimetres). bWithWayOut: also look for the gap if it is under an open roof (slower). */
+	/** What the picture of a machine or a store goes by: cheap enough to ask for all of them after every step. False for any other piece. */
+	bool GetMachineLook(int32 PieceId, FAAMachineLook& Out) const;
+	/** The room, or the open air, at a place (world centimetres). bWithWayOut: also give the way to the gap if it is under an open roof. */
 	bool GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut = false) const;
 
 	/** Every recipe a kind of machine can do, in the order of Data/recipes.json. */
 	TArray<FAARecipeView> GetRecipesFor(EAAPieceType Type) const;
+	/** What a machine is set to make when it is placed, first choice first. None for a kiln and a stove: a kiln waits to be told, a stove to be lit. */
+	static const TArray<FName>& GetFirstRecipes(EAAPieceType Type);
 	/** What a machine is to make: the first in the list whose goods are there. A batch in hand of another recipe is given back. */
 	bool SetRecipes(int32 PieceId, const TArray<FName>& Recipes);
 	/** Switches a machine on or off; a stove burns while it is on. */
@@ -172,7 +171,7 @@ public:
 	bool PutGoods(int32 StorePieceId, const FAAGoods& Goods);
 	/** Takes goods out of a store: all of them, or nothing and false. */
 	bool TakeGoods(int32 StorePieceId, const FAAGoods& Goods);
-	/** Moves everything from one store into another. For a store that is about to be removed. */
+	/** Moves everything from one store into another, heat and all. For a store that is about to be removed. */
 	bool MoveAllGoods(int32 FromStorePieceId, int32 ToStorePieceId);
 
 	/** Pieces (or kg) of an item that machines have finished since the game began. Goes on over saves. */
@@ -188,28 +187,56 @@ public:
 	/** Sim steps taken since the game began: goes on over saves, and ResetStats does not reset it. */
 	uint64 GetStepCount() const;
 
+	// ---- For tests ----
+
+	/** The kind of wall (its name in Data/walls.json) on the low side of a grid cell, square to Axis (0 = x, 1 = y, 2 = z). Empty: none. */
+	FString GetWallTypeName(const FIntVector& GridCell, uint8 Axis) const;
+	bool IsFoundationCell(const FIntVector& GridCell) const;
+	bool IsMachineCell(const FIntVector& GridCell) const;
+	/** Whether the door or vent of a piece stands open in the sim. False if the sim knows no opening of this piece. */
+	bool GetOpeningState(int32 PieceId, bool& bOutOpen) const;
+	/** Makes a machine give off this much heat at full speed, on top of what its recipes and its fire give. */
+	bool SetSteadyHeat(int32 PieceId, double Watts);
+	/** The sim itself, for tests that compare it with one of their own. Nothing in the game may use it. */
+	const FAASimWorld* GetSimForTests() const { return Sim.Get(); }
+
 private:
 	// ---- The section "sim" of a saved game ----
 	struct FSavedSim;
-	/** The whole sim as bytes, compressed and as text, and which of its machines belongs to which piece. */
+	/** The whole sim as bytes, compressed and as text, and which of its machines, stores and openings belongs to which piece. */
 	TSharedRef<FJsonObject> Save() const;
 	/**
 	 * Reads the section, which speaks of the pieces given. False, with the reason, if it is damaged, made
-	 * with other materials, or does not go with the pieces. Changes nothing here.
+	 * with other tables, or does not go with the pieces. Changes nothing here.
 	 */
 	bool ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError) const;
 	/** Puts a saved sim in place of this one. The pieces must be those of the same save. */
 	void Load(FSavedSim& Saved);
 
-	void HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change);
-	void AddOpening(const FAAPiece& Piece);
-	/** Sets the sim materials of a box of grid cells from the ground rule and the pieces that touch it. */
-	void RefreshCells(const FAAGridBox& GridBox);
+	/** Makes the sim's world, empty. False, with an error in the log, if a file in Data does not serve. */
+	bool SetUpSim(double OutdoorKelvin);
+	/** Looks up names in the sim's tables, once for every world: those of a saved game may have other numbers. */
+	void LearnNames();
 	/** One step, with the clock moving on first unless it is to stand still. */
 	void StepOnce(double Dt, bool bAdvanceClock);
-	void MixOpenings();
-	void UpdateSkyFloor(const FAAGridBox& GridBox);
-	void ApplyOutdoorAir();
+
+	// ---- Pieces into the sim ----
+	void HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change);
+	bool AddWalls(const FAAPiece& Piece);
+	bool RemoveWalls(const FAAPiece& Piece);
+	bool AddMachine(const FAAPiece& Piece);
+	bool RemoveMachine(const FAAPiece& Piece);
+	bool AddStore(const FAAPiece& Piece);
+	bool RemoveStore(const FAAPiece& Piece);
+	/** Links a machine to the nearest store within reach, or to none. */
+	void LinkMachine(const FAAPiece& Piece);
+	/** The same for all, after a store has come or gone. */
+	void LinkMachines();
+
+	/** The process machine of a piece, or -1. */
+	int32 FindMachine(int32 PieceId) const;
+	/** The sim's store of a piece, or -1. */
+	int32 FindStoreOf(int32 PieceId) const;
 
 	TUniquePtr<FAASimWorld> Sim;
 	bool bReady = false;
@@ -218,48 +245,65 @@ private:
 	FAAHeatBridgeStats Stats;
 	double TotalStepMs = 0.0;
 
-	// Sim material indices, looked up by name when the sim is set up.
-	int32 AirMaterial = 0;
-	int32 GroundMaterial = 0;
-	int32 FoundationMaterial = 0;
-	int32 RoofMaterial = 0;
-	int32 WallMaterial = 0;
-	int32 MachineMaterial = 0;
+	/** Materials of Data/materials.json: the first ones of the sim's table. It adds one for each kind of machine body. */
+	int32 NumDataMaterials = 0;
+	/** Kinds of wall, by their place in Data/walls.json. */
+	int32 TimberWall = -1;
+	int32 BrickWall = -1;
 
-	/** Sim machine index of each placed stove and bloomery. */
+	/** By piece id: its process machine, its store and its opening in the sim. */
 	TMap<int32, int32> MachineOfPiece;
-	/** Open doorways and vents, by piece id: the grid cells of the opening and the outward normal of its wall or roof. */
-	struct FOpening
-	{
-		int32 PieceId = 0;
-		FAAGridBox Cells;
-		FIntVector Normal = FIntVector::ZeroValue;
-	};
-	TArray<FOpening> Openings;
+	TMap<int32, int32> StoreOfPiece;
+	TMap<int32, int32> OpeningOfPiece;
 
-	// Outdoor-air stand-in: per column the lowest z with open sky above, and the same as a short
-	// list of boxes of sim cells, rebuilt when a column changes.
-	bool bOutdoorAir = false;
-	bool bOutdoorBoxesDirty = true;
-	int32 StepsSinceOutdoorPass = 0;
-	TArray<int8> SkyFloor;
-	TArray<FAAGridBox> OutdoorBoxes;
+	// Names in the sim's tables.
+	TArray<FName> ItemNames;
+	TArray<FName> RecipeNames;
+	TMap<EAAPieceType, int32> BuildingOfType;
+	TMap<EAAPieceType, TArray<FAARecipeView>> RecipesOfType;
 
 	FDelegateHandle PieceChangedHandle;
 
 	uint64 StateNumber = 1;
-	/** STAND-IN: the last copy of each chunk, to tell whether it changed. The new sim counts for itself. */
+	/** Goes up when a piece comes or goes, and with a load. Rooms, gaps and zones change with nothing else. */
+	uint64 BuildNumber = 1;
+
+	/** The last way out that was looked for: the panel asks for the same place again and again. */
+	struct FWayOut
+	{
+		uint64 BuildNumber = 0;
+		FIntVector Cell = FIntVector::ZeroValue;
+		TArray<FIntVector> Way;
+		FVector Gap = FVector::ZeroVector;
+	};
+	mutable FWayOut LastWayOut;
+
+	// ---- What the visor is told ----
+
+	/** A surface that is seen from a cell of a chunk: the near side of a wall or roof, or a floor. */
+	struct FSeenFace
+	{
+		uint16 Cell = 0;      // its place in the chunk
+		uint8 Axis = 0;
+		bool bHigh = false;   // on the high side of the cell
+		bool bFloor = false;  // the floor of the foundation below
+		bool operator==(const FSeenFace& Other) const = default;
+	};
 	struct FChunkWatch
 	{
-		uint32 Revision = 0;
-		uint64 LookedAt = 0;  // the state number then
-		TArray<float> Kelvin;
-		TArray<uint8> Zones;
+		uint32 Given = 1;         // the revision the visor is told
+		uint32 Seen = 0;          // the sim's own when it was last looked at
+		uint64 BuildNumber = 0;   // what the zones and faces go by
+		TArray<uint8> Zones;      // one for each cell; empty if everything in the chunk is outdoors
+		TArray<FSeenFace> Faces;  // by cell, then axis
 	};
+	/** The pieces and rooms that reach into each chunk, worked out once for every BuildNumber. */
+	void FindWhatIsInChunks() const;
+	const FChunkWatch& LookAt(const FIntVector& Chunk) const;
+	/** Kelvin of a surface that is seen from a sim cell. */
+	float GetShownKelvin(const FIntVector& SimCell, int32 Axis, bool bHigh) const;
 	mutable TArray<FChunkWatch> ChunkWatches;
-
-	// STAND-INS until the bridge uses the sim's stores and recipes (B3): goods by store piece, lists by machine piece.
-	TMap<int32, FAAGoods> StandInStores;
-	TMap<int32, TArray<FName>> StandInRecipes;
-	TSet<int32> StandInOff;
+	mutable uint64 InChunksNumber = 0;
+	mutable TArray<TArray<int32>> PiecesInChunk;  // places in the build subsystem's list
+	mutable TArray<TArray<int32>> RoomsInChunk;
 };

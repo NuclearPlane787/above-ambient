@@ -193,29 +193,39 @@ def make_ghost():
 
 # The visor's pixel code. Inputs: WorldPosIn (only there so the material computes the pixel's world
 # position), Normal (scene world normal), Depth and Picture (the pixel's own; their neighbours are looked
-# up in the code), HeatVolume (kelvin and zone per sim cell), and the parameters.
+# up in the code), HeatVolume (per sim cell what a surface across x, across y and across z shows when seen
+# from there, in kelvin, and the zone), and the parameters.
 VISOR_HLSL = r"""
 float3 N = Normal.xyz;
 float NLength = length(N);
 bool bSky = NLength <= 0.5;
 N = bSky ? float3(0.0, 0.0, 1.0) : N / NLength;
 
-// The sim cell 5 cm behind the surface: a machine shows its own temperature, not the air's around it.
-float3 P = LWCToFloat(GetWorldPosition(Parameters)) - N * 5.0;
+// UAAHeatBridgeSubsystem::GetSurfaceCelsius does the same. A machine 5 cm behind the surface shows its own
+// temperature. Walls, roofs and floors are thinner than a cell: what they show is kept in the cell one
+// looks from, 10 cm in front, or 45 cm for what faces down, because the lid of a roof vent lies that high.
+float3 A = abs(N);
+float3 Pick = (A.x >= A.y && A.x >= A.z) ? float3(1.0, 0.0, 0.0) : (A.y >= A.z ? float3(0.0, 1.0, 0.0) : float3(0.0, 0.0, 1.0));
+float3 Place = LWCToFloat(GetWorldPosition(Parameters)) - BoxMin.xyz;
 float3 Dims = BoxSize.xyz / CellSize;
-float3 Cell = (P - BoxMin.xyz) / CellSize;
+float3 Behind = (Place - N * 5.0) / CellSize;
+float3 Cell = (Place + N * (N.z < -0.5 ? 45.0 : 10.0)) / CellSize;
+if (!bSky && all(Behind >= 0.0) && all(Behind < Dims))
+{
+    float Zone = HeatVolume.Load(int4(int3(Behind), 0)).a;
+    Cell = Zone > 127.5 && Zone < 249.5 ? Behind : Cell;
+}
 
 // Outdoors, beyond the sim's box and in the sky: the clock's temperature.
 float Kelvin = AmbientKelvin;
 if (!bSky && all(Cell >= 0.0) && all(Cell < Dims))
 {
-    float2 Own = HeatVolume.Load(int4(int3(Cell), 0)).rg;
-    if (Own.g > 0.5)
+    float4 Own = HeatVolume.Load(int4(int3(Cell), 0));
+    if (Own.a > 0.5)
     {
         // Exactly one cell deep along the axis the surface faces, smooth across the other two. Only cells
         // of the same zone run into each other: no warmth seems to go through a wall or out of a machine.
-        float3 A = abs(N);
-        float3 Flat = (A.x >= A.y && A.x >= A.z) ? float3(0.0, 1.0, 1.0) : (A.y >= A.z ? float3(1.0, 0.0, 1.0) : float3(1.0, 1.0, 0.0));
+        float3 Flat = 1.0 - Pick;
         float3 Corner = floor(Cell - 0.5 * Flat);
         float3 Part = (Cell - 0.5 * Flat - Corner) * Flat;
         float Sum = 0.0;
@@ -225,12 +235,12 @@ if (!bSky && all(Cell >= 0.0) && all(Cell < Dims))
             float3 Side = float3(Index & 1, (Index >> 1) & 1, (Index >> 2) & 1);
             float3 Shares = lerp(1.0 - Part, Part, Side);
             float Share = Shares.x * Shares.y * Shares.z;
-            float2 There = HeatVolume.Load(int4(int3(clamp(Corner + Side, 0.0, Dims - 1.0)), 0)).rg;
-            Share *= abs(There.g - Own.g) < 0.5 ? 1.0 : 0.0;
-            Sum += There.r * Share;
+            float4 There = HeatVolume.Load(int4(int3(clamp(Corner + Side, 0.0, Dims - 1.0)), 0));
+            Share *= abs(There.a - Own.a) < 0.5 ? 1.0 : 0.0;
+            Sum += dot(There.rgb, Pick) * Share;
             Weight += Share;
         }
-        Kelvin = Weight > 0.0001 ? Sum / Weight : Own.r;
+        Kelvin = Weight > 0.0001 ? Sum / Weight : dot(Own.rgb, Pick);
     }
 }
 

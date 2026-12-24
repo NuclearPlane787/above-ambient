@@ -28,7 +28,8 @@ struct FAAVisorStats
  * one finds the way with it on.
  *
  * How it works: the sim box (128 x 128 x 32 cells) is kept in a volume texture, one texel per cell with
- * its temperature in kelvin and its zone (UAAHeatBridgeSubsystem::CopyChunk). The component goes round
+ * its zone and what a surface shows that one looks at from this cell, in kelvin, one number for each of
+ * the three ways it can face (UAAHeatBridgeSubsystem::CopyChunk). The component goes round
  * the 128 chunks of 16 x 16 x 16 cells within a time budget per frame, copies those whose revision has
  * changed, and uploads those that look different. A post-process material on the player's camera
  * (Content/Materials/M_AA_ThermalVisor) colours each pixel from the texture at that pixel's world
@@ -65,10 +66,11 @@ public:
 	UVolumeTexture* GetVolumeTexture() const { return VolumeTexture; }
 	UMaterialInstanceDynamic* GetVisorMaterial() const { return VisorMaterial; }
 	/**
-	 * What the visor shows in the middle of a grid cell, in degrees Celsius, by the values last uploaded:
-	 * the clock's temperature for zone 0 and outside the sim box.
+	 * What the visor shows of a surface across an axis (0 = x, 1 = y, 2 = z) that one looks at from a grid
+	 * cell, in degrees Celsius, by the values last uploaded: the clock's temperature for zone 0 and outside
+	 * the sim box. For a cell of a machine it is the machine's, whichever the axis.
 	 */
-	double GetShownCelsius(const FIntVector& GridCell) const;
+	double GetShownCelsius(const FIntVector& GridCell, int32 Axis) const;
 	/** The zone of a grid cell as last uploaded; 0 outside the sim box. */
 	int32 GetShownZone(const FIntVector& GridCell) const;
 
@@ -95,12 +97,11 @@ private:
 
 	TWeakObjectPtr<UCameraComponent> Camera;
 
-	/** What the texture holds, chunk after chunk (x innermost, then y, then z, inside a chunk and among them): kelvin and zone. */
-	TArray<FVector2f> Uploaded;
+	/** What the texture holds, chunk after chunk (x innermost, then y, then z, inside a chunk and among them): three times kelvin, and the zone. */
+	TArray<FVector4f> Uploaded;
 	/** The revision of each chunk when it was last copied. */
 	TArray<uint32> Revisions;
-	TArray<float> KelvinScratch;
-	TArray<uint8> ZoneScratch;
+	TArray<FVector4f> Scratch;
 
 	// The round in progress.
 	bool bPassActive = false;

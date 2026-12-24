@@ -25,8 +25,12 @@ public:
 
 	/**
 	 * A hut of 8 x 8 m with a stove: 4 foundations, 8 walls (one with a door, in the second stretch of
-	 * the -X side), 4 roofs, and the stove at Origin + (5, 2, 0). It was the field station until spec 004;
-	 * the tests of heat and the first night still need a warm room. Returns the number of pieces placed, 17.
+	 * the -X side), 4 roofs, and the stove at Origin + (5, 2, 0). Beside the hut, on the ground at Origin +
+	 * (2, -4, 0), stands a store with timber for days, and the stove burns. It was the field station until
+	 * spec 004; the tests of heat still need a warm room. Returns the number of pieces placed, StoveHutPieces.
 	 */
 	static int32 PlaceStoveHut(UAABuildSubsystem& Build, const FIntVector& Origin);
+	static constexpr int32 StoveHutPieces = 18;
+	/** Timber in that store, kg. The stove burns 1.44 kg a minute at normal game speed, 58 kg a day. */
+	static constexpr double StoveHutTimber = 400.0;
 };

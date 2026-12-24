@@ -1,6 +1,7 @@
 #include "AAPanels.h"
 
 #include "AAEconomySubsystem.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AATimeOfDaySubsystem.h"
 
@@ -212,19 +213,7 @@ const TArray<FName>& AAPanels::FuelsOf(EAAPieceType Type)
 
 const TArray<FName>& AAPanels::OwnHabit(EAAPieceType Type)
 {
-	static const TArray<FName> None;
-	static const TArray<FName> Bloomery = { TEXT("iron_bloom") };
-	static const TArray<FName> Crusher = { TEXT("crushed_ore") };
-	static const TArray<FName> Press = { TEXT("iron_plate_and_rod"), TEXT("wrought_iron"), TEXT("copper_wire") };
-	static const TArray<FName> Assembler = { TEXT("frame"), TEXT("coil") };
-	switch (Type)
-	{
-	case EAAPieceType::Bloomery: return Bloomery;
-	case EAAPieceType::Crusher: return Crusher;
-	case EAAPieceType::Press: return Press;
-	case EAAPieceType::Assembler: return Assembler;
-	default: return None;
-	}
+	return UAAHeatBridgeSubsystem::GetFirstRecipes(Type);
 }
 
 AAPanels::FFuelUse AAPanels::FuelUseOf(const FAAMachineView& View, const TArray<FAARecipeView>& Recipes)

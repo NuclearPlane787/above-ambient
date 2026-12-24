@@ -25,7 +25,7 @@ namespace
 		TEXT("AAShowNight="),
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
-		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
+		TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
 		TEXT("AAShowView="), TEXT("AAYard="), TEXT("AAShowStore="), TEXT("AAShowHand="), TEXT("AAShowSweep="),
 	};
 
@@ -157,11 +157,6 @@ void FAAHarnessScenario::Apply(UWorld* World)
 
 	AAShowMenu::Apply(Controller);
 
-	// Before any sim time passes: the stand-in for wind, on or off for this run.
-	if (Heat && ReadInt(TEXT("AAOutdoorAir="), Value))
-	{
-		Heat->SetOutdoorAirFollowsAmbient(Value != 0);
-	}
 
 	double Seconds = 0.0;
 	if (Heat && Heat->IsReady() && FParse::Value(FCommandLine::Get(), TEXT("AASimAdvance="), Seconds) && Seconds > 0.0)

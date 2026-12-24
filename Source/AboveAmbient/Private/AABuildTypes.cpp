@@ -410,6 +410,35 @@ FVector AABuild::GetFootprintMiddle(const FAAPiece& Piece)
 	return FVector((Box.Min.X + Box.Max.X) * 0.5, (Box.Min.Y + Box.Max.Y) * 0.5, Piece.Origin.Z);
 }
 
+TArray<int32> AABuild::StoresWithin(const TArray<FAAPiece>& Pieces, const FVector& GridMetres, double Metres, int32 ExceptId)
+{
+	struct FNear
+	{
+		double SquareDistance;
+		int32 Id;
+	};
+	TArray<FNear> Near;
+	for (const FAAPiece& Piece : Pieces)
+	{
+		if (Piece.Type == EAAPieceType::Store && Piece.Id != ExceptId)
+		{
+			const double SquareDistance = FVector::DistSquared2D(GetFootprintMiddle(Piece), GridMetres);
+			if (SquareDistance <= FMath::Square(Metres) + 1.0e-6)
+			{
+				Near.Add({ SquareDistance, Piece.Id });
+			}
+		}
+	}
+	// Of two at the same distance the older one: the answer must not depend on anything else.
+	Near.Sort([](const FNear& A, const FNear& B) { return A.SquareDistance != B.SquareDistance ? A.SquareDistance < B.SquareDistance : A.Id < B.Id; });
+	TArray<int32> Ids;
+	for (const FNear& Store : Near)
+	{
+		Ids.Add(Store.Id);
+	}
+	return Ids;
+}
+
 void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 {
 	OutParts.Reset();

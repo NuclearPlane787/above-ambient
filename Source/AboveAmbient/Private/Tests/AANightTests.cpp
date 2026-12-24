@@ -35,7 +35,7 @@ namespace
 	 * ticked as the game ticks. The clock counts the sim's steps: on a busy PC it takes more frames, not
 	 * fewer steps. Count cap: 14 hours, each at most three times the frames it should take.
 	 */
-	bool RunNight(FAutomationTestBase& Test, bool bWind, FNightResult& Out)
+	bool RunNight(FAutomationTestBase& Test, FNightResult& Out)
 	{
 		AATests::FTestWorld World(false);
 		UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
@@ -50,8 +50,7 @@ namespace
 		Clock->SetGameSpeed(0.0);
 		Clock->SetHours(17.0);
 		const int32 StartDay = Clock->GetDay();
-		Test.TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, FIntVector(-4, -4, 0)), 17);
-		Heat->SetOutdoorAirFollowsAmbient(bWind);
+		Test.TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, FIntVector(-4, -4, 0)), FAAPieceYard::StoveHutPieces);
 		Heat->ResetStats();
 		const uint64 StepsBefore = Heat->GetStepCount();
 
@@ -87,14 +86,13 @@ namespace
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFirstNightTest, "AboveAmbient.Night.FirstNightAtTenTimesSpeed", AATests::Flags)
 bool FAAFirstNightTest::RunTest(const FString& Parameters)
 {
-	// The sim as it is on main.
 	FNightResult AsIs;
-	if (!RunNight(*this, false, AsIs))
+	if (!RunNight(*this, AsIs))
 	{
 		return false;
 	}
-	AddInfo(FString::Printf(TEXT("Sim as it is, mean air inside the hut and in the open, C: %s"), *AsIs.Rows));
-	AddInfo(FString::Printf(TEXT("Sim as it is: %lld steps in %d frames, behind in %llu (%.1f sim seconds lost), %.3f ms per step; at 07:00 ambient %.1f C, open air %.1f C, inside %.1f C"),
+	AddInfo(FString::Printf(TEXT("Mean air inside the hut and in the open, C: %s"), *AsIs.Rows));
+	AddInfo(FString::Printf(TEXT("%lld steps in %d frames, behind in %llu (%.1f sim seconds lost), %.3f ms per step; at 07:00 ambient %.1f C, open air %.1f C, inside %.1f C"),
 		AsIs.Steps, AsIs.Frames, AsIs.FramesBehind, AsIs.SecondsDropped, AsIs.MeanStepMs, AsIs.EndAmbient, AsIs.EndOutside, AsIs.EndInside));
 	TestEqual(TEXT("The clock reads 07:00 the next morning"), AsIs.EndClock, 7.0, 0.01);
 	TestEqual(TEXT("...one day on"), AsIs.EndDay, 1);
@@ -106,21 +104,6 @@ bool FAAFirstNightTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Ambient at 07:00"), AsIs.EndAmbient, UAATimeOfDaySubsystem::AmbientCelsiusAt(7.0), 0.05);
 	TestTrue(TEXT("The hut is at least 10 K warmer than the open air in the morning"), AsIs.EndInside > AsIs.EndOutside + 10.0);
 
-	// With the stand-in for wind: the open air follows the clock, and the hut has a colder night.
-	FNightResult Wind;
-	if (!RunNight(*this, true, Wind))
-	{
-		return false;
-	}
-	AddInfo(FString::Printf(TEXT("With the stand-in for wind, mean air inside the hut and in the open, C: %s"), *Wind.Rows));
-	AddInfo(FString::Printf(TEXT("With the stand-in for wind: %lld steps, behind in %llu frames, %.3f ms per step; at 07:00 ambient %.1f C, open air %.1f C, inside %.1f C (peak %.1f C)"),
-		Wind.Steps, Wind.FramesBehind, Wind.MeanStepMs, Wind.EndAmbient, Wind.EndOutside, Wind.EndInside, Wind.PeakInside));
-	TestTrue(FString::Printf(TEXT("With wind: the sim keeps up: %.1f of 1,400 s lost, limit 14"), Wind.SecondsDropped), Wind.SecondsDropped < 14.0);
-	TestTrue(FString::Printf(TEXT("With wind: the open air is within 2 K of ambient (%.1f against %.1f C)"), Wind.EndOutside, Wind.EndAmbient),
-		FMath::Abs(Wind.EndOutside - Wind.EndAmbient) < 2.0);
-	TestTrue(TEXT("With wind: the hut is still at least 10 K warmer than the open air"), Wind.EndInside > Wind.EndOutside + 10.0);
-	TestTrue(TEXT("With wind: the hut ends the night colder than without"), Wind.EndInside < AsIs.EndInside - 1.0);
-	TestTrue(TEXT("With wind: the hut was warmer in the evening than in the morning"), Wind.PeakInside > Wind.EndInside + 1.0);
 	return true;
 }
 

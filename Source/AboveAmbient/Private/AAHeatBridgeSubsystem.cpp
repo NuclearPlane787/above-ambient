@@ -1,13 +1,16 @@
 #include "AAHeatBridgeSubsystem.h"
 
-// The only file of the game module that includes the simulation. Keep it that way: when spec 003a
-// changes the AASim API, this is the one class to update.
+// The only file of the game that includes the simulation. Keep it that way: when the sim's calls
+// change, this is the one place to update.
+#include "AASimJson.h"
 #include "AASimWorld.h"
 
+#include "AAEconomySubsystem.h"
 #include "AAGameSettings.h"
 #include "AASaveSubsystem.h"
 #include "AATimeOfDaySubsystem.h"
 #include "AboveAmbient.h"
+#include "Algo/AnyOf.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/World.h"
@@ -16,29 +19,47 @@
 #include "Misc/Compression.h"
 #include "Misc/Crc.h"
 
+// Order of this file: names and places; set-up; stepping; pieces into the sim; goods; recipes; what a
+// machine does; temperatures and rooms; what the visor is told; saving; numbers and questions of tests.
+
+// ---------------------------------------------------------------------------------------------
+// Names and places
+// ---------------------------------------------------------------------------------------------
+
 namespace
 {
-	// The sim box in chunks: 8 x 8 x 2 chunks of 16 cells. Sim cell = grid cell + SimOffset, so the
-	// box starts at sim cell (0, 0, 0) and is aligned with the chunks.
+	// The box in chunks: 8 x 8 x 2 chunks of 16 cells. Sim cell = grid cell + SimOffset, so the
+	// box starts at sim cell (0, 0, 0) and is aligned with the sim's chunks.
 	constexpr int32 BoxCellsX = 8 * FAAHeatWorld::ChunkSize;
 	constexpr int32 BoxCellsY = 8 * FAAHeatWorld::ChunkSize;
 	constexpr int32 BoxCellsZ = 2 * FAAHeatWorld::ChunkSize;
-	constexpr int32 GroundLayers = 2;  // PLACEHOLDER: metres of ground inside the box
+	constexpr int32 GroundLayers = 2;  // metres of ground inside the box
 	const FIntVector SimOffset(BoxCellsX / 2, BoxCellsY / 2, GroundLayers);
 
 	constexpr double KelvinOffset = 273.15;
 
-	/** A copy of a chunk is out of date when a cell has moved this far. The visor's palette has steps of 0.35 K. */
-	constexpr float ChunkRevisionKelvin = 0.02f;
-
 	const FName SimSectionName(TEXT("sim"));
 	constexpr int32 SimSectionOrder = 20;  // after the pieces it speaks of
-	/** A save that claims to unpack to more than this is taken as damage. The box takes about 7 MB. */
+	/** A save that claims to unpack to more than this is taken as damage. A big base takes about 1 MB. */
 	constexpr int32 MaxSavedSimBytes = 256 * 1024 * 1024;
+
+	/** A store looks full with this much in it. PLACEHOLDER: the sim's stores have no limit. */
+	constexpr double FullStoreCubicMetres = 6.0;
 
 	FAACellBox ToSim(const FAAGridBox& Grid)
 	{
 		return FAACellBox(Grid.Min + SimOffset, Grid.Max + SimOffset);
+	}
+
+	static_assert(static_cast<uint8>(EAAAxis::X) == 0 && static_cast<uint8>(EAAAxis::Y) == 1 && static_cast<uint8>(EAAAxis::Z) == 2, "FAAFaceBox::Axis is the sim's axis");
+	EAAAxis ToSim(uint8 Axis)
+	{
+		return static_cast<EAAAxis>(Axis);
+	}
+
+	FIntVector UnitOf(int32 Axis)
+	{
+		return FIntVector(Axis == 0 ? 1 : 0, Axis == 1 ? 1 : 0, Axis == 2 ? 1 : 0);
 	}
 
 	FAAGridBox Clip(const FAAGridBox& Box, const FAAGridBox& To)
@@ -48,45 +69,101 @@ namespace
 			FIntVector(FMath::Min(Box.Max.X, To.Max.X), FMath::Min(Box.Max.Y, To.Max.Y), FMath::Min(Box.Max.Z, To.Max.Z)));
 	}
 
-	// ---- STAND-IN until the sim has walls on faces, rooms and openings (second half of B3) ----
-	//
-	// Walls and roofs lie on cell faces; this sim is still given cells. So a wall goes into it as the row
-	// of cells along its inside (the side away from its normal), and a roof as the layer of cells above
-	// its underside. Where a machine stands right against the inside of a wall, its cells win.
-
-	/** Moves a rectangle of faces to the cells that stand in for it. */
-	FAAGridBox StandInCells(const FAAPiece& Piece, const FAAFaceBox& Faces)
+	template <typename FuncType>
+	void ForEachCell(const FIntVector& Min, const FIntVector& Max, FuncType&& Func)
 	{
-		// A face is named by the cell on its high side. That is a wall's inside if it faces a negative direction.
-		const FIntVector Normal = AABuild::WallNormal(Piece.Rotation);
-		return AABuild::IsWall(Piece.Type) && Normal.X + Normal.Y > 0
-			? FAAGridBox(Faces.Cells.Min - Normal, Faces.Cells.Max - Normal)
-			: Faces.Cells;
+		for (int32 Z = Min.Z; Z < Max.Z; ++Z)
+		{
+			for (int32 Y = Min.Y; Y < Max.Y; ++Y)
+			{
+				for (int32 X = Min.X; X < Max.X; ++X)
+				{
+					Func(FIntVector(X, Y, Z));
+				}
+			}
+		}
 	}
 
-	/** The cells that a piece fills in the sim. */
-	FAAGridBox StandInCells(const FAAPiece& Piece)
+	/** What each kind of machine is called in Data/machines.json. Null for a piece that is no machine. */
+	const TCHAR* BuildingName(EAAPieceType Type)
 	{
-		return AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type) ? StandInCells(Piece, AABuild::GetFaces(Piece)) : AABuild::GetCells(Piece);
+		switch (Type)
+		{
+		case EAAPieceType::Stove: return TEXT("stove");
+		case EAAPieceType::Kiln: return TEXT("kiln");
+		case EAAPieceType::Bloomery: return TEXT("shaft_furnace");
+		case EAAPieceType::Crusher: return TEXT("crusher");
+		case EAAPieceType::Press: return TEXT("press");
+		case EAAPieceType::Assembler: return TEXT("assembler");
+		default: return nullptr;
+		}
 	}
 
-	/** Those of them that are air while its door or vent is open. */
-	FAAGridBox StandInOpeningCells(const FAAPiece& Piece)
+	/** A recipe's name as the player reads it. */
+	FText RecipeText(FName Id)
 	{
-		return AABuild::HasOpening(Piece.Type) ? StandInCells(Piece, AABuild::GetOpeningFaces(Piece)) : FAAGridBox();
+		static const TMap<FName, FText> Names = {
+			{ TEXT("charcoal"), NSLOCTEXT("AboveAmbient", "Recipe_charcoal", "Charcoal") },
+			{ TEXT("bricks"), NSLOCTEXT("AboveAmbient", "Recipe_bricks", "Bricks") },
+			{ TEXT("quicklime"), NSLOCTEXT("AboveAmbient", "Recipe_quicklime", "Quicklime") },
+			{ TEXT("crushed_ore"), NSLOCTEXT("AboveAmbient", "Recipe_crushed_ore", "Crushed ore") },
+			{ TEXT("iron_bloom"), NSLOCTEXT("AboveAmbient", "Recipe_iron_bloom", "Iron bloom") },
+			{ TEXT("wrought_iron"), NSLOCTEXT("AboveAmbient", "Recipe_wrought_iron", "Iron bars") },
+			{ TEXT("iron_plate_and_rod"), NSLOCTEXT("AboveAmbient", "Recipe_iron_plate_and_rod", "Plates and rods") },
+			{ TEXT("annealed_copper"), NSLOCTEXT("AboveAmbient", "Recipe_annealed_copper", "Soft copper") },
+			{ TEXT("copper_wire"), NSLOCTEXT("AboveAmbient", "Recipe_copper_wire", "Copper wire") },
+			{ TEXT("frame"), NSLOCTEXT("AboveAmbient", "Recipe_frame", "Frame") },
+			{ TEXT("coil"), NSLOCTEXT("AboveAmbient", "Recipe_coil", "Coil") } };
+		const FText* Name = Names.Find(Id);
+		return Name ? *Name : FText::FromString(Id.ToString());
 	}
 }
+
+const TArray<FName>& UAAHeatBridgeSubsystem::GetFirstRecipes(EAAPieceType Type)
+{
+	static const TArray<FName> None;
+	static const TArray<FName> Bloomery = { TEXT("iron_bloom") };
+	static const TArray<FName> Crusher = { TEXT("crushed_ore") };
+	static const TArray<FName> Press = { TEXT("iron_plate_and_rod"), TEXT("wrought_iron"), TEXT("copper_wire") };
+	static const TArray<FName> Assembler = { TEXT("frame"), TEXT("coil") };
+	switch (Type)
+	{
+	case EAAPieceType::Bloomery: return Bloomery;
+	case EAAPieceType::Crusher: return Crusher;
+	case EAAPieceType::Press: return Press;
+	case EAAPieceType::Assembler: return Assembler;
+	default: return None;
+	}
+}
+
+FAAGridBox UAAHeatBridgeSubsystem::GetSimBox()
+{
+	return FAAGridBox(FIntVector(0, 0, 0) - SimOffset, FIntVector(BoxCellsX, BoxCellsY, BoxCellsZ) - SimOffset);
+}
+
+int32 UAAHeatBridgeSubsystem::FindMachine(int32 PieceId) const
+{
+	const int32* Machine = bReady ? MachineOfPiece.Find(PieceId) : nullptr;
+	return Machine ? *Machine : -1;
+}
+
+int32 UAAHeatBridgeSubsystem::FindStoreOf(int32 PieceId) const
+{
+	const int32* Store = bReady ? StoreOfPiece.Find(PieceId) : nullptr;
+	return Store ? *Store : -1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Set-up
+// ---------------------------------------------------------------------------------------------
 
 struct UAAHeatBridgeSubsystem::FSavedSim
 {
 	TUniquePtr<FAASimWorld> World;
-	TMap<int32, int32> Machines;  // piece, sim machine
+	TMap<int32, int32> Machines;  // piece, the sim's process machine
+	TMap<int32, int32> Stores;    // piece, the sim's store
+	TMap<int32, int32> Openings;  // piece, the sim's opening
 	double SecondsOwed = 0.0;     // the part of a step that time has gone on by since the last one
-	int32 StepsSinceOutdoorPass = 0;
-	// STAND-INS, as in the bridge.
-	TMap<int32, FAAGoods> Stores;
-	TMap<int32, TArray<FName>> Recipes;
-	TSet<int32> Off;
 };
 
 UAAHeatBridgeSubsystem::UAAHeatBridgeSubsystem() = default;
@@ -103,74 +180,24 @@ TStatId UAAHeatBridgeSubsystem::GetStatId() const
 	RETURN_QUICK_DECLARE_CYCLE_STAT(UAAHeatBridgeSubsystem, STATGROUP_Tickables);
 }
 
-FAAGridBox UAAHeatBridgeSubsystem::GetSimBox()
-{
-	return FAAGridBox(FIntVector(0, 0, 0) - SimOffset, FIntVector(BoxCellsX, BoxCellsY, BoxCellsZ) - SimOffset);
-}
-
-double UAAHeatBridgeSubsystem::GetStepSeconds() const
-{
-	return 1.0 / FMath::Clamp(static_cast<double>(UAAGameSettings::Get().SimHz), 1.0, 1000.0);
-}
-
 void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 	UAATimeOfDaySubsystem* Clock = Collection.InitializeDependency<UAATimeOfDaySubsystem>();
 	UAABuildSubsystem* Build = Collection.InitializeDependency<UAABuildSubsystem>();
 
-	bReady = false;
 	Accumulator = 0.0;
 	Stats = FAAHeatBridgeStats();
 	TotalStepMs = 0.0;
 	MachineOfPiece.Reset();
+	StoreOfPiece.Reset();
+	OpeningOfPiece.Reset();
 	ChunkWatches.Reset();
-	bOutdoorAir = UAAGameSettings::Get().bOutdoorAirFollowsAmbient;
-	bOutdoorBoxesDirty = true;
-	StepsSinceOutdoorPass = 0;
-	SkyFloor.Init(static_cast<int8>(GroundTopZ), BoxCellsX * BoxCellsY);
-	OutdoorBoxes.Reset();
-	Openings.Reset();
-	Sim = MakeUnique<FAASimWorld>();
-
-	FAAMaterialTable Table;
-	FString Error;
-	if (!Table.LoadDefault(Error))
+	bReady = SetUpSim(Clock ? Clock->GetAmbientKelvin() : UAATimeOfDaySubsystem::AmbientCelsiusAt(UAAGameSettings::Get().StartHour) + KelvinOffset);
+	if (!bReady)
 	{
-		UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: Data/materials.json did not load (%s). The heat sim is off."), *Error);
 		return;
 	}
-	// PLACEHOLDER materials, by their names in Data/materials.json (Config/DefaultGame.ini).
-	const UAAGameSettings& Settings = UAAGameSettings::Get();
-	AirMaterial = Table.Find(TEXT("air"));
-	GroundMaterial = Table.Find(*Settings.GroundSimMaterial);
-	FoundationMaterial = Table.Find(*Settings.FoundationSimMaterial);
-	RoofMaterial = Table.Find(*Settings.RoofSimMaterial);
-	WallMaterial = Table.Find(*Settings.WallSimMaterial);
-	MachineMaterial = Table.Find(*Settings.MachineSimMaterial);
-	if (AirMaterial != 0 || GroundMaterial < 0 || FoundationMaterial < 0 || RoofMaterial < 0 || WallMaterial < 0 || MachineMaterial < 0)
-	{
-		UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: Data/materials.json lacks a material the bridge needs (air first, then '%s', '%s', '%s', '%s', '%s'). The heat sim is off."),
-			*Settings.GroundSimMaterial, *Settings.FoundationSimMaterial, *Settings.RoofSimMaterial, *Settings.WallSimMaterial, *Settings.MachineSimMaterial);
-		return;
-	}
-
-	FAAHeatParams Params;
-	Params.CellSize = 1.0f;
-	Params.AmbientTemperature = static_cast<float>(Clock ? Clock->GetAmbientKelvin() : UAATimeOfDaySubsystem::AmbientCelsiusAt(UAAGameSettings::Get().StartHour) + KelvinOffset);
-
-	Sim->Reset();
-	if (!Sim->Heat.Init(Table, Params))
-	{
-		UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: the heat world refused its settings. The heat sim is off."));
-		return;
-	}
-
-	// The whole box exists from the start: air at ambient above the ground, ground below.
-	const FAAGridBox Box = GetSimBox();
-	Sim->Heat.EnsureChunks(ToSim(Box));
-	Sim->Heat.SetMaterial(ToSim(FAAGridBox(Box.Min, FIntVector(Box.Max.X, Box.Max.Y, GroundTopZ))), GroundMaterial);
-	bReady = true;
 	if (Clock)
 	{
 		Clock->SetDrivenBySim(true);
@@ -226,6 +253,126 @@ void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 }
 
+bool UAAHeatBridgeSubsystem::SetUpSim(double OutdoorKelvin)
+{
+	const UAAGameSettings& Settings = UAAGameSettings::Get();
+	FString Why;
+	auto Refuse = [&Why](const TCHAR* What)
+	{
+		UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: %s (%s). The heat sim is off."), What, *Why);
+		return false;
+	};
+
+	// The sim's heat runs on the game's clock: a day must take as long for both.
+	double TimeScale = 0.0;
+	if (!AASim::LoadTimeScale(TimeScale, Why))
+	{
+		return Refuse(TEXT("Data/scale.json did not load"));
+	}
+	if (!FMath::IsNearlyEqual(static_cast<double>(Settings.DayLengthMinutes) * TimeScale, 24.0 * 60.0, 1.0e-6))
+	{
+		UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: a day takes %g minutes and heat runs %g times faster than in the real world. Their product must be 1440: everything warms and cools at a wrong speed."),
+			Settings.DayLengthMinutes, TimeScale);
+	}
+
+	FAAMaterialTable Materials;
+	FAAWallTable Walls;
+	FAAComponentTable Components;
+	FAAItemTable Items;
+	FAABuildingTable Buildings;
+	FAARecipeTable Recipes;
+	if (!Materials.LoadDefault(Why))
+	{
+		return Refuse(TEXT("Data/materials.json did not load"));
+	}
+	if (!Walls.LoadDefault(Why))
+	{
+		return Refuse(TEXT("Data/walls.json did not load"));
+	}
+	if (!Components.LoadDefault(Why) || !Items.LoadDefault(Components, Why))
+	{
+		return Refuse(TEXT("Data/components.json or Data/items.json did not load"));
+	}
+	if (!Buildings.LoadDefault(Why) || !Recipes.LoadDefault(Components, Items, Buildings, Why))
+	{
+		return Refuse(TEXT("Data/machines.json or Data/recipes.json did not load"));
+	}
+	NumDataMaterials = Materials.Num();
+	TimberWall = Walls.Find(*Settings.TimberWallType);
+	BrickWall = Walls.Find(*Settings.BrickWallType);
+	if (TimberWall < 0 || BrickWall < 0)
+	{
+		Why = Settings.TimberWallType + TEXT(", ") + Settings.BrickWallType;
+		return Refuse(TEXT("Data/walls.json lacks a kind of wall"));
+	}
+
+	// Only what is built is simulated: the air of rooms, foundations, walls and machines.
+	FAAHeatParams Params;
+	Params.CellSize = 1.0f;
+	Params.bRooms = true;
+	Params.AmbientTemperature = static_cast<float>(OutdoorKelvin);
+	Params.DeepGroundTemperature = static_cast<float>(Settings.DeepGroundCelsius + KelvinOffset);
+	Sim = MakeUnique<FAASimWorld>();
+	if (!Sim->Heat.Init(Materials, Params) || !Sim->Heat.SetWallTypes(Walls) || !Sim->Processes.Init(Components, Items, Buildings, Recipes))
+	{
+		Why = TEXT("its numbers");
+		return Refuse(TEXT("the sim refused its settings"));
+	}
+	LearnNames();
+	if (BuildingOfType.Num() != 6)
+	{
+		Why = TEXT("stove, kiln, shaft_furnace, crusher, press, assembler");
+		return Refuse(TEXT("Data/machines.json lacks a kind of machine"));
+	}
+	return true;
+}
+
+void UAAHeatBridgeSubsystem::LearnNames()
+{
+	const FAAItemTable& Items = Sim->Processes.GetItems();
+	const FAABuildingTable& Buildings = Sim->Processes.GetBuildings();
+	const FAARecipeTable& Recipes = Sim->Processes.GetRecipes();
+	ItemNames.Reset();
+	RecipeNames.Reset();
+	BuildingOfType.Reset();
+	RecipesOfType.Reset();
+	for (int32 Item = 0; Item < Items.Num(); ++Item)
+	{
+		ItemNames.Add(*Items[Item].Name);
+	}
+	for (int32 Recipe = 0; Recipe < Recipes.Num(); ++Recipe)
+	{
+		RecipeNames.Add(*Recipes[Recipe].Name);
+	}
+	for (int32 Index = 0; Index < static_cast<int32>(EAAPieceType::Count); ++Index)
+	{
+		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
+		const TCHAR* Name = BuildingName(Type);
+		const int32 Building = Name ? Buildings.Find(Name) : -1;
+		if (Building < 0)
+		{
+			continue;
+		}
+		BuildingOfType.Add(Type, Building);
+		TArray<FAARecipeView>& Views = RecipesOfType.Add(Type);
+		for (const int32 Recipe : Recipes.FindByBuilding(Building))
+		{
+			FAARecipeView& View = Views.AddDefaulted_GetRef();
+			View.Id = RecipeNames[Recipe];
+			View.Name = RecipeText(View.Id);
+			for (const FAARecipeInput& Input : Recipes[Recipe].Inputs)
+			{
+				View.In.Add(ItemNames[Input.Item], Input.Amount);
+			}
+			for (const FAARecipeOutput& Output : Recipes[Recipe].Outputs)
+			{
+				View.Out.Add(ItemNames[Output.Item], Output.Amount);
+			}
+			View.BatchSeconds = Recipes[Recipe].BatchSeconds;
+		}
+	}
+}
+
 void UAAHeatBridgeSubsystem::Deinitialize()
 {
 	if (UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr)
@@ -243,6 +390,15 @@ void UAAHeatBridgeSubsystem::Deinitialize()
 	bReady = false;
 	Sim.Reset();
 	Super::Deinitialize();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stepping
+// ---------------------------------------------------------------------------------------------
+
+double UAAHeatBridgeSubsystem::GetStepSeconds() const
+{
+	return 1.0 / FMath::Clamp(static_cast<double>(UAAGameSettings::Get().SimHz), 1.0, 1000.0);
 }
 
 void UAAHeatBridgeSubsystem::Tick(float DeltaTime)
@@ -294,7 +450,7 @@ void UAAHeatBridgeSubsystem::StepOnce(double Dt, bool bAdvanceClock)
 {
 	const double Start = FPlatformTime::Seconds();
 
-	// The clock counts the sim's steps. The ambient temperature follows it, and goes to the sim before every step.
+	// The clock counts the sim's steps. The outdoor temperature follows it, and goes to the sim before every step.
 	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
 	{
 		if (bAdvanceClock)
@@ -303,8 +459,6 @@ void UAAHeatBridgeSubsystem::StepOnce(double Dt, bool bAdvanceClock)
 		}
 		Sim->Heat.SetAmbientTemperature(static_cast<float>(Clock->GetAmbientKelvin()));
 	}
-	MixOpenings();
-	ApplyOutdoorAir();
 	Sim->Step(static_cast<float>(Dt));
 	++StateNumber;
 
@@ -338,275 +492,9 @@ int32 UAAHeatBridgeSubsystem::AdvanceSim(double SimSeconds, bool bAdvanceClock, 
 	return Taken;
 }
 
-void UAAHeatBridgeSubsystem::MixOpenings()
-{
-	// PLACEHOLDER for air moving through an open doorway.
-	//
-	// The sim on main has no airflow: heat only conducts from cell to cell and rises. Still air in
-	// an open doorway then insulates better than the wall around it, and a door makes almost no
-	// difference (measured: 0.05 K after ten sim minutes; see the report). Until rooms and openings
-	// arrive with spec 003a, each open doorway gets a draught: every step the air in the doorway and
-	// the air within 3 m on either side of it move part of the way to their common temperature. Heat
-	// is moved, never made: what one side gives up, the other receives.
-	const double Fraction = FMath::Clamp(static_cast<double>(UAAGameSettings::Get().OpeningMixPerStep), 0.0, 1.0);
-	if (Fraction <= 0.0 || Openings.Num() == 0)
-	{
-		return;
-	}
-	const FAAGridBox SimBox = GetSimBox();
-
-	struct FGroup
-	{
-		TArray<FIntVector, TInlineAllocator<32>> Cells;  // sim cells that are air
-		double Mean = 0.0;                                // kelvin
-	};
-	auto Gather = [this, &SimBox](const FAAGridBox& GridBox, FGroup& Group)
-	{
-		const FAAGridBox Box = Clip(GridBox, SimBox);
-		double Sum = 0.0;
-		for (int32 Z = Box.Min.Z; Z < Box.Max.Z; ++Z)
-		{
-			for (int32 Y = Box.Min.Y; Y < Box.Max.Y; ++Y)
-			{
-				for (int32 X = Box.Min.X; X < Box.Max.X; ++X)
-				{
-					const FIntVector Cell = FIntVector(X, Y, Z) + SimOffset;
-					if (Sim->Heat.GetMaterial(Cell) == AirMaterial)
-					{
-						Group.Cells.Add(Cell);
-						Sum += Sim->Heat.GetTemperature(Cell);
-					}
-				}
-			}
-		}
-		Group.Mean = Group.Cells.Num() > 0 ? Sum / Group.Cells.Num() : 0.0;
-	};
-	// Moves two groups of air cells towards their common temperature. Every cell of a group shifts by
-	// the same amount, so the pattern inside a group is kept.
-	auto Mix = [this, Fraction](FGroup& A, FGroup& B)
-	{
-		const int32 NumA = A.Cells.Num();
-		const int32 NumB = B.Cells.Num();
-		if (NumA == 0 || NumB == 0 || FMath::Abs(A.Mean - B.Mean) < 1.0e-4)
-		{
-			return;
-		}
-		const double Capacity = Sim->Heat.GetHeatCapacity(FAACellBox(A.Cells[0], A.Cells[0] + FIntVector(1, 1, 1)));  // one air cell
-		const double Common = (A.Mean * NumA + B.Mean * NumB) / (NumA + NumB);
-		const double JoulesPerCellA = Capacity * Fraction * (Common - A.Mean);
-		double TakenByA = 0.0;
-		for (const FIntVector& Cell : A.Cells)
-		{
-			TakenByA += Sim->Heat.AddHeat(FAACellBox(Cell, Cell + FIntVector(1, 1, 1)), JoulesPerCellA);
-		}
-		const double JoulesPerCellB = -TakenByA / NumB;
-		for (const FIntVector& Cell : B.Cells)
-		{
-			Sim->Heat.AddHeat(FAACellBox(Cell, Cell + FIntVector(1, 1, 1)), JoulesPerCellB);
-		}
-		A.Mean += Fraction * (Common - A.Mean);
-		B.Mean += Fraction * (Common - B.Mean);
-	};
-
-	constexpr int32 Reach = 3;  // metres of air on each side that the draught stirs
-	for (const FOpening& Opening : Openings)
-	{
-		// The doorway, widened by one cell to each side along the wall and one cell up, pushed 1 to
-		// Reach cells out of the wall's plane on each side. (The vent of a roof: pushed up and down.)
-		const FIntVector Along(FMath::Abs(Opening.Normal.Y), FMath::Abs(Opening.Normal.X), 0);
-		const FAAGridBox Wide(Opening.Cells.Min - Along, Opening.Cells.Max + Along + FIntVector(0, 0, Opening.Normal.Z != 0 ? 0 : 1));
-		auto Pushed = [&Wide](const FIntVector& Direction)
-		{
-			const FIntVector Near = Direction;
-			const FIntVector Far = Direction * Reach;
-			return FAAGridBox(
-				FIntVector(Wide.Min.X + FMath::Min(Near.X, Far.X), Wide.Min.Y + FMath::Min(Near.Y, Far.Y), Wide.Min.Z + FMath::Min(Near.Z, Far.Z)),
-				FIntVector(Wide.Max.X + FMath::Max(Near.X, Far.X), Wide.Max.Y + FMath::Max(Near.Y, Far.Y), Wide.Max.Z + FMath::Max(Near.Z, Far.Z)));
-		};
-		FGroup Inside;
-		FGroup Doorway;
-		FGroup Outside;
-		Gather(Pushed(FIntVector(0, 0, 0) - Opening.Normal), Inside);
-		Gather(Opening.Cells, Doorway);
-		Gather(Pushed(Opening.Normal), Outside);
-		Mix(Inside, Doorway);
-		Mix(Doorway, Outside);
-	}
-}
-
-void UAAHeatBridgeSubsystem::RefreshCells(const FAAGridBox& GridBox)
-{
-	const FAAGridBox Box = Clip(GridBox, GetSimBox());
-	if (!bReady || Box.IsEmpty())
-	{
-		return;
-	}
-
-	// What the cells are with nothing built: ground below z = 0, air above.
-	const FAAGridBox Below = Clip(Box, FAAGridBox(FIntVector(MIN_int32, MIN_int32, MIN_int32), FIntVector(MAX_int32, MAX_int32, GroundTopZ)));
-	const FAAGridBox Above = Clip(Box, FAAGridBox(FIntVector(MIN_int32, MIN_int32, GroundTopZ), FIntVector(MAX_int32, MAX_int32, MAX_int32)));
-	if (!Below.IsEmpty())
-	{
-		Sim->Heat.SetMaterial(ToSim(Below), GroundMaterial);
-	}
-	if (!Above.IsEmpty())
-	{
-		Sim->Heat.SetMaterial(ToSim(Above), AirMaterial);
-	}
-
-	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	if (Build == nullptr)
-	{
-		UpdateSkyFloor(Box);
-		return;
-	}
-	// Then every piece that touches the box, in a fixed order: slabs, walls, open doorways and vents,
-	// machines. Only cells of this box are written: pieces may claim the same cell here (a wall along a
-	// machine), and outside the box nobody would put the right one back.
-	for (int32 Pass = 0; Pass < 4; ++Pass)
-	{
-		for (const FAAPiece& Piece : Build->GetPieces())
-		{
-			const FAAGridBox Cells = Clip(StandInCells(Piece), Box);
-			if (Cells.IsEmpty())
-			{
-				continue;
-			}
-			if (Pass == 0 && Piece.Type == EAAPieceType::Foundation)
-			{
-				Sim->Heat.SetMaterial(ToSim(Cells), FoundationMaterial);
-			}
-			else if (Pass == 0 && AABuild::IsRoof(Piece.Type))
-			{
-				Sim->Heat.SetMaterial(ToSim(Cells), RoofMaterial);
-			}
-			else if (Pass == 1 && AABuild::IsWall(Piece.Type))
-			{
-				Sim->Heat.SetMaterial(ToSim(Cells), WallMaterial);
-			}
-			else if (Pass == 2 && Piece.bDoorOpen)
-			{
-				const FAAGridBox Opening = Clip(StandInOpeningCells(Piece), Box);
-				if (!Opening.IsEmpty())
-				{
-					Sim->Heat.SetMaterial(ToSim(Opening), AirMaterial);
-				}
-			}
-			else if (Pass == 3 && AABuild::IsMachine(Piece.Type))
-			{
-				Sim->Heat.SetMaterial(ToSim(Cells), MachineMaterial);
-			}
-		}
-	}
-	UpdateSkyFloor(Box);
-}
-
-int32 UAAHeatBridgeSubsystem::GetSkyFloor(int32 GridX, int32 GridY) const
-{
-	const int32 X = GridX + SimOffset.X;
-	const int32 Y = GridY + SimOffset.Y;
-	if (X < 0 || X >= BoxCellsX || Y < 0 || Y >= BoxCellsY || !SkyFloor.IsValidIndex(Y * BoxCellsX + X))
-	{
-		return GroundTopZ;
-	}
-	return SkyFloor[Y * BoxCellsX + X];
-}
-
-void UAAHeatBridgeSubsystem::UpdateSkyFloor(const FAAGridBox& GridBox)
-{
-	// For every column of the box: go down from the top of the sim box until something is not air.
-	const FAAGridBox SimBox = GetSimBox();
-	const FAAGridBox Box = Clip(GridBox, SimBox);
-	if (!bReady || Box.IsEmpty() || SkyFloor.Num() != BoxCellsX * BoxCellsY)
-	{
-		return;
-	}
-	for (int32 Y = Box.Min.Y; Y < Box.Max.Y; ++Y)
-	{
-		for (int32 X = Box.Min.X; X < Box.Max.X; ++X)
-		{
-			int32 Floor = SimBox.Max.Z;
-			while (Floor > SimBox.Min.Z && Sim->Heat.GetMaterial(FIntVector(X, Y, Floor - 1) + SimOffset) == AirMaterial)
-			{
-				--Floor;
-			}
-			int8& Stored = SkyFloor[(Y + SimOffset.Y) * BoxCellsX + (X + SimOffset.X)];
-			if (Stored != Floor)
-			{
-				Stored = static_cast<int8>(Floor);
-				bOutdoorBoxesDirty = true;
-			}
-		}
-	}
-}
-
-void UAAHeatBridgeSubsystem::ApplyOutdoorAir()
-{
-	// STAND-IN for wind, off by default. See SetOutdoorAirFollowsAmbient.
-	if (!bOutdoorAir)
-	{
-		StepsSinceOutdoorPass = 0;
-		return;
-	}
-	if (++StepsSinceOutdoorPass < FMath::Max(1, UAAGameSettings::Get().OutdoorAirEverySteps))
-	{
-		return;
-	}
-	StepsSinceOutdoorPass = 0;
-
-	const FAAGridBox SimBox = GetSimBox();
-	if (bOutdoorBoxesDirty)
-	{
-		// The open air as few boxes: everything above the highest thing built, as one box, and
-		// below that one box per run of columns with the same sky floor.
-		bOutdoorBoxesDirty = false;
-		OutdoorBoxes.Reset();
-		int32 Highest = GroundTopZ;
-		for (const int8 Floor : SkyFloor)
-		{
-			Highest = FMath::Max(Highest, static_cast<int32>(Floor));
-		}
-		if (Highest < SimBox.Max.Z)
-		{
-			OutdoorBoxes.Add(FAAGridBox(FIntVector(SimBox.Min.X, SimBox.Min.Y, Highest), SimBox.Max));
-		}
-		for (int32 Y = 0; Y < BoxCellsY; ++Y)
-		{
-			int32 RunStart = 0;
-			for (int32 X = 1; X <= BoxCellsX; ++X)
-			{
-				const int32 RunFloor = SkyFloor[Y * BoxCellsX + RunStart];
-				if (X == BoxCellsX || SkyFloor[Y * BoxCellsX + X] != RunFloor)
-				{
-					if (RunFloor < Highest)
-					{
-						OutdoorBoxes.Add(FAAGridBox(
-							FIntVector(RunStart - SimOffset.X, Y - SimOffset.Y, RunFloor),
-							FIntVector(X - SimOffset.X, Y - SimOffset.Y + 1, Highest)));
-					}
-					RunStart = X;
-				}
-			}
-		}
-	}
-
-	const float AmbientKelvin = Sim->Heat.GetParams().AmbientTemperature;
-	for (const FAAGridBox& Box : OutdoorBoxes)
-	{
-		Sim->Heat.SetTemperature(ToSim(Box), AmbientKelvin);
-	}
-}
-
-void UAAHeatBridgeSubsystem::AddOpening(const FAAPiece& Piece)
-{
-	FOpening Opening;
-	Opening.PieceId = Piece.Id;
-	Opening.Cells = StandInOpeningCells(Piece);
-	Opening.Normal = AABuild::IsRoof(Piece.Type) ? FIntVector(0, 0, 1) : AABuild::WallNormal(Piece.Rotation);
-	Openings.Add(Opening);
-	// Always in the same order, whatever was opened first: a loaded game must go on as the saved one would have.
-	Openings.Sort([](const FOpening& A, const FOpening& B) { return A.PieceId < B.PieceId; });
-}
+// ---------------------------------------------------------------------------------------------
+// Pieces into the sim
+// ---------------------------------------------------------------------------------------------
 
 void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change)
 {
@@ -616,91 +504,587 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 		return;  // the sim of a saved game knows the pieces that come with it
 	}
 	++StateNumber;
-	const FAAGridBox Cells = Clip(StandInCells(Piece), GetSimBox());
-	const UAAGameSettings& Settings = UAAGameSettings::Get();
-
-	auto DropOpening = [this](int32 PieceId)
+	if (Change == EAAPieceChange::DoorToggled)
 	{
-		Openings.RemoveAll([PieceId](const FOpening& Opening) { return Opening.PieceId == PieceId; });
-	};
-
-	switch (Change)
-	{
-	case EAAPieceChange::Added:
-	{
-		// New material arrives cold: at the ambient temperature. A foundation replaces ground and
-		// keeps the ground's temperature. A wall along a machine leaves the machine's cells alone.
-		if (AABuild::IsMachine(Piece.Type) && !Cells.IsEmpty())
+		// The room stays the same room: a door closes it whether it is open or shut.
+		if (const int32* Opening = OpeningOfPiece.Find(Piece.Id))
 		{
-			Sim->Heat.SetTemperature(ToSim(Cells), Sim->Heat.GetParams().AmbientTemperature);
+			Sim->Heat.SetOpeningOpen(*Opening, Piece.bDoorOpen);
 		}
-		else if (AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type))
+		return;
+	}
+
+	// No temperature and no room is asked for in here: several calls to the sim count as one change
+	// only until somebody asks, and a room that has half its walls loses its warm air.
+	++BuildNumber;
+	const bool bAdded = Change == EAAPieceChange::Added;
+	bool bDone = true;
+	if (Piece.Type == EAAPieceType::Foundation)
+	{
+		const FAACellBox Cells = ToSim(AABuild::GetCells(Piece));
+		bDone = (bAdded ? Sim->Heat.AddFoundation(Cells) : Sim->Heat.RemoveFoundation(Cells)) == Cells.NumCells();
+	}
+	else if (AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type))
+	{
+		bDone = bAdded ? AddWalls(Piece) : RemoveWalls(Piece);
+	}
+	else if (AABuild::IsMachine(Piece.Type))
+	{
+		bDone = bAdded ? AddMachine(Piece) : RemoveMachine(Piece);
+	}
+	else if (Piece.Type == EAAPieceType::Store)
+	{
+		bDone = bAdded ? AddStore(Piece) : RemoveStore(Piece);
+	}
+	if (!bDone)
+	{
+		// UAABuildSubsystem::CanPlace should have refused it first.
+		UE_LOG(LogAboveAmbient, Error, TEXT("Heat bridge: the sim refused to %s piece %d (%s)"), bAdded ? TEXT("add") : TEXT("remove"), Piece.Id, AABuild::TypeName(Piece.Type));
+	}
+}
+
+bool UAAHeatBridgeSubsystem::AddWalls(const FAAPiece& Piece)
+{
+	const int32 Type = Piece.Type == EAAPieceType::BrickWall ? BrickWall : TimberWall;
+	TArray<FAAFaceBox> Closed;
+	AABuild::GetClosedFaces(Piece, Closed);
+	bool bDone = Closed.Num() > 0;
+	for (const FAAFaceBox& Faces : Closed)
+	{
+		bDone &= Sim->Heat.SetWalls(ToSim(Faces.Cells), ToSim(Faces.Axis), Type) == Faces.Num();
+	}
+	if (AABuild::HasOpening(Piece.Type))
+	{
+		// The door, the flap or the lid is a wall of its own, of timber.
+		const FAAFaceBox Hole = AABuild::GetOpeningFaces(Piece);
+		const int32 Opening = Sim->Heat.AddOpening(FAAOpening::OnFaces(ToSim(Hole.Cells), ToSim(Hole.Axis), TimberWall, Piece.bDoorOpen));
+		bDone &= Opening >= 0;
+		if (Opening >= 0)
 		{
-			for (int32 Z = Cells.Min.Z; Z < Cells.Max.Z; ++Z)
+			OpeningOfPiece.Add(Piece.Id, Opening);
+		}
+	}
+	return bDone;
+}
+
+bool UAAHeatBridgeSubsystem::RemoveWalls(const FAAPiece& Piece)
+{
+	const FAAFaceBox Faces = AABuild::GetFaces(Piece);
+	int32 Expected = Faces.Num();
+	int32 Opening = -1;
+	if (OpeningOfPiece.RemoveAndCopyValue(Piece.Id, Opening))
+	{
+		// First: ClearWalls leaves the faces of an opening alone.
+		Sim->Heat.RemoveOpening(Opening);
+		Expected -= AABuild::GetOpeningFaces(Piece).Num();
+	}
+	return Sim->Heat.ClearWalls(ToSim(Faces.Cells), ToSim(Faces.Axis)) == Expected;
+}
+
+bool UAAHeatBridgeSubsystem::AddMachine(const FAAPiece& Piece)
+{
+	FAAProcessSystem& Processes = Sim->Processes;
+	const int32* Building = BuildingOfType.Find(Piece.Type);
+	const int32 Machine = Building ? Processes.AddMachine(Sim->Heat, *Building, ToSim(AABuild::GetCells(Piece))) : -1;
+	if (Machine < 0)
+	{
+		return false;
+	}
+	MachineOfPiece.Add(Piece.Id, Machine);
+	if (Piece.Type == EAAPieceType::Stove)
+	{
+		Processes.SetMachineOn(Sim->Heat, Machine, false);  // it waits to be lit
+	}
+	LinkMachine(Piece);
+	return SetRecipes(Piece.Id, GetFirstRecipes(Piece.Type));
+}
+
+bool UAAHeatBridgeSubsystem::AddStore(const FAAPiece& Piece)
+{
+	const int32 Store = Sim->Processes.AddStore();
+	if (Store < 0)
+	{
+		return false;
+	}
+	StoreOfPiece.Add(Piece.Id, Store);
+	LinkMachines();
+	return true;
+}
+
+void UAAHeatBridgeSubsystem::LinkMachine(const FAAPiece& Piece)
+{
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	const int32 Machine = FindMachine(Piece.Id);
+	if (Machine < 0 || Build == nullptr)
+	{
+		return;
+	}
+	int32 Store = -1;
+	for (const int32 Near : AABuild::StoresWithin(Build->GetPieces(), AABuild::GetFootprintMiddle(Piece), UAAEconomySubsystem::StoreReachMetres))
+	{
+		if (const int32 Found = FindStoreOf(Near); Found >= 0)
+		{
+			Store = Found;
+			break;
+		}
+	}
+	// Only if it really changes: linking pours the machine's firebox and buffers into the store.
+	if (Sim->Processes.GetMachine(Machine).Store != Store)
+	{
+		Sim->Processes.LinkStore(Machine, Store);
+	}
+}
+
+void UAAHeatBridgeSubsystem::LinkMachines()
+{
+	if (const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr)
+	{
+		for (const FAAPiece& Piece : Build->GetPieces())
+		{
+			if (AABuild::IsMachine(Piece.Type))
 			{
-				for (int32 Y = Cells.Min.Y; Y < Cells.Max.Y; ++Y)
+				LinkMachine(Piece);
+			}
+		}
+	}
+}
+
+namespace
+{
+	/**
+	 * Puts lots away that a removed machine or store leaves behind: into this store, or else into the one
+	 * that stands nearest, however far. Only if there is none at all they are lost, with a warning.
+	 */
+	void PutAway(FAAProcessSystem& Processes, TArray<FAALot>& Lots, int32 Store, const UAABuildSubsystem* Build, const TMap<int32, int32>& StoreOfPiece, const FAAPiece& From)
+	{
+		if (!Processes.IsStore(Store) && Build)
+		{
+			for (const int32 Near : AABuild::StoresWithin(Build->GetPieces(), AABuild::GetFootprintMiddle(From), TNumericLimits<float>::Max(), From.Id))
+			{
+				if (const int32* Found = StoreOfPiece.Find(Near))
 				{
-					for (int32 X = Cells.Min.X; X < Cells.Max.X; ++X)
-					{
-						const FIntVector Cell = FIntVector(X, Y, Z) + SimOffset;
-						if (Sim->Heat.GetMaterial(Cell) != MachineMaterial)
-						{
-							Sim->Heat.SetTemperature(FAACellBox(Cell, Cell + FIntVector(1, 1, 1)), Sim->Heat.GetParams().AmbientTemperature);
-						}
-					}
+					Store = *Found;
+					break;
 				}
 			}
 		}
-		RefreshCells(Cells);
-		if (AABuild::IsMachine(Piece.Type) && !Cells.IsEmpty())
+		double LostKg = 0.0;
+		for (FAALot& Lot : Lots)
 		{
-			// PLACEHOLDER powers and limits (Config/DefaultGame.ini).
-			const float Watts = Piece.Type == EAAPieceType::Stove ? Settings.StoveWatts : Settings.BloomeryWatts;
-			const int32 Machine = Sim->Heat.AddMachine(ToSim(Cells), Watts,
-				Settings.MachineWarnCelsius + static_cast<float>(KelvinOffset),
-				Settings.MachineTripCelsius + static_cast<float>(KelvinOffset),
-				Settings.MachineResetCelsius + static_cast<float>(KelvinOffset),
-				MachineMaterial);
-			if (Machine >= 0)
+			if (Lot.Quantity > 0.0)
 			{
-				MachineOfPiece.Add(Piece.Id, Machine);
-			}
-			else
-			{
-				UE_LOG(LogAboveAmbient, Warning, TEXT("Heat bridge: the sim refused the machine of piece %d"), Piece.Id);
+				Processes.Put(Store, Lot);
+				LostKg += Processes.GetItems().MassOf(Lot);  // what the store did not take is still in the lot
 			}
 		}
-		if (AABuild::HasOpening(Piece.Type) && Piece.bDoorOpen)
+		if (LostKg > 0.0)
 		{
-			AddOpening(Piece);
+			UE_LOG(LogAboveAmbient, Warning, TEXT("Heat bridge: %.1f kg of goods in piece %d are gone with it: there is no store"), LostKg, From.Id);
 		}
-		break;
-	}
-
-	case EAAPieceChange::Removed:
-		if (const int32* Machine = MachineOfPiece.Find(Piece.Id))
-		{
-			// The sim has no call to remove a machine: it is switched off and left behind.
-			Sim->Heat.SetMachineEnabled(*Machine, false);
-			MachineOfPiece.Remove(Piece.Id);
-		}
-		StandInStores.Remove(Piece.Id);
-		StandInRecipes.Remove(Piece.Id);
-		StandInOff.Remove(Piece.Id);
-		DropOpening(Piece.Id);
-		RefreshCells(Cells);
-		break;
-
-	case EAAPieceChange::DoorToggled:
-		DropOpening(Piece.Id);
-		if (Piece.bDoorOpen)
-		{
-			AddOpening(Piece);
-		}
-		RefreshCells(StandInOpeningCells(Piece));
-		break;
 	}
 }
+
+bool UAAHeatBridgeSubsystem::RemoveMachine(const FAAPiece& Piece)
+{
+	int32 Machine = -1;
+	if (!MachineOfPiece.RemoveAndCopyValue(Piece.Id, Machine))
+	{
+		return false;
+	}
+	const int32 Store = Sim->Processes.GetMachine(Machine).Store;
+	TArray<FAALot> Lots;
+	const bool bRemoved = Sim->Processes.RemoveMachine(Sim->Heat, Machine, Lots);
+	PutAway(Sim->Processes, Lots, Store, GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr, StoreOfPiece, Piece);
+	return bRemoved;
+}
+
+bool UAAHeatBridgeSubsystem::RemoveStore(const FAAPiece& Piece)
+{
+	int32 Store = -1;
+	if (!StoreOfPiece.RemoveAndCopyValue(Piece.Id, Store))
+	{
+		return false;
+	}
+	// The economy moves the goods to another store first. What is still in it here is what a tool or a test left.
+	TArray<FAALot> Lots;
+	const bool bRemoved = Sim->Processes.RemoveStore(Store, Lots);
+	LinkMachines();
+	PutAway(Sim->Processes, Lots, -1, GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr, StoreOfPiece, Piece);
+	return bRemoved;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Goods
+// ---------------------------------------------------------------------------------------------
+
+bool UAAHeatBridgeSubsystem::GetStoreGoods(int32 StorePieceId, FAAGoods& Out) const
+{
+	Out = FAAGoods();
+	const int32 Store = FindStoreOf(StorePieceId);
+	if (Store < 0)
+	{
+		return false;
+	}
+	for (const FAALot& Lot : Sim->Processes.GetStore(Store).Lots)
+	{
+		Out.Add(ItemNames[Lot.Item], Lot.Quantity);
+	}
+	return true;
+}
+
+double UAAHeatBridgeSubsystem::CountGoods(int32 StorePieceId, FName Item) const
+{
+	const int32 Store = FindStoreOf(StorePieceId);
+	const int32 Index = Store >= 0 ? ItemNames.Find(Item) : INDEX_NONE;
+	return Index != INDEX_NONE ? Sim->Processes.Count(Store, Index) : 0.0;
+}
+
+namespace
+{
+	/** The lines of a list as places in the sim's item table. False if one is unknown or its number makes no sense. */
+	bool FindItems(const FAAGoods& Goods, const TArray<FName>& ItemNames, TArray<int32>& Out)
+	{
+		for (const FAAGoodsLine& Line : Goods.Lines)
+		{
+			const int32 Item = ItemNames.Find(Line.Item);
+			if (Item == INDEX_NONE || !(Line.Quantity > 0.0) || !(Line.Quantity <= AALimits::MaxLotQuantity))
+			{
+				return false;
+			}
+			Out.Add(Item);
+		}
+		return true;
+	}
+}
+
+bool UAAHeatBridgeSubsystem::PutGoods(int32 StorePieceId, const FAAGoods& Goods)
+{
+	const int32 Store = FindStoreOf(StorePieceId);
+	TArray<int32> Items;
+	if (Store < 0 || !FindItems(Goods, ItemNames, Items))
+	{
+		return false;
+	}
+	for (int32 Line = 0; Line < Items.Num(); ++Line)
+	{
+		FAALot Lot = Sim->Processes.GetItems().MakeLot(Items[Line], Goods.Lines[Line].Quantity, Sim->Heat.GetParams().AmbientTemperature);
+		Sim->Processes.Put(Store, Lot);
+	}
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::TakeGoods(int32 StorePieceId, const FAAGoods& Goods)
+{
+	const int32 Store = FindStoreOf(StorePieceId);
+	TArray<int32> Items;
+	if (Store < 0 || !FindItems(Goods, ItemNames, Items))
+	{
+		return false;
+	}
+	for (int32 Line = 0; Line < Items.Num(); ++Line)
+	{
+		// To within the game's tolerance: two rods may be 1.9999999, and a price of two is paid with them.
+		if (Sim->Processes.Count(Store, Items[Line]) < Goods.Lines[Line].Quantity - AAGoods::Tolerance)
+		{
+			return false;
+		}
+	}
+	for (int32 Line = 0; Line < Items.Num(); ++Line)
+	{
+		Sim->Processes.Take(Store, Items[Line], Goods.Lines[Line].Quantity);
+	}
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::MoveAllGoods(int32 FromStorePieceId, int32 ToStorePieceId)
+{
+	const int32 From = FindStoreOf(FromStorePieceId);
+	const int32 To = FindStoreOf(ToStorePieceId);
+	if (From < 0 || To < 0 || From == To)
+	{
+		return false;
+	}
+	// The lots themselves go over, with what they are made of and as warm as they are.
+	const TArray<FAALot> Lots = Sim->Processes.GetStore(From).Lots;
+	for (const FAALot& Lot : Lots)
+	{
+		FAALot Moved = Sim->Processes.Take(From, Lot.Item, Lot.Quantity);
+		Sim->Processes.Put(To, Moved);
+	}
+	return true;
+}
+
+double UAAHeatBridgeSubsystem::GetMadeSoFar(FName Item) const
+{
+	const int32 Index = bReady ? ItemNames.Find(Item) : INDEX_NONE;
+	double Sum = 0.0;
+	if (Index != INDEX_NONE)
+	{
+		const FAARecipeTable& Recipes = Sim->Processes.GetRecipes();
+		for (int32 Recipe = 0; Recipe < Recipes.Num(); ++Recipe)
+		{
+			for (const FAARecipeOutput& Output : Recipes[Recipe].Outputs)
+			{
+				if (Output.Item == Index)
+				{
+					Sum += static_cast<double>(Sim->Processes.GetTotalBatches(Recipe)) * Output.Amount;
+				}
+			}
+		}
+	}
+	return Sum;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Recipes
+// ---------------------------------------------------------------------------------------------
+
+TArray<FAARecipeView> UAAHeatBridgeSubsystem::GetRecipesFor(EAAPieceType Type) const
+{
+	const TArray<FAARecipeView>* Views = RecipesOfType.Find(Type);
+	return Views ? *Views : TArray<FAARecipeView>();
+}
+
+bool UAAHeatBridgeSubsystem::SetRecipes(int32 PieceId, const TArray<FName>& Recipes)
+{
+	const int32 Machine = FindMachine(PieceId);
+	if (Machine < 0)
+	{
+		return false;
+	}
+	TArray<int32> List;
+	for (const FName Id : Recipes)
+	{
+		List.Add(RecipeNames.Find(Id));  // -1, which the sim refuses, for a name that is none
+	}
+	return Sim->Processes.SetRecipes(Machine, List);
+}
+
+bool UAAHeatBridgeSubsystem::SetMachineOn(int32 PieceId, bool bOn)
+{
+	const int32 Machine = FindMachine(PieceId);
+	return Machine >= 0 && Sim->Processes.SetMachineOn(Sim->Heat, Machine, bOn);
+}
+
+bool UAAHeatBridgeSubsystem::IsIronBeingMade() const
+{
+	static const FName Bloom(TEXT("iron_bloom"));
+	if (!bReady)
+	{
+		return false;
+	}
+	const FAAProcessSystem& Processes = Sim->Processes;
+	for (const TPair<int32, int32>& Entry : MachineOfPiece)
+	{
+		const FAAProcessMachine& Machine = Processes.GetMachine(Entry.Value);
+		if (Machine.State == EAAProcessState::Running && Machine.Batch.Num() > 0 && Machine.Recipe >= 0
+			&& Processes.GetRecipes()[Machine.Recipe].Outputs.ContainsByPredicate([this](const FAARecipeOutput& Output) { return ItemNames[Output.Item] == Bloom; }))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a machine does
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+	/**
+	 * What a machine is doing, or the one thing that keeps it from it. In the order in which one would
+	 * have to deal with them: a frozen press does not tell of the goods it lacks.
+	 */
+	EAAWork WorkOf(const FAASimWorld& Sim, int32 Index)
+	{
+		const FAAProcessSystem& Processes = Sim.Processes;
+		const FAAProcessMachine& Machine = Processes.GetMachine(Index);
+		if (!Processes.IsMachineOn(Sim.Heat, Index))
+		{
+			return EAAWork::Off;
+		}
+		switch (Sim.Heat.GetMachine(Machine.HeatMachine).State)
+		{
+		case EAAMachineState::Tripped: return EAAWork::TooHot;
+		case EAAMachineState::Frozen: return EAAWork::TooCold;
+		default: break;
+		}
+		if (Machine.State == EAAProcessState::Running)
+		{
+			return EAAWork::Working;  // also without a store: a batch in hand goes on
+		}
+		const bool bStove = Processes.GetBuildings()[Machine.Building].Fire.Exists() && !Processes.GetBuildings()[Machine.Building].Fire.HasHearth();
+		if (Machine.Recipes.Num() == 0 && !bStove)
+		{
+			return EAAWork::NoRecipe;
+		}
+		if (Machine.Store < 0)
+		{
+			return EAAWork::NoStore;
+		}
+		switch (Machine.State)
+		{
+		case EAAProcessState::NoFuel:
+			return EAAWork::NoFuel;
+		case EAAProcessState::HeatingUp:
+		case EAAProcessState::OutsideWindow:  // the hearth is still too hot, after a hotter recipe
+			return EAAWork::HeatingUp;
+		case EAAProcessState::Stopped:
+		case EAAProcessState::NoRecipe:
+		{
+			// Switched on, told what to make or placed since the last step: what the next one will find.
+			if (bStove)
+			{
+				const TConstArrayView<int32> Fuels = Processes.GetFuels(Machine.Building);
+				return Algo::AnyOf(Fuels, [&](int32 Fuel) { return Processes.Count(Machine.Store, Fuel) > 0.0; }) ? EAAWork::Working : EAAWork::NoFuel;
+			}
+			const bool bGoods = Machine.Batch.Num() > 0 || Algo::AnyOf(Machine.Recipes, [&](int32 Recipe) { return Processes.FindMissingInput(Index, Recipe) < 0; });
+			return !bGoods ? EAAWork::WaitingForGoods : Processes.GetBuildings()[Machine.Building].Fire.HasHearth() ? EAAWork::HeatingUp : EAAWork::Working;
+		}
+		default:
+			return EAAWork::WaitingForGoods;
+		}
+	}
+}
+
+bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) const
+{
+	const int32 Index = FindMachine(PieceId);
+	if (Index < 0)
+	{
+		return false;
+	}
+	const FAAProcessSystem& Processes = Sim->Processes;
+	const FAAItemTable& Items = Processes.GetItems();
+	const FAAProcessMachine& Machine = Processes.GetMachine(Index);
+	const FAAMachine& Body = Sim->Heat.GetMachine(Machine.HeatMachine);
+	const FAABuildingType& Building = Processes.GetBuildings()[Machine.Building];
+
+	Out = FAAMachineView();
+	Out.PieceId = PieceId;
+	if (const EAAPieceType* Type = BuildingOfType.FindKey(Machine.Building))
+	{
+		Out.Type = *Type;
+	}
+
+	// What it makes.
+	Out.Work = WorkOf(*Sim, Index);
+	Out.bOn = Processes.IsMachineOn(Sim->Heat, Index);
+	if (Machine.Batch.Num() > 0 && Machine.Recipe >= 0)
+	{
+		Out.Recipe = RecipeNames[Machine.Recipe];
+		Out.Progress = Machine.Progress;
+	}
+	for (const int32 Recipe : Machine.Recipes)
+	{
+		Out.Recipes.Add(RecipeNames[Recipe]);
+		Out.bHasWork |= Processes.FindMissingInput(Index, Recipe) < 0;
+	}
+	Out.bHasWork |= Machine.Batch.Num() > 0;
+	if (Out.Work == EAAWork::WaitingForGoods)
+	{
+		for (const FAARecipeInput& Input : Processes.GetRecipes()[Machine.Recipes[0]].Inputs)
+		{
+			const double Lacks = Input.Amount - Processes.Count(Machine.Store, Input.Item);
+			if (Lacks > FAAProcessSystem::QuantityTolerance)
+			{
+				Out.Missing.Add(ItemNames[Input.Item], Lacks);
+			}
+		}
+	}
+	Out.Speed = Body.Speed;
+	Out.BatchesDone = Machine.Batches;
+
+	// What it feels.
+	Out.FeltCelsius = Body.MeanTemperature - KelvinOffset;
+	Out.BodyCelsius = Body.BodyTemperature - KelvinOffset;
+	Out.bHasLimits = Body.HasColdBand();
+	if (Out.bHasLimits)
+	{
+		Out.SlowColdCelsius = Body.TCold - KelvinOffset;
+		Out.StopColdCelsius = Body.TFreeze - KelvinOffset;
+		Out.RestartColdCelsius = Body.TFreezeReset - KelvinOffset;
+		Out.SlowHotCelsius = Body.TWarn - KelvinOffset;
+		Out.StopHotCelsius = Body.TTrip - KelvinOffset;
+		Out.RestartHotCelsius = Body.TReset - KelvinOffset;
+	}
+
+	// Its fire.
+	Out.bBurnsFuel = Building.Fire.Exists();
+	Out.bHasHearth = Building.Fire.HasHearth();
+	if (Out.bHasHearth)
+	{
+		Out.HearthCelsius = Processes.GetHearthKelvin(Index) - KelvinOffset;
+		const int32 Recipe = Machine.Recipe >= 0 ? Machine.Recipe : Machine.Recipes.Num() > 0 ? Machine.Recipes[0] : -1;
+		if (Recipe >= 0)
+		{
+			Out.WindowLowCelsius = Processes.GetRecipes()[Recipe].TMin - KelvinOffset;
+			Out.WindowHighCelsius = Processes.GetRecipes()[Recipe].TMax - KelvinOffset;
+		}
+	}
+	Out.FireKilowatts = Machine.FireWatts / 1000.0;
+	Out.FlueKilowatts = Machine.FlueWatts / 1000.0;
+	Out.RoomKilowatts = Machine.BodyWatts / 1000.0;
+	for (const int32 Fuel : Processes.GetFuels(Machine.Building))
+	{
+		Out.Fuel.Add(ItemNames[Fuel], Processes.Count(Machine.Store, Fuel));
+	}
+	if (const FAALot* Burning = Machine.Firebox.FindByPredicate([](const FAALot& Lot) { return Lot.Quantity > 0.0; }))
+	{
+		const double FuelHeat = Items[Burning->Item].FuelHeat;
+		Out.FuelKgPerMinute = FuelHeat > 0.0 ? Machine.FireWatts / FuelHeat * 60.0 : 0.0;
+	}
+
+	const int32* StorePiece = Machine.Store >= 0 ? StoreOfPiece.FindKey(Machine.Store) : nullptr;
+	Out.StorePieceId = StorePiece ? *StorePiece : 0;
+	for (const TArray<FAALot>* Lots : { &Machine.Batch, &Machine.Inputs, &Machine.Outputs, &Machine.Firebox })
+	{
+		for (const FAALot& Lot : *Lots)
+		{
+			if (Lot.Quantity > 0.0)
+			{
+				Out.Inside.Add(ItemNames[Lot.Item], Lot.Quantity);
+			}
+		}
+	}
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::GetMachineLook(int32 PieceId, FAAMachineLook& Out) const
+{
+	Out = FAAMachineLook();
+	if (const int32 Store = FindStoreOf(PieceId); Store >= 0)
+	{
+		double CubicMetres = 0.0;
+		for (const FAALot& Lot : Sim->Processes.GetStore(Store).Lots)
+		{
+			CubicMetres += Sim->Processes.GetItems().VolumeOf(Lot);
+		}
+		Out.Fill = FMath::Clamp(CubicMetres / FullStoreCubicMetres, 0.0, 1.0);
+		const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+		const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
+		Out.BodyCelsius = Piece ? GetCellCelsius(Piece->Origin) : GetAmbientCelsius();
+		return true;
+	}
+	const int32 Index = FindMachine(PieceId);
+	if (Index < 0)
+	{
+		return false;
+	}
+	const FAAProcessMachine& Machine = Sim->Processes.GetMachine(Index);
+	const FAAMachine& Body = Sim->Heat.GetMachine(Machine.HeatMachine);
+	const FAAFire& Fire = Sim->Processes.GetBuildings()[Machine.Building].Fire;
+	Out.Speed = WorkOf(*Sim, Index) == EAAWork::Working ? Body.Speed : 0.0;
+	Out.BodyCelsius = Body.BodyTemperature - KelvinOffset;
+	Out.HearthCelsius = Fire.HasHearth() ? Sim->Processes.GetHearthKelvin(Index) - KelvinOffset : 0.0;
+	Out.Fire = Fire.Exists() ? FMath::Clamp(Machine.FireWatts / Fire.MostWatts, 0.0, 1.0) : 0.0;
+	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Temperatures and rooms
+// ---------------------------------------------------------------------------------------------
 
 double UAAHeatBridgeSubsystem::GetAmbientCelsius() const
 {
@@ -726,9 +1110,45 @@ double UAAHeatBridgeSubsystem::GetCelsiusAt(const FVector& WorldCm) const
 	return GetCellCelsius(AABuild::WorldToCell(WorldCm));
 }
 
+float UAAHeatBridgeSubsystem::GetShownKelvin(const FIntVector& SimCell, int32 Axis, bool bHigh) const
+{
+	const FAAHeatWorld& Heat = Sim->Heat;
+	float Kelvin = 0.0f;
+	if (Heat.GetWallFaceTemperature(SimCell, static_cast<EAAAxis>(Axis), bHigh, Kelvin))
+	{
+		return Kelvin;
+	}
+	const float Air = Heat.GetTemperature(SimCell);
+	const FIntVector Below = SimCell - FIntVector(0, 0, 1);
+	if (Axis == 2 && !bHigh && Heat.IsFoundation(Below) && Heat.GetRoomAt(SimCell) >= 0)
+	{
+		// The top of a floor: between the slab and the air it is as far down as half a cell of air and the
+		// film of still air on the boards take of the whole way.
+		const FAAHeatParams& Params = Heat.GetParams();
+		const double OfTheWay = Heat.GetFaceConductance(SimCell, EAAAxis::Z) * (0.5 * Params.CellSize / Params.AirConductivity + Params.IndoorFilm);
+		return static_cast<float>(Air - FMath::Clamp(OfTheWay, 0.0, 1.0) * (Air - Heat.GetTemperature(Below)));
+	}
+	return Air;
+}
+
 double UAAHeatBridgeSubsystem::GetSurfaceCelsius(const FVector& WorldCm, const FVector& Normal) const
 {
-	return GetCelsiusAt(WorldCm - Normal.GetSafeNormal() * 5.0);
+	// The visor's material does the same (VISOR_HLSL in Tools/harness/make_materials.py).
+	const FVector N = Normal.GetSafeNormal();
+	const FIntVector Behind = AABuild::WorldToCell(WorldCm - N * 5.0);
+	if (IsMachineCell(Behind))
+	{
+		return GetCellCelsius(Behind);
+	}
+	// From far enough below for the lid of a roof vent, which lies 38 cm above the roof's underside.
+	const FIntVector Front = AABuild::WorldToCell(WorldCm + N * (N.Z < -0.5 ? 45.0 : 10.0));
+	if (!bReady || !GetSimBox().ContainsCell(Front))
+	{
+		return GetAmbientCelsius();
+	}
+	const FVector A = N.GetAbs();
+	const int32 Axis = A.X >= A.Y && A.X >= A.Z ? 0 : A.Y >= A.Z ? 1 : 2;
+	return GetShownKelvin(Front + SimOffset, Axis, N[Axis] < 0.0) - KelvinOffset;
 }
 
 double UAAHeatBridgeSubsystem::GetMeanAirCelsius(const FAAGridBox& GridBox, bool* bOutAny) const
@@ -738,21 +1158,14 @@ double UAAHeatBridgeSubsystem::GetMeanAirCelsius(const FAAGridBox& GridBox, bool
 	int64 Count = 0;
 	if (bReady && !Box.IsEmpty())
 	{
-		for (int32 Z = Box.Min.Z; Z < Box.Max.Z; ++Z)
+		ForEachCell(Box.Min, Box.Max, [&](const FIntVector& Cell)
 		{
-			for (int32 Y = Box.Min.Y; Y < Box.Max.Y; ++Y)
+			if (IsAirCell(Cell))
 			{
-				for (int32 X = Box.Min.X; X < Box.Max.X; ++X)
-				{
-					const FIntVector Cell = FIntVector(X, Y, Z) + SimOffset;
-					if (Sim->Heat.GetMaterial(Cell) == AirMaterial)
-					{
-						Sum += Sim->Heat.GetTemperature(Cell);
-						++Count;
-					}
-				}
+				Sum += Sim->Heat.GetTemperature(Cell + SimOffset);
+				++Count;
 			}
-		}
+		});
 	}
 	if (bOutAny)
 	{
@@ -763,30 +1176,7 @@ double UAAHeatBridgeSubsystem::GetMeanAirCelsius(const FAAGridBox& GridBox, bool
 
 bool UAAHeatBridgeSubsystem::IsAirCell(const FIntVector& GridCell) const
 {
-	return bReady && GetSimBox().ContainsCell(GridCell) && Sim->Heat.GetMaterial(GridCell + SimOffset) == AirMaterial;
-}
-
-FString UAAHeatBridgeSubsystem::GetCellMaterialName(const FIntVector& GridCell) const
-{
-	if (!bReady || !GetSimBox().ContainsCell(GridCell))
-	{
-		return TEXT("air");
-	}
-	return Sim->Heat.GetMaterials()[Sim->Heat.GetMaterial(GridCell + SimOffset)].Name;
-}
-
-bool UAAHeatBridgeSubsystem::GetMachineState(int32 PieceId, double& OutCelsius, bool& bOutRunning, double& OutSpeed) const
-{
-	const int32* Index = bReady ? MachineOfPiece.Find(PieceId) : nullptr;
-	if (Index == nullptr || *Index < 0 || *Index >= Sim->Heat.NumMachines())
-	{
-		return false;
-	}
-	const FAAMachine& Machine = Sim->Heat.GetMachine(*Index);
-	OutCelsius = Machine.MeanTemperature - KelvinOffset;
-	bOutRunning = Machine.bEnabled && Machine.State == EAAMachineState::Running;
-	OutSpeed = Machine.Speed;
-	return true;
+	return bReady && GridCell.Z >= GroundTopZ && GetSimBox().ContainsCell(GridCell) && Sim->Heat.GetMaterial(GridCell + SimOffset) == 0;
 }
 
 void UAAHeatBridgeSubsystem::CopyLayerKelvin(int32 GridZ, TArray<float>& Out) const
@@ -798,305 +1188,323 @@ void UAAHeatBridgeSubsystem::CopyLayerKelvin(int32 GridZ, TArray<float>& Out) co
 	}
 }
 
-FIntVector UAAHeatBridgeSubsystem::GetChunkCount()
+bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut) const
 {
-	static_assert(ChunkCells == FAAHeatWorld::ChunkSize, "the visor's chunks are the sim's");
-	return FIntVector(BoxCellsX / ChunkCells, BoxCellsY / ChunkCells, BoxCellsZ / ChunkCells);
-}
-
-bool UAAHeatBridgeSubsystem::CopyChunk(const FIntVector& Chunk, TArrayView<float> OutKelvin, TArrayView<uint8> OutZones) const
-{
-	const FIntVector Count = GetChunkCount();
-	if (!bReady || Chunk.X < 0 || Chunk.Y < 0 || Chunk.Z < 0 || Chunk.X >= Count.X || Chunk.Y >= Count.Y || Chunk.Z >= Count.Z
-		|| OutKelvin.Num() != CellsPerChunk || OutZones.Num() != CellsPerChunk)
+	Out = FAARoomView();
+	Out.Celsius = GetAmbientCelsius();
+	if (!bReady)
 	{
 		return false;
 	}
-	// STAND-IN: the new sim gives a chunk with the outdoors as it should be, and knows its rooms. Here a cell
-	// is outdoors if it is air with open sky above it, or ground under open sky, and every material is a zone.
-	const float Outdoors = Sim->Heat.GetParams().AmbientTemperature;
-	const FIntVector First = Chunk * ChunkCells;
-	int32 HighestFloor = GroundTopZ;
-	for (int32 Y = First.Y; Y < First.Y + ChunkCells; ++Y)
+	const FAAHeatWorld& Heat = Sim->Heat;
+	FIntVector Cell = AABuild::WorldToCell(WorldCm) + SimOffset;
+	if (Heat.IsFoundation(Cell))
 	{
-		for (int32 X = First.X; X < First.X + ChunkCells; ++X)
+		++Cell.Z;  // feet that stand a hair below the floor
+	}
+	Out.Room = Heat.GetRoomAt(Cell);
+	if (Out.Room >= 0)
+	{
+		const FAARoom& Room = Heat.GetRoom(Out.Room);
+		Out.Kind = FAARoomView::EKind::Room;
+		Out.Celsius = Room.MeanKelvin - KelvinOffset;
+		Out.AirCubicMetres = Room.Volume;
+		Out.FromMachines = Room.WattsFromMachines / 1000.0;
+		Out.ThroughWalls = Room.WattsThroughWalls / 1000.0;
+		Out.ThroughFloor = Room.WattsThroughFloor / 1000.0;
+		Out.ThroughOpenings = Room.WattsThroughOpenings / 1000.0;
+		Out.AirPerSecond = Room.OutdoorAir;
+		Out.Openings = Room.Openings.Num();
+		for (const int32 Opening : Room.Openings)
 		{
-			HighestFloor = FMath::Max(HighestFloor, static_cast<int32>(SkyFloor[Y * BoxCellsX + X]));
+			Out.OpeningsOpen += Heat.GetOpening(Opening).bOpen ? 1 : 0;
+		}
+		return true;
+	}
+
+	// Outdoors, or under a roof that is not closed in: that is told apart by whether there is a way to go.
+	if (LastWayOut.BuildNumber != BuildNumber || LastWayOut.Cell != Cell)
+	{
+		LastWayOut.BuildNumber = BuildNumber;
+		LastWayOut.Cell = Cell;
+		LastWayOut.Gap = FVector::ZeroVector;
+		Heat.FindWayOut(Cell, LastWayOut.Way);
+		FIntVector GapCell;
+		EAAAxis GapAxis = EAAAxis::X;
+		if (Heat.FindGap(LastWayOut.Way, GapCell, GapAxis))
+		{
+			// The middle of a face: half a cell on in the two directions it lies in.
+			LastWayOut.Gap = FVector(GapCell - SimOffset) + FVector(0.5);
+			LastWayOut.Gap[static_cast<int32>(GapAxis)] -= 0.5;
+		}
+		for (FIntVector& Step : LastWayOut.Way)
+		{
+			Step -= SimOffset;
 		}
 	}
-	TArray<float> Layer;
-	int32 Index = 0;
-	for (int32 Z = First.Z; Z < First.Z + ChunkCells; ++Z)
+	if (LastWayOut.Way.Num() > 1)
 	{
-		const int32 GridZ = Z - SimOffset.Z;
-		if (GridZ >= HighestFloor || (GridZ < GroundTopZ && HighestFloor <= GroundTopZ))
+		Out.Kind = FAARoomView::EKind::UnderRoof;
+		if (bWithWayOut)
 		{
-			// Nothing built here: the sim need not be asked.
-			for (const int32 End = Index + ChunkCells * ChunkCells; Index < End; ++Index)
-			{
-				OutKelvin[Index] = Outdoors;
-				OutZones[Index] = 0;
-			}
-			continue;
-		}
-		Layer.Reset();
-		Sim->Heat.CopySlice(Z, First.X, First.Y, First.X + ChunkCells, First.Y + ChunkCells, Layer);
-		int32 InLayer = 0;
-		for (int32 Y = First.Y; Y < First.Y + ChunkCells; ++Y)
-		{
-			for (int32 X = First.X; X < First.X + ChunkCells; ++X, ++Index, ++InLayer)
-			{
-				const int32 Floor = SkyFloor[Y * BoxCellsX + X];
-				const bool bOutdoors = GridZ >= Floor || (GridZ < GroundTopZ && Floor <= GroundTopZ);
-				OutZones[Index] = bOutdoors ? 0 : static_cast<uint8>(FMath::Clamp(1 + Sim->Heat.GetMaterial(FIntVector(X, Y, Z)), 1, 255));
-				OutKelvin[Index] = bOutdoors || !Layer.IsValidIndex(InLayer) ? Outdoors : Layer[InLayer];
-			}
+			Out.WayOut = LastWayOut.Way;
+			Out.Gap = LastWayOut.Gap;
 		}
 	}
 	return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the visor is told
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+	const FIntVector ChunkCount(BoxCellsX / FAAHeatWorld::ChunkSize, BoxCellsY / FAAHeatWorld::ChunkSize, BoxCellsZ / FAAHeatWorld::ChunkSize);
+
+	int32 ChunkIndex(const FIntVector& Chunk)
+	{
+		return Chunk.X + ChunkCount.X * (Chunk.Y + ChunkCount.Y * Chunk.Z);
+	}
+
+	bool IsChunk(const FIntVector& Chunk)
+	{
+		return Chunk.X >= 0 && Chunk.Y >= 0 && Chunk.Z >= 0 && Chunk.X < ChunkCount.X && Chunk.Y < ChunkCount.Y && Chunk.Z < ChunkCount.Z;
+	}
+
+	/** Adds a number to the list of every chunk that a box of sim cells reaches into. */
+	void AddToChunks(const FIntVector& Min, const FIntVector& Max, int32 Number, TArray<TArray<int32>>& Lists)
+	{
+		constexpr int32 Size = FAAHeatWorld::ChunkSize;
+		const FIntVector First(FMath::Max(0, Min.X) / Size, FMath::Max(0, Min.Y) / Size, FMath::Max(0, Min.Z) / Size);
+		const FIntVector Last(FMath::Min(BoxCellsX, Max.X) - 1, FMath::Min(BoxCellsY, Max.Y) - 1, FMath::Min(BoxCellsZ, Max.Z) - 1);
+		if (Last.X >= 0 && Last.Y >= 0 && Last.Z >= 0)
+		{
+			ForEachCell(First, FIntVector(Last.X / Size + 1, Last.Y / Size + 1, Last.Z / Size + 1), [&](const FIntVector& Chunk)
+			{
+				Lists[ChunkIndex(Chunk)].Add(Number);
+			});
+		}
+	}
+}
+
+FIntVector UAAHeatBridgeSubsystem::GetChunkCount()
+{
+	static_assert(ChunkCells == FAAHeatWorld::ChunkSize, "the visor's chunks are the sim's");
+	return ChunkCount;
+}
+
+void UAAHeatBridgeSubsystem::FindWhatIsInChunks() const
+{
+	const int32 Num = ChunkCount.X * ChunkCount.Y * ChunkCount.Z;
+	PiecesInChunk.SetNum(Num);
+	RoomsInChunk.SetNum(Num);
+	ChunkWatches.SetNum(Num);
+	if (InChunksNumber == BuildNumber)
+	{
+		return;
+	}
+	InChunksNumber = BuildNumber;
+	for (int32 Index = 0; Index < Num; ++Index)
+	{
+		PiecesInChunk[Index].Reset();
+		RoomsInChunk[Index].Reset();
+	}
+	if (const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr)
+	{
+		const TArray<FAAPiece>& Pieces = Build->GetPieces();
+		for (int32 Index = 0; Index < Pieces.Num(); ++Index)
+		{
+			// One cell more on every side: a wall is seen from the cells beside it, a floor from those above.
+			const FAACellBox Box = ToSim(AABuild::GetCells(Pieces[Index]));
+			AddToChunks(Box.Min - FIntVector(1, 1, 1), Box.Max + FIntVector(1, 1, 1), Index, PiecesInChunk);
+		}
+	}
+	for (int32 Room = 0; Room < Sim->Heat.NumRooms(); ++Room)
+	{
+		if (Sim->Heat.GetRoom(Room).bAlive)
+		{
+			AddToChunks(Sim->Heat.GetRoom(Room).Bounds.Min, Sim->Heat.GetRoom(Room).Bounds.Max, Room, RoomsInChunk);
+		}
+	}
+}
+
+const UAAHeatBridgeSubsystem::FChunkWatch& UAAHeatBridgeSubsystem::LookAt(const FIntVector& Chunk) const
+{
+	FindWhatIsInChunks();
+	const int32 Index = ChunkIndex(Chunk);
+	FChunkWatch& Watch = ChunkWatches[Index];
+	const FAAHeatWorld& Heat = Sim->Heat;
+	if (Watch.BuildNumber != BuildNumber)
+	{
+		Watch.BuildNumber = BuildNumber;
+		TArray<uint8> Zones;
+		TArray<FSeenFace> Faces;
+		if (PiecesInChunk[Index].Num() + RoomsInChunk[Index].Num() > 0)
+		{
+			Zones.SetNumZeroed(CellsPerChunk);
+			const FIntVector Low = Chunk * ChunkCells;
+			const FAAGridBox InHere(Low, Low + FIntVector(ChunkCells, ChunkCells, ChunkCells));
+			auto PlaceOf = [&Low](const FIntVector& Cell)
+			{
+				return (Cell.X - Low.X) + ChunkCells * ((Cell.Y - Low.Y) + ChunkCells * (Cell.Z - Low.Z));
+			};
+			auto Fill = [&](const FAACellBox& Box, uint8 Zone)
+			{
+				const FAAGridBox Part = Clip(FAAGridBox(Box.Min, Box.Max), InHere);
+				ForEachCell(Part.Min, Part.Max, [&](const FIntVector& Cell) { Zones[PlaceOf(Cell)] = Zone; });
+			};
+
+			for (const int32 Room : RoomsInChunk[Index])
+			{
+				const FAACellBox& Bounds = Heat.GetRoom(Room).Bounds;
+				const FAAGridBox Part = Clip(FAAGridBox(Bounds.Min, Bounds.Max), InHere);
+				ForEachCell(Part.Min, Part.Max, [&](const FIntVector& Cell)
+				{
+					if (Heat.GetRoomAt(Cell) == Room)
+					{
+						Zones[PlaceOf(Cell)] = static_cast<uint8>(FirstRoomZone + Room % NumRoomZones);
+					}
+				});
+			}
+			const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+			const TArray<FAAPiece> None;
+			const TArray<FAAPiece>& Pieces = Build ? Build->GetPieces() : None;
+			for (const int32 Which : PiecesInChunk[Index])
+			{
+				const FAAPiece& Piece = Pieces[Which];
+				if (Piece.Type == EAAPieceType::Foundation)
+				{
+					Fill(ToSim(AABuild::GetCells(Piece)), FoundationZone);
+				}
+				else if (const int32 Machine = FindMachine(Piece.Id); Machine >= 0)
+				{
+					Fill(ToSim(AABuild::GetCells(Piece)), static_cast<uint8>(FirstMachineZone + Machine % NumMachineZones));
+				}
+			}
+
+			// The surfaces, each noted at the cells it is seen from.
+			auto IsRoomZone = [](uint8 Zone) { return Zone >= FirstRoomZone && Zone < FirstRoomZone + NumRoomZones; };
+			auto See = [&](const FIntVector& Cell, int32 Axis, bool bHigh, bool bFloor)
+			{
+				if (!InHere.ContainsCell(Cell))
+				{
+					return;
+				}
+				uint8& Zone = Zones[PlaceOf(Cell)];
+				if (Zone == OutdoorZone && !bFloor)
+				{
+					Zone = OutsideOfWallZone;
+				}
+				if (IsRoomZone(Zone) || (Zone == OutsideOfWallZone && !bFloor))
+				{
+					FSeenFace& Face = Faces.AddDefaulted_GetRef();
+					Face.Cell = static_cast<uint16>(PlaceOf(Cell));
+					Face.Axis = static_cast<uint8>(Axis);
+					Face.bHigh = bHigh;
+					Face.bFloor = bFloor;
+				}
+			};
+			for (const int32 Which : PiecesInChunk[Index])
+			{
+				const FAAPiece& Piece = Pieces[Which];
+				if (Piece.Type == EAAPieceType::Foundation)
+				{
+					const FAACellBox Box = ToSim(AABuild::GetCells(Piece));
+					ForEachCell(FIntVector(Box.Min.X, Box.Min.Y, Box.Max.Z), FIntVector(Box.Max.X, Box.Max.Y, Box.Max.Z + 1),
+						[&](const FIntVector& Above) { See(Above, 2, /*bHigh*/ false, /*bFloor*/ true); });
+				}
+				else if (const FAAFaceBox Wall = AABuild::GetFaces(Piece); !Wall.IsEmpty())
+				{
+					const FAACellBox Box = ToSim(Wall.Cells);
+					ForEachCell(Box.Min, Box.Max, [&](const FIntVector& Cell)
+					{
+						See(Cell, Wall.Axis, /*bHigh*/ false, /*bFloor*/ false);
+						See(Cell - UnitOf(Wall.Axis), Wall.Axis, /*bHigh*/ true, /*bFloor*/ false);
+					});
+				}
+			}
+			Faces.Sort([](const FSeenFace& A, const FSeenFace& B)
+			{
+				return A.Cell != B.Cell ? A.Cell < B.Cell : A.Axis != B.Axis ? A.Axis < B.Axis : A.bHigh < B.bHigh;
+			});
+			if (!Zones.ContainsByPredicate([](uint8 Zone) { return Zone != OutdoorZone; }))
+			{
+				Zones.Empty();
+			}
+		}
+		if (Zones != Watch.Zones || Faces != Watch.Faces)
+		{
+			Watch.Zones = MoveTemp(Zones);
+			Watch.Faces = MoveTemp(Faces);
+			++Watch.Given;
+		}
+	}
+	return Watch;
 }
 
 uint32 UAAHeatBridgeSubsystem::GetChunkRevision(const FIntVector& Chunk) const
 {
-	const FIntVector Count = GetChunkCount();
-	if (!bReady || Chunk.X < 0 || Chunk.Y < 0 || Chunk.Z < 0 || Chunk.X >= Count.X || Chunk.Y >= Count.Y || Chunk.Z >= Count.Z)
+	if (!bReady || !IsChunk(Chunk))
 	{
 		return 0;
 	}
-	// STAND-IN: look whether the chunk is still what it was, once for every state of the sim.
-	ChunkWatches.SetNum(Count.X * Count.Y * Count.Z);
-	FChunkWatch& Watch = ChunkWatches[Chunk.X + Count.X * (Chunk.Y + Count.Y * Chunk.Z)];
-	if (Watch.LookedAt == StateNumber)
+	LookAt(Chunk);
+	FChunkWatch& Watch = ChunkWatches[ChunkIndex(Chunk)];
+	// The sim's own number goes up everywhere when it gets colder outdoors. Where everything is
+	// outdoors that is no news: the visor asks the clock there.
+	if (Watch.Zones.Num() > 0)
 	{
-		return Watch.Revision;
+		const uint32 Now = Sim->Heat.GetChunkRevision(Chunk);
+		if (Now != Watch.Seen)
+		{
+			Watch.Seen = Now;
+			++Watch.Given;
+		}
 	}
-	Watch.LookedAt = StateNumber;
-	TArray<float> Kelvin;
-	TArray<uint8> Zones;
-	Kelvin.SetNumUninitialized(CellsPerChunk);
-	Zones.SetNumUninitialized(CellsPerChunk);
-	CopyChunk(Chunk, Kelvin, Zones);
-	bool bChanged = Watch.Kelvin.Num() != CellsPerChunk || FMemory::Memcmp(Watch.Zones.GetData(), Zones.GetData(), CellsPerChunk) != 0;
-	for (int32 Index = 0; Index < CellsPerChunk && !bChanged; ++Index)
-	{
-		bChanged = FMath::Abs(Watch.Kelvin[Index] - Kelvin[Index]) >= ChunkRevisionKelvin;
-	}
-	if (bChanged)
-	{
-		++Watch.Revision;
-		Watch.Kelvin = MoveTemp(Kelvin);
-		Watch.Zones = MoveTemp(Zones);
-	}
-	return Watch.Revision;
+	return Watch.Given;
 }
 
-// ---- STUBS (lead, spec 004): the B3 agent fills these in when the sim has rooms, fires and stores ----
-
-bool UAAHeatBridgeSubsystem::GetMachineView(int32 PieceId, FAAMachineView& Out) const
+bool UAAHeatBridgeSubsystem::CopyChunk(const FIntVector& Chunk, TArrayView<FVector4f> Out) const
 {
-	double Celsius = 0.0;
-	double Speed = 0.0;
-	bool bRunning = false;
-	if (!GetMachineState(PieceId, Celsius, bRunning, Speed))
+	if (!bReady || !IsChunk(Chunk) || Out.Num() != CellsPerChunk)
 	{
 		return false;
 	}
-	Out = FAAMachineView();
-	Out.PieceId = PieceId;
-	Out.FeltCelsius = Out.BodyCelsius = Celsius;
-	Out.Speed = Speed;
-	if (const TArray<FName>* List = StandInRecipes.Find(PieceId))
+	const FChunkWatch& Watch = LookAt(Chunk);
+	if (Watch.Zones.Num() == 0)
 	{
-		Out.Recipes = *List;
-	}
-	Out.bOn = !StandInOff.Contains(PieceId);
-	return true;
-}
-
-bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool /*bWithWayOut*/) const
-{
-	Out = FAARoomView();
-	Out.Celsius = GetCelsiusAt(WorldCm);
-	return bReady;
-}
-
-TArray<FAARecipeView> UAAHeatBridgeSubsystem::GetRecipesFor(EAAPieceType Type) const
-{
-	static const TMap<EAAPieceType, FString> Buildings = {
-		{ EAAPieceType::Kiln, TEXT("kiln") }, { EAAPieceType::Bloomery, TEXT("shaft_furnace") }, { EAAPieceType::Crusher, TEXT("crusher") },
-		{ EAAPieceType::Press, TEXT("press") }, { EAAPieceType::Assembler, TEXT("assembler") } };
-	static const TMap<FName, FText> Names = {
-		{ TEXT("charcoal"), NSLOCTEXT("AboveAmbient", "Recipe_charcoal", "Charcoal") },
-		{ TEXT("bricks"), NSLOCTEXT("AboveAmbient", "Recipe_bricks", "Bricks") },
-		{ TEXT("quicklime"), NSLOCTEXT("AboveAmbient", "Recipe_quicklime", "Quicklime") },
-		{ TEXT("crushed_ore"), NSLOCTEXT("AboveAmbient", "Recipe_crushed_ore", "Crushed ore") },
-		{ TEXT("iron_bloom"), NSLOCTEXT("AboveAmbient", "Recipe_iron_bloom", "Iron bloom") },
-		{ TEXT("wrought_iron"), NSLOCTEXT("AboveAmbient", "Recipe_wrought_iron", "Iron bars") },
-		{ TEXT("iron_plate_and_rod"), NSLOCTEXT("AboveAmbient", "Recipe_iron_plate_and_rod", "Plates and rods") },
-		{ TEXT("annealed_copper"), NSLOCTEXT("AboveAmbient", "Recipe_annealed_copper", "Soft copper") },
-		{ TEXT("copper_wire"), NSLOCTEXT("AboveAmbient", "Recipe_copper_wire", "Copper wire") },
-		{ TEXT("frame"), NSLOCTEXT("AboveAmbient", "Recipe_frame", "Frame") },
-		{ TEXT("coil"), NSLOCTEXT("AboveAmbient", "Recipe_coil", "Coil") } };
-
-	TArray<FAARecipeView> Result;
-	const FString* Building = Buildings.Find(Type);
-	FAAComponentTable Components;
-	FAAItemTable Items;
-	FAABuildingTable BuildingTable;
-	FAARecipeTable Recipes;
-	FString Error;
-	if (Building == nullptr || !Components.LoadDefault(Error) || !Items.LoadDefault(Components, Error) || !BuildingTable.LoadDefault(Error)
-		|| !Recipes.LoadDefault(Components, Items, BuildingTable, Error))
-	{
-		return Result;
-	}
-	for (int32 Index = 0; Index < Recipes.Num(); ++Index)
-	{
-		const FAARecipe& Recipe = Recipes[Index];
-		if (BuildingTable[Recipe.Building].Name != *Building)
+		const float Outdoors = Sim->Heat.GetParams().AmbientTemperature;
+		for (FVector4f& Cell : Out)
 		{
-			continue;
-		}
-		FAARecipeView View;
-		View.Id = *Recipe.Name;
-		const FText* Name = Names.Find(View.Id);
-		View.Name = Name ? *Name : FText::FromString(Recipe.Name);
-		for (const FAARecipeInput& Input : Recipe.Inputs)
-		{
-			View.In.Add(*Items[Input.Item].Name, Input.Amount);
-		}
-		for (const FAARecipeOutput& Output : Recipe.Outputs)
-		{
-			View.Out.Add(*Items[Output.Item].Name, Output.Amount);
-		}
-		View.BatchSeconds = Recipe.BatchSeconds;
-		Result.Add(View);
-	}
-	return Result;
-}
-
-bool UAAHeatBridgeSubsystem::SetRecipes(int32 PieceId, const TArray<FName>& Recipes)
-{
-	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
-	if (Piece == nullptr || !AABuild::IsMachine(Piece->Type))
-	{
-		return false;
-	}
-	const TArray<FAARecipeView> Possible = GetRecipesFor(Piece->Type);
-	for (const FName Id : Recipes)
-	{
-		if (!Possible.ContainsByPredicate([Id](const FAARecipeView& View) { return View.Id == Id; }))
-		{
-			return false;
-		}
-	}
-	StandInRecipes.Add(PieceId, Recipes);
-	return true;
-}
-
-bool UAAHeatBridgeSubsystem::SetMachineOn(int32 PieceId, bool bOn)
-{
-	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
-	if (Piece == nullptr || !AABuild::IsMachine(Piece->Type))
-	{
-		return false;
-	}
-	if (bOn)
-	{
-		StandInOff.Remove(PieceId);
-	}
-	else
-	{
-		StandInOff.Add(PieceId);
-	}
-	return true;
-}
-
-namespace
-{
-	bool IsStorePiece(const UWorld* World, int32 PieceId)
-	{
-		const UAABuildSubsystem* Build = World ? World->GetSubsystem<UAABuildSubsystem>() : nullptr;
-		const FAAPiece* Piece = Build ? Build->FindPiece(PieceId) : nullptr;
-		return Piece && Piece->Type == EAAPieceType::Store;
-	}
-
-	bool AreKnownAndPositive(const FAAGoods& Goods)
-	{
-		for (const FAAGoodsLine& Line : Goods.Lines)
-		{
-			if (!AAGoods::AllItems().Contains(Line.Item) || !(Line.Quantity > 0.0) || !FMath::IsFinite(Line.Quantity))
-			{
-				return false;
-			}
+			Cell = FVector4f(Outdoors, Outdoors, Outdoors, 0.0f);
 		}
 		return true;
 	}
-}
-
-bool UAAHeatBridgeSubsystem::GetStoreGoods(int32 StorePieceId, FAAGoods& Out) const
-{
-	Out = FAAGoods();
-	if (!IsStorePiece(GetWorld(), StorePieceId))
+	TArray<float> Kelvin;
+	Kelvin.SetNumUninitialized(CellsPerChunk);
+	Sim->Heat.CopyChunk(Chunk, Kelvin);
+	for (int32 Index = 0; Index < CellsPerChunk; ++Index)
 	{
-		return false;
+		Out[Index] = FVector4f(Kelvin[Index], Kelvin[Index], Kelvin[Index], Watch.Zones[Index]);
 	}
-	if (const FAAGoods* Goods = StandInStores.Find(StorePieceId))
+	// Where a cell has a wall on both sides, what is seen on that axis is the mean of the two.
+	const FIntVector Low = Chunk * ChunkCells;
+	for (int32 First = 0; First < Watch.Faces.Num();)
 	{
-		Out = *Goods;
-	}
-	return true;
-}
-
-double UAAHeatBridgeSubsystem::CountGoods(int32 StorePieceId, FName Item) const
-{
-	const FAAGoods* Goods = StandInStores.Find(StorePieceId);
-	return Goods ? Goods->Count(Item) : 0.0;
-}
-
-bool UAAHeatBridgeSubsystem::PutGoods(int32 StorePieceId, const FAAGoods& Goods)
-{
-	if (!IsStorePiece(GetWorld(), StorePieceId) || !AreKnownAndPositive(Goods))
-	{
-		return false;
-	}
-	StandInStores.FindOrAdd(StorePieceId).Add(Goods);
-	return true;
-}
-
-bool UAAHeatBridgeSubsystem::TakeGoods(int32 StorePieceId, const FAAGoods& Goods)
-{
-	if (!IsStorePiece(GetWorld(), StorePieceId) || !AreKnownAndPositive(Goods))
-	{
-		return false;
-	}
-	for (const FAAGoodsLine& Line : Goods.Lines)
-	{
-		if (CountGoods(StorePieceId, Line.Item) < Line.Quantity - AAGoods::Tolerance)
+		const FSeenFace& Face = Watch.Faces[First];
+		const FIntVector Cell = Low + FIntVector(Face.Cell % ChunkCells, Face.Cell / ChunkCells % ChunkCells, Face.Cell / (ChunkCells * ChunkCells));
+		float Sum = 0.0f;
+		int32 Next = First;
+		for (; Next < Watch.Faces.Num() && Watch.Faces[Next].Cell == Face.Cell && Watch.Faces[Next].Axis == Face.Axis; ++Next)
 		{
-			return false;
+			Sum += GetShownKelvin(Cell, Face.Axis, Watch.Faces[Next].bHigh);
 		}
+		Out[Face.Cell][Face.Axis] = Sum / (Next - First);
+		First = Next;
 	}
-	StandInStores.FindOrAdd(StorePieceId).Add(Goods, -1.0);
 	return true;
 }
-
-bool UAAHeatBridgeSubsystem::MoveAllGoods(int32 FromStorePieceId, int32 ToStorePieceId)
-{
-	if (FromStorePieceId == ToStorePieceId || !IsStorePiece(GetWorld(), FromStorePieceId) || !IsStorePiece(GetWorld(), ToStorePieceId))
-	{
-		return false;
-	}
-	FAAGoods Goods;
-	StandInStores.RemoveAndCopyValue(FromStorePieceId, Goods);
-	StandInStores.FindOrAdd(ToStorePieceId).Add(Goods);
-	return true;
-}
-
-double UAAHeatBridgeSubsystem::GetMadeSoFar(FName /*Item*/) const { return 0.0; }
-bool UAAHeatBridgeSubsystem::IsIronBeingMade() const { return false; }
 
 // ---------------------------------------------------------------------------------------------
 // Save and load
@@ -1169,6 +1577,83 @@ namespace
 		return FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), static_cast<int64>(Bytes), Packed.GetData(), static_cast<int64>(Packed.Num()))
 			&& Out.Load(Raw, OutError);
 	}
+
+	/** Whether two tables name the same things in the same order (Count: only the first so many). */
+	template <typename TableType>
+	bool HaveSameNames(const TableType& A, const TableType& B, int32 Count = -1)
+	{
+		const int32 Num = Count >= 0 ? Count : A.Num();
+		if (A.Num() < Num || B.Num() < Num || (Count < 0 && A.Num() != B.Num()))
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < Num; ++Index)
+		{
+			if (A[Index].Name != B[Index].Name)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** { "12": 0, "15": 1 }: for every piece of the given kind its place in the sim, -1 if the sim has none for it. */
+	template <typename PredicateType>
+	TSharedRef<FJsonObject> PlacesToJson(const TArray<FAAPiece>& Pieces, const TMap<int32, int32>& PlaceOf, PredicateType&& IsOfKind)
+	{
+		const TSharedRef<FJsonObject> Out = MakeShared<FJsonObject>();
+		for (const FAAPiece& Piece : Pieces)
+		{
+			if (IsOfKind(Piece.Type))
+			{
+				const int32* Place = PlaceOf.Find(Piece.Id);
+				Out->SetNumberField(FString::FromInt(Piece.Id), Place ? *Place : -1);
+			}
+		}
+		return Out;
+	}
+
+	/**
+	 * Reads such a list. False unless it names every piece of the kind and no other, gives none of the
+	 * sim's things to two pieces, and IsRight says that thing and piece go together.
+	 */
+	template <typename PredicateType>
+	bool PlacesFromJson(const FJsonObject& Saved, const TCHAR* Field, const TMap<int32, const FAAPiece*>& ById, PredicateType&& IsOfKind,
+		TFunctionRef<bool(const FAAPiece&, int32)> IsRight, TMap<int32, int32>& Out)
+	{
+		int32 ToFind = 0;
+		for (const TPair<int32, const FAAPiece*>& Entry : ById)
+		{
+			ToFind += IsOfKind(Entry.Value->Type) ? 1 : 0;
+		}
+		TSet<int32> Taken;
+		int32 Found = 0;
+		return ForEachPieceField(Saved, Field, [&](int32 Id, const FJsonValue& Value)
+		{
+			const FAAPiece* const* Piece = ById.Find(Id);
+			double Number = 0.0;
+			if (Piece == nullptr || !IsOfKind((*Piece)->Type) || Value.Type != EJson::Number || !Value.TryGetNumber(Number)
+				|| !(Number >= -1.0 && Number <= 1.0e6) || FMath::FloorToDouble(Number) != Number)
+			{
+				return false;
+			}
+			++Found;
+			const int32 Place = static_cast<int32>(Number);
+			if (Place < 0)
+			{
+				return true;  // the sim refused it when it was placed
+			}
+			bool bTwice = false;
+			Taken.Add(Place, &bTwice);
+			Out.Add(Id, Place);
+			return !bTwice && IsRight(**Piece, Place);
+		}) && Found == ToFind;
+	}
+
+	bool IsStoreType(EAAPieceType Type)
+	{
+		return Type == EAAPieceType::Store;
+	}
 }
 
 TSharedRef<FJsonObject> UAAHeatBridgeSubsystem::Save() const
@@ -1185,50 +1670,14 @@ TSharedRef<FJsonObject> UAAHeatBridgeSubsystem::Save() const
 	Out->SetNumberField(TEXT("world_bytes"), Bytes);
 	Out->SetNumberField(TEXT("world_check"), Check);
 	Out->SetNumberField(TEXT("seconds_owed"), Accumulator);
-	Out->SetNumberField(TEXT("steps_since_outdoor_air"), StepsSinceOutdoorPass);
 
-	// Which sim machine is which piece. -1: the sim refused it when it was placed.
-	const TSharedRef<FJsonObject> Machines = MakeShared<FJsonObject>();
+	// The sim's own bytes hold the goods, the recipes, the fires and the links. What they don't know is
+	// which piece is what.
 	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	for (const FAAPiece& Piece : Build ? Build->GetPieces() : TArray<FAAPiece>())
-	{
-		if (AABuild::IsMachine(Piece.Type))
-		{
-			const int32* Machine = MachineOfPiece.Find(Piece.Id);
-			Machines->SetNumberField(FString::FromInt(Piece.Id), Machine ? *Machine : -1);
-		}
-	}
-	Out->SetObjectField(TEXT("machines"), Machines);
-
-	// STAND-INS: they go when the sim has stores and recipes of its own.
-	const TSharedRef<FJsonObject> Stores = MakeShared<FJsonObject>();
-	for (const auto& Store : StandInStores)
-	{
-		const TSharedRef<FJsonObject> Goods = MakeShared<FJsonObject>();
-		for (const FAAGoodsLine& Line : Store.Value.Lines)
-		{
-			Goods->SetNumberField(Line.Item.ToString(), Line.Quantity);
-		}
-		Stores->SetObjectField(FString::FromInt(Store.Key), Goods);
-	}
-	Out->SetObjectField(TEXT("stores"), Stores);
-	const TSharedRef<FJsonObject> Recipes = MakeShared<FJsonObject>();
-	for (const auto& List : StandInRecipes)
-	{
-		TArray<TSharedPtr<FJsonValue>> Names;
-		for (const FName Name : List.Value)
-		{
-			Names.Add(MakeShared<FJsonValueString>(Name.ToString()));
-		}
-		Recipes->SetArrayField(FString::FromInt(List.Key), Names);
-	}
-	Out->SetObjectField(TEXT("recipes"), Recipes);
-	const TSharedRef<FJsonObject> Off = MakeShared<FJsonObject>();
-	for (const int32 Id : StandInOff)
-	{
-		Off->SetBoolField(FString::FromInt(Id), true);
-	}
-	Out->SetObjectField(TEXT("switched_off"), Off);
+	const TArray<FAAPiece> Pieces = Build ? Build->GetPieces() : TArray<FAAPiece>();
+	Out->SetObjectField(TEXT("machines"), PlacesToJson(Pieces, MachineOfPiece, &AABuild::IsMachine));
+	Out->SetObjectField(TEXT("stores"), PlacesToJson(Pieces, StoreOfPiece, &IsStoreType));
+	Out->SetObjectField(TEXT("openings"), PlacesToJson(Pieces, OpeningOfPiece, &AABuild::HasOpening));
 	return Out;
 }
 
@@ -1255,125 +1704,105 @@ bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FA
 		OutError = TEXT("its count of steps is not that of its data");
 		return false;
 	}
-	if (!AASaved::ReadNumber(Saved, TEXT("seconds_owed"), 0.0, 1.0, Out.SecondsOwed)
-		|| !AASaved::ReadWhole(Saved, TEXT("steps_since_outdoor_air"), 0, 1000000, Out.StepsSinceOutdoorPass))
+	if (!AASaved::ReadNumber(Saved, TEXT("seconds_owed"), 0.0, 1.0, Out.SecondsOwed))
 	{
 		OutError = TEXT("it does not say how far the next step is");
 		return false;
 	}
 
-	// The same box, and the same materials in the same order: the bridge knows them by their place.
-	const FAAMaterialTable& Mine = Sim->Heat.GetMaterials();
-	const FAAMaterialTable& Theirs = Out.World->Heat.GetMaterials();
-	bool bSame = Mine.Num() == Theirs.Num() && Out.World->Heat.GetStats().NumChunks == Sim->Heat.GetStats().NumChunks
-		&& Out.World->Heat.GetParams().CellSize == Sim->Heat.GetParams().CellSize;
-	for (int32 Index = 0; bSame && Index < Mine.Num(); ++Index)
+	// The same kind of world, and the same tables: the bridge knows everything by its place in them. (The
+	// numbers behind the names may differ. A saved game goes on with those it was made with.) Behind the
+	// materials of the data file stands one for each kind of machine body that has been built.
+	const FAAHeatWorld& Mine = Sim->Heat;
+	const FAAHeatWorld& Theirs = Out.World->Heat;
+	const FAAProcessSystem& MyProcesses = Sim->Processes;
+	const FAAProcessSystem& Processes = Out.World->Processes;
+	if (!Theirs.HasRooms() || Theirs.GetParams().CellSize != Mine.GetParams().CellSize || Theirs.GetParams().TimeScale != Mine.GetParams().TimeScale
+		|| !HaveSameNames(Mine.GetMaterials(), Theirs.GetMaterials(), NumDataMaterials) || !HaveSameNames(Mine.GetWallTypes(), Theirs.GetWallTypes())
+		|| !HaveSameNames(MyProcesses.GetItems(), Processes.GetItems()) || !HaveSameNames(MyProcesses.GetBuildings(), Processes.GetBuildings())
+		|| !HaveSameNames(MyProcesses.GetRecipes(), Processes.GetRecipes()))
 	{
-		bSame = Mine[Index].Name == Theirs[Index].Name;
-	}
-	if (!bSame)
-	{
-		OutError = TEXT("it was made with other materials or another area");
+		OutError = TEXT("it was made with other materials, goods or recipes");
 		return false;
 	}
 
-	// Every machine among the pieces, and nothing else, has its machine in the sim, in the same place.
+	// Every machine among the pieces, and nothing else, has its machine in the sim, in the same place. The
+	// same for stores, and for doors and vents, which must stand open or shut on both sides.
 	TMap<int32, const FAAPiece*> ById;
-	int32 MachinesToFind = 0;
 	for (const FAAPiece& Piece : Pieces)
 	{
 		ById.Add(Piece.Id, &Piece);
-		MachinesToFind += AABuild::IsMachine(Piece.Type) ? 1 : 0;
 	}
-	auto IsMachine = [&ById](int32 Id)
+	int32 Alive = 0;
+	for (int32 Index = 0; Index < Processes.NumMachines(); ++Index)
 	{
-		const FAAPiece* const* Piece = ById.Find(Id);
-		return Piece && AABuild::IsMachine((*Piece)->Type);
-	};
-	TSet<int32> Taken;
-	int32 MachinesFound = 0;
-	const bool bMachines = ForEachPieceField(Saved, TEXT("machines"), [&](int32 Id, const FJsonValue& Value)
+		Alive += Processes.IsMachine(Index) ? 1 : 0;
+	}
+	const bool bMachines = PlacesFromJson(Saved, TEXT("machines"), ById, &AABuild::IsMachine, [&](const FAAPiece& Piece, int32 Index)
 	{
-		double Number = 0.0;
-		if (!IsMachine(Id) || !Value.TryGetNumber(Number) || !(Number >= -1.0 && Number < Out.World->Heat.NumMachines()) || FMath::FloorToDouble(Number) != Number)
+		if (!Processes.IsMachine(Index) || Processes.GetMachine(Index).Building != BuildingOfType.FindRef(Piece.Type, -1))
 		{
 			return false;
 		}
-		++MachinesFound;
-		const int32 Machine = static_cast<int32>(Number);
-		if (Machine < 0)
-		{
-			return true;
-		}
-		const FAACellBox Place = ToSim(Clip(StandInCells(*ById[Id]), GetSimBox()));
-		const FAACellBox& There = Out.World->Heat.GetMachine(Machine).Box;
-		bool bTwice = false;
-		Taken.Add(Machine, &bTwice);
-		Out.Machines.Add(Id, Machine);
-		return !bTwice && There.Min == Place.Min && There.Max == Place.Max;
-	});
-	if (!bMachines || MachinesFound != MachinesToFind)
+		const int32 Body = Processes.GetMachine(Index).HeatMachine;
+		const FAACellBox Place = ToSim(AABuild::GetCells(Piece));
+		return Body >= 0 && Body < Theirs.NumMachines() && Theirs.GetMachine(Body).bAlive && Theirs.GetMachine(Body).Box.Min == Place.Min && Theirs.GetMachine(Body).Box.Max == Place.Max;
+	}, Out.Machines);
+	if (!bMachines || Out.Machines.Num() != Alive)
 	{
 		OutError = TEXT("its machines are not those that stand there");
 		return false;
 	}
-
-	// STAND-INS.
-	const bool bStores = ForEachPieceField(Saved, TEXT("stores"), [&](int32 Id, const FJsonValue& Value)
+	Alive = 0;
+	for (int32 Index = 0; Index < Processes.NumStores(); ++Index)
 	{
-		const FAAPiece* const* Piece = ById.Find(Id);
-		const TSharedPtr<FJsonObject>* Lines = nullptr;
-		if (Piece == nullptr || (*Piece)->Type != EAAPieceType::Store || !Value.TryGetObject(Lines) || Lines == nullptr || !Lines->IsValid())
-		{
-			return false;
-		}
-		FAAGoods& Goods = Out.Stores.Add(Id);
-		for (const auto& Line : (*Lines)->Values)
-		{
-			const FName Item(*FString(Line.Key));
-			double Quantity = 0.0;
-			if (!AAGoods::AllItems().Contains(Item) || !Line.Value.IsValid() || !Line.Value->TryGetNumber(Quantity) || !FMath::IsFinite(Quantity) || !(Quantity > 0.0))
-			{
-				return false;
-			}
-			Goods.Add(Item, Quantity);
-		}
-		return true;
-	});
-	if (!bStores)
+		Alive += Processes.IsStore(Index) ? 1 : 0;
+	}
+	if (!PlacesFromJson(Saved, TEXT("stores"), ById, &IsStoreType, [&](const FAAPiece&, int32 Index) { return Processes.IsStore(Index); }, Out.Stores)
+		|| Out.Stores.Num() != Alive)
 	{
-		OutError = TEXT("what lies in its stores makes no sense");
+		OutError = TEXT("its stores are not those that stand there");
 		return false;
 	}
-	const bool bRecipes = ForEachPieceField(Saved, TEXT("recipes"), [&](int32 Id, const FJsonValue& Value)
+	Alive = 0;
+	for (int32 Index = 0; Index < Theirs.NumOpenings(); ++Index)
 	{
-		const TArray<TSharedPtr<FJsonValue>>* Names = nullptr;
-		if (!IsMachine(Id) || !Value.TryGetArray(Names) || Names == nullptr)
+		Alive += Theirs.GetOpening(Index).bAlive ? 1 : 0;
+	}
+	const bool bOpenings = PlacesFromJson(Saved, TEXT("openings"), ById, &AABuild::HasOpening, [&](const FAAPiece& Piece, int32 Index)
+	{
+		const FAAOpening& There = Theirs.GetOpening(Index);
+		const FAAFaceBox Hole = AABuild::GetOpeningFaces(Piece);
+		const FAACellBox Place = ToSim(Hole.Cells);
+		return There.bAlive && There.Cells.Min == Place.Min && There.Cells.Max == Place.Max && There.Axis == ToSim(Hole.Axis) && There.WallType == TimberWall && There.bOpen == Piece.bDoorOpen;
+	}, Out.Openings);
+	if (!bOpenings || Out.Openings.Num() != Alive)
+	{
+		OutError = TEXT("its doors and vents are not those that stand there");
+		return false;
+	}
+
+	// And the walls, roofs and foundations are in the sim's own bytes: face by face the same.
+	int64 Faces = 0;
+	bool bSame = true;
+	for (const FAAPiece& Piece : Pieces)
+	{
+		if (const FAAFaceBox Wall = AABuild::GetFaces(Piece); !Wall.IsEmpty())
 		{
-			return false;
+			const int32 Type = Piece.Type == EAAPieceType::BrickWall ? BrickWall : TimberWall;
+			const FAACellBox Box = ToSim(Wall.Cells);
+			ForEachCell(Box.Min, Box.Max, [&](const FIntVector& Cell) { bSame &= Theirs.GetWall(Cell, ToSim(Wall.Axis)) == Type; });
+			Faces += Wall.Num();
 		}
-		const TArray<FAARecipeView> Possible = GetRecipesFor(ById[Id]->Type);
-		TArray<FName>& List = Out.Recipes.Add(Id);
-		for (const TSharedPtr<FJsonValue>& Entry : *Names)
+		else if (Piece.Type == EAAPieceType::Foundation)
 		{
-			FString Name;
-			if (!Entry.IsValid() || !Entry->TryGetString(Name) || !Possible.ContainsByPredicate([&Name](const FAARecipeView& View) { return View.Id == FName(*Name); }))
-			{
-				return false;
-			}
-			List.Add(FName(*Name));
+			const FAACellBox Box = ToSim(AABuild::GetCells(Piece));
+			ForEachCell(Box.Min, Box.Max, [&](const FIntVector& Cell) { bSame &= Theirs.IsFoundation(Cell); });
 		}
-		return true;
-	});
-	const bool bOff = ForEachPieceField(Saved, TEXT("switched_off"), [&](int32 Id, const FJsonValue& Value)
+	}
+	if (!bSame || Theirs.NumWallFaces() != Faces)
 	{
-		bool bIsOff = false;
-		Out.Off.Add(Id);
-		return IsMachine(Id) && Value.TryGetBool(bIsOff) && bIsOff;
-	});
-	if (!bRecipes || !bOff)
-	{
-		OutError = TEXT("what its machines are to do makes no sense");
+		OutError = TEXT("its walls and floors are not those that stand there");
 		return false;
 	}
 	OutError.Reset();
@@ -1382,32 +1811,30 @@ bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FA
 
 void UAAHeatBridgeSubsystem::Load(FSavedSim& Saved)
 {
+	// Links between machines and stores come with the sim: they are not looked for again.
 	Sim = MoveTemp(Saved.World);
 	MachineOfPiece = MoveTemp(Saved.Machines);
+	StoreOfPiece = MoveTemp(Saved.Stores);
+	OpeningOfPiece = MoveTemp(Saved.Openings);
 	Accumulator = Saved.SecondsOwed;
-	StepsSinceOutdoorPass = Saved.StepsSinceOutdoorPass;
-	StandInStores = MoveTemp(Saved.Stores);
-	StandInRecipes = MoveTemp(Saved.Recipes);
-	StandInOff = MoveTemp(Saved.Off);
+	LearnNames();
 
-	// What follows from the pieces is worked out again.
-	Openings.Reset();
-	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
-	for (const FAAPiece& Piece : Build ? Build->GetPieces() : TArray<FAAPiece>())
-	{
-		if (AABuild::HasOpening(Piece.Type) && Piece.bDoorOpen)
-		{
-			AddOpening(Piece);
-		}
-	}
-	UpdateSkyFloor(GetSimBox());
-	bOutdoorBoxesDirty = true;
+	// Another world: whatever was looked up before is out of date.
+	++BuildNumber;
 	++StateNumber;
+	for (FChunkWatch& Watch : ChunkWatches)
+	{
+		++Watch.Given;
+	}
 	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
 	{
 		Clock->SetSecondsSinceStep(Accumulator);
 	}
 }
+
+// ---------------------------------------------------------------------------------------------
+// Numbers, and questions of tests
+// ---------------------------------------------------------------------------------------------
 
 FAAHeatBridgeStats UAAHeatBridgeSubsystem::GetStats() const
 {
@@ -1432,4 +1859,43 @@ void UAAHeatBridgeSubsystem::ResetStats()
 uint64 UAAHeatBridgeSubsystem::GetStepCount() const
 {
 	return Sim.IsValid() ? Sim->GetTickCount() : 0;
+}
+
+FString UAAHeatBridgeSubsystem::GetWallTypeName(const FIntVector& GridCell, uint8 Axis) const
+{
+	const int32 Type = bReady && Axis < 3 ? Sim->Heat.GetWall(GridCell + SimOffset, ToSim(Axis)) : -1;
+	return Type >= 0 ? Sim->Heat.GetWallTypes()[Type].Name : FString();
+}
+
+bool UAAHeatBridgeSubsystem::IsFoundationCell(const FIntVector& GridCell) const
+{
+	return bReady && Sim->Heat.IsFoundation(GridCell + SimOffset);
+}
+
+bool UAAHeatBridgeSubsystem::IsMachineCell(const FIntVector& GridCell) const
+{
+	// Whatever is not air and not a foundation is the body of a machine.
+	return bReady && GetSimBox().ContainsCell(GridCell) && Sim->Heat.GetMaterial(GridCell + SimOffset) != 0 && !Sim->Heat.IsFoundation(GridCell + SimOffset);
+}
+
+bool UAAHeatBridgeSubsystem::GetOpeningState(int32 PieceId, bool& bOutOpen) const
+{
+	const int32* Opening = bReady ? OpeningOfPiece.Find(PieceId) : nullptr;
+	if (Opening == nullptr || !Sim->Heat.GetOpening(*Opening).bAlive)
+	{
+		return false;
+	}
+	bOutOpen = Sim->Heat.GetOpening(*Opening).bOpen;
+	return true;
+}
+
+bool UAAHeatBridgeSubsystem::SetSteadyHeat(int32 PieceId, double Watts)
+{
+	const int32 Machine = FindMachine(PieceId);
+	if (Machine < 0 || !(FMath::Abs(Watts) <= AALimits::MaxMachineWatts))
+	{
+		return false;
+	}
+	Sim->Heat.SetMachineWatts(Sim->Processes.GetMachine(Machine).HeatMachine, static_cast<float>(Watts));
+	return true;
 }

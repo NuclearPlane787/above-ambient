@@ -1,6 +1,7 @@
 #include "AAPieceYard.h"
 
 #include "AABuildSubsystem.h"
+#include "AAHeatBridgeSubsystem.h"
 #include "AboveAmbient.h"
 #include "Engine/World.h"
 #include "Misc/CommandLine.h"
@@ -79,9 +80,16 @@ int32 FAAPieceYard::PlaceStoveHut(UAABuildSubsystem& Build, const FIntVector& Or
 	Place(EAAPieceType::Wall, Origin + FIntVector(F, 0, 0), 3);
 	Place(EAAPieceType::Wall, Origin + FIntVector(0, 2 * F, 0), 1);
 	Place(EAAPieceType::Wall, Origin + FIntVector(F, 2 * F, 0), 1);
-	// The stove stands towards the far corner from the door.
-	Place(EAAPieceType::Stove, Origin + FIntVector(5, 2, 0));
+	// The stove stands towards the far corner from the door. It burns what lies in the nearest store.
+	const int32 Stove = Build.PlacePiece(FAAPiece(EAAPieceType::Stove, Origin + FIntVector(5, 2, 0)));
+	const int32 Store = Build.PlacePiece(FAAPiece(EAAPieceType::Store, Origin + FIntVector(2, -4, 0)));
+	Placed += (Stove != 0 ? 1 : 0) + (Store != 0 ? 1 : 0);
 	Build.EndVisualsBatch();
+	if (UAAHeatBridgeSubsystem* Heat = Build.GetWorld() ? Build.GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr)
+	{
+		Heat->PutGoods(Store, { { TEXT("timber"), StoveHutTimber } });
+		Heat->SetMachineOn(Stove, true);
+	}
 	return Placed;
 }
 

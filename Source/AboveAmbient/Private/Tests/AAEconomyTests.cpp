@@ -243,14 +243,15 @@ bool FAAEconomyCratesTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the crate is gone"), Rig.Economy->GetCrates(EAAPieceType::Stove), 0);
 	const int32 Bought = Rig.Economy->Build(Piece(EAAPieceType::Stove, 7, 0));
 	TestTrue(TEXT("a stove that is bought"), Bought != 0);
-	TestEqual(TEXT("costs its price"), Rig.GoodsOf(Station), FString(TEXT("6 bricks, 2 plates, 200 kg timber, 10 rods")));
+	// A store lists its goods in the order of Data/items.json, whatever came first.
+	TestEqual(TEXT("costs its price"), Rig.GoodsOf(Station), FString(TEXT("200 kg timber, 6 bricks, 2 plates, 10 rods")));
 
 	// Removed in the same order: the crate comes back as a crate, the goods as goods.
 	const FAARefund Plan = Rig.Economy->PlanRefund(Crated);
 	TestTrue(TEXT("told before: back into the crate, no goods"), Plan.bPossible && Plan.bToCrate && Plan.Paid.IsEmpty());
 	TestTrue(TEXT("removed"), Rig.Economy->Remove(Crated));
 	TestEqual(TEXT("one crate again"), Rig.Economy->GetCrates(EAAPieceType::Stove), 1);
-	TestEqual(TEXT("and no goods"), Rig.GoodsOf(Station), FString(TEXT("6 bricks, 2 plates, 200 kg timber, 10 rods")));
+	TestEqual(TEXT("and no goods"), Rig.GoodsOf(Station), FString(TEXT("200 kg timber, 6 bricks, 2 plates, 10 rods")));
 	TestTrue(TEXT("the bought one is removed"), Rig.Economy->Remove(Bought));
 	TestEqual(TEXT("still one crate"), Rig.Economy->GetCrates(EAAPieceType::Stove), 1);
 	TestEqual(TEXT("and everything is back"), Rig.GoodsOf(Station), Full);
@@ -416,7 +417,7 @@ bool FAAEconomyArrivalTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("no crates without a store"), Rig.Economy->GetCrates(EAAPieceType::Press), 0);
 	const int32 Station = Rig.AddStore(0, 0);
 	Rig.Economy->GiveStartingGoods(Station);
-	TestEqual(TEXT("the goods"), Rig.GoodsOf(Station), FString(TEXT("1,000 kg timber, 260 kg ore, 80 kg crushed ore, 150 kg charcoal, 24 rods")));
+	TestEqual(TEXT("the goods"), Rig.GoodsOf(Station), FString(TEXT("1,000 kg timber, 150 kg charcoal, 260 kg ore, 80 kg crushed ore, 24 rods")));
 	for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
 	{
 		const EAAPieceType Type = static_cast<EAAPieceType>(Index);
@@ -462,7 +463,7 @@ bool FAAEconomySledgeTest::RunTest(const FString& Parameters)
 		Rig.Heat->AdvanceSim(1.0, true);
 		TestTrue(TEXT("past half past seven"), Rig.Clock->GetHours() > 7.5);
 		TestEqual(TEXT("it has come"), Counter.Calls, 1);
-		TestEqual(TEXT("with its goods"), Rig.GoodsOf(Station), UAAEconomySubsystem::SledgeGoods().ToText().ToString());
+		TestEqual(TEXT("with its goods, as a store lists them"), Rig.GoodsOf(Station), FString(TEXT("900 kg timber, 100 kg clay, 60 kg limestone, 300 kg ore, 40 kg copper")));
 		TestEqual(TEXT("and says so"), Counter.Last.ToText().ToString(), UAAEconomySubsystem::SledgeGoods().ToText().ToString());
 		Rig.Heat->AdvanceSim(30.0, true);
 		TestEqual(TEXT("only once"), Counter.Calls, 1);

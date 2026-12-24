@@ -98,65 +98,18 @@ public:
 	float SimBudgetMsPerFrame = 4.0f;
 
 	/**
-	 * Which material of Data/materials.json each kind of cell is in the sim. The ground uses concrete
-	 * until real ground materials exist. Foundations, roofs and walls use the insulation placeholder:
-	 * with concrete foundations a stove's heat goes into the slab and the hut gains only 4 K in ten
-	 * sim minutes (measured, see docs/reports/003b-gray-box.md).
+	 * Which wall of Data/walls.json each kind of panel is in the sim. Walls, roofs, doors, flaps and lids are of
+	 * timber; brick walls are of brick.
 	 */
 	UPROPERTY(Config)
-	FString GroundSimMaterial = TEXT("concrete");
+	FString TimberWallType = TEXT("timber_plank");
 
 	UPROPERTY(Config)
-	FString FoundationSimMaterial = TEXT("insulation");
+	FString BrickWallType = TEXT("brick");
 
+	/** The deep ground under foundations, degrees Celsius. It is the same all day. */
 	UPROPERTY(Config)
-	FString RoofSimMaterial = TEXT("insulation");
-
-	UPROPERTY(Config)
-	FString WallSimMaterial = TEXT("insulation");
-
-	UPROPERTY(Config)
-	FString MachineSimMaterial = TEXT("machine_body");
-
-	/** Waste heat of the stove and of the bloomery, watts. */
-	UPROPERTY(Config)
-	float StoveWatts = 10000.0f;
-
-	UPROPERTY(Config)
-	float BloomeryWatts = 60000.0f;
-
-	/**
-	 * Machine limits in degrees Celsius: above Warn a machine's heat falls off, at Trip it stops,
-	 * below Reset it starts again. Set high so a stove behaves like a stove.
-	 */
-	UPROPERTY(Config)
-	float MachineWarnCelsius = 400.0f;
-
-	UPROPERTY(Config)
-	float MachineTripCelsius = 600.0f;
-
-	UPROPERTY(Config)
-	float MachineResetCelsius = 300.0f;
-
-	/**
-	 * Stand-in for air moving through an open door or doorway until the sim has rooms and openings
-	 * (spec 003a): each sim step the air in an open doorway and the air within 3 m on either side move
-	 * this fraction of the way to their common temperature. 0 turns it off.
-	 */
-	UPROPERTY(Config)
-	float OpeningMixPerStep = 0.5f;
-
-	/**
-	 * STAND-IN, off by default. The sim on main couples only the outer faces of its box to the
-	 * ambient temperature, so the air around a base does not follow the clock. With this on, the heat
-	 * bridge sets every air cell that has open sky above it to the ambient temperature, as wind
-	 * would, every OutdoorAirEverySteps sim steps. Air under a roof is left to the sim.
-	 */
-	UPROPERTY(Config)
-	bool bOutdoorAirFollowsAmbient = false;
-
-	UPROPERTY(Config)
-	int32 OutdoorAirEverySteps = 5;
+	float DeepGroundCelsius = -12.0f;
 
 	// ---- Thermal visor ----
 

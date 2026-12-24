@@ -221,50 +221,13 @@ void UAAEconomySubsystem::GiveStartingGoods(int32 StorePieceId)
 
 FVector UAAEconomySubsystem::FootprintMiddle(const FAAPiece& Piece)
 {
-	const FVector Origin(Piece.Origin);
-	if (AABuild::IsWall(Piece.Type))
-	{
-		return Origin + FVector(AABuild::WallAlong(Piece.Rotation)) * (AABuild::WallWidth * 0.5);
-	}
-	if (Piece.Type == EAAPieceType::Foundation || AABuild::IsRoof(Piece.Type))
-	{
-		return Origin + FVector(AABuild::FoundationSize * 0.5, AABuild::FoundationSize * 0.5, 0.0);
-	}
-	const FIntVector Cells = AABuild::MachineCells(Piece.Type);
-	const bool bTurned = (Piece.Rotation & 1) != 0;
-	return Origin + FVector((bTurned ? Cells.Y : Cells.X) * 0.5, (bTurned ? Cells.X : Cells.Y) * 0.5, 0.0);
+	return AABuild::GetFootprintMiddle(Piece);
 }
 
 TArray<int32> UAAEconomySubsystem::StoresNear(const FVector& GridMetres, int32 ExceptId) const
 {
-	struct FNear
-	{
-		double SquareDistance;
-		int32 Id;
-	};
-	TArray<FNear> Near;
-	if (const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr)
-	{
-		for (const FAAPiece& Piece : Build->GetPieces())
-		{
-			if (Piece.Type == EAAPieceType::Store && Piece.Id != ExceptId)
-			{
-				const double SquareDistance = FVector::DistSquared2D(FootprintMiddle(Piece), GridMetres);
-				if (SquareDistance <= FMath::Square(StoreReachMetres) + 1.0e-6)
-				{
-					Near.Add({ SquareDistance, Piece.Id });
-				}
-			}
-		}
-	}
-	// Of two at the same distance the older one: the answer must not depend on anything else.
-	Near.Sort([](const FNear& A, const FNear& B) { return A.SquareDistance != B.SquareDistance ? A.SquareDistance < B.SquareDistance : A.Id < B.Id; });
-	TArray<int32> Ids;
-	for (const FNear& Store : Near)
-	{
-		Ids.Add(Store.Id);
-	}
-	return Ids;
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	return Build ? AABuild::StoresWithin(Build->GetPieces(), GridMetres, StoreReachMetres, ExceptId) : TArray<int32>();
 }
 
 int32 UAAEconomySubsystem::FindStore(const FVector& GridMetres) const
@@ -281,11 +244,9 @@ int32 UAAEconomySubsystem::GetStationStore() const
 
 FAAGoods UAAEconomySubsystem::GoodsInside(int32 PieceId) const
 {
-	// HOOK (bridge, second half of B3): the batch in hand, the fuel and what is made but not yet put away
-	// come back from the sim when the machine is removed. This is the one place they pass through: the view
-	// says what is inside, Remove() puts it into the store after the piece has gone. If the sim's own lots
-	// are to go into the store (with their temperature), move them in Remove() where this list is used, and
-	// leave this function to say what will come back.
+	// The batch in hand, the fuel, and what is made but not yet put away. This only says what will come
+	// back: when the piece goes, the heat bridge puts the sim's own lots, heat and all, into the store the
+	// machine is linked to, which is the one PlanRefund names.
 	FAAMachineView View;
 	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
 	return Heat && Heat->GetMachineView(PieceId, View) ? View.Inside : FAAGoods();
@@ -475,12 +436,7 @@ bool UAAEconomySubsystem::Remove(int32 PieceId, FText* OutWhy)
 	UAAHeatBridgeSubsystem* Heat = GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>();
 	const EAAPieceType Type = Pieces->FindPiece(PieceId)->Type;
 
-	FAAGoods Back = Plan.Paid;
-	if (Type != EAAPieceType::Store)
-	{
-		Back.Add(Plan.Inside);
-	}
-	else if (!Plan.Inside.IsEmpty() && !Heat->MoveAllGoods(PieceId, Plan.StoreId))
+	if (Type == EAAPieceType::Store && !Plan.Inside.IsEmpty() && !Heat->MoveAllGoods(PieceId, Plan.StoreId))
 	{
 		// A store's goods move while both stores still stand.
 		if (OutWhy)
@@ -493,9 +449,10 @@ bool UAAEconomySubsystem::Remove(int32 PieceId, FText* OutWhy)
 	{
 		return false;
 	}
-	if (!Back.IsEmpty() && !Heat->PutGoods(Plan.StoreId, Back))
+	// What was inside a machine is back already: see GoodsInside. This is the price.
+	if (!Plan.Paid.IsEmpty() && !Heat->PutGoods(Plan.StoreId, Plan.Paid))
 	{
-		UE_LOG(LogAboveAmbient, Error, TEXT("Economy: store %d did not take back %s"), Plan.StoreId, *Back.ToText().ToString());
+		UE_LOG(LogAboveAmbient, Error, TEXT("Economy: store %d did not take back %s"), Plan.StoreId, *Plan.Paid.ToText().ToString());
 	}
 	if (Plan.bToCrate)
 	{

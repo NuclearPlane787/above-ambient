@@ -556,11 +556,8 @@ bool FAAToolHutTest::RunTest(const FString& Parameters)
 		Rig.Seconds = 0.0;
 		BuildHut(*this, Rig, bInRows);
 		TestEqual(FString::Printf(TEXT("The whole hut, %s"), How), AllPieces(Rig.Build), FString::Join(Expected, TEXT("\n")));
-		// 6 x 16 + 9 x 48 + 58 + 6 x 48 = 874 kg timber and 2 rods.
-		FAAGoods Left = UAAEconomySubsystem::StartingGoods();
-		Left.Add(TEXT("timber"), -874.0);
-		Left.Add(TEXT("iron_rod"), -2.0);
-		TestEqual(TEXT("What it cost"), Rig.Stock(), Left.ToText().ToString());
+		// 6 x 16 + 9 x 48 + 58 + 6 x 48 = 874 kg timber and 2 rods, of 1,000 kg and 24.
+		TestEqual(TEXT("What is left"), Rig.Stock(), FString(TEXT("126 kg timber, 150 kg charcoal, 260 kg ore, 80 kg crushed ore, 22 rods")));
 		AddInfo(FString::Printf(TEXT("A hut of 8 x 12 m %s: %d times the button, %.0f s at half a turn a second"), How, Rig.Clicks, Rig.Seconds));
 		TestTrue(TEXT("In less than two minutes"), Rig.Seconds < 120.0);
 		TestEqual(TEXT("Times the button was pressed"), Rig.Clicks, bInRows ? 9 : 22);

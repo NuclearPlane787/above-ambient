@@ -83,7 +83,7 @@ namespace AASaveTest
 	/** The hut with its stove and its door open, a bloomery, walls in all four turns and the field station. */
 	void BuildBase(FAutomationTestBase& Test, FGame& Game)
 	{
-		Test.TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Game.Build, FIntVector(-4, -4, 0)), 17);
+		Test.TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Game.Build, FIntVector(-4, -4, 0)), FAAPieceYard::StoveHutPieces);
 		Test.TestTrue(TEXT("The hut's door opens"), Game.Build->SetDoorOpen(Game.Find(EAAPieceType::DoorWall), true));
 		Test.TestTrue(TEXT("Bloomery placed"), Game.Build->PlacePiece(Piece(EAAPieceType::Bloomery, FIntVector(12, 0, 0))) != 0);
 		for (uint8 Rotation = 0; Rotation < 4; ++Rotation)
@@ -121,17 +121,16 @@ bool FAASaveRoundTripTest::RunTest(const FString& Parameters)
 	// A gap in the numbers: a piece built and removed again. The next number is not one more than the last in the list.
 	TestTrue(TEXT("Built and removed"), Build->RemovePiece(Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(40, -20, 0)))));
 	const int32 PieceCount = Build->GetPieces().Num();
-	TestEqual(TEXT("Pieces in the base"), PieceCount, 31);
+	TestEqual(TEXT("Pieces in the base"), PieceCount, 32);
 	const FString Before = DescribePieces(Build);
 	const int32 Store = Build->GetStationStore();
 	const int32 Board = Build->GetStationBoard();
 	TestTrue(TEXT("The station has its store and board"), Store != 0 && Board != 0);
 	const FAAPiece DoorBefore = *Build->FindPiece(Game.Find(EAAPieceType::DoorWall));
-	const FAAGridBox Doorway = AABuild::GetOpeningFaces(DoorBefore).Cells;
 	const FIntVector StoveCell(1, -2, 0);
-	const FString StoveMaterial = Heat->GetCellMaterialName(StoveCell);
-	TestFalse(TEXT("Before: the stove's cell is not air"), Heat->IsAirCell(StoveCell));
-	TestTrue(TEXT("Before: the open doorway is air"), Heat->IsAirCell(Doorway.Min));
+	bool bOpen = false;
+	TestTrue(TEXT("Before: the stove stands in its cell"), Heat->IsMachineCell(StoveCell));
+	TestTrue(TEXT("Before: the door is open in the sim"), Heat->GetOpeningState(DoorBefore.Id, bOpen) && bOpen);
 
 	// Save.
 	const FString Saved = Game.Saves->SaveToString();
@@ -155,16 +154,17 @@ bool FAASaveRoundTripTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("The station's board is known again"), Build->GetStationBoard(), Board);
 
 	// The sim sees the loaded base as it saw the built one.
-	TestEqual(TEXT("After: the stove's cell material"), Heat->GetCellMaterialName(StoveCell), StoveMaterial);
+	TestTrue(TEXT("After: the stove stands in its cell"), Heat->IsMachineCell(StoveCell));
 	TestTrue(TEXT("After: what was built meanwhile is gone"), Heat->IsAirCell(FIntVector(0, 0, 0)));
-	TestTrue(TEXT("After: the open doorway is air"), Heat->IsAirCell(Doorway.Min));
-	TestFalse(TEXT("After: the wall beside the doorway is solid"), Heat->IsAirCell(AABuild::GetFaces(DoorBefore).Cells.Min));
-	TestFalse(TEXT("After: the bloomery's cells are solid"), Heat->IsAirCell(FIntVector(12, 0, 0)));
+	bOpen = false;
+	TestTrue(TEXT("After: the door is open"), Heat->GetOpeningState(DoorBefore.Id, bOpen) && bOpen);
+	TestFalse(TEXT("After: the wall beside the doorway is there"), Heat->GetWallTypeName(AABuild::GetFaces(DoorBefore).Cells.Min, AABuild::GetFaces(DoorBefore).Axis).IsEmpty());
+	TestTrue(TEXT("After: the bloomery stands in its cells"), Heat->IsMachineCell(FIntVector(12, 0, 0)));
 	TestTrue(TEXT("Loads a second time, and saves the same text"), Game.Saves->LoadFromString(Saved, Error) && Game.Saves->SaveToString() == Saved);
 	Heat->AdvanceSim(30.0, false, 300, 30.0);
 	TestTrue(TEXT("After: the loaded stove heats"), Heat->GetCellCelsius(StoveCell) > Heat->GetAmbientCelsius() + 5.0);
-	// The door still belongs to its opening: shut, its cells are wall again.
-	TestTrue(TEXT("After: the door shuts"), Build->SetDoorOpen(DoorBefore.Id, false) && !Heat->IsAirCell(Doorway.Min));
+	// The door still belongs to its opening.
+	TestTrue(TEXT("After: the door shuts"), Build->SetDoorOpen(DoorBefore.Id, false) && Heat->GetOpeningState(DoorBefore.Id, bOpen) && !bOpen);
 	// New numbers go on after the saved ones: none is given twice, not even that of a piece long gone.
 	const int32 Next = Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(40, 0, 0)));
 	TestEqual(TEXT("The next piece gets the next number"), Next, PieceCount + 2);
@@ -202,8 +202,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveGoesOnTest, "AboveAmbient.Save.ALoadedGa
 bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 {
 	using namespace AASaveTest;
-	// In the evening, with fires, open vents and a door, the outdoor air stirred, and time running at
-	// uneven frames: everything that may differ between a game and its copy.
+	// In the evening, with fires, open vents and a door, a batch in the bloomery, and time running at uneven
+	// frames: everything that may differ between a game and its copy.
 	FGame Game;
 	FGame Copy;
 	if (!TestTrue(TEXT("Subsystems"), Game.IsReady() && Copy.IsReady()))
@@ -218,8 +218,6 @@ bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 			On.World.Tick(1, Random.FRandRange(0.004f, 0.05f));
 		}
 	};
-	Game.Heat->SetOutdoorAirFollowsAmbient(true);
-	Copy.Heat->SetOutdoorAirFollowsAmbient(true);
 	const AATests::FSimBudget Budget(1000.0f);  // no step is lost to a busy PC: that would be a difference of the PC, not of the game
 	Game.Clock->SetHours(19.3);
 	BuildBase(*this, Game);
@@ -390,6 +388,9 @@ bool FAASaveRefusesDamageTest::RunTest(const FString& Parameters)
 	const FString Bloomery = FString::FromInt(Game.Find(EAAPieceType::Bloomery));
 	const FString Wall = FString::FromInt(Game.Find(EAAPieceType::Wall));
 	const FString Store = FString::FromInt(Game.Build->GetStationStore());
+	const FString Door = FString::FromInt(Game.Find(EAAPieceType::DoorWall));
+	const FAAPiece* Loose = Game.Build->GetPieces().FindByPredicate([](const FAAPiece& Each) { return Each.Type == EAAPieceType::Wall && Each.Origin == FIntVector(20, 20, 0); });
+	const FString LooseWall = Loose ? FString::FromInt(Loose->Id) : FString();
 	InSim(TEXT("no data"), [&](FJsonObject& P) { P.SetStringField(TEXT("world"), TEXT("")); }, TEXT("damaged"));
 	InSim(TEXT("data that is no text of bytes"), [&](FJsonObject& P) { P.SetStringField(TEXT("world"), TEXT("***")); }, TEXT("damaged"));
 	InSim(TEXT("one letter changed"), [&](FJsonObject& P)
@@ -413,13 +414,28 @@ bool FAASaveRefusesDamageTest::RunTest(const FString& Parameters)
 		Machines->SetNumberField(Bloomery, One);
 	}, TEXT("machines"));
 	InSim(TEXT("a wall as a machine"), [&](FJsonObject& P) { P.GetObjectField(TEXT("machines"))->SetNumberField(Wall, 0); }, TEXT("machines"));
-	InSim(TEXT("goods in a wall"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->SetObjectField(Wall, MakeShared<FJsonObject>()); }, TEXT("stores"));
-	InSim(TEXT("goods nobody knows"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->GetObjectField(Store)->SetNumberField(TEXT("gold"), 1.0); }, TEXT("stores"));
-	InSim(TEXT("less than nothing"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->GetObjectField(Store)->SetNumberField(TEXT("clay"), -1.0); }, TEXT("stores"));
-	InSim(TEXT("a recipe of another machine"), [&](FJsonObject& P) { P.GetObjectField(TEXT("recipes"))->SetArrayField(Stove, { MakeShared<FJsonValueString>(TEXT("coil")) }); }, TEXT("to do"));
-	InSim(TEXT("a wall switched off"), [&](FJsonObject& P) { P.GetObjectField(TEXT("switched_off"))->SetBoolField(Wall, true); }, TEXT("to do"));
+	InSim(TEXT("a store missing"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->RemoveField(Store); }, TEXT("stores"));
+	InSim(TEXT("a store that is not there"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->SetNumberField(Store, 9); }, TEXT("stores"));
+	InSim(TEXT("two pieces with one store"), [&](FJsonObject& P)
+	{
+		for (auto& Each : P.GetObjectField(TEXT("stores"))->Values)
+		{
+			Each.Value = Number(0);
+		}
+	}, TEXT("stores"));
+	InSim(TEXT("a wall as a store"), [&](FJsonObject& P) { P.GetObjectField(TEXT("stores"))->SetNumberField(Wall, 0); }, TEXT("stores"));
+	InSim(TEXT("a door missing"), [&](FJsonObject& P) { P.GetObjectField(TEXT("openings"))->RemoveField(Door); }, TEXT("doors"));
+	InSim(TEXT("half a machine"), [&](FJsonObject& P) { P.GetObjectField(TEXT("machines"))->SetNumberField(Stove, 0.5); }, TEXT("machines"));
+	InSim(TEXT("no list of stores"), [&](FJsonObject& P) { P.RemoveField(TEXT("stores")); }, TEXT("stores"));
 	// The sim of one save with the pieces of another: the stove stands elsewhere.
 	InPiece(TEXT("a stove moved by hand"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 40); P.SetNumberField(TEXT("y"), -40); }, TEXT("sim: its machines"));
+	InPiece(TEXT("a door shut by hand"), DoorAt, [&](FJsonObject& P) { P.SetBoolField(TEXT("open"), false); }, TEXT("sim: its doors"));
+	Refuse(TEXT("a wall taken away by hand"), Damage(Good, TEXT("pieces"), [&](FJsonObject& P)
+	{
+		TArray<TSharedPtr<FJsonValue>> List = P.GetArrayField(TEXT("list"));
+		List.RemoveAll([&](const TSharedPtr<FJsonValue>& Each) { return FString::FromInt(static_cast<int32>(Each->AsObject()->GetNumberField(TEXT("id")))) == LooseWall; });
+		P.SetArrayField(TEXT("list"), List);
+	}), TEXT("sim: its walls"));
 	AddInfo(FString::Printf(TEXT("%d damaged saves refused, each leaving the game untouched"), Refused));
 
 	// What was refused did not stick anywhere: the good one still loads.
@@ -575,7 +591,7 @@ bool FAASaveLargeBaseTest::RunTest(const FString& Parameters)
 		{
 			const FIntVector At(-40 + 4 * Column, -40 + 4 * Row, 0);
 			Build->PlacePiece(Piece(EAAPieceType::Foundation, At));
-			Build->PlacePiece(Piece(EAAPieceType::Stove, At + FIntVector(1, 1, 0)));
+			Game.Heat->SetSteadyHeat(Build->PlacePiece(Piece(EAAPieceType::Stove, At + FIntVector(1, 1, 0))), 1000.0 + 7.0 * (Row * 20 + Column));
 			Asked += 2;
 			if ((Row + Column) % 2 == 0)
 			{
@@ -589,7 +605,7 @@ bool FAASaveLargeBaseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Pieces in the large base"), PieceCount, 1000);
 	TestEqual(TEXT("Every piece asked for was placed"), PieceCount, Asked);
 	const FString Before = DescribePieces(Build);
-	// With the fires burning for a while: a sim that is all alike packs too well.
+	// With heat in every stove for a while, in each a little more: a sim that is all alike packs too well.
 	Game.Heat->AdvanceSim(20.0, true, 200, 60.0);
 
 	const FString Path = FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests"), TEXT("large.json"));

@@ -11,9 +11,9 @@
 
 namespace
 {
-	/** A hut of 8 x 8 m with a stove: corner (-4, -4, 0), air inside from -3 to 3. */
+	/** A hut of 8 x 8 m with a stove: corner (-4, -4, 0), air inside from -4 to 4. */
 	const FIntVector HeatTestHutOrigin(-4, -4, 0);
-	const FAAGridBox HeatTestHutInside(FIntVector(-3, -3, 0), FIntVector(3, 3, 4));
+	const FAAGridBox HeatTestHutInside(FIntVector(-4, -4, 0), FIntVector(4, 4, 4));
 
 	struct FHutRun
 	{
@@ -41,7 +41,7 @@ namespace
 			return false;
 		}
 		Build->SetVisualsEnabled(false);
-		Test.TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), 17);
+		Test.TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), FAAPieceYard::StoveHutPieces);
 
 		const FAAPiece* Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
 		const FAAPiece* Stove = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Stove; });
@@ -59,8 +59,10 @@ namespace
 		Out.EndInside = Heat->GetMeanAirCelsius(HeatTestHutInside);
 		// Open air 20 m east of the hut, at head height.
 		Out.EndOutside = Heat->GetMeanAirCelsius(FAAGridBox(FIntVector(24, -3, 0), FIntVector(30, 3, 4)));
-		double Speed = 0.0;
-		Heat->GetMachineState(StoveId, Out.StoveCelsius, Out.bStoveRunning, Speed);
+		FAAMachineView View;
+		Heat->GetMachineView(StoveId, View);
+		Out.StoveCelsius = View.BodyCelsius;
+		Out.bStoveRunning = View.Work == EAAWork::Working && View.FireKilowatts > 0.0;
 		Out.MeanStepMs = Heat->GetStats().MeanStepMs;
 		for (int32 X = -6; X <= 5; ++X)
 		{
@@ -83,8 +85,8 @@ bool FAAHeatHutWarmsTest::RunTest(const FString& Parameters)
 		Closed.StartInside, Closed.EndInside, Closed.Ambient, Closed.EndOutside, Closed.StoveCelsius, Closed.Steps, Closed.MeanStepMs));
 	AddInfo(FString::Printf(TEXT("Door open:   inside %.2f C -> %.2f C after 10 sim minutes (ambient %.2f C, outside air %.2f C, stove %.1f C, %d steps, %.3f ms/step)"),
 		Open.StartInside, Open.EndInside, Open.Ambient, Open.EndOutside, Open.StoveCelsius, Open.Steps, Open.MeanStepMs));
-	AddInfo(FString::Printf(TEXT("Profile, door closed, x = -6 to 5 at y = 1, z = 1 (wall cells at -4 and 3): %s"), *Closed.Profile));
-	AddInfo(FString::Printf(TEXT("Profile, door open,   x = -6 to 5 at y = 1, z = 1 (wall cells at -4 and 3): %s"), *Open.Profile));
+	AddInfo(FString::Printf(TEXT("Profile, door closed, x = -6 to 5 at y = 1, z = 1 (walls at -4 and 4): %s"), *Closed.Profile));
+	AddInfo(FString::Printf(TEXT("Profile, door open,   x = -6 to 5 at y = 1, z = 1 (walls at -4 and 4): %s"), *Open.Profile));
 	AddInfo(FString::Printf(TEXT("The open door costs %.2f K of the %.2f K the closed hut gained"),
 		Closed.EndInside - Open.EndInside, Closed.EndInside - Closed.StartInside));
 
@@ -94,8 +96,8 @@ bool FAAHeatHutWarmsTest::RunTest(const FString& Parameters)
 
 	// A closed hut with a stove warms inside over ten sim minutes: by at least 5 K.
 	TestTrue(TEXT("The closed hut warms by at least 5 K"), Closed.EndInside - Closed.StartInside >= 5.0);
-	// The air well outside the hut stays within 1 K of ambient.
-	TestTrue(TEXT("The outside air stays within 1 K of ambient"), FMath::Abs(Closed.EndOutside - Closed.Ambient) < 1.0);
+	// Outdoors it is as cold as the clock says, whatever burns in the hut.
+	TestEqual(TEXT("The outside air is at the clock's temperature"), Closed.EndOutside, Closed.Ambient, 1.0e-3);
 	// The same hut with its door open warms too, but less: by at least 0.25 K less.
 	TestTrue(TEXT("The open hut still warms"), Open.EndInside - Open.StartInside > 1.0);
 	TestTrue(TEXT("The open hut warms at least 0.25 K less than the closed one"), Closed.EndInside - Open.EndInside >= 0.25);
@@ -120,66 +122,74 @@ bool FAAHeatMappingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Sim box, lowest corner"), Box.Min, FIntVector(-64, -64, -2));
 	TestEqual(TEXT("Sim box, highest corner"), Box.Max, FIntVector(64, 64, 30));
 	TestTrue(TEXT("The build area is inside the sim box"), Box.Contains(UAABuildSubsystem::GetBuildArea()));
-	TestEqual(TEXT("Chunks: 8 x 8 x 2"), Heat->GetStats().Chunks, 128);
+	TestEqual(TEXT("Nothing is simulated where nothing stands"), Heat->GetStats().Chunks, 0);
 	TestEqual(TEXT("Step length"), Heat->GetStepSeconds(), 0.1, 1.0e-9);
 
-	auto Material = [Heat](int32 X, int32 Y, int32 Z) { return Heat->GetCellMaterialName(FIntVector(X, Y, Z)); };
-	const FString Air(TEXT("air"));
-	const FString Concrete(TEXT("concrete"));
-	const FString Insulation(TEXT("insulation"));
-	const FString Body(TEXT("machine_body"));
+	auto Face = [Heat](int32 X, int32 Y, int32 Z, uint8 Axis) { return Heat->GetWallTypeName(FIntVector(X, Y, Z), Axis); };
+	auto IsAir = [Heat](int32 X, int32 Y, int32 Z) { return Heat->IsAirCell(FIntVector(X, Y, Z)); };
+	auto InRoom = [Heat](int32 X, int32 Y, int32 Z)
+	{
+		FAARoomView View;
+		return Heat->GetRoomView(AABuild::GridToWorld(FVector(X + 0.5, Y + 0.5, Z + 0.5)), View) && View.Kind == FAARoomView::EKind::Room;
+	};
+	const FString None;
+	const FString Timber(TEXT("timber_plank"));
 
-	TestEqual(TEXT("Air above the ground"), Material(20, 20, 0), Air);
-	TestEqual(TEXT("Air at the top of the box"), Material(-64, 63, 29), Air);
-	TestEqual(TEXT("Ground just below z = 0"), Material(20, 20, -1), Concrete);
-	TestEqual(TEXT("Ground at the bottom of the box"), Material(20, 20, -2), Concrete);
+	TestTrue(TEXT("Air above the ground"), IsAir(20, 20, 0));
+	TestTrue(TEXT("Air at the top of the box"), IsAir(-64, 63, 29));
+	TestFalse(TEXT("The ground is no air"), IsAir(20, 20, -1));
 	TestEqual(TEXT("Everything starts at ambient"), Heat->GetCellCelsius(FIntVector(20, 20, 0)), Clock->GetAmbientCelsius(), 0.01);
 
-	TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), 17);
+	TestEqual(TEXT("Hut pieces"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), FAAPieceYard::StoveHutPieces);
+	TestTrue(TEXT("Now something is simulated"), Heat->GetStats().Chunks > 0);
 
-	// Foundation: the layer under z = 0, within the footprint. Roof: the layer at z = 4.
-	TestEqual(TEXT("Foundation cell"), Material(0, 0, -1), Insulation);
-	TestEqual(TEXT("Ground under the foundation"), Material(0, 0, -2), Concrete);
-	TestEqual(TEXT("Ground beside the foundation"), Material(4, 0, -1), Concrete);
-	TestEqual(TEXT("Roof cell"), Material(0, 0, 4), Insulation);
-	TestEqual(TEXT("Roof cell at the corner"), Material(-4, 3, 4), Insulation);
-	TestEqual(TEXT("Air above the roof"), Material(0, 0, 5), Air);
-	TestEqual(TEXT("No roof beyond the footprint"), Material(4, 0, 4), Air);
+	// Foundation: the layer under z = 0, within the footprint. Roof: the plane z = 4.
+	TestTrue(TEXT("Foundation cell"), Heat->IsFoundationCell(FIntVector(0, 0, -1)));
+	TestFalse(TEXT("The ground under the foundation"), Heat->IsFoundationCell(FIntVector(0, 0, -2)));
+	TestFalse(TEXT("The ground beside the foundation"), Heat->IsFoundationCell(FIntVector(4, 0, -1)));
+	TestEqual(TEXT("Roof face"), Face(0, 0, 4, 2), Timber);
+	TestEqual(TEXT("Roof face at the corner"), Face(-4, 3, 4, 2), Timber);
+	TestEqual(TEXT("No roof beyond the footprint"), Face(4, 0, 4, 2), None);
+	TestTrue(TEXT("The metre above the roof's plane is air"), IsAir(0, 0, 4));
 
-	// Walls fill the cells along their inside face: the ring x or y = -4 and 3, from z = 0 to 3.
-	TestEqual(TEXT("West wall cell (x = -4)"), Material(-4, -2, 0), Insulation);
-	TestEqual(TEXT("West wall cell, top"), Material(-4, -2, 3), Insulation);
-	TestEqual(TEXT("Outside the west wall (x = -5)"), Material(-5, -2, 0), Air);
-	TestEqual(TEXT("East wall cell (x = 3)"), Material(3, 2, 1), Insulation);
-	TestEqual(TEXT("Outside the east wall (x = 4)"), Material(4, 2, 1), Air);
-	TestEqual(TEXT("South wall cell (y = -4)"), Material(1, -4, 2), Insulation);
-	TestEqual(TEXT("North wall cell (y = 3)"), Material(-2, 3, 2), Insulation);
-	TestEqual(TEXT("Corner cell"), Material(-4, -4, 0), Insulation);
-	TestEqual(TEXT("Inside air"), Material(-3, -3, 0), Air);
-	TestEqual(TEXT("Inside air under the roof"), Material(2, 2, 3), Air);
+	// Walls stand on the planes x or y = -4 and 4, from z = 0 to 4: the low faces of the cells there.
+	TestEqual(TEXT("West wall (x = -4)"), Face(-4, -2, 0, 0), Timber);
+	TestEqual(TEXT("West wall, top"), Face(-4, -2, 3, 0), Timber);
+	TestEqual(TEXT("Above the west wall"), Face(-4, -2, 4, 0), None);
+	TestEqual(TEXT("East wall (x = 4)"), Face(4, 2, 1, 0), Timber);
+	TestEqual(TEXT("South wall (y = -4)"), Face(1, -4, 2, 1), Timber);
+	TestEqual(TEXT("North wall (y = 4)"), Face(-2, 4, 2, 1), Timber);
+	TestEqual(TEXT("Nothing in the middle"), Face(0, 0, 1, 0) + Face(0, 0, 1, 1) + Face(0, 0, 1, 2), None);
+	TestTrue(TEXT("The hut is a room, to its corners"), InRoom(-4, -4, 0) && InRoom(3, 3, 3) && InRoom(0, 0, 1));
+	TestFalse(TEXT("Beside it is no room"), InRoom(-5, -2, 0) || InRoom(4, 2, 1) || InRoom(0, 0, 4));
+	FAARoomView Room;
+	Heat->GetRoomView(AABuild::GridToWorld(FVector(0.5, 0.5, 1.5)), Room);
+	TestEqual(TEXT("All of its air, but for the stove's metre"), Room.AirCubicMetres, 8.0 * 8.0 * 4.0 - 1.0, 1.0e-6);
 
-	// The stove: one cell of machine body at (1, -2, 0), and a machine in the sim.
-	TestEqual(TEXT("Stove cell"), Material(1, -2, 0), Body);
+	// The stove: one cell at (1, -2, 0), and a machine in the sim.
+	TestTrue(TEXT("Stove cell"), Heat->IsMachineCell(FIntVector(1, -2, 0)));
 	TestEqual(TEXT("Machines in the sim"), Heat->GetStats().Machines, 1);
 
-	// The door: cells (-4, 1, 0) and (-4, 1, 1). Closed is wall, open is air.
+	// The door: the faces x = -4 of (-4, 1, 0) and (-4, 1, 1). Open or shut, the room stays the same room.
 	const FAAPiece* Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; });
 	if (!TestNotNull(TEXT("Door"), Door))
 	{
 		return false;
 	}
 	const int32 DoorId = Door->Id;
+	bool bOpen = true;
 	TestEqual(TEXT("Doorway faces"), AABuild::GetOpeningFaces(*Door).Cells.Min, FIntVector(-4, 1, 0));
-	TestEqual(TEXT("Closed door, low cell"), Material(-4, 1, 0), Insulation);
+	TestTrue(TEXT("The door is shut"), Heat->GetOpeningState(DoorId, bOpen) && !bOpen);
 	Build->SetDoorOpen(DoorId, true);
-	TestEqual(TEXT("Open door, low cell"), Material(-4, 1, 0), Air);
-	TestEqual(TEXT("Open door, high cell"), Material(-4, 1, 1), Air);
-	TestEqual(TEXT("Above the doorway is still wall"), Material(-4, 1, 2), Insulation);
-	TestEqual(TEXT("Beside the doorway is still wall"), Material(-4, 2, 0), Insulation);
+	TestTrue(TEXT("The door is open"), Heat->GetOpeningState(DoorId, bOpen) && bOpen);
+	TestEqual(TEXT("Above the doorway is still wall"), Face(-4, 1, 2, 0), Timber);
+	TestEqual(TEXT("Beside the doorway is still wall"), Face(-4, 2, 0, 0), Timber);
+	Heat->GetRoomView(AABuild::GridToWorld(FVector(0.5, 0.5, 1.5)), Room);
+	TestTrue(TEXT("With one opening, which stands open"), Room.Kind == FAARoomView::EKind::Room && Room.Openings == 1 && Room.OpeningsOpen == 1);
 	Build->SetDoorOpen(DoorId, false);
-	TestEqual(TEXT("Closed again"), Material(-4, 1, 1), Insulation);
+	TestTrue(TEXT("Shut again"), Heat->GetOpeningState(DoorId, bOpen) && !bOpen);
 
-	// Removing the west wall beside the door clears its cells, but not the corner it shares with the south wall.
+	// Without the west wall beside the door the room is open to the outdoors: there is no room any more.
 	const FAAPiece* WestWall = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece)
 	{
 		return Piece.Type == EAAPieceType::Wall && Piece.Rotation == 2 && Piece.Origin == FIntVector(-4, -4, 0);
@@ -187,9 +197,10 @@ bool FAAHeatMappingTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("West wall"), WestWall))
 	{
 		TestTrue(TEXT("Remove the west wall"), Build->RemovePiece(WestWall->Id));
-		TestEqual(TEXT("Its cells are air again"), Material(-4, -2, 0), Air);
-		TestEqual(TEXT("The shared corner cell is still wall"), Material(-4, -4, 0), Insulation);
-		TestEqual(TEXT("The door wall next to it is untouched"), Material(-4, 2, 0), Insulation);
+		TestEqual(TEXT("Its faces are free again"), Face(-4, -2, 0, 0), None);
+		TestEqual(TEXT("The south wall is whole, to the corner"), Face(-4, -4, 0, 1), Timber);
+		TestEqual(TEXT("The door wall next to it is untouched"), Face(-4, 2, 0, 0), Timber);
+		TestFalse(TEXT("The hut is no room any more"), InRoom(0, 0, 1));
 	}
 
 	// Removing the stove clears its cell and stops its heat.
@@ -197,7 +208,7 @@ bool FAAHeatMappingTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("Stove"), Stove))
 	{
 		TestTrue(TEXT("Remove the stove"), Build->RemovePiece(Stove->Id));
-		TestEqual(TEXT("Stove cell is air again"), Material(1, -2, 0), Air);
+		TestTrue(TEXT("Stove cell is air again"), IsAir(1, -2, 0));
 		TestEqual(TEXT("No machine left"), Heat->GetStats().Machines, 0);
 		Clock->SetGameSpeed(0.0);
 		Heat->AdvanceSim(60.0, false, 600, 60.0);
@@ -207,16 +218,16 @@ bool FAAHeatMappingTest::RunTest(const FString& Parameters)
 	// A bloomery fills 2 x 2 x 3 cells and is a second kind of machine.
 	const int32 Bloomery = Build->PlacePiece(FAAPiece(EAAPieceType::Bloomery, FIntVector(20, 20, 0)));
 	TestTrue(TEXT("Bloomery placed"), Bloomery != 0);
-	TestEqual(TEXT("Bloomery cell, low"), Material(20, 20, 0), Body);
-	TestEqual(TEXT("Bloomery cell, high"), Material(21, 21, 2), Body);
-	TestEqual(TEXT("Above the bloomery"), Material(21, 21, 3), Air);
-	Heat->AdvanceSim(60.0, false, 600, 60.0);
-	double BloomeryCelsius = 0.0;
-	double Speed = 0.0;
-	bool bRunning = false;
-	TestTrue(TEXT("The bloomery has a machine"), Heat->GetMachineState(Bloomery, BloomeryCelsius, bRunning, Speed));
-	AddInfo(FString::Printf(TEXT("Bloomery after one sim minute in the open: %.1f C"), BloomeryCelsius));
-	TestTrue(TEXT("The bloomery heats itself"), bRunning && BloomeryCelsius > Heat->GetAmbientCelsius() + 20.0);
+	TestTrue(TEXT("Bloomery cell, low"), Heat->IsMachineCell(FIntVector(20, 20, 0)));
+	TestTrue(TEXT("Bloomery cell, high"), Heat->IsMachineCell(FIntVector(21, 21, 2)));
+	TestTrue(TEXT("Above the bloomery"), IsAir(21, 21, 3));
+	const int32 Yard = Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(24, 20, 0)));
+	TestTrue(TEXT("A store with crushed ore and charcoal beside it"), Heat->PutGoods(Yard, { { TEXT("crushed_hematite"), 80.0 }, { TEXT("charcoal"), 100.0 } }));
+	Heat->AdvanceSim(120.0, false, 1200, 60.0);
+	FAAMachineView View;
+	TestTrue(TEXT("The bloomery has a machine"), Heat->GetMachineView(Bloomery, View));
+	AddInfo(FString::Printf(TEXT("Bloomery after two sim minutes in the open: %.1f C, its hearth %.0f C, its fire %.1f kW"), View.BodyCelsius, View.HearthCelsius, View.FireKilowatts));
+	TestTrue(TEXT("The bloomery got hot and works"), View.Work == EAAWork::Working && View.HearthCelsius > 1000.0 && View.BodyCelsius > Heat->GetAmbientCelsius() + 20.0);
 
 	// The ambient temperature of the clock reaches the sim with the next step.
 	Clock->SetHours(5.0);
@@ -289,9 +300,11 @@ bool FAAHeatFixedStepTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatOutdoorAirTest, "AboveAmbient.Heat.OutdoorAirStandIn", AATests::Flags)
-bool FAAHeatOutdoorAirTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatOutdoorsTest, "AboveAmbient.Heat.OutdoorsFollowsTheClock", AATests::Flags)
+bool FAAHeatOutdoorsTest::RunTest(const FString& Parameters)
 {
+	// Outdoors there is as much air as one likes, and wind: it is as cold as the clock says, everywhere and
+	// at once. Only what is closed in keeps its warmth.
 	AATests::FTestWorld World(false);
 	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
 	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
@@ -302,101 +315,42 @@ bool FAAHeatOutdoorAirTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	Build->SetVisualsEnabled(false);
-
-	// Off unless asked for: every number in the report without "stand-in for wind" is the sim as it is.
-	TestFalse(TEXT("The stand-in is off in the config"), UAAGameSettings::Get().bOutdoorAirFollowsAmbient);
-	TestFalse(TEXT("The stand-in is off in the bridge"), Heat->GetOutdoorAirFollowsAmbient());
-
-	// The sky floor: the lowest cell of a column with only air above it.
-	TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), 17);
-	FAAPiece Wall;
-	Wall.Type = EAAPieceType::Wall;
-	Wall.Origin = FIntVector(20, 20, 0);
-	const int32 WallId = Build->PlacePiece(Wall);
-	FAAPiece Stove;
-	Stove.Type = EAAPieceType::Stove;
-	Stove.Origin = FIntVector(40, 40, 0);
-	TestTrue(TEXT("A wall and a stove in the open"), WallId != 0 && Build->PlacePiece(Stove) != 0);
-	TestEqual(TEXT("Open ground: the sky starts at the ground"), Heat->GetSkyFloor(30, 30), 0);
-	TestEqual(TEXT("Under the hut's roof: the sky starts above the roof"), Heat->GetSkyFloor(0, 0), 5);
-	TestEqual(TEXT("In the hut's corner too"), Heat->GetSkyFloor(-4, -4), 5);
-	TestEqual(TEXT("Just outside the hut"), Heat->GetSkyFloor(-5, 0), 0);
-	const FIntVector WallCell(19, 20, 0);  // the stand-in: the row of cells along the wall's inside
-	TestEqual(TEXT("Over a wall 4 m high"), Heat->GetSkyFloor(WallCell.X, WallCell.Y), 4);
-	TestEqual(TEXT("Over a stove"), Heat->GetSkyFloor(40, 40), 1);
-	Build->RemovePiece(WallId);
-	TestEqual(TEXT("The wall removed: open again"), Heat->GetSkyFloor(WallCell.X, WallCell.Y), 0);
-
-	const FAAGridBox Outside(FIntVector(24, -3, 0), FIntVector(30, 3, 4));
-	const FIntVector HighUp(24, 0, 20);
-	const FIntVector AboveRoof(0, 0, 6);
-	const FIntVector InsideHigh(-2, 2, 3);
-
-	// The hut is warmed for a minute at the starting ambient temperature. Then the coldest hour comes at once.
+	TestEqual(TEXT("Hut pieces placed"), FAAPieceYard::PlaceStoveHut(*Build, HeatTestHutOrigin), FAAPieceYard::StoveHutPieces);
 	Heat->AdvanceSim(60.0, false, 600, 60.0);
-	const double StartAmbient = Heat->GetAmbientCelsius();
+	const double Before = Heat->GetMeanAirCelsius(HeatTestHutInside);
+
+	// The coldest hour comes at once.
 	Clock->SetHours(5.0);
 	Heat->AdvanceSim(0.1, false, 1, 10.0);
 	const double Ambient = Heat->GetAmbientCelsius();
 	TestEqual(TEXT("Ambient at 05:00"), Ambient, -20.0, 0.01);
+	TestEqual(TEXT("Beside the hut"), Heat->GetMeanAirCelsius(FAAGridBox(FIntVector(5, -3, 0), FIntVector(9, 3, 4))), Ambient, 1.0e-3);
+	TestEqual(TEXT("20 m up"), Heat->GetCellCelsius(FIntVector(24, 0, 20)), Ambient, 1.0e-3);
+	TestEqual(TEXT("On the roof"), Heat->GetCellCelsius(FIntVector(0, 0, 4)), Ambient, 1.0e-3);
+	TestEqual(TEXT("Far outside the sim's box"), Heat->GetCellCelsius(FIntVector(900, 0, 0)), Ambient, 1.0e-3);
+	const double After = Heat->GetMeanAirCelsius(HeatTestHutInside);
+	TestTrue(FString::Printf(TEXT("The room keeps its warmth for now (%.2f C before, %.2f C after)"), Before, After), FMath::Abs(After - Before) < 1.0 && After > Ambient + 10.0);
 
-	// As the sim is: two sim minutes later the open air has hardly noticed.
-	Heat->ResetStats();
-	Heat->AdvanceSim(120.0, false, 1200, 60.0);
-	const double StepMsOff = Heat->GetStats().MeanStepMs;
-	const double OutsideAsIs = Heat->GetMeanAirCelsius(Outside);
-	const double HighAsIs = Heat->GetCellCelsius(HighUp);
-	AddInfo(FString::Printf(TEXT("Sim as it is: ambient fell from %.2f to %.2f C; 120 sim s later the air 20 m from the hut is %.2f C near the ground and %.2f C at 20 m up"),
-		StartAmbient, Ambient, OutsideAsIs, HighAsIs));
-	TestTrue(TEXT("As the sim is, open air near the ground stays more than 10 K above ambient"), OutsideAsIs > Ambient + 10.0);
-
-	// With the stand-in: within one sim second the open air is at ambient; under the roof it is not touched.
-	const double InsideBefore = Heat->GetMeanAirCelsius(HeatTestHutInside);
-	Heat->SetOutdoorAirFollowsAmbient(true);
-	Heat->ResetStats();
-	Heat->AdvanceSim(1.0, false, 10, 10.0);
-	const double OutsideNow = Heat->GetMeanAirCelsius(Outside);
-	const double InsideNow = Heat->GetMeanAirCelsius(HeatTestHutInside);
-	TestEqual(TEXT("With the stand-in: air high up is at ambient"), Heat->GetCellCelsius(HighUp), Ambient, 0.2);
-	TestEqual(TEXT("With the stand-in: air above the roof is at ambient"), Heat->GetCellCelsius(AboveRoof), Ambient, 1.0);
-	// The lowest metre is warmed by the ground between passes, so the mean of the lowest 4 m is a little above ambient.
-	TestTrue(FString::Printf(TEXT("With the stand-in: open air near the ground is within 2 K of ambient (%.2f C)"), OutsideNow), FMath::Abs(OutsideNow - Ambient) < 2.0);
-	TestTrue(FString::Printf(TEXT("Air under the roof is left alone (%.2f C before, %.2f C after one second)"), InsideBefore, InsideNow), FMath::Abs(InsideNow - InsideBefore) < 1.0);
-	TestTrue(TEXT("...and is far above ambient"), InsideNow > Ambient + 10.0);
-
-	// Two more minutes: the cost of the stand-in per step, and the hut against a cold wind.
-	Heat->ResetStats();
-	Heat->AdvanceSim(120.0, false, 1200, 60.0);
-	const double StepMsOn = Heat->GetStats().MeanStepMs;
-	AddInfo(FString::Printf(TEXT("With the stand-in: open air near the ground %.2f C, inside the hut %.2f C; sim step %.3f ms with it, %.3f ms without"),
-		Heat->GetMeanAirCelsius(Outside), Heat->GetMeanAirCelsius(HeatTestHutInside), StepMsOn, StepMsOff));
-	TestTrue(FString::Printf(TEXT("The stand-in costs less than 1 ms per step (%.3f ms against %.3f ms)"), StepMsOn, StepMsOff), StepMsOn - StepMsOff < 1.0);
-
-	// Take the roof off: the room is open to the sky and goes to ambient.
-	TArray<int32> Roofs;
-	for (const FAAPiece& Piece : Build->GetPieces())
+	// One roof panel gone: the sky looks in, and the room's air is the outdoors'.
+	const FAAPiece* Roof = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Roof; });
+	if (!TestNotNull(TEXT("A roof"), Roof))
 	{
-		if (Piece.Type == EAAPieceType::Roof)
-		{
-			Roofs.Add(Piece.Id);
-		}
+		return false;
 	}
-	TestEqual(TEXT("Roof pieces"), Roofs.Num(), 4);
-	TestTrue(TEXT("Before: the air under the roof is warm"), Heat->GetCellCelsius(InsideHigh) > Ambient + 5.0);
-	for (const int32 Id : Roofs)
-	{
-		Build->RemovePiece(Id);
-	}
-	TestEqual(TEXT("Roof off: the sky starts at the floor inside the hut"), Heat->GetSkyFloor(-2, 2), 0);
-	TestEqual(TEXT("Roof off: the sky starts on top of the walls"), Heat->GetSkyFloor(-4, 2), 4);
-	Heat->AdvanceSim(1.0, false, 10, 10.0);
-	TestEqual(TEXT("Roof off: the room's air is at ambient"), Heat->GetCellCelsius(InsideHigh), Ambient, 1.0);
+	const FAAPiece Taken = *Roof;
+	Build->RemovePiece(Taken.Id);
+	Heat->AdvanceSim(0.1, false, 1, 10.0);
+	TestEqual(TEXT("Under the open roof"), Heat->GetCellCelsius(FIntVector(-2, 2, 3)), Ambient, 1.0e-3);
+	FAARoomView View;
+	const FVector Inside = AABuild::GridToWorld(FVector(2.5, 2.5, 1.5));
+	TestTrue(TEXT("Under what is left of it one is not outdoors, but in no room either"), Heat->GetRoomView(Inside, View, /*bWithWayOut*/ true) && View.Kind == FAARoomView::EKind::UnderRoof);
+	TestTrue(TEXT("and there is a way out"), View.WayOut.Num() > 1);
 
-	// Off again: nothing is set any more.
-	Heat->SetOutdoorAirFollowsAmbient(false);
-	Clock->SetHours(14.0);
-	Heat->AdvanceSim(1.0, false, 10, 10.0);
-	TestTrue(TEXT("Switched off: air high up no longer follows ambient"), Heat->GetCellCelsius(HighUp) < Heat->GetAmbientCelsius() - 10.0);
+	// Closed again it is a room again, and warms.
+	TestTrue(TEXT("The roof back in its place"), Build->PlacePiece(FAAPiece(Taken.Type, Taken.Origin, Taken.Rotation)) != 0);
+	Heat->AdvanceSim(60.0, false, 600, 60.0);
+	TestTrue(TEXT("A room again"), Heat->GetRoomView(Inside, View) && View.Kind == FAARoomView::EKind::Room);
+	TestTrue(TEXT("which warms"), View.Celsius > Ambient + 3.0);
 	return true;
 }
 

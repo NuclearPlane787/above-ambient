@@ -307,8 +307,8 @@ bool FAAPiecePlacingOddCasesTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWallAlongMachineTest, "AboveAmbient.Build.WallAlongAMachineInTheSim", AATests::Flags)
 bool FAAWallAlongMachineTest::RunTest(const FString& Parameters)
 {
-	// Until the sim has faces a wall still stands in the row of cells along its inside. A machine in that
-	// row keeps its cells, whichever came first, and each leaves the other whole when it goes.
+	// A machine stands in cells, a wall on the faces between them: a machine right behind a wall keeps its
+	// cells, whichever came first, and each leaves the other whole when it goes.
 	AATests::FTestWorld World(false);
 	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
 	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
@@ -317,15 +317,14 @@ bool FAAWallAlongMachineTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	Build->SetVisualsEnabled(false);
-	auto Material = [Heat](int32 X, int32 Y, int32 Z) { return Heat->GetCellMaterialName(FIntVector(X, Y, Z)); };
-	const FString Air(TEXT("air"));
-	const FString Body(TEXT("machine_body"));
-	const FString Insulation(TEXT("insulation"));
+	const FString None;
+	const FString Timber(TEXT("timber_plank"));
+	const FIntVector MachineCell(3, 1, 0);
 
 	for (int32 Order = 0; Order < 2; ++Order)
 	{
 		Build->RemoveAllPieces();
-		const FAAPiece WallPiece(EAAPieceType::Wall, FIntVector(4, 0, 0), 0);  // its row of cells: x = 3
+		const FAAPiece WallPiece(EAAPieceType::Wall, FIntVector(4, 0, 0), 0);  // the plane x = 4
 		const FAAPiece MachinePiece(EAAPieceType::Bloomery, FIntVector(2, 1, 0));
 		int32 Machine = Order == 0 ? Build->PlacePiece(MachinePiece) : 0;
 		const int32 Wall = Build->PlacePiece(WallPiece);
@@ -335,50 +334,61 @@ bool FAAWallAlongMachineTest::RunTest(const FString& Parameters)
 		}
 		const FString Name = Order == 0 ? TEXT("machine first: ") : TEXT("wall first: ");
 		TestTrue(Name + TEXT("both placed"), Machine != 0 && Wall != 0);
-		TestEqual(Name + TEXT("the machine has its cells"), Material(3, 1, 0), Body);
-		TestEqual(Name + TEXT("up to its top"), Material(3, 2, 2), Body);
-		TestEqual(Name + TEXT("above it is wall"), Material(3, 1, 3), Insulation);
-		TestEqual(Name + TEXT("beside it is wall"), Material(3, 0, 0), Insulation);
+		TestTrue(Name + TEXT("the machine has its cells"), Heat->IsMachineCell(MachineCell));
+		TestTrue(Name + TEXT("up to its top"), Heat->IsMachineCell(FIntVector(3, 2, 2)));
+		TestTrue(Name + TEXT("above it is air"), Heat->IsAirCell(FIntVector(3, 1, 3)));
+		TestEqual(Name + TEXT("the wall is behind it"), Heat->GetWallTypeName(FIntVector(4, 1, 0), 0), Timber);
+		TestEqual(Name + TEXT("and beside it"), Heat->GetWallTypeName(FIntVector(4, 0, 0), 0), Timber);
 		if (Order == 0)
 		{
 			Build->RemovePiece(Machine);
-			TestEqual(Name + TEXT("without the machine the wall is whole"), Material(3, 1, 0), Insulation);
-			TestEqual(Name + TEXT("and the machine's other cells are air"), Material(2, 1, 0), Air);
+			TestEqual(Name + TEXT("without the machine the wall is whole"), Heat->GetWallTypeName(FIntVector(4, 1, 0), 0), Timber);
+			TestTrue(Name + TEXT("and the machine's cells are air"), Heat->IsAirCell(MachineCell) && Heat->IsAirCell(FIntVector(2, 1, 0)));
 		}
 		else
 		{
 			Build->RemovePiece(Wall);
-			TestEqual(Name + TEXT("without the wall the machine is whole"), Material(3, 1, 0), Body);
-			TestEqual(Name + TEXT("and the wall's other cells are air"), Material(3, 0, 0), Air);
+			TestTrue(Name + TEXT("without the wall the machine is whole"), Heat->IsMachineCell(MachineCell));
+			TestEqual(Name + TEXT("and the wall is gone"), Heat->GetWallTypeName(FIntVector(4, 1, 0), 0), None);
 		}
 	}
 
 	// A warm machine stays warm when a wall goes up along it.
 	Build->RemoveAllPieces();
-	TestTrue(TEXT("a bloomery"), Build->PlacePiece(FAAPiece(EAAPieceType::Bloomery, FIntVector(2, 1, 0))) != 0);
+	const int32 Bloomery = Build->PlacePiece(FAAPiece(EAAPieceType::Bloomery, FIntVector(2, 1, 0)));
+	TestTrue(TEXT("a bloomery, heated as a test heats it"), Bloomery != 0 && Heat->SetSteadyHeat(Bloomery, 18000.0));
 	Heat->AdvanceSim(60.0, false, 600, 60.0);
-	const double Before = Heat->GetCellCelsius(FIntVector(3, 1, 0));
+	const double Before = Heat->GetCellCelsius(MachineCell);
 	TestTrue(TEXT("a wall along it"), Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(4, 0, 0), 0)) != 0);
-	TestEqual(TEXT("its temperature"), Heat->GetCellCelsius(FIntVector(3, 1, 0)), Before, 1.0e-3);
-	TestTrue(TEXT("which is well above the outdoors"), Before > Heat->GetAmbientCelsius() + 10.0);
+	TestEqual(TEXT("its temperature"), Heat->GetCellCelsius(MachineCell), Before, 1.0e-3);
+	TestTrue(FString::Printf(TEXT("which is well above the outdoors (%.1f C)"), Before), Before > Heat->GetAmbientCelsius() + 10.0);
 
-	// The vents: a roof with one is a roof, and its hole is air while it is open.
+	// The vents: a roof with one is a roof, a wall with one a wall, and their holes open and shut.
 	Build->RemoveAllPieces();
 	const int32 Roof = Build->PlacePiece(FAAPiece(EAAPieceType::RoofVent, FIntVector(0, 0, 4)));
 	const int32 Vented = Build->PlacePiece(FAAPiece(EAAPieceType::WallVent, FIntVector(0, 0, 0), 2));
 	TestTrue(TEXT("both vents placed"), Roof != 0 && Vented != 0);
-	TestEqual(TEXT("roof vent, shut"), Material(1, 1, 4), Insulation);
-	TestEqual(TEXT("wall vent, shut"), Material(0, 2, 0), Insulation);
+	int32 RoofFaces = 0;
+	int32 WallFaces = 0;
+	for (int32 Index = 0; Index < 16; ++Index)
+	{
+		RoofFaces += Heat->GetWallTypeName(FIntVector(Index % 4, Index / 4, 4), 2) == Timber ? 1 : 0;
+		WallFaces += Heat->GetWallTypeName(FIntVector(0, Index % 4, Index / 4), 0) == Timber ? 1 : 0;
+	}
+	TestTrue(TEXT("each closes its sixteen faces, the hole's included"), RoofFaces == 16 && WallFaces == 16);
+	bool bRoofOpen = true;
+	bool bWallOpen = true;
+	TestTrue(TEXT("shut at first"), Heat->GetOpeningState(Roof, bRoofOpen) && Heat->GetOpeningState(Vented, bWallOpen) && !bRoofOpen && !bWallOpen);
 	Build->SetDoorOpen(Roof, true);
+	TestTrue(TEXT("the roof vent opens, the other stays shut"), Heat->GetOpeningState(Roof, bRoofOpen) && Heat->GetOpeningState(Vented, bWallOpen) && bRoofOpen && !bWallOpen);
 	Build->SetDoorOpen(Vented, true);
-	TestTrue(TEXT("roof vent, open"), Material(1, 1, 4) == Air && Material(2, 1, 4) == Air && Material(3, 1, 4) == Insulation && Material(1, 2, 4) == Insulation);
-	TestTrue(TEXT("wall vent, open"), Material(0, 2, 0) == Air && Material(0, 2, 1) == Insulation && Material(0, 1, 0) == Insulation);
+	TestTrue(TEXT("then the wall vent"), Heat->GetOpeningState(Vented, bWallOpen) && bWallOpen);
 	Heat->AdvanceSim(1.0, false, 10, 10.0);
 	Build->RemovePiece(Roof);
-	TestTrue(TEXT("the open roof is gone"), Material(1, 1, 4) == Air && Material(3, 1, 4) == Air);
-	Heat->AdvanceSim(1.0, false, 10, 10.0);
+	TestFalse(TEXT("the open roof is gone, with its vent"), Heat->GetOpeningState(Roof, bRoofOpen));
+	TestTrue(TEXT("and with all its faces"), Heat->GetWallTypeName(FIntVector(1, 1, 4), 2) == None && Heat->GetWallTypeName(FIntVector(3, 1, 4), 2) == None);
 	Build->SetDoorOpen(Vented, false);
-	TestEqual(TEXT("wall vent, shut again"), Material(0, 2, 0), Insulation);
+	TestTrue(TEXT("the wall vent shuts again"), Heat->GetOpeningState(Vented, bWallOpen) && !bWallOpen);
 	return true;
 }
 

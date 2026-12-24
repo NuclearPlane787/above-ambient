@@ -71,6 +71,16 @@ struct FAAMachineView
 	bool bOn = true;
 };
 
+/** What the picture of a machine or a store goes by: asked for after every step of the sim. */
+struct FAAMachineLook
+{
+	double Speed = 0.0;          // 0 to 1; 0 while it does nothing
+	double BodyCelsius = 0.0;    // its own cells; for a store the air where it stands
+	double HearthCelsius = 0.0;  // of a kiln or a bloomery; 0 for one without a hearth
+	double Fire = 0.0;           // how much of its full fire burns, 0 to 1
+	double Fill = 0.0;           // a store: how full it looks, 0 to 1
+};
+
 /** The air around a place. */
 struct FAARoomView
 {
