@@ -168,7 +168,7 @@ bool FAAHeatMappingTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	const int32 DoorId = Door->Id;
-	TestEqual(TEXT("Doorway cells"), AABuild::GetDoorCells(*Door).Min, FIntVector(-4, 1, 0));
+	TestEqual(TEXT("Doorway faces"), AABuild::GetOpeningFaces(*Door).Cells.Min, FIntVector(-4, 1, 0));
 	TestEqual(TEXT("Closed door, low cell"), Material(-4, 1, 0), Insulation);
 	Build->SetDoorOpen(DoorId, true);
 	TestEqual(TEXT("Open door, low cell"), Material(-4, 1, 0), Air);
@@ -320,7 +320,7 @@ bool FAAHeatOutdoorAirTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Under the hut's roof: the sky starts above the roof"), Heat->GetSkyFloor(0, 0), 5);
 	TestEqual(TEXT("In the hut's corner too"), Heat->GetSkyFloor(-4, -4), 5);
 	TestEqual(TEXT("Just outside the hut"), Heat->GetSkyFloor(-5, 0), 0);
-	const FIntVector WallCell = AABuild::GetCells(Wall).Min;
+	const FIntVector WallCell(19, 20, 0);  // the stand-in: the row of cells along the wall's inside
 	TestEqual(TEXT("Over a wall 4 m high"), Heat->GetSkyFloor(WallCell.X, WallCell.Y), 4);
 	TestEqual(TEXT("Over a stove"), Heat->GetSkyFloor(40, 40), 1);
 	Build->RemovePiece(WallId);

@@ -260,8 +260,10 @@ namespace
 			const UAABuildSubsystem* Build = GetBuild();
 			if (const FAAPiece* Door = Build ? Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; }) : nullptr)
 			{
-				const FAAGridBox Cells = AABuild::GetDoorCells(*Door);
-				AimAt(AABuild::GridToWorld((FVector(Cells.Min) + FVector(Cells.Max)) * 0.5));
+				FVector Min;
+				FVector Max;
+				AABuild::GetOpeningHole(*Door, Min, Max);
+				AimAt(AABuild::GridToWorld((Min + Max) * 0.5));
 			}
 		}, 2);
 		AddTap(EKeys::E);

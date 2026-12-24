@@ -30,63 +30,113 @@ FAAGridBox UAABuildSubsystem::GetBuildArea()
 	return FAAGridBox(FIntVector(-64, -64, -1), FIntVector(64, 64, 30));
 }
 
-bool UAABuildSubsystem::CanPlace(const FAAPiece& Piece, FString* OutReason) const
+FText UAABuildSubsystem::GetRefusal(const FAAPiece& Piece) const
 {
-	auto Refuse = [OutReason](const TCHAR* Reason)
-	{
-		if (OutReason)
-		{
-			*OutReason = Reason;
-		}
-		return false;
-	};
-
 	if (Piece.Type >= EAAPieceType::Count)
 	{
-		return Refuse(TEXT("unknown piece"));
-	}
-	const FAAGridBox Cells = AABuild::GetCells(Piece);
-	if (!GetBuildArea().Contains(Cells))
-	{
-		return Refuse(TEXT("outside the build area"));
-	}
-	if (Piece.Type != EAAPieceType::Foundation && Cells.Min.Z < 0)
-	{
-		return Refuse(TEXT("below the ground"));
+		return NSLOCTEXT("AboveAmbient", "Refusal_Unknown", "Unknown piece");
 	}
 
-	const bool bWall = AABuild::IsWall(Piece.Type);
-	for (const FAAPiece& Other : Pieces)
+	// Inside the build area. The origin is looked at first: with absurd numbers the boxes below would overflow.
+	const FText Outside = NSLOCTEXT("AboveAmbient", "Refusal_Outside", "Outside the building area");
+	const FAAGridBox Area = GetBuildArea();
+	constexpr int32 Slack = 16;
+	if (Piece.Origin.X < Area.Min.X - Slack || Piece.Origin.X > Area.Max.X + Slack || Piece.Origin.Y < Area.Min.Y - Slack || Piece.Origin.Y > Area.Max.Y + Slack
+		|| Piece.Origin.Z > Area.Max.Z + Slack)
 	{
-		const bool bOtherWall = AABuild::IsWall(Other.Type);
-		const FAAGridBox OtherCells = AABuild::GetCells(Other);
-		if (bWall && bOtherWall)
+		return Outside;
+	}
+	if (Piece.Origin.Z < 0)
+	{
+		return NSLOCTEXT("AboveAmbient", "Refusal_BelowGround", "Below the ground");
+	}
+	const bool bWall = AABuild::IsWall(Piece.Type);
+	const bool bRoof = AABuild::IsRoof(Piece.Type);
+	const FAAGridBox Box = AABuild::GetCells(Piece);
+	const FAAFaceBox Faces = AABuild::GetFaces(Piece);
+	FAAGridBox Needed = Box;
+	if (bWall || bRoof)
+	{
+		// A wall parts the cells on its two sides: both must be in the area.
+		Needed = Faces.Cells;
+		Needed.Min[Faces.Axis] -= 1;
+	}
+	if (!Area.Contains(Needed))
+	{
+		return Outside;
+	}
+
+	// On the right level.
+	if (Piece.Type == EAAPieceType::Foundation)
+	{
+		if (Piece.Origin.Z != 0)
 		{
-			// Two walls may share cells where they meet at a corner, but not the same stretch of
-			// the same cell face, whichever way they face.
-			const bool bSameAxis = (Piece.Rotation & 1) == (Other.Rotation & 1);
-			if (bSameAxis)
-			{
-				const bool bAlongY = (Piece.Rotation & 1) == 0;
-				const int32 Plane = bAlongY ? Piece.Origin.X : Piece.Origin.Y;
-				const int32 OtherPlane = bAlongY ? Other.Origin.X : Other.Origin.Y;
-				const int32 Start = bAlongY ? Piece.Origin.Y : Piece.Origin.X;
-				const int32 OtherStart = bAlongY ? Other.Origin.Y : Other.Origin.X;
-				const bool bSpansOverlap = Start < OtherStart + AABuild::WallWidth && OtherStart < Start + AABuild::WallWidth;
-				const bool bHeightsOverlap = Piece.Origin.Z < Other.Origin.Z + AABuild::WallHeight && Other.Origin.Z < Piece.Origin.Z + AABuild::WallHeight;
-				if (bSpansOverlap && bHeightsOverlap && (Plane == OtherPlane || Cells.Intersects(OtherCells)))
-				{
-					return Refuse(TEXT("a wall is already there"));
-				}
-			}
-			continue;
-		}
-		if (Cells.Intersects(OtherCells))
-		{
-			return Refuse(TEXT("something is in the way"));
+			return NSLOCTEXT("AboveAmbient", "Refusal_NotOnGround", "Not on the ground");
 		}
 	}
-	return true;
+	else if (bRoof)
+	{
+		if (Piece.Origin.Z < 1)
+		{
+			return NSLOCTEXT("AboveAmbient", "Refusal_RoofTooLow", "Too low for a roof");
+		}
+	}
+	else if (!bWall && Piece.Origin.Z != 0)
+	{
+		return NSLOCTEXT("AboveAmbient", "Refusal_NothingToStandOn", "Nothing to stand on");
+	}
+
+	// Nothing in the way.
+	for (const FAAPiece& Other : Pieces)
+	{
+		if (Faces.SharesFaceWith(AABuild::GetFaces(Other)))
+		{
+			return bWall ? NSLOCTEXT("AboveAmbient", "Refusal_WallThere", "A wall is already there") : NSLOCTEXT("AboveAmbient", "Refusal_RoofThere", "A roof is already there");
+		}
+		if (bWall && AABuild::IsWall(Other.Type))
+		{
+			continue;  // two walls may cross
+		}
+		if (Box.Intersects(AABuild::GetCells(Other)))
+		{
+			return Piece.Type == EAAPieceType::Foundation && Other.Type == EAAPieceType::Foundation
+				? NSLOCTEXT("AboveAmbient", "Refusal_FoundationThere", "A foundation is already there")
+				: FText::Format(NSLOCTEXT("AboveAmbient", "Refusal_InTheWay", "In the way: {0}"), AABuild::DisplayName(Other.Type));
+		}
+	}
+	return FText::GetEmpty();
+}
+
+bool UAABuildSubsystem::CanPlace(const FAAPiece& Piece, FString* OutReason) const
+{
+	const FText Refusal = GetRefusal(Piece);
+	if (Refusal.IsEmpty())
+	{
+		return true;
+	}
+	if (OutReason)
+	{
+		*OutReason = Refusal.ToString();
+	}
+	return false;
+}
+
+double UAABuildSubsystem::GetStandingHeight(const FAAPiece& Piece) const
+{
+	const FAAGridBox Box = AABuild::GetCells(Piece);
+	const int32 Footprint = (Box.Max.X - Box.Min.X) * (Box.Max.Y - Box.Min.Y);
+	int32 Covered = 0;
+	for (const FAAPiece& Other : Pieces)
+	{
+		if (Other.Type == EAAPieceType::Foundation)
+		{
+			// Foundations never overlap, so what each covers adds up.
+			const FAAGridBox Slab = AABuild::GetCells(Other);
+			Covered += FMath::Max(0, FMath::Min(Box.Max.X, Slab.Max.X) - FMath::Max(Box.Min.X, Slab.Min.X))
+				* FMath::Max(0, FMath::Min(Box.Max.Y, Slab.Max.Y) - FMath::Max(Box.Min.Y, Slab.Min.Y));
+		}
+	}
+	return Piece.Origin.Z + (Footprint > 0 && Covered == Footprint ? AABuild::FoundationLip : 0.0);
 }
 
 int32 UAABuildSubsystem::PlacePiece(const FAAPiece& Piece, FString* OutReason)
@@ -186,10 +236,8 @@ int32 UAABuildSubsystem::PickPiece(const FVector& RayStart, const FVector& RayDi
 		if (bDoorwaysCount && AABuild::HasOpening(Piece.Type))
 		{
 			// The doorway or the hole of the vent itself, as one more box.
-			const FAAGridBox Door = AABuild::GetOpeningCells(Piece);
 			FAAPiecePart Doorway;
-			Doorway.Min = FVector(Door.Min);
-			Doorway.Max = FVector(Door.Max);
+			AABuild::GetOpeningHole(Piece, Doorway.Min, Doorway.Max);
 			Parts.Add(Doorway);
 		}
 		for (const FAAPiecePart& Part : Parts)

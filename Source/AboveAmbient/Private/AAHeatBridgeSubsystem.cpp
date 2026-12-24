@@ -34,6 +34,34 @@ namespace
 			FIntVector(FMath::Max(Box.Min.X, To.Min.X), FMath::Max(Box.Min.Y, To.Min.Y), FMath::Max(Box.Min.Z, To.Min.Z)),
 			FIntVector(FMath::Min(Box.Max.X, To.Max.X), FMath::Min(Box.Max.Y, To.Max.Y), FMath::Min(Box.Max.Z, To.Max.Z)));
 	}
+
+	// ---- STAND-IN until the sim has walls on faces, rooms and openings (second half of B3) ----
+	//
+	// Walls and roofs lie on cell faces; this sim is still given cells. So a wall goes into it as the row
+	// of cells along its inside (the side away from its normal), and a roof as the layer of cells above
+	// its underside. Where a machine stands right against the inside of a wall, its cells win.
+
+	/** Moves a rectangle of faces to the cells that stand in for it. */
+	FAAGridBox StandInCells(const FAAPiece& Piece, const FAAFaceBox& Faces)
+	{
+		// A face is named by the cell on its high side. That is a wall's inside if it faces a negative direction.
+		const FIntVector Normal = AABuild::WallNormal(Piece.Rotation);
+		return AABuild::IsWall(Piece.Type) && Normal.X + Normal.Y > 0
+			? FAAGridBox(Faces.Cells.Min - Normal, Faces.Cells.Max - Normal)
+			: Faces.Cells;
+	}
+
+	/** The cells that a piece fills in the sim. */
+	FAAGridBox StandInCells(const FAAPiece& Piece)
+	{
+		return AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type) ? StandInCells(Piece, AABuild::GetFaces(Piece)) : AABuild::GetCells(Piece);
+	}
+
+	/** Those of them that are air while its door or vent is open. */
+	FAAGridBox StandInOpeningCells(const FAAPiece& Piece)
+	{
+		return AABuild::HasOpening(Piece.Type) ? StandInCells(Piece, AABuild::GetOpeningFaces(Piece)) : FAAGridBox();
+	}
 }
 
 UAAHeatBridgeSubsystem::UAAHeatBridgeSubsystem() = default;
@@ -302,16 +330,16 @@ void UAAHeatBridgeSubsystem::MixOpenings()
 	for (const FOpening& Opening : Openings)
 	{
 		// The doorway, widened by one cell to each side along the wall and one cell up, pushed 1 to
-		// Reach cells out of the wall's plane on each side.
+		// Reach cells out of the wall's plane on each side. (The vent of a roof: pushed up and down.)
 		const FIntVector Along(FMath::Abs(Opening.Normal.Y), FMath::Abs(Opening.Normal.X), 0);
-		const FAAGridBox Wide(Opening.Cells.Min - Along, Opening.Cells.Max + Along + FIntVector(0, 0, 1));
+		const FAAGridBox Wide(Opening.Cells.Min - Along, Opening.Cells.Max + Along + FIntVector(0, 0, Opening.Normal.Z != 0 ? 0 : 1));
 		auto Pushed = [&Wide](const FIntVector& Direction)
 		{
 			const FIntVector Near = Direction;
 			const FIntVector Far = Direction * Reach;
 			return FAAGridBox(
-				FIntVector(Wide.Min.X + FMath::Min(Near.X, Far.X), Wide.Min.Y + FMath::Min(Near.Y, Far.Y), Wide.Min.Z),
-				FIntVector(Wide.Max.X + FMath::Max(Near.X, Far.X), Wide.Max.Y + FMath::Max(Near.Y, Far.Y), Wide.Max.Z));
+				FIntVector(Wide.Min.X + FMath::Min(Near.X, Far.X), Wide.Min.Y + FMath::Min(Near.Y, Far.Y), Wide.Min.Z + FMath::Min(Near.Z, Far.Z)),
+				FIntVector(Wide.Max.X + FMath::Max(Near.X, Far.X), Wide.Max.Y + FMath::Max(Near.Y, Far.Y), Wide.Max.Z + FMath::Max(Near.Z, Far.Z)));
 		};
 		FGroup Inside;
 		FGroup Doorway;
@@ -350,15 +378,15 @@ void UAAHeatBridgeSubsystem::RefreshCells(const FAAGridBox& GridBox)
 		UpdateSkyFloor(Box);
 		return;
 	}
-	// Then every piece that touches the box, in a fixed order: slabs, walls, open doorways, machines.
-	// A piece is written whole (clipped to the sim box), which is harmless: its cells are its own.
-	const FAAGridBox SimBox = GetSimBox();
+	// Then every piece that touches the box, in a fixed order: slabs, walls, open doorways and vents,
+	// machines. Only cells of this box are written: pieces may claim the same cell here (a wall along a
+	// machine), and outside the box nobody would put the right one back.
 	for (int32 Pass = 0; Pass < 4; ++Pass)
 	{
 		for (const FAAPiece& Piece : Build->GetPieces())
 		{
-			const FAAGridBox Cells = Clip(AABuild::GetCells(Piece), SimBox);
-			if (Cells.IsEmpty() || !Cells.Intersects(Box))
+			const FAAGridBox Cells = Clip(StandInCells(Piece), Box);
+			if (Cells.IsEmpty())
 			{
 				continue;
 			}
@@ -366,21 +394,20 @@ void UAAHeatBridgeSubsystem::RefreshCells(const FAAGridBox& GridBox)
 			{
 				Sim->Heat.SetMaterial(ToSim(Cells), FoundationMaterial);
 			}
-			else if (Pass == 0 && Piece.Type == EAAPieceType::Roof)
+			else if (Pass == 0 && AABuild::IsRoof(Piece.Type))
 			{
 				Sim->Heat.SetMaterial(ToSim(Cells), RoofMaterial);
 			}
 			else if (Pass == 1 && AABuild::IsWall(Piece.Type))
 			{
-				// TEMPORARY: the cells along the wall's inside face. Walls move onto cell faces with spec 003a.
 				Sim->Heat.SetMaterial(ToSim(Cells), WallMaterial);
 			}
-			else if (Pass == 2 && Piece.Type == EAAPieceType::DoorWall && Piece.bDoorOpen)
+			else if (Pass == 2 && Piece.bDoorOpen)
 			{
-				const FAAGridBox Door = Clip(AABuild::GetDoorCells(Piece), SimBox);
-				if (!Door.IsEmpty())
+				const FAAGridBox Opening = Clip(StandInOpeningCells(Piece), Box);
+				if (!Opening.IsEmpty())
 				{
-					Sim->Heat.SetMaterial(ToSim(Door), AirMaterial);
+					Sim->Heat.SetMaterial(ToSim(Opening), AirMaterial);
 				}
 			}
 			else if (Pass == 3 && AABuild::IsMachine(Piece.Type))
@@ -494,7 +521,7 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 	{
 		return;
 	}
-	const FAAGridBox Cells = Clip(AABuild::GetCells(Piece), GetSimBox());
+	const FAAGridBox Cells = Clip(StandInCells(Piece), GetSimBox());
 	const UAAGameSettings& Settings = UAAGameSettings::Get();
 
 	auto DropOpening = [this](int32 PieceId)
@@ -505,9 +532,11 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 	{
 		FOpening Opening;
 		Opening.PieceId = Door.Id;
-		Opening.Cells = AABuild::GetDoorCells(Door);
-		Opening.Normal = AABuild::WallNormal(Door.Rotation);
+		Opening.Cells = StandInOpeningCells(Door);
+		Opening.Normal = AABuild::IsRoof(Door.Type) ? FIntVector(0, 0, 1) : AABuild::WallNormal(Door.Rotation);
 		Openings.Add(Opening);
+		// Always in the same order, whatever was opened first: a loaded game must go on as the saved one would have.
+		Openings.Sort([](const FOpening& A, const FOpening& B) { return A.PieceId < B.PieceId; });
 	};
 
 	switch (Change)
@@ -515,10 +544,27 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 	case EAAPieceChange::Added:
 	{
 		// New material arrives cold: at the ambient temperature. A foundation replaces ground and
-		// keeps the ground's temperature.
-		if (Piece.Type != EAAPieceType::Foundation && !Cells.IsEmpty())
+		// keeps the ground's temperature. A wall along a machine leaves the machine's cells alone.
+		if (AABuild::IsMachine(Piece.Type) && !Cells.IsEmpty())
 		{
 			Sim->Heat.SetTemperature(ToSim(Cells), Sim->Heat.GetParams().AmbientTemperature);
+		}
+		else if (AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type))
+		{
+			for (int32 Z = Cells.Min.Z; Z < Cells.Max.Z; ++Z)
+			{
+				for (int32 Y = Cells.Min.Y; Y < Cells.Max.Y; ++Y)
+				{
+					for (int32 X = Cells.Min.X; X < Cells.Max.X; ++X)
+					{
+						const FIntVector Cell = FIntVector(X, Y, Z) + SimOffset;
+						if (Sim->Heat.GetMaterial(Cell) != MachineMaterial)
+						{
+							Sim->Heat.SetTemperature(FAACellBox(Cell, Cell + FIntVector(1, 1, 1)), Sim->Heat.GetParams().AmbientTemperature);
+						}
+					}
+				}
+			}
 		}
 		RefreshCells(Cells);
 		if (AABuild::IsMachine(Piece.Type) && !Cells.IsEmpty())
@@ -539,7 +585,7 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 				UE_LOG(LogAboveAmbient, Warning, TEXT("Heat bridge: the sim refused the machine of piece %d"), Piece.Id);
 			}
 		}
-		if (Piece.Type == EAAPieceType::DoorWall && Piece.bDoorOpen)
+		if (AABuild::HasOpening(Piece.Type) && Piece.bDoorOpen)
 		{
 			AddOpening(Piece);
 		}
@@ -563,7 +609,7 @@ void UAAHeatBridgeSubsystem::HandlePieceChanged(const FAAPiece& Piece, EAAPieceC
 		{
 			AddOpening(Piece);
 		}
-		RefreshCells(AABuild::GetDoorCells(Piece));
+		RefreshCells(StandInOpeningCells(Piece));
 		break;
 	}
 }

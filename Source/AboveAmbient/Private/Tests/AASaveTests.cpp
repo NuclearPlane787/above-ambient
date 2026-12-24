@@ -65,7 +65,7 @@ bool FAASaveRoundTripTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Pieces in the base"), PieceCount, 23);
 	const FString Before = DescribePieces(Build);
 	const FAAPiece DoorBefore = *Build->FindPiece(DoorId);
-	const FAAGridBox Doorway = AABuild::GetDoorCells(DoorBefore);
+	const FAAGridBox Doorway = AABuild::GetOpeningFaces(DoorBefore).Cells;
 	const FIntVector StoveCell(1, -2, 0);
 	const FString StoveMaterial = Heat->GetCellMaterialName(StoveCell);
 	TestFalse(TEXT("Before: the stove's cell is not air"), Heat->IsAirCell(StoveCell));

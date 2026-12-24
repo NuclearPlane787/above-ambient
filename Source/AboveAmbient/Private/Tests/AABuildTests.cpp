@@ -270,16 +270,17 @@ bool FAABuildBlockedPlacementTest::RunTest(const FString& Parameters)
 	// Foundations may touch but not overlap.
 	TestTrue(TEXT("First foundation"), Place(EAAPieceType::Foundation, 0, 0, 0) != 0);
 	TestEqual(TEXT("The same foundation again is refused"), Place(EAAPieceType::Foundation, 0, 0, 0), 0);
-	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 0, 0, 0), FString(TEXT("something is in the way")));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 0, 0, 0), FString(TEXT("A foundation is already there")));
 	TestFalse(TEXT("A foundation overlapping by a metre is blocked"), Fits(EAAPieceType::Foundation, 3, 0, 0));
 	TestFalse(TEXT("A foundation overlapping at a corner is blocked"), Fits(EAAPieceType::Foundation, -3, -3, 0));
 	TestTrue(TEXT("A foundation next to it fits"), Place(EAAPieceType::Foundation, 4, 0, 0) != 0);
-	TestTrue(TEXT("A foundation a level up fits"), Fits(EAAPieceType::Foundation, 0, 0, 1));
+	TestFalse(TEXT("A foundation a level up is blocked: they lie on the ground"), Fits(EAAPieceType::Foundation, 0, 0, 1));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 0, 0, 1), FString(TEXT("Not on the ground")));
 
 	// Walls: one per stretch of a cell face, whichever way it faces. Corners and stacking are fine.
 	TestTrue(TEXT("Wall on the face x = 4"), Place(EAAPieceType::Wall, 4, 0, 0, 0) != 0);
 	TestEqual(TEXT("The same wall again is refused"), Place(EAAPieceType::Wall, 4, 0, 0, 0), 0);
-	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Wall, 4, 0, 0, 0), FString(TEXT("a wall is already there")));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Wall, 4, 0, 0, 0), FString(TEXT("A wall is already there")));
 	TestFalse(TEXT("The same face, facing the other way, is blocked"), Fits(EAAPieceType::Wall, 4, 0, 0, 2));
 	TestFalse(TEXT("The same face, shifted one metre along, is blocked"), Fits(EAAPieceType::Wall, 4, 1, 0, 0));
 	TestFalse(TEXT("A door wall on the same face is blocked"), Fits(EAAPieceType::DoorWall, 4, 0, 0, 0));
@@ -287,36 +288,51 @@ bool FAABuildBlockedPlacementTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The next stretch of the same face fits"), Fits(EAAPieceType::Wall, 4, 4, 0, 0));
 	TestTrue(TEXT("Stacked on top fits"), Fits(EAAPieceType::Wall, 4, 0, 4, 0));
 	TestTrue(TEXT("A wall meeting it at the corner fits"), Place(EAAPieceType::Wall, 0, 4, 0, 1) != 0);
-	TestFalse(TEXT("A wall whose cells are the first wall's cells is blocked"), Fits(EAAPieceType::Wall, 3, 0, 0, 2));
+	TestTrue(TEXT("A wall on the next face, a metre away, fits: walls fill no cells"), Fits(EAAPieceType::Wall, 3, 0, 0, 2));
 
-	// Machines need free cells; nothing may be built through a machine.
-	TestFalse(TEXT("A stove in a wall's cell is blocked"), Fits(EAAPieceType::Stove, 3, 1, 0));
+	// Machines need free cells, and a wall fills none: right against it on either side is fine. Nothing
+	// may be built through a machine.
+	TestTrue(TEXT("A stove right against the wall, inside, fits"), Fits(EAAPieceType::Stove, 3, 1, 0));
+	TestTrue(TEXT("A stove right against the wall, outside, fits"), Fits(EAAPieceType::Stove, 4, 1, 0));
 	TestTrue(TEXT("A stove in a free cell"), Place(EAAPieceType::Stove, 1, 1, 0) != 0);
 	TestFalse(TEXT("A second stove in the same cell is blocked"), Fits(EAAPieceType::Stove, 1, 1, 0));
 	TestFalse(TEXT("A bloomery over the stove is blocked"), Fits(EAAPieceType::Bloomery, 0, 0, 0));
-	TestTrue(TEXT("A bloomery on the next foundation fits"), Fits(EAAPieceType::Bloomery, 5, 1, 0));
-	TestFalse(TEXT("A wall through the stove is blocked"), Fits(EAAPieceType::Wall, 2, 0, 0, 0));
-	TestFalse(TEXT("A foundation through the stove is blocked"), Fits(EAAPieceType::Foundation, 0, 0, 1));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Bloomery, 0, 0, 0), FString(TEXT("In the way: Stove")));
+	TestTrue(TEXT("A bloomery on the next foundation"), Place(EAAPieceType::Bloomery, 5, 1, 0) != 0);
+	TestTrue(TEXT("A wall along one side of the bloomery fits"), Fits(EAAPieceType::Wall, 5, 0, 0, 0));
+	TestTrue(TEXT("A wall along its other side fits"), Fits(EAAPieceType::Wall, 7, 0, 0, 0));
+	TestFalse(TEXT("A wall through the bloomery is blocked"), Fits(EAAPieceType::Wall, 6, 0, 0, 0));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Wall, 6, 0, 0, 0), FString(TEXT("In the way: Bloomery")));
+	TestFalse(TEXT("A bloomery through a wall is blocked"), Fits(EAAPieceType::Bloomery, 3, 0, 0));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Bloomery, 3, 1, 0), FString(TEXT("In the way: Timber wall")));
 
-	// Roofs: on top of the walls, not through them.
+	// Roofs: at any height between the walls, not through a machine.
 	TestTrue(TEXT("A roof at the top of the walls"), Place(EAAPieceType::Roof, 0, 0, 4) != 0);
-	TestFalse(TEXT("A roof half way up the walls is blocked"), Fits(EAAPieceType::Roof, 0, 0, 2));
+	TestTrue(TEXT("A roof half way up between the walls fits: it only touches them"), Fits(EAAPieceType::Roof, 0, 0, 2));
+	TestTrue(TEXT("A roof right above the bloomery fits"), Fits(EAAPieceType::Roof, 4, 0, 3));
+	TestFalse(TEXT("A roof through the bloomery is blocked"), Fits(EAAPieceType::Roof, 4, 0, 2));
 	TestFalse(TEXT("A second roof in the same place is blocked"), Fits(EAAPieceType::Roof, 0, 0, 4));
-	TestFalse(TEXT("A wall up through the roof is blocked"), Fits(EAAPieceType::Wall, 4, 0, 1, 0));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Roof, 0, 0, 4), FString(TEXT("A roof is already there")));
+	TestFalse(TEXT("A roof with a vent over part of it is blocked"), Fits(EAAPieceType::RoofVent, 3, 3, 4));
+	TestFalse(TEXT("A roof on the ground is blocked"), Fits(EAAPieceType::Roof, 20, 20, 0));
+	TestFalse(TEXT("A wall up through the middle of the roof is blocked"), Fits(EAAPieceType::Wall, 2, 0, 1, 0));
+	TestFalse(TEXT("A wall over the lower half of another is blocked"), Fits(EAAPieceType::Wall, 4, 0, 1, 0));
 
 	// The build area is the box the heat sim covers.
 	TestFalse(TEXT("A foundation sticking out of the area is blocked"), Fits(EAAPieceType::Foundation, 62, 0, 0));
-	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 62, 0, 0), FString(TEXT("outside the build area")));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Foundation, 62, 0, 0), FString(TEXT("Outside the building area")));
 	TestTrue(TEXT("A foundation at the edge of the area fits"), Fits(EAAPieceType::Foundation, 60, 60, 0));
 	TestFalse(TEXT("A stove above the area is blocked"), Fits(EAAPieceType::Stove, 10, 10, 30));
-	TestTrue(TEXT("A stove in the top layer fits"), Fits(EAAPieceType::Stove, 10, 10, 29));
+	TestFalse(TEXT("A stove in the air is blocked"), Fits(EAAPieceType::Stove, 10, 10, 29));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Stove, 10, 10, 4), FString(TEXT("Nothing to stand on")));
+	TestFalse(TEXT("On a roof there is nothing for a machine to stand on either"), Fits(EAAPieceType::Stove, 1, 1, 4));
 	TestFalse(TEXT("A stove below the ground is blocked"), Fits(EAAPieceType::Stove, 10, 10, -1));
-	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Stove, 10, 10, -1), FString(TEXT("below the ground")));
+	TestEqual(TEXT("Reason"), Reason(EAAPieceType::Stove, 10, 10, -1), FString(TEXT("Below the ground")));
 	TestFalse(TEXT("A foundation two layers down is blocked"), Fits(EAAPieceType::Foundation, 10, 10, -1));
 	TestFalse(TEXT("A wall across the edge of the area is blocked"), Fits(EAAPieceType::Wall, 64, 62, 0, 2));
 
 	// Asking does not build anything; refusals did not either.
-	TestEqual(TEXT("Pieces so far"), Build->GetPieces().Num(), 6);
+	TestEqual(TEXT("Pieces so far"), Build->GetPieces().Num(), 7);
 
 	// Remove the stove and the cell is free again.
 	const FAAPiece* Stove = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Stove; });

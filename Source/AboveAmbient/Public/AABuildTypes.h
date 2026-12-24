@@ -83,6 +83,24 @@ struct FAAGridBox
 	}
 };
 
+/**
+ * A rectangle of the faces between grid cells, named as the sim names them: the faces on the low side
+ * of the cells in the box, square to Axis (0 = x, 1 = y, 2 = z). The box is one cell deep along Axis.
+ */
+struct FAAFaceBox
+{
+	FAAGridBox Cells;
+	uint8 Axis = 2;
+
+	bool IsEmpty() const { return Cells.IsEmpty(); }
+	/** How many faces of 1 x 1 m. */
+	int32 Num() const
+	{
+		return IsEmpty() ? 0 : (Cells.Max.X - Cells.Min.X) * (Cells.Max.Y - Cells.Min.Y) * (Cells.Max.Z - Cells.Min.Z);
+	}
+	bool SharesFaceWith(const FAAFaceBox& Other) const { return Axis == Other.Axis && !IsEmpty() && !Other.IsEmpty() && Cells.Intersects(Other.Cells); }
+};
+
 enum class EAAPartMesh : uint8
 {
 	Cube,
@@ -123,6 +141,11 @@ namespace AABuild
 	constexpr int32 DoorHeight = 2;
 	/** The vent of a wall is the third metre along the wall, at its foot, 1 m high. */
 	constexpr int32 WallVentOffset = 2;
+	/** The vent of a roof is 2 x 1 m: the cells from (1, 1) to (3, 2) of its 4 x 4. */
+	constexpr int32 RoofVentOffset = 1;
+	constexpr int32 RoofVentWidth = 2;
+	/** How far a foundation stands above the ground, metres. */
+	constexpr double FoundationLip = 0.05;
 
 	ABOVEAMBIENT_API const TCHAR* TypeName(EAAPieceType Type);
 	/** A name that stays the same between versions, for save files ("Foundation", "DoorWall", ...). */
@@ -157,17 +180,25 @@ namespace AABuild
 	ABOVEAMBIENT_API FIntVector WallAlong(uint8 Rotation);
 
 	/**
-	 * The grid cells a piece fills in the heat sim. For a wall these are the cells along its inside
-	 * face (the side away from its normal): a stand-in until walls sit on cell faces in the sim
-	 * (spec 003a). The doorway cells of a DoorWall are part of this box.
+	 * Where a piece lies on the grid. For a foundation, a machine, a store and the board: the cells it
+	 * fills. A wall and a roof lie on cell faces and fill no cell: their box is flat, so IsEmpty() is
+	 * true, but Min and Max still tell where they lie. With a machine's box such a flat one
+	 * Intersects() exactly if the wall runs through the machine's inside, not if it only touches it.
 	 */
 	ABOVEAMBIENT_API FAAGridBox GetCells(const FAAPiece& Piece);
 
-	/** The doorway cells of a DoorWall; an empty box for every other piece. */
-	ABOVEAMBIENT_API FAAGridBox GetDoorCells(const FAAPiece& Piece);
+	/** All faces of a wall or a roof, those of its door or vent too; empty for every other piece. */
+	ABOVEAMBIENT_API FAAFaceBox GetFaces(const FAAPiece& Piece);
+	/** Those of them that its door or vent takes up; empty for a piece without one. */
+	ABOVEAMBIENT_API FAAFaceBox GetOpeningFaces(const FAAPiece& Piece);
+	/** Those that are never open: all without the door's or vent's, as one to four rectangles. */
+	ABOVEAMBIENT_API void GetClosedFaces(const FAAPiece& Piece, TArray<FAAFaceBox>& Out);
 
-	/** The cells of a piece that its door or vent takes up; an empty box for a piece without one. */
-	ABOVEAMBIENT_API FAAGridBox GetOpeningCells(const FAAPiece& Piece);
+	/** The hole for a door or vent, as a box in metres as thick as its wall or roof. False for a piece without one. */
+	ABOVEAMBIENT_API bool GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax);
+
+	/** The middle of a piece's footprint in grid metres, at its Origin's height: what distances to a store are measured from. */
+	ABOVEAMBIENT_API FVector GetFootprintMiddle(const FAAPiece& Piece);
 
 	/** The gray-box shape of a piece: boxes and cylinders, in metres. */
 	ABOVEAMBIENT_API void GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts);

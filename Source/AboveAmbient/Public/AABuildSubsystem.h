@@ -37,8 +37,24 @@ public:
 	 */
 	static FAAGridBox GetBuildArea();
 
-	/** Whether the piece may be placed. If not, OutReason (optional) says why in a few words. */
+	/**
+	 * Why a piece can't stand there, in a few words for the player; empty if it can.
+	 *
+	 * Walls and roofs lie on cell faces: no two of a kind on the same face, and none through the inside
+	 * of a machine, a store, the board or each other (two walls may cross). A machine may stand right
+	 * against a wall on either side of it. Foundations lie on the ground, at z = 0; machines, stores and
+	 * the board stand on the ground or on foundations.
+	 */
+	FText GetRefusal(const FAAPiece& Piece) const;
+
+	/** Whether the piece may be placed. If not, OutReason (optional) gets the words of GetRefusal. */
 	bool CanPlace(const FAAPiece& Piece, FString* OutReason = nullptr) const;
+
+	/**
+	 * How high a machine, a store or the board stands, in metres: on a foundation's top if there is one
+	 * under all of its footprint, else on the ground.
+	 */
+	double GetStandingHeight(const FAAPiece& Piece) const;
 
 	/** Places a piece if CanPlace allows it. Returns its id (1 and up), or 0 if it was refused. */
 	int32 PlacePiece(const FAAPiece& Piece, FString* OutReason = nullptr);

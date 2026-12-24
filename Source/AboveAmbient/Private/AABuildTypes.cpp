@@ -5,7 +5,6 @@ namespace
 	// Gray-box shape numbers, metres. Placeholders.
 	constexpr double WallThickness = 0.2;
 	constexpr double DoorLeafThickness = 0.08;
-	constexpr double FoundationLip = 0.05;  // how far a foundation stands above its grid level
 	constexpr double RoofThickness = 0.3;
 
 	FVector ToVector(const FIntVector& V)
@@ -184,7 +183,8 @@ FAAGridBox AABuild::GetCells(const FAAPiece& Piece)
 		return FAAGridBox(FIntVector(O.X, O.Y, O.Z - 1), FIntVector(O.X + FoundationSize, O.Y + FoundationSize, O.Z));
 	case EAAPieceType::Roof:
 	case EAAPieceType::RoofVent:
-		return FAAGridBox(O, FIntVector(O.X + FoundationSize, O.Y + FoundationSize, O.Z + 1));
+		// Flat: the faces at z = Origin.Z.
+		return FAAGridBox(O, FIntVector(O.X + FoundationSize, O.Y + FoundationSize, O.Z));
 	case EAAPieceType::Stove:
 	case EAAPieceType::Bloomery:
 	case EAAPieceType::Kiln:
@@ -202,53 +202,123 @@ FAAGridBox AABuild::GetCells(const FAAPiece& Piece)
 	case EAAPieceType::DoorWall:
 	case EAAPieceType::BrickWall:
 	case EAAPieceType::WallVent:
-	{
-		const FIntVector Normal = WallNormal(Piece.Rotation);
-		const FIntVector Along = WallAlong(Piece.Rotation);
-		// The row of cells just inside the wall's plane: one cell back from the plane if the wall
-		// faces a positive direction, the cell at the plane if it faces a negative one.
-		const FIntVector Inside = (Normal.X + Normal.Y > 0) ? O - Normal : O;
-		const FIntVector Min = Inside;
-		const FIntVector Max = Inside + Along * WallWidth + FIntVector(Along.Y, Along.X, 0) + FIntVector(0, 0, WallHeight);
-		return FAAGridBox(Min, Max);
-	}
+		// Flat: the faces in the wall's plane.
+		return FAAGridBox(O, O + WallAlong(Piece.Rotation) * WallWidth + FIntVector(0, 0, WallHeight));
 	default:
 		return FAAGridBox();
 	}
 }
 
-FAAGridBox AABuild::GetDoorCells(const FAAPiece& Piece)
+FAAFaceBox AABuild::GetFaces(const FAAPiece& Piece)
 {
-	if (Piece.Type != EAAPieceType::DoorWall)
+	FAAFaceBox Faces;
+	const FIntVector& O = Piece.Origin;
+	if (IsRoof(Piece.Type))
 	{
-		return FAAGridBox();
+		Faces.Axis = 2;
+		Faces.Cells = FAAGridBox(O, O + FIntVector(FoundationSize, FoundationSize, 1));
 	}
-	const FAAGridBox Cells = GetCells(Piece);
-	const FIntVector Along = WallAlong(Piece.Rotation);
-	const FIntVector Min = Cells.Min + Along * DoorOffset;
-	const FIntVector Max = Min + FIntVector(1, 1, DoorHeight);
-	return FAAGridBox(Min, Max);
+	else if (IsWall(Piece.Type))
+	{
+		const FIntVector Along = WallAlong(Piece.Rotation);
+		Faces.Axis = Along.X != 0 ? 1 : 0;
+		Faces.Cells = FAAGridBox(O, O + Along * WallWidth + FIntVector(Along.Y, Along.X, WallHeight));
+	}
+	return Faces;
 }
 
-FAAGridBox AABuild::GetOpeningCells(const FAAPiece& Piece)
+FAAFaceBox AABuild::GetOpeningFaces(const FAAPiece& Piece)
 {
+	FAAFaceBox Faces;
+	const FIntVector Along = WallAlong(Piece.Rotation);
 	switch (Piece.Type)
 	{
 	case EAAPieceType::DoorWall:
-		return GetDoorCells(Piece);
+		Faces = GetFaces(Piece);
+		Faces.Cells.Min = Piece.Origin + Along * DoorOffset;
+		Faces.Cells.Max = Faces.Cells.Min + FIntVector(1, 1, DoorHeight);
+		break;
 	case EAAPieceType::WallVent:
-	{
-		const FIntVector Min = GetCells(Piece).Min + WallAlong(Piece.Rotation) * WallVentOffset;
-		return FAAGridBox(Min, Min + FIntVector(1, 1, 1));
-	}
+		Faces = GetFaces(Piece);
+		Faces.Cells.Min = Piece.Origin + Along * WallVentOffset;
+		Faces.Cells.Max = Faces.Cells.Min + FIntVector(1, 1, 1);
+		break;
 	case EAAPieceType::RoofVent:
-	{
-		const FIntVector Min = Piece.Origin + FIntVector(1, 1, 0);
-		return FAAGridBox(Min, Min + FIntVector(2, 1, 1));
-	}
+		Faces = GetFaces(Piece);
+		Faces.Cells.Min = Piece.Origin + FIntVector(RoofVentOffset, RoofVentOffset, 0);
+		Faces.Cells.Max = Faces.Cells.Min + FIntVector(RoofVentWidth, 1, 1);
+		break;
 	default:
-		return FAAGridBox();
+		break;
 	}
+	return Faces;
+}
+
+void AABuild::GetClosedFaces(const FAAPiece& Piece, TArray<FAAFaceBox>& Out)
+{
+	Out.Reset();
+	FAAFaceBox Rest = GetFaces(Piece);
+	const FAAFaceBox Opening = GetOpeningFaces(Piece);
+	if (Rest.IsEmpty() || Opening.IsEmpty())
+	{
+		if (!Rest.IsEmpty())
+		{
+			Out.Add(Rest);
+		}
+		return;
+	}
+	// In each of the two directions of the plane: cut off what lies before and behind the opening. What
+	// is left after both is the opening itself.
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		if (Axis == Rest.Axis)
+		{
+			continue;
+		}
+		FAAFaceBox Before = Rest;
+		FAAFaceBox Behind = Rest;
+		Before.Cells.Max[Axis] = Opening.Cells.Min[Axis];
+		Behind.Cells.Min[Axis] = Opening.Cells.Max[Axis];
+		for (const FAAFaceBox& Strip : { Before, Behind })
+		{
+			if (!Strip.IsEmpty())
+			{
+				Out.Add(Strip);
+			}
+		}
+		Rest.Cells.Min[Axis] = Opening.Cells.Min[Axis];
+		Rest.Cells.Max[Axis] = Opening.Cells.Max[Axis];
+	}
+}
+
+bool AABuild::GetOpeningHole(const FAAPiece& Piece, FVector& OutMin, FVector& OutMax)
+{
+	FAAPiecePart Hole;
+	switch (Piece.Type)
+	{
+	case EAAPieceType::DoorWall:
+		Hole = WallPart(Piece, EAAPartLook::Door, DoorOffset, DoorOffset + 1.0, 0.0, WallThickness, 0.0, DoorHeight);
+		break;
+	case EAAPieceType::WallVent:
+		Hole = WallPart(Piece, EAAPartLook::Door, WallVentOffset, WallVentOffset + 1.0, 0.0, WallThickness, 0.0, 1.0);
+		break;
+	case EAAPieceType::RoofVent:
+		Hole.Min = ToVector(Piece.Origin) + FVector(RoofVentOffset, RoofVentOffset, 0.0);
+		Hole.Max = Hole.Min + FVector(RoofVentWidth, 1.0, RoofThickness);
+		break;
+	default:
+		OutMin = OutMax = FVector::ZeroVector;
+		return false;
+	}
+	OutMin = Hole.Min;
+	OutMax = Hole.Max;
+	return true;
+}
+
+FVector AABuild::GetFootprintMiddle(const FAAPiece& Piece)
+{
+	const FAAGridBox Box = GetCells(Piece);
+	return FVector((Box.Min.X + Box.Max.X) * 0.5, (Box.Min.Y + Box.Max.Y) * 0.5, Piece.Origin.Z);
 }
 
 void AABuild::GetParts(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)

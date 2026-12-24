@@ -40,10 +40,10 @@ struct FAAHeatBridgeStats
  * placed pieces of UAABuildSubsystem into sim cells and machines.
  *
  * Mapping (placeholders, all in the .cpp):
- *  - foundations, roofs and walls fill their cells with the insulation placeholder (set in config);
- *  - a wall fills the 1 m cells along its inside face. TEMPORARY: walls move onto cell faces once
- *    spec 003a (stage C) is merged;
- *  - a door is an opening: its two cells are air while it is open, wall material while closed;
+ *  - foundations fill their cells with the insulation placeholder (set in config);
+ *  - walls and roofs lie on cell faces, but this sim is still given cells: a wall is the row of cells
+ *    along its inside, a roof the layer above its underside. STAND-IN until the sim has rooms;
+ *  - a door or vent is an opening: its cells are air while it is open, wall material while shut;
  *  - a stove is a machine of 10 kW, a bloomery one of 60 kW.
  */
 UCLASS()
@@ -189,7 +189,7 @@ private:
 
 	/** Sim machine index of each placed stove and bloomery. */
 	TMap<int32, int32> MachineOfPiece;
-	/** Open doorways: the grid cells of the opening and the wall's outward normal. */
+	/** Open doorways and vents, by piece id: the grid cells of the opening and the outward normal of its wall or roof. */
 	struct FOpening
 	{
 		int32 PieceId = 0;

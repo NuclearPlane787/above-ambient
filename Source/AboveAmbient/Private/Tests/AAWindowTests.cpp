@@ -39,11 +39,13 @@ bool FAAPieceTypesTest::RunTest(const FString& Parameters)
 		for (uint8 Rotation = 0; Rotation < 4; ++Rotation)
 		{
 			const FAAPiece Piece(Type, FIntVector(8, 8, 0), Rotation);
-			const FAAGridBox Cells = AABuild::GetCells(Piece);
-			TestFalse(FString::Printf(TEXT("%s turned %d fills cells"), *Id, Rotation), Cells.IsEmpty());
-			const FAAGridBox Opening = AABuild::GetOpeningCells(Piece);
+			const bool bOnFaces = AABuild::IsWall(Type) || AABuild::IsRoof(Type);
+			const FAAFaceBox Faces = AABuild::GetFaces(Piece);
+			TestEqual(FString::Printf(TEXT("%s turned %d fills cells unless it lies on faces"), *Id, Rotation), AABuild::GetCells(Piece).IsEmpty(), bOnFaces);
+			TestEqual(FString::Printf(TEXT("%s turned %d lies on faces if it is a wall or a roof"), *Id, Rotation), Faces.Num(), bOnFaces ? 16 : 0);
+			const FAAFaceBox Opening = AABuild::GetOpeningFaces(Piece);
 			TestEqual(FString::Printf(TEXT("%s turned %d: an opening if it has a door or vent"), *Id, Rotation), !Opening.IsEmpty(), AABuild::HasOpening(Type));
-			TestTrue(FString::Printf(TEXT("%s turned %d: the opening lies in the piece"), *Id, Rotation), Opening.IsEmpty() || Cells.Contains(Opening));
+			TestTrue(FString::Printf(TEXT("%s turned %d: the opening lies in the piece"), *Id, Rotation), Opening.IsEmpty() || (Opening.Axis == Faces.Axis && Faces.Cells.Contains(Opening.Cells)));
 			TArray<FAAPiecePart> Parts;
 			AABuild::GetParts(Piece, Parts);
 			TestTrue(FString::Printf(TEXT("%s turned %d has a shape"), *Id, Rotation), Parts.Num() > 0);
