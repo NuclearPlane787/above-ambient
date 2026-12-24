@@ -2,6 +2,7 @@
 
 #include "AAContentProbe.h"
 #include "AAFirstNight.h"
+#include "AAHands.h"
 #include "AAHarnessScenario.h"
 #include "AAInputProbe.h"
 #include "AAPerfProbe.h"
@@ -162,6 +163,7 @@ namespace
 
 void FAACaptureRunner::StartIfRequested()
 {
+	FAAHands::StartIfRequested();  // a player from outside: -AAHands=<folder>
 	FString OutPath;
 	if (!FParse::Value(FCommandLine::Get(), TEXT("AACapture="), OutPath) || OutPath.IsEmpty())
 	{
