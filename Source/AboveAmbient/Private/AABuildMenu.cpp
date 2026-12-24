@@ -8,6 +8,7 @@
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AAPanels.h"
 #include "AAPlayerController.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -31,14 +32,14 @@ FAABuildMenuLayout::FAABuildMenuLayout(double ScreenWide)
 	const double Tile = FMath::Min(226.0, (ScreenWide - 40.0 - 2.0 * Padding - GroupGap - (Columns - 2) * Gap) / Columns);
 	const double Inside = Columns * Tile + (Columns - 2) * Gap + GroupGap;
 	bNarrow = Tile < 215.0;
-	const double FirstRow = bNarrow ? 386.0 : 316.0;
-	const double SecondRow = bNarrow ? 436.0 : 384.0;
+	const double FirstRow = bNarrow ? 386.0 : 302.0;
+	const double SecondRow = bNarrow ? 436.0 : 440.0;
 	const double Tall = 2.0 * Padding + TitleHeight + 2.0 * (HeadingHeight + Gap) + FirstRow + SecondRow + RemoveHeight + 4.0;
 
-	// A little below the middle: the messages at the top stay free, and the mouse pointer starts between the rows,
-	// not on a tile.
+	// The mouse pointer starts in the middle of the screen: it must lie between the rows, and not on a tile.
 	const double Left = (ScreenWide - Inside) * 0.5;
-	const double Top = FMath::Clamp((1080.0 - Tall) * 0.5 + 28.0, 8.0, FMath::Max(8.0, 1080.0 - 8.0 - Tall));
+	const double SecondRowAt = Padding + TitleHeight + HeadingHeight + FirstRow + Gap + HeadingHeight;
+	const double Top = FMath::Clamp(541.0 - SecondRowAt, 8.0, FMath::Max(8.0, 1080.0 - 8.0 - Tall));
 	Panel = FBox2D(FVector2D(Left - Padding, Top), FVector2D(Left + Inside + Padding, Top + Tall));
 
 	double X = Left;
@@ -96,6 +97,21 @@ namespace AABuildMenuParts
 		const FIntVector Cells = AABuild::MachineCells(Type);
 		return FText::Format(bShort ? NSLOCTEXT("AboveAmbient", "Menu_ShortSize", "{0} x {1} x {2} m") : NSLOCTEXT("AboveAmbient", "Menu_MachineSize", "{0} x {1} m, {2} m high"),
 			Cells.X, Cells.Y, Cells.Z);
+	}
+
+	/** What a machine makes, and of what. */
+	FText MakesText(EAAPieceType Type)
+	{
+		switch (Type)
+		{
+		case EAAPieceType::Stove: return NSLOCTEXT("AboveAmbient", "Menu_StoveMakes", "burns timber, charcoal or coal");
+		case EAAPieceType::Bloomery: return NSLOCTEXT("AboveAmbient", "Menu_BloomeryMakes", "makes blooms of iron from crushed ore and charcoal");
+		case EAAPieceType::Kiln: return NSLOCTEXT("AboveAmbient", "Menu_KilnMakes", "makes charcoal from timber, bricks from clay, quicklime from limestone, soft copper from copper");
+		case EAAPieceType::Crusher: return NSLOCTEXT("AboveAmbient", "Menu_CrusherMakes", "makes crushed ore from ore");
+		case EAAPieceType::Press: return NSLOCTEXT("AboveAmbient", "Menu_PressMakes", "makes bars from blooms, plates and rods from bars, wire from soft copper");
+		case EAAPieceType::Assembler: return NSLOCTEXT("AboveAmbient", "Menu_AssemblerMakes", "makes frames from plates and rods, coils from wire and plates");
+		default: return FText::GetEmpty();
+		}
 	}
 
 	/** What it is for, or what opens on it, in a few words. What is, never what to do about cold or heat. */
@@ -216,7 +232,7 @@ public:
 			}
 			if (Tile.Type == EAAPieceType::Count)
 			{
-				DrawRemove(Painter, Tile);
+				DrawRemove(Painter, Tile, Hovered);
 			}
 			else
 			{
@@ -284,12 +300,20 @@ private:
 		const double Wide = Right - Left;
 		const double KeyWide = Painter.KeyCap(Left, Top + 13.0, Tile.Key.GetDisplayName(false), 19.0);
 		Painter.TextIn(Right, Top + 15.0, Wide - KeyWide - 10.0, SizeText(Tile.Type, Layout.bNarrow), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
-		double Y = Top + (Layout.bNarrow ? 136.0 : 164.0);
+		double Y = Top + (Layout.bNarrow ? 136.0 : 130.0);
 		AABuildPictures::Draw(Painter, Tile.Type, FBox2D(FVector2D(Left, Top + 46.0), FVector2D(Right, Y)));
 		Y += 8.0;
 		Y += Painter.Paragraph(Left, Y, Wide, AABuild::DisplayName(Tile.Type), 20.0, FAAHudPainter::Ink(), true);
-		const FText Use = UseText(Tile.Type);
-		if (!Use.IsEmpty())
+		if (AABuild::IsMachine(Tile.Type) && !Layout.bNarrow)
+		{
+			Y += Painter.Paragraph(Left, Y, Wide, MakesText(Tile.Type), 16.0, FAAHudPainter::Ink());
+			for (const FText& Line : KindLinesOf(Tile.Type))
+			{
+				Y += Painter.Paragraph(Left, Y, Wide, Line, 16.0, FAAHudPainter::Dim());
+			}
+			Y += 3.0;
+		}
+		else if (const FText Use = UseText(Tile.Type); !Use.IsEmpty())
 		{
 			Y += Painter.Paragraph(Left, Y, Wide, Use, 16.0, FAAHudPainter::Dim()) + 3.0;
 		}
@@ -311,7 +335,15 @@ private:
 		}
 	}
 
-	void DrawRemove(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile) const
+	/** What a machine gives, needs and bears: by the data, and from the cold that is outside now. */
+	TArray<FText> KindLinesOf(EAAPieceType Type) const
+	{
+		const UWorld& World = *Player->GetWorld();
+		const UAAHeatBridgeSubsystem* Heat = World.GetSubsystem<UAAHeatBridgeSubsystem>();
+		return AAPanels::KindLines(Type, AAPanels::RecipesOf(World, Type), AAPanels::FireOf(World, Type), AAPanels::LimitsOf(World, Type), Heat ? Heat->GetAmbientCelsius() : 0.0);
+	}
+
+	void DrawRemove(FAAHudPainter& Painter, const FAABuildMenuLayout::FTile& Tile, const FAABuildMenuLayout::FTile* Hovered) const
 	{
 		const double Left = Tile.Box.Min.X + 12.0;
 		const double Y = Tile.Box.Min.Y + 11.0;
@@ -319,8 +351,17 @@ private:
 		X += Painter.Text(X, Y - 1.0, NSLOCTEXT("AboveAmbient", "Menu_Remove", "Remove"), 20.0, FAAHudPainter::Ink(), EAAAlign::Left, true) + 14.0;
 		Painter.TextIn(X, Y + 2.0, Tile.Box.Max.X - 12.0 - X, NSLOCTEXT("AboveAmbient", "Menu_RemoveUse", "gives back what you paid for it"), 17.0, FAAHudPainter::Dim());
 
-		// Beside it: how the menu works.
 		const double Right = Layout.Panel.Max.X - (Tile.Box.Min.X - Layout.Panel.Min.X);
+		if (Layout.bNarrow && Hovered && AABuild::IsMachine(Hovered->Type))
+		{
+			// The tiles of a narrow screen have no room for all of it: here for the one under the pointer.
+			TArray<FText> Words = KindLinesOf(Hovered->Type);
+			Words.Insert(MakesText(Hovered->Type), 0);
+			Painter.Paragraph(Tile.Box.Max.X + 30.0, Tile.Box.Min.Y + 1.0, Right - Tile.Box.Max.X - 30.0, FText::Join(FText::FromString(TEXT(", ")), Words), 16.0, FAAHudPainter::Ink());
+			return;
+		}
+
+		// Beside it: how the menu works.
 		Painter.TextIn(Right, Y + 1.0, Right - Tile.Box.Max.X - 30.0,
 			NSLOCTEXT("AboveAmbient", "Menu_Help", "Click a tile or press its key to take a piece into the hand. B closes the menu."), 17.0, FAAHudPainter::Dim(), EAAAlign::Right);
 	}

@@ -11,13 +11,15 @@
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 
 namespace AAMenuTest
 {
-	/** Screens in pixels: 5:4, 4:3, 16:10, 16:9 small and large, and two very wide ones. */
-	const FVector2D Screens[] = { { 1280.0, 1024.0 }, { 1024.0, 768.0 }, { 1280.0, 800.0 }, { 1280.0, 720.0 }, { 1920.0, 1080.0 }, { 2560.0, 1080.0 }, { 5120.0, 1440.0 } };
+	/** Screens in pixels: 5:4, 4:3, 16:10 small and large, 16:9 small and large, and three very wide ones. */
+	const FVector2D Screens[] = { { 1280.0, 1024.0 }, { 1024.0, 768.0 }, { 1280.0, 800.0 }, { 1728.0, 1080.0 }, { 2560.0, 1600.0 }, { 1280.0, 720.0 }, { 1920.0, 1080.0 }, { 3840.0, 2160.0 },
+		{ 2560.0, 1080.0 }, { 5120.0, 1440.0 }, { 7680.0, 2160.0 } };
 
 	struct FMenuRig
 	{
@@ -226,6 +228,134 @@ bool FAAMenuKeysTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuNeedsTest, "AboveAmbient.Menu.SaysWhatAMachineMakesGivesAndBears", AATests::Flags)
+bool FAAMenuNeedsTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// How the tiles call the goods. Slag comes along with others and is not what a machine is for.
+	const TMap<FName, FString> Words = {
+		{ TEXT("timber"), TEXT("timber") }, { TEXT("charcoal"), TEXT("charcoal") }, { TEXT("clay"), TEXT("clay") }, { TEXT("brick"), TEXT("bricks") }, { TEXT("limestone"), TEXT("limestone") },
+		{ TEXT("quicklime"), TEXT("quicklime") }, { TEXT("native_copper"), TEXT("from copper") }, { TEXT("soft_copper"), TEXT("soft copper") }, { TEXT("copper_wire"), TEXT("wire") },
+		{ TEXT("hematite_ore"), TEXT("from ore") }, { TEXT("crushed_hematite"), TEXT("crushed ore") }, { TEXT("iron_bloom"), TEXT("blooms") }, { TEXT("wrought_iron_bar"), TEXT("bars") },
+		{ TEXT("iron_plate"), TEXT("plates") }, { TEXT("iron_rod"), TEXT("rods") }, { TEXT("frame"), TEXT("frames") }, { TEXT("coil"), TEXT("coils") }, { TEXT("slag"), FString() } };
+	const EAAPieceType Machines[] = { EAAPieceType::Stove, EAAPieceType::Bloomery, EAAPieceType::Kiln, EAAPieceType::Crusher, EAAPieceType::Press, EAAPieceType::Assembler };
+
+	// The menu, with the pointer on every tile: what stands in a machine's tile, or beside the remover on a narrow screen.
+	FAAWindows& Windows = Rig.Controller->GetWindows();
+	Rig.Tap(EKeys::B);
+	for (const FVector2D& Screen : Screens)
+	{
+		const FAABuildMenuLayout Layout(Screen.X * 1080.0 / Screen.Y);
+		for (const FAABuildMenuLayout::FTile& Pointed : Layout.Tiles)
+		{
+			const FString What = FString::Printf(TEXT("%.0f x %.0f, pointer on %s"), Screen.X, Screen.Y, Pointed.Type == EAAPieceType::Count ? TEXT("Remove") : AABuild::TypeId(Pointed.Type));
+			FAAHudPainter Painter(Screen.X, Screen.Y);
+			Windows.SetCursor(Pointed.Box.GetCenter());
+			Windows.Draw(Painter);
+			CheckTexts(*this, What, Painter, Layout.Panel);
+			if (!AABuild::IsMachine(Pointed.Type))
+			{
+				continue;
+			}
+			const FAABuildMenuLayout::FTile* Remover = Layout.FindTile(EKeys::Seven);
+			FString Said;
+			for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+			{
+				const bool bThere = Layout.bNarrow ? Mark.Area.Min.Y >= Remover->Box.Min.Y && Mark.Area.Min.X > Remover->Box.Max.X : Pointed.Box.IsInsideOrOn(Mark.Area.Min);
+				Said += bThere && !Mark.Text.IsEmpty() ? Mark.Text.Replace(TEXT("\u00A0"), TEXT(" ")) + TEXT(" ") : FString();
+			}
+			for (const FAARecipeView& Recipe : Rig.Heat->GetRecipesFor(Pointed.Type))
+			{
+				for (const FAAGoods* Goods : { &Recipe.In, &Recipe.Out })
+				{
+					for (const FAAGoodsLine& Line : Goods->Lines)
+					{
+						const FString* Word = Words.Find(Line.Item);
+						TestTrue(FString::Printf(TEXT("%s: %s has %s in '%s'"), *What, *Recipe.Id.ToString(), *Line.Item.ToString(), *Said), Word && Said.Contains(*Word));
+					}
+				}
+			}
+			for (const FAAFireView::FFuel& Fuel : Rig.Heat->GetFireOf(Pointed.Type).Fuels)
+			{
+				TestTrue(What + TEXT(": names what a stove burns"), Pointed.Type != EAAPieceType::Stove || Said.Contains(AAGoods::ItemName(Fuel.Item).ToString()));
+			}
+			for (const FText& Line : AAPanels::KindLines(Pointed.Type, Rig.Heat->GetRecipesFor(Pointed.Type), Rig.Heat->GetFireOf(Pointed.Type), Rig.Heat->GetLimitsOf(Pointed.Type), Rig.Heat->GetAmbientCelsius()))
+			{
+				TestTrue(FString::Printf(TEXT("%s: '%s' in '%s'"), *What, *Line.ToString(), *Said), Said.Contains(Line.ToString()));
+			}
+		}
+	}
+
+	// The lines themselves, as the data is today, on the evening of the arrival at -5 °C.
+	auto LinesOf = [&Rig](EAAPieceType Type)
+	{
+		TArray<FString> Lines;
+		for (const FText& Line : AAPanels::KindLines(Type, Rig.Heat->GetRecipesFor(Type), Rig.Heat->GetFireOf(Type), Rig.Heat->GetLimitsOf(Type), -5.0))
+		{
+			Lines.Add(Line.ToString());
+		}
+		return FString::Join(Lines, TEXT(" | "));
+	};
+	const FString Bears = TEXT("full speed from -5 to 70 °C, stops at -20 and 90 °C");
+	TestEqual(TEXT("Stove"), LinesOf(EAAPieceType::Stove), FString(TEXT("gives 10 kW of heat | works at any temperature")));
+	TestEqual(TEXT("Bloomery"), LinesOf(EAAPieceType::Bloomery), FString(TEXT("gives 19 kW of heat | hot after 43 min | works at any temperature")));
+	TestEqual(TEXT("Kiln"), LinesOf(EAAPieceType::Kiln), FString(TEXT("gives 8 to 17 kW of heat | hot after 6 to 20 min | works at any temperature")));
+	TestEqual(TEXT("Crusher"), LinesOf(EAAPieceType::Crusher), TEXT("gives 5 kW of heat | ") + Bears);
+	TestEqual(TEXT("Press"), LinesOf(EAAPieceType::Press), TEXT("gives 8 kW of heat | ") + Bears);
+	TestEqual(TEXT("Assembler"), LinesOf(EAAPieceType::Assembler), TEXT("gives 2 kW of heat | ") + Bears);
+	TestEqual(TEXT("A store is no machine"), LinesOf(EAAPieceType::Store), FString());
+
+	// And the game does what they say: every machine with every recipe, set up cold beside a full store.
+	FAAGoods Plenty;
+	for (const FName Item : AAGoods::AllItems())
+	{
+		Plenty.Add(Item, 5000.0);
+	}
+	Rig.AddStore(Plenty);
+	const double Outdoors = Rig.Heat->GetAmbientCelsius();
+	for (const EAAPieceType Type : Machines)
+	{
+		const FAAFireView Fire = Rig.Heat->GetFireOf(Type);
+		TArray<FAARecipeView> Recipes = Rig.Heat->GetRecipesFor(Type);
+		if (Recipes.Num() == 0)
+		{
+			Recipes.AddDefaulted();  // a stove
+		}
+		for (const FAARecipeView& Recipe : Recipes)
+		{
+			const FString What = FString::Printf(TEXT("%s, %s"), AABuild::TypeId(Type), *Recipe.Id.ToString());
+			const int32 Id = Rig.Build->PlacePiece(FAAPiece(Type, FIntVector(4, 8, 0)));
+			TestTrue(What + TEXT(": placed and told what to do"), Id != 0 && (Recipe.Id.IsNone() ? Rig.Heat->SetMachineOn(Id, true) : Rig.Heat->SetRecipes(Id, { Recipe.Id })));
+			FAAMachineView View;
+			double Seconds = 0.0;
+			for (; Seconds < 200.0 && Rig.Heat->GetMachineView(Id, View) && View.Work != EAAWork::Working; Seconds += 0.1)
+			{
+				Rig.Heat->AdvanceSim(0.1, false);
+			}
+			const bool bHearth = Fire.HearthKilojoulesPerKelvin > 0.0;
+			const double Expected = bHearth ? AAFuel::SecondsToHeat(Fire, Recipe.LowCelsius, Outdoors, Outdoors) : 0.0;
+			TestEqual(What + TEXT(": minutes of the clock until it works"), AAPanels::ClockHours(Seconds) * 60.0, AAPanels::ClockHours(Expected) * 60.0, 1.0);
+			Rig.Heat->AdvanceSim(150.0, false);
+			double Given = 0.0;
+			for (int32 Step = 0; Step < 100; ++Step)
+			{
+				Rig.Heat->AdvanceSim(0.1, false);
+				Rig.Heat->GetMachineView(Id, View);
+				Given += View.RoomKilowatts / 100.0;
+			}
+			const double Said = Fire.Fuels.Num() > 0 ? AAFuel::KilowattsGiven(Fire, Type, &Recipe, Outdoors) : Recipe.HeatKilowatts;
+			TestEqual(What + TEXT(": kilowatts it gives"), Given, Said, 0.05 * Said);
+			TestEqual(What + TEXT(": it has limits or none"), View.bHasLimits, Rig.Heat->GetLimitsOf(Type).bAny);
+			Rig.Build->RemovePiece(Id);
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuTextsTest, "AboveAmbient.Menu.SaysWhatThereIsAndWhatIsMissing", AATests::Flags)
 bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 {
@@ -266,12 +396,19 @@ bool FAAMenuTextsTest::RunTest(const FString& Parameters)
 	// The whole of it, not cut short: the station's hut was not paid for, and gives nothing back.
 	Says(TEXT("Nothing"), All, TEXT("\nRemove\ngives back what you paid for it\n"));
 
-	Rig.AddStore(FAAGoods({ { TEXT("timber"), 41.0 }, { TEXT("brick"), 6.0 }, { TEXT("iron_rod"), 3.0 }, { TEXT("crushed_hematite"), 500.0 } }));
+	Rig.AddStore(FAAGoods());
+	All = Look(TEXT("Bare"));
+	Says(TEXT("Bare"), All, TEXT("nothing to build with"));
+
+	Rig.Heat->PutGoods(Rig.StoreId, FAAGoods({ { TEXT("timber"), 41.0 }, { TEXT("brick"), 6.0 }, { TEXT("iron_rod"), 3.0 }, { TEXT("crushed_hematite"), 500.0 } }));
 	All = Look(TEXT("Poor"));
 	Says(TEXT("Poor"), All, TEXT("41 kg timber, 6 bricks, 3 rods"));
 	Says(TEXT("Poor"), All, TEXT("7 kg timber"));
 	Says(TEXT("Poor"), All, TEXT("21 bricks"));
-	SaysNot(TEXT("Poor"), All, TEXT("crushed"));  // nothing is built from ore, so the title leaves it out
+	TArray<FString> Lines;
+	All.ParseIntoArrayLines(Lines);
+	const FString* Title = Lines.FindByPredicate([](const FString& Line) { return Line.StartsWith(TEXT("Nearest store")); });
+	TestTrue(TEXT("Poor: nothing is built from ore, so the title leaves it out"), Title && Title->Contains(TEXT("41 kg timber, 6 bricks, 3 rods")) && !Title->Contains(TEXT("crushed")));
 
 	FAAGoods Rich;
 	for (const FName Item : AAGoods::AllItems())

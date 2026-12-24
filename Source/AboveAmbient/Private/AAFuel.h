@@ -45,4 +45,10 @@ namespace AAFuel
 
 	/** Seconds at normal speed until a hearth at full fire has reached the window of a recipe: 0 if it has. -1 if it never will. */
 	double SecondsToHeat(const FAAFireView& Fire, double WindowLowCelsius, double HearthCelsius, double BodyCelsius);
+
+	/**
+	 * Kilowatts that a kind of machine gives to the air round it with its fire: all but the flue's share without a hearth,
+	 * else what comes through the shell while the hearth is held for a recipe.
+	 */
+	double KilowattsGiven(const FAAFireView& Fire, EAAPieceType Type, const FAARecipeView* Recipe, double AirCelsius);
 }

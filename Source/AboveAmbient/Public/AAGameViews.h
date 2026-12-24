@@ -36,6 +36,14 @@ struct FAARecipeView
 	double LowCelsius = 0.0, HighCelsius = 0.0;  // the hearth it needs; both 0 for a machine without one
 };
 
+/** Between which temperatures of the air a kind of machine works, from Data/machines.json. */
+struct FAALimitsView
+{
+	bool bAny = false;                                    // false: no cold and no heat stops it
+	double SlowColdCelsius = 0.0, StopColdCelsius = 0.0;  // below the first it is slower, at the second it stops
+	double SlowHotCelsius = 0.0, StopHotCelsius = 0.0;    // the same above
+};
+
 /** What the fire of a kind of machine is like, from Data/machines.json and Data/items.json. */
 struct FAAFireView
 {

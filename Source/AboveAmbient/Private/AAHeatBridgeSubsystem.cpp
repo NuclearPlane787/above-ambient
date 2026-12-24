@@ -875,6 +875,23 @@ FAAFireView UAAHeatBridgeSubsystem::GetFireOf(EAAPieceType Type) const
 	return View;
 }
 
+FAALimitsView UAAHeatBridgeSubsystem::GetLimitsOf(EAAPieceType Type) const
+{
+	FAALimitsView View;
+	const int32* Building = BuildingOfType.Find(Type);
+	if (Building == nullptr || Sim->Processes.GetBuildings()[*Building].Thresholds.TCold <= 0.0f)
+	{
+		return View;  // without a cold band it has no limits at all: FAAMachineThresholds::NoLimits
+	}
+	const FAAMachineThresholds& Limits = Sim->Processes.GetBuildings()[*Building].Thresholds;
+	View.bAny = true;
+	View.SlowColdCelsius = Limits.TCold - KelvinOffset;
+	View.StopColdCelsius = Limits.TFreeze - KelvinOffset;
+	View.SlowHotCelsius = Limits.TWarn - KelvinOffset;
+	View.StopHotCelsius = Limits.TTrip - KelvinOffset;
+	return View;
+}
+
 bool UAAHeatBridgeSubsystem::SetRecipes(int32 PieceId, const TArray<FName>& Recipes)
 {
 	const int32 Machine = FindMachine(PieceId);

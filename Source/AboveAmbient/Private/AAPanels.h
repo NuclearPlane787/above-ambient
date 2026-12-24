@@ -55,6 +55,13 @@ namespace AAPanels
 	/** What a kind of machine is for, in a few words. */
 	FText Purpose(EAAPieceType Type);
 
+	/**
+	 * What one wants to know of a kind of machine before it stands: the heat it gives at work, how long a cold hearth takes
+	 * to get hot, and between which temperatures it works. A few words each: "gives 8 kW of heat", "hot after 43 min",
+	 * "full speed from -5 to 70 °C, stops at -20 and 90 °C". Every number is the data's. None for what is no machine.
+	 */
+	TArray<FText> KindLines(EAAPieceType Type, const TArray<FAARecipeView>& Recipes, const FAAFireView& Fire, const FAALimitsView& Limits, double OutdoorCelsius);
+
 	/** What a kind of machine can burn, first choice first. None for a machine without a fire. */
 	const TArray<FName>& FuelsOf(EAAPieceType Type);
 	/** What a machine is set to make when it is placed (CONTRACT, decision 8), first choice first. Empty for a kiln: that waits to be told. */
@@ -125,9 +132,10 @@ namespace AAPanels
 	bool GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out);
 	/** "Press", or "Press 2" for the second one that was placed. Asks the game. */
 	FText MachineName(const UWorld& World, int32 PieceId);
-	/** Every recipe of a kind of machine, and what its fire is like. They ask the bridge once and remember. */
+	/** Every recipe of a kind of machine, what its fire is like and what it bears. They ask the bridge once and remember. */
 	const TArray<FAARecipeView>& RecipesOf(const UWorld& World, EAAPieceType Type);
 	const FAAFireView& FireOf(const UWorld& World, EAAPieceType Type);
+	const FAALimitsView& LimitsOf(const UWorld& World, EAAPieceType Type);
 
 	// ---- The room (AARoomPanel.cpp) ----
 

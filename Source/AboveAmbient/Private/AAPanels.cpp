@@ -241,6 +241,55 @@ FText AAPanels::Purpose(EAAPieceType Type)
 	}
 }
 
+TArray<FText> AAPanels::KindLines(EAAPieceType Type, const TArray<FAARecipeView>& Recipes, const FAAFireView& Fire, const FAALimitsView& Limits, double OutdoorCelsius)
+{
+	TArray<FText> Lines;
+	if (!AABuild::IsMachine(Type))
+	{
+		return Lines;
+	}
+	// From the least to the most of its recipes.
+	const bool bFire = Fire.Fuels.Num() > 0;
+	const bool bHearth = bFire && Fire.HearthKilojoulesPerKelvin > 0.0;
+	FDoubleInterval Heat;
+	FDoubleInterval Minutes;
+	if (bFire && !bHearth)
+	{
+		Heat.Include(AAFuel::KilowattsGiven(Fire, Type, nullptr, OutdoorCelsius));
+	}
+	for (const FAARecipeView& Recipe : Recipes)
+	{
+		Heat.Include(bFire ? AAFuel::KilowattsGiven(Fire, Type, &Recipe, OutdoorCelsius) : Recipe.HeatKilowatts);
+		const double Seconds = bHearth ? AAFuel::SecondsToHeat(Fire, Recipe.LowCelsius, OutdoorCelsius, OutdoorCelsius) : 0.0;
+		if (Seconds > 0.0)
+		{
+			Minutes.Include(ClockHours(Seconds) * 60.0);
+		}
+	}
+	// "8" for 8.1, but "1.5".
+	auto Short = [](double Value) { return AAPanelWords::Number(Value, Value >= 3.0 || FMath::IsNearlyEqual(Value, FMath::RoundToDouble(Value), 0.05) ? 0 : 1); };
+	if (Heat.IsValid())
+	{
+		const FText Least = Short(Heat.Min);
+		const FText Most = Short(Heat.Max);
+		Lines.Add(Least.EqualTo(Most) ? FText::Format(NSLOCTEXT("AboveAmbient", "Kind_Heat", "gives {0} kW of heat"), Most)
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Kind_HeatFromTo", "gives {0} to {1} kW of heat"), Least, Most));
+	}
+	if (Minutes.IsValid())
+	{
+		const FText Soonest = ClockSpan(Minutes.Min / 60.0);
+		const FText Latest = ClockSpan(Minutes.Max / 60.0);
+		Lines.Add(Soonest.EqualTo(Latest) ? FText::Format(NSLOCTEXT("AboveAmbient", "Kind_Hot", "hot after {0}"), Latest)
+			: FText::Format(NSLOCTEXT("AboveAmbient", "Kind_HotFromTo", "hot after {0} to {1}"), Minutes.Max < 59.5 ? AAPanelWords::Number(FMath::Max(1.0, Minutes.Min), 0) : Soonest, Latest));
+	}
+	auto Bare = [](double Celsius) { return AAPanelWords::Number(Celsius, 0); };
+	Lines.Add(Limits.bAny
+		? FText::Format(NSLOCTEXT("AboveAmbient", "Kind_Limits", "full speed from {0} to {1} °C, stops at {2} and {3} °C"),
+			Bare(Limits.SlowColdCelsius), Bare(Limits.SlowHotCelsius), Bare(Limits.StopColdCelsius), Bare(Limits.StopHotCelsius))
+		: NSLOCTEXT("AboveAmbient", "Kind_NoLimits", "works at any temperature"));
+	return Lines;
+}
+
 const TArray<FName>& AAPanels::FuelsOf(EAAPieceType Type)
 {
 	static const TArray<FName> None;

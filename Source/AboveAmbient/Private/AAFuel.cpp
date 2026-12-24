@@ -47,6 +47,14 @@ namespace AAFuelParts
 		return FMath::IsFinite(Ratio) && Ratio > 1.0 ? Seconds * FMath::Loge(Ratio) : Never;
 	}
 
+	/** How warm a machine's body gets round a hearth that is held at a temperature. */
+	double BodyRound(EAAPieceType Type, const FAAFireView& Fire, double HearthCelsius, double AirCelsius)
+	{
+		const FIntVector Cells = AABuild::MachineCells(Type);
+		const double Skin = SkinKilowatts * (2.0 * (Cells.X + Cells.Y) * Cells.Z + Cells.X * Cells.Y);
+		return AirCelsius + (HearthCelsius - AirCelsius) * Fire.ShellKilowattsPerKelvin / (Fire.ShellKilowattsPerKelvin + Skin);
+	}
+
 	/** One fire that is played on. */
 	struct FRun
 	{
@@ -70,10 +78,7 @@ namespace AAFuelParts
 		/** How warm its body gets round a hearth that is held at a temperature. */
 		double BodyAround(double Celsius) const
 		{
-			const FIntVector Cells = AABuild::MachineCells(Of->View.Type);
-			const double Skin = SkinKilowatts * (2.0 * (Cells.X + Cells.Y) * Cells.Z + Cells.X * Cells.Y);
-			const double Shell = Fire().ShellKilowattsPerKelvin;
-			return FMath::Max(Of->View.BodyCelsius, Of->View.FeltCelsius + (Celsius - Of->View.FeltCelsius) * Shell / (Shell + Skin));
+			return FMath::Max(Of->View.BodyCelsius, BodyRound(Of->View.Type, Fire(), Celsius, Of->View.FeltCelsius));
 		}
 		const FAARecipeView* Recipe() const { return InHand ? InHand : Next; }
 
@@ -340,4 +345,14 @@ double AAFuel::SecondsToHeat(const FAAFireView& Fire, double WindowLowCelsius, d
 	const double Seconds = AAFuelParts::SecondsUntil(HearthCelsius, BodyCelsius + Fire.MostKilowatts * (1.0 - Fire.FlueShare) / Fire.ShellKilowattsPerKelvin,
 		WindowLowCelsius, Fire.HearthKilojoulesPerKelvin / Fire.ShellKilowattsPerKelvin);
 	return Seconds < AAFuelParts::Never ? Seconds : -1.0;
+}
+
+double AAFuel::KilowattsGiven(const FAAFireView& Fire, EAAPieceType Type, const FAARecipeView* Recipe, double AirCelsius)
+{
+	if (Fire.HearthKilojoulesPerKelvin <= 0.0 || Recipe == nullptr)
+	{
+		return Fire.MostKilowatts * (1.0 - Fire.FlueShare);
+	}
+	const double Held = (Recipe->LowCelsius + Recipe->HighCelsius) * 0.5;
+	return Fire.ShellKilowattsPerKelvin * (Held - AAFuelParts::BodyRound(Type, Fire, Held, AirCelsius));
 }

@@ -175,6 +175,8 @@ public:
 	TArray<FAARecipeView> GetRecipesFor(EAAPieceType Type) const;
 	/** What its fire is like; one without fuels for a machine that has none. */
 	FAAFireView GetFireOf(EAAPieceType Type) const;
+	/** The temperatures between which it works; none for a machine that no cold and no heat stops. */
+	FAALimitsView GetLimitsOf(EAAPieceType Type) const;
 	/** What a machine is set to make when it is placed, first choice first. None for a kiln and a stove: a kiln waits to be told, a stove to be lit. */
 	static const TArray<FName>& GetFirstRecipes(EAAPieceType Type);
 	/** What a machine is to make: the first in the list whose goods are there. A batch in hand of another recipe is given back. */

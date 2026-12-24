@@ -765,6 +765,7 @@ namespace AAMachineWindowParts
 		bool bAsked = false;
 		TArray<FAARecipeView> Recipes;
 		FAAFireView Fire;
+		FAALimitsView Limits;
 	};
 
 	const FKind& KindOf(const UWorld& World, EAAPieceType Type)
@@ -782,6 +783,7 @@ namespace AAMachineWindowParts
 			Kind.bAsked = true;
 			Kind.Recipes = Heat->GetRecipesFor(Type);
 			Kind.Fire = Heat->GetFireOf(Type);
+			Kind.Limits = Heat->GetLimitsOf(Type);
 		}
 		return Kind;
 	}
@@ -795,6 +797,11 @@ const TArray<FAARecipeView>& AAPanels::RecipesOf(const UWorld& World, EAAPieceTy
 const FAAFireView& AAPanels::FireOf(const UWorld& World, EAAPieceType Type)
 {
 	return AAMachineWindowParts::KindOf(World, Type).Fire;
+}
+
+const FAALimitsView& AAPanels::LimitsOf(const UWorld& World, EAAPieceType Type)
+{
+	return AAMachineWindowParts::KindOf(World, Type).Limits;
 }
 
 bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out)
