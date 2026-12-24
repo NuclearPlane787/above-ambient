@@ -269,7 +269,11 @@ void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSe
 		case EAAPieceType::Stove: Place = AABuild::FromUnturned(Piece, FVector(0.25, 0.25, 1.05)); Strength = 8.0f; break;     // beside its flue
 		case EAAPieceType::Bloomery: Place = AABuild::FromUnturned(Piece, FVector(1.0, 1.0, 3.25)); Strength = 30.0f; break;   // over its throat
 		case EAAPieceType::Kiln: Place = AABuild::FromUnturned(Piece, FVector(1.5, 2.95, 1.0)); Strength = 12.0f; break;       // before its fire mouths
-		case EAAPieceType::DoorWall: Place = AABuild::GetLanternPlace(Piece); Strength = 2.5f; break;
+		case EAAPieceType::DoorWall:
+			// Its light comes from a little before the lantern: where it hangs it would burn a white blot into the boards behind it.
+			Place = AABuild::GetLanternPlace(Piece) - FVector(AABuild::WallNormal(Piece.Rotation)) * 0.4;
+			Strength = 2.5f;
+			break;
 		default: continue;
 		}
 		if (!GlowLights.IsValidIndex(LightIndex))
