@@ -27,6 +27,8 @@ namespace
 {
 	const FName PlayerSectionName(TEXT("player"));
 	constexpr int32 PlayerSectionOrder = 900;  // last: the player stands on what the others have put there
+	/** For so long after a click has shut a window the next one does nothing in the world. */
+	constexpr double WindowPauseSeconds = 1.0 / 3.0;
 }
 
 AAAPlayerController::AAAPlayerController()
@@ -399,11 +401,18 @@ void AAAPlayerController::OnRotate(const FInputActionValue& /*Value*/)
 
 void AAAPlayerController::OnPrimary(const FInputActionValue& /*Value*/)
 {
+	const double Now = GetWorld()->GetRealTimeSeconds();
 	if (Windows.Click())
 	{
+		// Of a double click on a tile, or beside the window, the second comes when the window has shut. It would build
+		// what the first has put into the hand, or remove what happens to stand there.
+		NextClickAt = Windows.IsOpen() ? 0.0 : Now + WindowPauseSeconds;
 		return;
 	}
-	BuildTool->PrimaryAction();
+	if (Now >= NextClickAt)
+	{
+		BuildTool->PrimaryAction();
+	}
 }
 
 void AAAPlayerController::OnPutAway(const FInputActionValue& /*Value*/)

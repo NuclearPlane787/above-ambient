@@ -704,6 +704,108 @@ bool FAAMenuKeyHeldTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMenuDoubleClickTest, "AboveAmbient.Menu.ADoubleClickStaysInTheWindow", AATests::Flags)
+bool FAAMenuDoubleClickTest::RunTest(const FString& Parameters)
+{
+	FMenuRig Rig;
+	if (!TestTrue(TEXT("A player"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// He could pay for anything, and has a floor before him: whatever he takes, a click would place it or remove the floor.
+	FAAGoods Goods;
+	for (uint8 Index = 0; Index < static_cast<uint8>(EAAPieceType::Count); ++Index)
+	{
+		Goods.Add(UAAEconomySubsystem::PriceOf(static_cast<EAAPieceType>(Index)), 20.0);
+	}
+	Rig.AddStore(Goods);
+	Rig.Look(-15.0, 0.0);
+	auto Again = [&Rig]()
+	{
+		for (const FAAPiece& Piece : TArray<FAAPiece>(Rig.Build->GetPieces()))
+		{
+			if (Piece.Id != Rig.StoreId)
+			{
+				Rig.Build->RemovePiece(Piece.Id);
+			}
+		}
+		for (const FIntVector& At : { FIntVector(4, -4, 0), FIntVector(4, 0, 0) })
+		{
+			Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, At));
+		}
+		Rig.Tool->PutAway();
+		Rig.World.Tick(2);
+	};
+	auto Stand = [&Rig]()
+	{
+		return FString::JoinBy(Rig.Build->GetPieces(), TEXT(", "), [](const FAAPiece& Piece) { return FString(AABuild::TypeId(Piece.Type)); });
+	};
+	Again();
+	const FString AsBefore = Stand();
+	// As Windows sends it: down, up, and in place of the second "down" that it was a double click.
+	auto Click = [&Rig](EInputEvent Down, double Between)
+	{
+		const int32 Half = FMath::Max(1, FMath::RoundToInt32(Between * 30.0));
+		Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, Down, 1.0f));
+		Rig.World.Tick(Half);
+		Rig.Controller->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::LeftMouseButton, IE_Released, 0.0f));
+		Rig.World.Tick(Half);
+	};
+	FAAWindows& Windows = Rig.Controller->GetWindows();
+	const FAABuildMenuLayout Layout(1920.0);
+	auto InHand = [&Rig](EAAPieceType Type) { return Type == EAAPieceType::Count ? Rig.Tool->IsRemoving() : Rig.Tool->GetSelected() == Type; };
+	int32 Fit = 0;
+	for (const FAABuildMenuLayout::FTile& Tile : Layout.Tiles)
+	{
+		const FString Name = Tile.Type == EAAPieceType::Count ? FString(TEXT("Remove")) : FString(AABuild::TypeId(Tile.Type));
+		for (const double Between : { 0.07, 0.15, 0.28 })
+		{
+			Rig.Tap(EKeys::B);
+			Windows.SetCursor(Tile.Box.GetCenter());
+			Click(IE_Pressed, Between);
+			Click(IE_DoubleClick, 0.07);
+			TestTrue(FString::Printf(TEXT("%s: a double click takes it, %.2f s apart"), *Name, Between), InHand(Tile.Type) && !Windows.IsOpen());
+			TestEqual(FString::Printf(TEXT("%s: and does nothing in the world, %.2f s apart"), *Name, Between), Stand(), AsBefore);
+			Again();
+		}
+		// Beside the window: it shuts, and what is in the hand stays there unused.
+		if (Tile.Type == EAAPieceType::Count)
+		{
+			Rig.Tool->SelectRemove();
+		}
+		else
+		{
+			Rig.Tool->SelectPiece(Tile.Type);
+		}
+		Rig.Tap(EKeys::B);
+		Windows.SetCursor(Layout.Panel.Min - FVector2D(20.0, 20.0));
+		Click(IE_Pressed, 0.15);
+		Click(IE_DoubleClick, 0.07);
+		TestTrue(Name + TEXT(": a double click beside the menu shuts it"), InHand(Tile.Type) && !Windows.IsOpen());
+		TestEqual(Name + TEXT(": and does nothing else"), Stand(), AsBefore);
+		Again();
+		// Half a second later he means it.
+		Rig.Tap(EKeys::B);
+		Windows.SetCursor(Tile.Box.GetCenter());
+		Click(IE_Pressed, 0.1);
+		Rig.World.Tick(24);
+		const bool bFits = Rig.Tool->IsRemoving() ? Rig.Tool->GetRemoveTargetId() != 0 : Rig.Tool->IsCandidateValid();
+		Click(IE_Pressed, 0.1);
+		TestEqual(Name + TEXT(": half a second later a click counts"), Stand() != AsBefore, bFits);
+		Fit += bFits ? 1 : 0;
+		Again();
+		// And so does one right after the key of its tile.
+		Rig.Tap(EKeys::B);
+		Rig.Tap(Tile.Key);
+		Click(IE_Pressed, 0.1);
+		TestEqual(Name + TEXT(": taken with its key, a click counts at once"), Stand() != AsBefore, bFits);
+		Again();
+	}
+	AddInfo(FString::Printf(TEXT("%d of %d tiles could have done something in the world"), Fit, Layout.Tiles.Num()));
+	TestTrue(TEXT("Most could"), Fit * 3 > Layout.Tiles.Num() * 2);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAToolLineTest, "AboveAmbient.Menu.TheLineAtTheBottom", AATests::Flags)
 bool FAAToolLineTest::RunTest(const FString& Parameters)
 {

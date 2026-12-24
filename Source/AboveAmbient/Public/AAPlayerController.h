@@ -114,6 +114,8 @@ private:
 	FAAWindows Windows;
 	/** Keys that a window has taken and that are still held down. */
 	TArray<FKey, TInlineAllocator<4>> KeysOfWindows;
+	/** The world's time from which on a click is for the piece in the hand again. */
+	double NextClickAt = 0.0;
 
 	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
 	TObjectPtr<UAABuildToolComponent> BuildTool;
