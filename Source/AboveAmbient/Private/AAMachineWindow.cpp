@@ -44,6 +44,20 @@ namespace AAMachineWindowParts
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Kilograms", "{0} kg"), FText::AsNumber(Quantity, &Format));
 	}
 
+	/** The same for what falls short of the quantity that is asked for: with a digit more where it would read as if it were enough. */
+	FText QuantityShortOf(FName Item, double Quantity, double Asked)
+	{
+		const FText Text = QuantityText(Item, Quantity);
+		if (Quantity >= Asked - AAGoods::Tolerance || !Text.EqualTo(QuantityText(Item, Asked)))
+		{
+			return Text;
+		}
+		FNumberFormattingOptions Format;
+		Format.MinimumFractionalDigits = Format.MaximumFractionalDigits = 1;
+		const double Tenth = FMath::Min(FMath::RoundHalfFromZero(Quantity * 10.0), FMath::CeilToDouble(Asked * 10.0) - 1.0) / 10.0;
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Machine_Kilograms", "{0} kg"), FText::AsNumber(Tenth, &Format));
+	}
+
 	const FAARecipeView* FindRecipe(const TArray<FAARecipeView>& Recipes, FName Id)
 	{
 		return Id.IsNone() ? nullptr : Recipes.FindByPredicate([Id](const FAARecipeView& Recipe) { return Recipe.Id == Id; });
@@ -212,7 +226,7 @@ namespace AAMachineWindowParts
 			for (const FAAGoodsLine& Line : Recipe->In.Lines)
 			{
 				const double Has = Scene.Store.Count(Line.Item);
-				Rows.Add({ AAGoods::ItemName(Line.Item, /*bMany*/ true), QuantityText(Line.Item, Line.Quantity), QuantityText(Line.Item, Has), Has < Line.Quantity - AAGoods::Tolerance });
+				Rows.Add({ AAGoods::ItemName(Line.Item, /*bMany*/ true), QuantityText(Line.Item, Line.Quantity), QuantityShortOf(Line.Item, Has, Line.Quantity), Has < Line.Quantity - AAGoods::Tolerance });
 			}
 		}
 		// What it can burn besides. A recipe's own charcoal has its line already.

@@ -423,6 +423,57 @@ bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAShortGoodsTest, "AboveAmbient.Panels.WhatFallsShortNeverReadsAsEnough", AATests::Flags)
+bool FAAShortGoodsTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	// The charcoal runs out while a bloomery heats up: its fire stops as soon as the store has less than a batch takes, by a
+	// few hundred grams or by some grams. "Waits for 0 kg charcoal", beside 20 kg that a batch takes and 20 kg in the store?
+	int32 Close = 0;
+	for (int32 Case = 0; Case < 8; ++Case)
+	{
+		FEvening Evening(17.0, { { TEXT("charcoal"), 23.0 + 0.3 * Case }, { TEXT("crushed_hematite"), 900.0 } });
+		const int32 Id = Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0);
+		AAPanels::FMachineScene Scene;
+		for (int32 Step = 0; Step < 1200 && AAPanels::GatherMachine(*Evening.Rig.World.Get(), Id, Scene) && Scene.View.Missing.Count(TEXT("charcoal")) <= 0.0; ++Step)
+		{
+			Evening.Rig.Heat->AdvanceSim(0.1, true);
+		}
+		const double There = Evening.Rig.Heat->CountGoods(Evening.Store, TEXT("charcoal"));
+		FAAHudPainter Painter(1920.0, 1080.0);
+		TArray<AAPanels::FButton> Buttons;
+		AAPanels::DrawMachine(Painter, Scene, FVector2D::ZeroVector, Buttons);
+		// The row of the charcoal: its name, what a batch takes, what the store has.
+		const FAAHudPainter::FMark* Name = Painter.GetMarks().FindByPredicate([](const FAAHudPainter::FMark& Mark) { return Mark.Text == TEXT("charcoal"); });
+		TArray<FString> Row;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			if (Name && !Mark.Text.IsEmpty() && FMath::IsNearlyEqual(Mark.Area.Min.Y, Name->Area.Min.Y, 0.5) && Mark.Area.Min.X > Name->Area.Max.X)
+			{
+				Row.Add(Mark.Text);
+			}
+		}
+		const FString Line = AAPanels::WorkLine(Scene.View).ToString();
+		const FString What = FString::Printf(TEXT("%.4f kg in the store: '%s', the row says '%s'"), There, *Line, *FString::Join(Row, TEXT(" / ")));
+		if (TestTrue(What, There < 20.0 && There > 19.0 && Scene.View.Work == EAAWork::WaitingForGoods && Row.Num() == 2))
+		{
+			const double Reads = FCString::Atod(*Row[1]);
+			TestTrue(What + TEXT(": less than a batch takes"), Row[0] == TEXT("20 kg") && Reads < 20.0 && FMath::Abs(Reads - There) <= 0.5);
+			const double Waits = FCString::Atod(*Line.RightChop(FString(TEXT("Waits for ")).Len()));
+			TestTrue(What + TEXT(": it waits for something"), Line.StartsWith(TEXT("Waits for ")) && Waits > 0.0 && FMath::Abs(Waits - (20.0 - There)) <= 0.1);
+			Close += There >= 19.5 ? 1 : 0;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("%d times it was less than half a kilogram"), Close), Close >= 3);
+
+	// A little is not nothing, and nothing is nothing.
+	TestEqual(TEXT("30 g"), AAGoods::AmountText(TEXT("charcoal"), 0.03).ToString(), FString(TEXT("0.1 kg charcoal")));
+	TestEqual(TEXT("60 g"), AAGoods::AmountText(TEXT("charcoal"), 0.06).ToString(), FString(TEXT("0.1 kg charcoal")));
+	TestEqual(TEXT("140 g"), AAGoods::AmountText(TEXT("charcoal"), 0.14).ToString(), FString(TEXT("0.1 kg charcoal")));
+	TestEqual(TEXT("nothing"), AAGoods::AmountText(TEXT("charcoal"), 0.0).ToString(), FString(TEXT("0 kg charcoal")));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHearthMeetsSimTest, "AboveAmbient.Panels.TheHearthIsHotWhenTheWindowSaidSo", AATests::Flags)
 bool FAAHearthMeetsSimTest::RunTest(const FString& /*Parameters*/)
 {

@@ -48,13 +48,14 @@ namespace
 		return FMath::Abs(Quantity - 1.0) <= AAGoods::Tolerance;
 	}
 
-	/** The number alone: "1,000", "6.4". */
+	/** The number alone: "1,000", "6.4". A little loose material is not nothing: 30 g are "0.1" kg, and not "0". */
 	FText GoodsNumber(FName Item, double Quantity)
 	{
+		const bool bPieces = AAGoods::IsPieces(Item);
 		FNumberFormattingOptions Format;
 		Format.UseGrouping = true;
-		Format.MaximumFractionalDigits = !AAGoods::IsPieces(Item) && FMath::Abs(Quantity) < 10.0 ? 1 : 0;
-		return FText::AsNumber(AAGoods::WholeQuantity(Item, Quantity), &Format);
+		Format.MaximumFractionalDigits = !bPieces && FMath::Abs(Quantity) < 10.0 ? 1 : 0;
+		return FText::AsNumber(!bPieces && Quantity > AAGoods::Tolerance ? FMath::Max(Quantity, 0.1) : AAGoods::WholeQuantity(Item, Quantity), &Format);
 	}
 }
 
