@@ -1317,6 +1317,78 @@ bool FAAHudApartTest::RunTest(const FString& Parameters)
 	};
 
 	int32 Looks = 0;
+	// Every one of these windows on every screen.
+	auto Look = [&](const TArray<FString>& Names, const FString& Scene, bool bFast)
+	{
+		for (const FString& Name : Names)
+		{
+			const TCHAR* Window = *Name;
+			TestTrue(TEXT("the longest card of a room"), AAShowView::Show(*Stage.Player, TEXT("RoomVent")));
+			Windows.Close();
+			if (Name == TEXT("Build"))
+			{
+				Windows.Open(AAGameWindows::MakeBuildMenu(*Stage.Player));
+			}
+			else if (Name == TEXT("Board"))
+			{
+				Windows.Open(AAGameWindows::MakeBoardWindow(*Stage.Player));
+			}
+			else if (!Name.IsEmpty())
+			{
+				TestTrue(TEXT("the window ") + Name, AAShowView::Show(*Stage.Player, Name));
+			}
+			for (const FIntPoint& Screen : Screens)
+			{
+				++Looks;
+				const FString What = FString::Printf(TEXT("%d x %d, night '%s', window '%s'%s"), Screen.X, Screen.Y, *Scene, Window, bFast ? TEXT(", fast") : TEXT(""));
+				const FAAHudPainter Painter = DrawHud(Stage, Screen);
+				CheckMarks(*this, Painter, What);
+				// Each part alone, and whether it is on the screen now. No two of them may share a place, with their plates.
+				struct FPart { const TCHAR* Name; FBox2D Area; };
+				TArray<FPart> Parts;
+				auto Add = [&](const TCHAR* Part, bool bShown, TFunctionRef<void(FAAHudPainter&)> Draw)
+				{
+					if (bShown)
+					{
+						Parts.Add({ Part, AreaOf(Screen, Draw) });
+					}
+				};
+				FAARoomView Vent;
+				AAShowView::MakeRoom(TEXT("RoomVent"), FIntVector::ZeroValue, Vent);
+				const bool bStatus = Painter.GetMarks().ContainsByPredicate([&Clock](const FAAHudPainter::FMark& Mark) { return Mark.Text == Clock && Mark.TextSize > 30.0; });
+				Add(TEXT("the status and the survey's messages"), bStatus, [&](FAAHudPainter& Alone) { AAGameWindows::DrawStatusPanel(*Stage.Player, Alone); });
+				Add(TEXT("the room"), Shows(Painter, TEXT("of air")), [&](FAAHudPainter& Alone) { AAPanels::DrawRoom(Alone, Vent, 0.0); });
+				Add(TEXT("the visor's scale"), Shows(Painter, TEXT("-30")), [&](FAAHudPainter& Alone) { Alone.Box(Alone.Width() - 186.0, 372.0, 166.0, 336.0, FLinearColor::Black); });
+				Top.bWindow = Windows.IsOpen();
+				Top.bCorners = bStatus;
+				const bool bTools = Shows(Painter, TEXT("Foundation")) && Name != TEXT("Build");
+				TestEqual(What + TEXT(": the line of the tools"), bTools, Name != TEXT("Build") && Name != TEXT("Board"));
+				TestEqual(What + TEXT(": what a click does with the thing in the hand"), Shows(Painter, TEXT("puts it away")), !Windows.IsOpen());
+				Add(TEXT("the tool line"), bTools, [&](FAAHudPainter& Alone) { AAGameWindows::DrawToolLine(*Stage.Player, Alone); });
+				Add(TEXT("the top line"), true, [&](FAAHudPainter& Alone) { AAPanels::DrawTop(Alone, Top); });
+				Add(TEXT("the window"), Windows.IsOpen(), [&](FAAHudPainter& Alone) { Windows.Get()->Draw(Alone, FVector2D::ZeroVector); });
+				for (int32 A = 0; A < Parts.Num(); ++A)
+				{
+					for (int32 B = A + 1; B < Parts.Num(); ++B)
+					{
+						// Side by side may touch.
+						const FBox2D Shared = Parts[A].Area.Overlap(Parts[B].Area);
+						if (Shared.bIsValid && Shared.GetSize().X > 0.5 && Shared.GetSize().Y > 0.5)
+						{
+							AddError(FString::Printf(TEXT("%s: %s and %s share %.0f x %.0f units at %.0f, %.0f"), *What, Parts[A].Name, Parts[B].Name,
+								Shared.GetSize().X, Shared.GetSize().Y, Shared.Min.X, Shared.Min.Y));
+						}
+					}
+				}
+			}
+		}
+	};
+
+	TArray<FString> AllWindows = { FString(), TEXT("Board"), TEXT("Keys"), TEXT("Build") };
+	AllWindows.Append(AAShowView::Names().FilterByPredicate([](const FString& Name)
+	{
+		return !Name.StartsWith(TEXT("Room")) && !Name.StartsWith(TEXT("Fast")) && Name != TEXT("Outdoors") && Name != TEXT("UnderRoof") && Name != TEXT("Keys");
+	}));
 	for (const FString& Scene : AANightScenes::Names())
 	{
 		AANightScenes::FScene Made;
@@ -1339,75 +1411,31 @@ bool FAAHudApartTest::RunTest(const FString& Parameters)
 			Top.Message = Message;
 			Top.bWindow = false;
 			// The board is another one every night; the rest of the windows are looked at in one of them.
-			TArray<FString> Names = { FString(), TEXT("Board"), TEXT("Press") };
-			if (Scene == TEXT("underway"))
-			{
-				Names.Append({ TEXT("Keys"), TEXT("Build") });
-				Names.Append(AAShowView::Names().FilterByPredicate([](const FString& Name) { return !Name.StartsWith(TEXT("Room")) && !Name.StartsWith(TEXT("Fast")) && Name != TEXT("Outdoors") && Name != TEXT("UnderRoof") && Name != TEXT("Keys"); }));
-			}
-			for (const FString& Name : Names)
-			{
-				const TCHAR* Window = *Name;
-				TestTrue(TEXT("the longest card of a room"), AAShowView::Show(*Stage.Player, TEXT("RoomVent")));
-				Windows.Close();
-				if (Name == TEXT("Build"))
-				{
-					Windows.Open(AAGameWindows::MakeBuildMenu(*Stage.Player));
-				}
-				else if (Name == TEXT("Board"))
-				{
-					Windows.Open(AAGameWindows::MakeBoardWindow(*Stage.Player));
-				}
-				else if (!Name.IsEmpty())
-				{
-					TestTrue(TEXT("the window ") + Name, AAShowView::Show(*Stage.Player, Name));
-				}
-				for (const FIntPoint& Screen : Screens)
-				{
-					++Looks;
-					const FString What = FString::Printf(TEXT("%d x %d, night '%s', window '%s'%s"), Screen.X, Screen.Y, *Scene, Window, bFast ? TEXT(", fast") : TEXT(""));
-					const FAAHudPainter Painter = DrawHud(Stage, Screen);
-					CheckMarks(*this, Painter, What);
-					// Each part alone, and whether it is on the screen now. No two of them may share a place, with their plates.
-					struct FPart { const TCHAR* Name; FBox2D Area; };
-					TArray<FPart> Parts;
-					auto Add = [&](const TCHAR* Part, bool bShown, TFunctionRef<void(FAAHudPainter&)> Draw)
-					{
-						if (bShown)
-						{
-							Parts.Add({ Part, AreaOf(Screen, Draw) });
-						}
-					};
-					FAARoomView Vent;
-					AAShowView::MakeRoom(TEXT("RoomVent"), FIntVector::ZeroValue, Vent);
-					const bool bStatus = Painter.GetMarks().ContainsByPredicate([&Clock](const FAAHudPainter::FMark& Mark) { return Mark.Text == Clock && Mark.TextSize > 30.0; });
-					Add(TEXT("the status and the survey's messages"), bStatus, [&](FAAHudPainter& Alone) { AAGameWindows::DrawStatusPanel(*Stage.Player, Alone); });
-					Add(TEXT("the room"), Shows(Painter, TEXT("of air")), [&](FAAHudPainter& Alone) { AAPanels::DrawRoom(Alone, Vent, 0.0); });
-					Add(TEXT("the visor's scale"), Shows(Painter, TEXT("-30")), [&](FAAHudPainter& Alone) { Alone.Box(Alone.Width() - 186.0, 372.0, 166.0, 336.0, FLinearColor::Black); });
-					Top.bWindow = Windows.IsOpen();
-					Top.bCorners = bStatus;
-					const bool bTools = Shows(Painter, TEXT("Foundation")) && Name != TEXT("Build");
-					TestEqual(What + TEXT(": the line of the tools"), bTools, Name != TEXT("Build") && Name != TEXT("Board"));
-					Add(TEXT("the tool line"), bTools, [&](FAAHudPainter& Alone) { AAGameWindows::DrawToolLine(*Stage.Player, Alone); });
-					Add(TEXT("the top line"), true, [&](FAAHudPainter& Alone) { AAPanels::DrawTop(Alone, Top); });
-					Add(TEXT("the window"), Windows.IsOpen(), [&](FAAHudPainter& Alone) { Windows.Get()->Draw(Alone, FVector2D::ZeroVector); });
-					for (int32 A = 0; A < Parts.Num(); ++A)
-					{
-						for (int32 B = A + 1; B < Parts.Num(); ++B)
-						{
-							// Side by side may touch.
-							const FBox2D Shared = Parts[A].Area.Overlap(Parts[B].Area);
-							if (Shared.bIsValid && Shared.GetSize().X > 0.5 && Shared.GetSize().Y > 0.5)
-							{
-								AddError(FString::Printf(TEXT("%s: %s and %s share %.0f x %.0f units at %.0f, %.0f"), *What, Parts[A].Name, Parts[B].Name,
-									Shared.GetSize().X, Shared.GetSize().Y, Shared.Min.X, Shared.Min.Y));
-							}
-						}
-					}
-				}
-			}
+			Look(Scene == TEXT("underway") ? AllWindows : TArray<FString>{ FString(), TEXT("Board"), TEXT("Press") }, Scene, bFast);
 		}
 	}
+
+	// The remover at a store with some of everything: what comes back takes many lines, and so does what there is no room for.
+	Windows.Close();
+	FAAGoods Much;
+	for (const FName Item : AAGoods::AllItems())
+	{
+		Much.Add(Item, 120.0);
+	}
+	// The first store is the station's, which can't be removed at all. It stands too far away to take anything.
+	TestTrue(TEXT("a store far away"), Stage.Place(EAAPieceType::Store, FIntVector(3, UAABuildSubsystem::GetBuildArea().Max.Y - 4, 0)) != 0);
+	const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(3, -1, 0));
+	Stage.Heat->PutGoods(Store, Much);
+	Stage.Player->GetBuildTool()->SelectRemove();
+	Stage.LookAt(FVector(4.0, 0.0, 1.0));
+	TestEqual(TEXT("the store under the crosshair"), Stage.Player->GetBuildTool()->GetRemoveTargetId(), Store);
+	TestTrue(TEXT("no other store takes what is in it"), Stage.Player->GetBuildTool()->GetBlockedReason().Contains(TEXT("No other store within 40 m for")));
+	Look(AllWindows, TEXT("no room"), Top.bFast);
+	Windows.Close();
+	Stage.Place(EAAPieceType::Store, FIntVector(3, 12, 0));
+	Stage.World.Tick(3);
+	TestTrue(TEXT("another store takes it"), Stage.Player->GetBuildTool()->GetRefund().bPossible);
+	Look(AllWindows, TEXT("much back"), Top.bFast);
 	AddInfo(FString::Printf(TEXT("%d screens looked at"), Looks));
 	return true;
 }

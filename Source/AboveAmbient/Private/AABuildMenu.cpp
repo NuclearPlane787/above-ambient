@@ -708,9 +708,9 @@ void AAGameWindows::DrawToolLine(AAAPlayerController& Player, FAAHudPainter& Pai
 	}
 	constexpr double SlotsTop = 1036.0;
 	AAToolLine::DrawSlots(Painter, *Tool, SlotsTop);
-	if (Tool->IsAway())
+	if (Tool->IsAway() || Player.GetWindows().IsOpen())
 	{
-		return;
+		return;  // a click belongs to the open window: it neither places nor removes anything now
 	}
 	const FBox2D Hand = AAToolLine::DrawHand(Painter, *Tool, Player.GetWorld(), SlotsTop - 16.0);
 

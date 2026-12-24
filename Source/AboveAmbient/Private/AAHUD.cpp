@@ -90,7 +90,7 @@ const TArray<AAPanels::FKeyLine>& AAPanels::AllKeys()
 FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 {
 	const TArray<FKeyLine>& Lines = AllKeys();
-	// Between the messages at the top and the line of the hand below, which may have three rows.
+	// Between the messages at the top and where the line of the hand is as soon as the list is closed.
 	constexpr double RowHeight = 29.0;
 	constexpr double HeadingHeight = 37.0;
 	constexpr double HandTop = 864.0;
