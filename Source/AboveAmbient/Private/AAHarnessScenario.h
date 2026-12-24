@@ -9,6 +9,7 @@ class UWorld;
  * so captures and measurements can be repeated from the command line. Without any of the switches
  * it does nothing. They are passed with capture.ps1 -GameArgs and listed in Tools/harness/README.md:
  *
+ *   -AAShowNight=cold         made-up nights on the notice board and the status panel: see AANightScenes.h
  *   -AAView=x,y,z,pitch,yaw   puts the player's feet at x,y,z (metres) and turns the view (degrees)
  *   -AAMachineRow=run         rows of the machine models in the open, for pictures: see AAMachineScenario.h
  *   -AAMachines=N             N running machine models close together (for frame-time numbers)

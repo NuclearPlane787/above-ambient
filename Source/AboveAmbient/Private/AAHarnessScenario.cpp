@@ -7,6 +7,7 @@
 #include "AAHudWindow.h"
 #include "AAMachineScenario.h"
 #include "AAPieceYard.h"
+#include "AANightScenes.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
 #include "AAShowView.h"
@@ -20,6 +21,7 @@
 namespace
 {
 	const TCHAR* ScenarioSwitches[] = {
+		TEXT("AAShowNight="),
 		TEXT("AAView="), TEXT("AABuildSlot="), TEXT("AADoorOpen="), TEXT("AAStove="),
 		TEXT("AAExtraPieces="), TEXT("AASimAdvance="), TEXT("AAHud="), TEXT("AAVisor="),
 		TEXT("AAOutdoorAir="), TEXT("AAWindow="), TEXT("AACursor="), TEXT("AAMachineRow="), TEXT("AAMachines="),
@@ -85,6 +87,8 @@ void FAAHarnessScenario::Apply(UWorld* World)
 	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
 
 	int32 Value = 0;
+
+	AANightScenes::Apply(World);
 
 	if (Build && ReadInt(TEXT("AAStove="), Value) && Value == 0)
 	{
