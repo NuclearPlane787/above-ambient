@@ -161,4 +161,36 @@ bool FAAFoundRemoverLine::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFoundBoardOverRoom, "AboveAmbient.Random.Found.TheNoticeBoardLiesOverNoPanel", AATests::Flags)
+bool FAAFoundBoardOverRoom::RunTest(const FString& /*Parameters*/)
+{
+	// Players 6, 10 and 36 read the notice board inside a room: the panel of the room stuck out from under it, cut in half.
+	using namespace AAFoundAtRandom;
+	AARandom::FGame Game(true);
+	if (!TestTrue(TEXT("a hut"), Game.IsReady() && AARandom::PlaceStation(Game) && AARandom::BuildEveningHut(Game)))
+	{
+		return false;
+	}
+	Stand(Game, FVector2D(2.0, 8.0), FVector(2.0, 12.0, 1.0));
+	Game.Player->GetVisor()->SetVisorEnabled(true);
+	Game.World.Tick(2);
+	auto Says = [](const FAAHudPainter& Painter, const TCHAR* Text)
+	{
+		return Painter.GetMarks().ContainsByPredicate([Text](const FAAHudPainter::FMark& Mark) { return Mark.Text.Contains(Text); });
+	};
+	for (const FIntPoint& Screen : Screens)
+	{
+		const FString What = FString::Printf(TEXT("%d x %d"), Screen.X, Screen.Y);
+		Game.Player->GetWindows().Close();
+		TestTrue(What + TEXT(": the room is shown"), Says(DrawHud(Game, Screen), TEXT("of air")));
+		Game.Player->GetWindows().Open(AAGameWindows::MakeBoardWindow(*Game.Player));
+		const FAAHudPainter Painter = DrawHud(Game, Screen);
+		TestTrue(What + TEXT(": the board"), Says(Painter, TEXT("Order")));
+		TestFalse(What + TEXT(": the room's panel is under it"), Says(Painter, TEXT("of air")));
+		TestFalse(What + TEXT(": the visor's scale is under it"), Painter.GetMarks().ContainsByPredicate([](const FAAHudPainter::FMark& Mark) { return Mark.Text == TEXT("-30"); }));
+		TestEqual(What, AARandom::CheckScreen(Painter), FString());
+	}
+	return true;
+}
+
 #endif
