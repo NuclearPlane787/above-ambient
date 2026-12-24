@@ -28,7 +28,7 @@ if (Frost > 0.001) {
   float thick = smoothstep(0.60, 1.0, load);                                                           // from 0.6 on it grows from a veil into a cover: from afar a machine under an even veil looks painted in pale colours, not frozen
   float veil = (0.54 + 0.28 * thick) * pow(ice, 0.75) + ((0.16 + 0.30 * thick) * (T.g - 0.5) * (1.0 - far) + 0.22 * thick * (n - 0.5)) * ice + (0.28 * rim + 0.42 * edge) * smoothstep(0.0, 0.45, load);      // n: soft clouds a hand wide and larger
   float f = saturate(max(veil, settled * 0.94));
-  float3 rime = lerp(float3(0.42, 0.65, 0.92), float3(0.78, 0.90, 1.00), saturate(settled + 0.7 * edge + 0.4 * rim));     // thin frost is bluish, thick frost white. Bluer than ice is: the game's sun is warm, and white in it looks like cream
+  float3 rime = lerp(float3(0.22, 0.46, 0.84), float3(0.78, 0.90, 1.00), saturate(settled + 0.7 * edge + 0.4 * rim));     // thin frost is blue, thick frost white. Far bluer than ice is: the game's sun is warm, and under it white looks like cream and a pale blue like white
   c = lerp(sqrt(c), sqrt(rime), f); c *= c;                                                            // mixed as the eye sees it: half frost looks half white on dark paint too
   float dull = smoothstep(0.0, 0.35, load); OutRoughness = lerp(lerp(rough, 0.84, dull), 0.25, T.b * ice * (1.0 - far)); OutMetallic = metal * (1.0 - 0.95 * dull);      // enamel and steel go matt, a few crystals glitter
   OutHeight = (settled * 0.0010 + T.g * 0.0006 * ice) * (1.0 - saturate(Depth / 7.0));
