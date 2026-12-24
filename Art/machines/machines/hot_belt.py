@@ -80,12 +80,11 @@ def wheels(k, end, way, hand=1, half=HALF, reach=(.352, .352), shaft=SHAFT, more
 # ---- the frame ----
 def stub(k, at, axis, r, h, n, mat="steel", foot=False, **q):
     """A short round piece that sits on something: its foot, which nobody sees, is left open."""
-    way = -1 if k.frame.to_3x3().determinant() < 0 else 1      # in a mirror the corners of a face run the other way round
-    k.add([(r * math.cos(i * math.tau / n), r * math.sin(i * math.tau / n), z) for z in (0, h) for i in range(n)], [f[::way] for f in [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)] + [list(range(n, 2 * n))] + [list(range(n))[::-1]] * foot], mat, m=Matrix.Translation(at) @ onto(axis).to_4x4(), back=False, **q)
+    k.add([(r * math.cos(i * math.tau / n), r * math.sin(i * math.tau / n), z) for z in (0, h) for i in range(n)], [[i, (i + 1) % n, n + (i + 1) % n, n + i] for i in range(n)] + [list(range(n, 2 * n))] + [list(range(n))[::-1]] * foot, mat, m=Matrix.Translation(at) @ onto(axis).to_4x4(), back=False, **q)
 def disc(k, at, axis, r, n, mat): k.add([Vector(at) + onto(axis) @ Vector((r * math.cos(i * math.tau / n), r * math.sin(i * math.tau / n), 0)) for i in range(n)], [list(range(n))], mat, tone=.5, back=False)
 def rivet(k, at, axis, r=.015, mat="paint", n=5):
     """A round head in five triangles."""
-    way = -1 if k.frame.to_3x3().determinant() < 0 else 1; k.add([(r * math.cos(i * math.tau / n), r * math.sin(i * math.tau / n), 0) for i in range(n)] + [(0, 0, r * .42)], [[i, (i + 1) % n, n][::way] for i in range(n)], mat, m=Matrix.Translation(at) @ onto(axis).to_4x4(), smooth=True, tone=.5, back=False)
+    k.add([(r * math.cos(i * math.tau / n), r * math.sin(i * math.tau / n), 0) for i in range(n)] + [(0, 0, r * .42)], [[i, (i + 1) % n, n] for i in range(n)], mat, m=Matrix.Translation(at) @ onto(axis).to_4x4(), smooth=True, tone=.5, back=False)
 def nut(k, at, axis, r=.011, n=6): stub(k, at, axis, r * k.style.bolt, r * k.style.bolt * .8, n)
 
 def bearing(k, c, out, cap=True):
@@ -203,7 +202,7 @@ def slope(k, falls=False):
 
 def roller(k, p, a, half, hold, r=.025, n=10, low=2):
     """A roller whose top is at p, half: half its length; its axle goes on to `hold` on both sides. What nobody sees from above, the lowest part of both, is left out."""
-    b, c = a.cross(Z), p - Z * r; way = 1 if k.frame.to_3x3().determinant() < 0 else -1; arc = [b * r * math.sin(t) + Z * r * math.cos(t) for t in [(i - (n - 2 * low) / 2) * math.tau / n for i in range(n - 2 * low + 1)]]; m = len(arc)
+    b, c = a.cross(Z), p - Z * r; way = -1; arc = [b * r * math.sin(t) + Z * r * math.cos(t) for t in [(i - (n - 2 * low) / 2) * math.tau / n for i in range(n - 2 * low + 1)]]; m = len(arc)
     k.add([c + a * s * half + o for s in (-1, 1) for o in arc], [[i, m + i, m + i + 1, i + 1][::way] for i in range(m - 1)], "steel", heat=.2, smooth=True, tone=.5, back=False); [k.add([c + a * s * half + o for o in arc], [list(range(m))[::-way * s]], "steel", heat=.2, tone=.5, back=False) for s in (-1, 1)]
     k.add([c + a * s * hold + b * x + Z * z for s in (-1, 1) for x, z in ((-.009, -.009), (.009, -.009), (.009, .009), (-.009, .009))], [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i][::way] for i in (1, 2, 3)], "steel", tone=.5, back=False)
 

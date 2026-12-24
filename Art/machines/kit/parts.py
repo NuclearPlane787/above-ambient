@@ -59,13 +59,14 @@ class Kit(Shared, Heavy):
         k = self.slots.index(mat); m = self.frame @ m if m else self.frame; self.pieces += 1
         if loose: self.loose.add(self.pieces)
         if not back: self.backless.add(self.pieces)
+        flip = -1 if not back and m.determinant() < 0 else 1                                 # mirrored: the corners run the other way round, and nobody turns such a face outwards later
         self.where[self.pieces] = made_by(mat)
         for i, p in enumerate(verts):
             p = m @ Vector(p); self.v.append(p); self.data.append((heat(p) if callable(heat) else heat, frost, t, soot(p) if callable(soot) else soot))
             if along: self.uv[n + i] = along[i]
         for f in faces:
             f = [i for j, i in enumerate(f) if i != f[j - 1] and (self.v[n + i] - self.v[n + f[j - 1]]).length > 5e-6]      # at the axis of a turned shape two corners are one point; Unreal drops a triangle without area, so it is not made
-            if len(f) > 2: self.f.append([n + i for i in f]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now); self.piece.append(self.pieces)
+            if len(f) > 2: self.f.append([n + i for i in f[::flip]]); self.mat.append(k); self.smooth.append(smooth); self.group.append(self.now); self.piece.append(self.pieces)
 
     def called_for(self, face): return self.where[self.piece[face]]                                                     # face: its number in self.f
 

@@ -16,14 +16,13 @@ def build(k):
     X, Y, Z = Vector((1, 0, 0)), Vector((0, 1, 0)), Vector((0, 0, 1)); white, F, T, R = "porcelain", .30, 1.165, 1.265      # F: the floor one stands on, T: top of the track, R: middle of the glove rings
     X0, X1 = .42, 7.58
     def bx(lo, hi, mat, bevel=0, **q): k.box([b - a for a, b in zip(lo, hi)], mat, at=((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]), bevel=bevel, **q)
-    turned = lambda: k.frame.determinant() < 0                       # inside a mirrored space
-    def disc(at, r, h, mat, n=12, axis=Z, **q): k.lathe([(r, 0), (r, h), (0, h)], mat, at=at, rot=onto(axis), n=n, **{"cap": turned(), "back": turned(), **q})
+    def disc(at, r, h, mat, n=12, axis=Z, **q): k.lathe([(r, 0), (r, h), (0, h)], mat, at=at, rot=onto(axis), n=n, **{"cap": False, "back": False, **q})
     def way(points, b): P = [Vector(p) for p in points]; return [P[0]] + [q + (e - q).normalized() * b for a, q, c in zip(P, P[1:], P[2:]) for e in (a, c)] + [P[-1]]      # corners cut once: a bend in two steps
     def quads(rects, mat, z): k.add([(x, y, z) for x0, y0, x1, y1 in rects for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))], [[4 * i + j for j in range(4)] for i in range(len(rects))], mat, tone=.5, back=False)
     def wafer(x, y, z, r=.125, chips=False, **q):                   # a silver disc; with chips: the lines between them
         disc((x, y, z), r, .010, "zinc", 12, tone=.9, **q)
         if chips:
-            for c in (-.6, -.2, .2, .6): h = r * math.sqrt(1 - c * c) * .94; k.add([(x + a, y + b, z + .0115) for p, s in (((c * r, 0), 0), ((0, c * r), 1)) for a, b in ([(p[0] - .004, -h), (p[0] + .004, -h), (p[0] + .004, h), (p[0] - .004, h)] if not s else [(-h, p[1] - .004), (h, p[1] - .004), (h, p[1] + .004), (-h, p[1] + .004)])], [[3, 2, 1, 0], [7, 6, 5, 4]] if turned() else [[0, 1, 2, 3], [4, 5, 6, 7]], "dark", tone=.5, back=False, **q)
+            for c in (-.6, -.2, .2, .6): h = r * math.sqrt(1 - c * c) * .94; k.add([(x + a, y + b, z + .0115) for p, s in (((c * r, 0), 0), ((0, c * r), 1)) for a, b in ([(p[0] - .004, -h), (p[0] + .004, -h), (p[0] + .004, h), (p[0] - .004, h)] if not s else [(-h, p[1] - .004), (h, p[1] - .004), (h, p[1] + .004), (-h, p[1] + .004)])], [[0, 1, 2, 3], [4, 5, 6, 7]], "dark", tone=.5, back=False, **q)
     def seal(o, v, x0, y0, x1, y1, w=.022): o, v = Vector(o), Vector(v).normalized(); k.add([o + X * x + v * y for q in (0, w) for x, y in ((x0 + q, y0 + q), (x1 - q, y0 + q), (x1 - q, y1 - q), (x0 + q, y1 - q))], [[i, (i + 1) % 4, 4 + (i + 1) % 4, 4 + i] for i in range(4)], "dark", tone=.5, back=False)      # the black rubber round a pane; the pane itself is left out, for the kit's glass is not clear
     def lines(y, s, rects, mat="dark"): k.add([(x, y, z) for x0, z0, x1, z1 in rects for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))][::s], [[4 * i + j for j in range(4)] for i in range(len(rects))], mat, tone=.5, back=False)      # seams and slots on a face that looks to the front (s 1) or to the back (-1)
     def tray(x, y, z, full=True, chips=False): disc((x, y, z), .155, .020, "slate", 10, loose=True, cap=True, back=True); full and wafer(x, y, z + .018, chips=chips, loose=True)
