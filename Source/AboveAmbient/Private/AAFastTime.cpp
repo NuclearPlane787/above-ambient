@@ -15,16 +15,9 @@ namespace AAFastTimeParts
 		return View.Work == EAAWork::Working || View.Work == EAAWork::HeatingUp;
 	}
 
-	/**
-	 * True if everything this machine waits for is being made, or can be made from what is being made, by
-	 * machines that work from the same store.
-	 */
-	bool GoodsAreOnTheirWay(const FAAMachineView& Waiting, TConstArrayView<FAAMachineView> Machines, FAARunWatch::FRecipesOf RecipesOf)
+	/** What comes into a store: what is being made by the machines that work from it, and what they can make from that. */
+	TSet<FName> WhatIsComing(int32 Store, TConstArrayView<FAAMachineView> Machines, FAARunWatch::FRecipesOf RecipesOf)
 	{
-		if (Waiting.Missing.IsEmpty() || Waiting.StorePieceId == 0)
-		{
-			return false;
-		}
 		auto AddGoods = [](TSet<FName>& Coming, const FAAGoods& Goods)
 		{
 			const int32 Before = Coming.Num();
@@ -39,7 +32,7 @@ namespace AAFastTimeParts
 		TSet<FName> Coming;
 		for (const FAAMachineView& Machine : Machines)
 		{
-			if (Machine.StorePieceId == Waiting.StorePieceId && IsBusy(Machine))
+			if (Machine.StorePieceId == Store && IsBusy(Machine))
 			{
 				const FName Batch = !Machine.Recipe.IsNone() ? Machine.Recipe : Machine.Recipes.Num() > 0 ? Machine.Recipes[0] : FName();
 				for (const FAARecipeView& Recipe : RecipesOf(Machine.Type))
@@ -58,7 +51,7 @@ namespace AAFastTimeParts
 			bMore = false;
 			for (const FAAMachineView& Machine : Machines)
 			{
-				if (Machine.StorePieceId != Waiting.StorePieceId || !(IsBusy(Machine) || Machine.Work == EAAWork::WaitingForGoods))
+				if (Machine.StorePieceId != Store || !(IsBusy(Machine) || Machine.Work == EAAWork::WaitingForGoods))
 				{
 					continue;
 				}
@@ -71,12 +64,7 @@ namespace AAFastTimeParts
 				}
 			}
 		}
-		return !Waiting.Missing.Lines.ContainsByPredicate([&Coming](const FAAGoodsLine& Line) { return !Coming.Contains(Line.Item); });
-	}
-
-	bool Runs(const FAAMachineView& View, TConstArrayView<FAAMachineView> Machines, FAARunWatch::FRecipesOf RecipesOf)
-	{
-		return IsBusy(View) || (View.Work == EAAWork::WaitingForGoods && GoodsAreOnTheirWay(View, Machines, RecipesOf));
+		return Coming;
 	}
 }
 
@@ -88,12 +76,25 @@ void FAARunWatch::Begin(TConstArrayView<FAAMachineView> Machines, FRecipesOf Rec
 
 TArray<int32> FAARunWatch::Look(TConstArrayView<FAAMachineView> Machines, FRecipesOf RecipesOf)
 {
+	using namespace AAFastTimeParts;
+	// By store, and worked out once in a look, however many machines wait there.
+	TMap<int32, TSet<FName>> Coming;
+	auto Runs = [&](const FAAMachineView& View)
+	{
+		if (View.Work != EAAWork::WaitingForGoods || View.Missing.IsEmpty() || View.StorePieceId == 0)
+		{
+			return IsBusy(View);
+		}
+		const TSet<FName>* Goods = Coming.Find(View.StorePieceId);
+		Goods = Goods ? Goods : &Coming.Add(View.StorePieceId, WhatIsComing(View.StorePieceId, Machines, RecipesOf));
+		return !View.Missing.Lines.ContainsByPredicate([Goods](const FAAGoodsLine& Line) { return !Goods->Contains(Line.Item); });
+	};
 	TArray<int32> Stopped;
 	TSet<int32> Now;
 	for (int32 Index = 0; Index < Machines.Num(); ++Index)
 	{
 		const FAAMachineView& View = Machines[Index];
-		if (AAFastTimeParts::Runs(View, Machines, RecipesOf))
+		if (Runs(View))
 		{
 			Now.Add(View.PieceId);
 		}

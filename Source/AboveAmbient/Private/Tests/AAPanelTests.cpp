@@ -1145,6 +1145,44 @@ bool FAAFastTimeGoodsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeWorkTest, "AboveAmbient.FastTime.ALookTakesNoLongerForEachThatWaits", AATests::Flags)
+bool FAAFastTimeWorkTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	// It looks in every picture while F is held. Three stores with many presses that wait for the bars of one another.
+	int32 Asked = 0;
+	const TArray<FAARecipeView> Press = { { TEXT("wrought_iron"), FText::GetEmpty(), { { TEXT("iron_bloom"), 1.0 } }, { { TEXT("wrought_iron_bar"), 1.0 } } } };
+	auto RecipesOf = [&](EAAPieceType) -> const TArray<FAARecipeView>& { ++Asked; return Press; };
+	auto WorkFor = [&](int32 Presses)
+	{
+		TArray<FAAMachineView> Machines;
+		for (int32 Index = 0; Index < Presses; ++Index)
+		{
+			FAAMachineView& One = Machines.AddDefaulted_GetRef();
+			One.PieceId = Index + 1;
+			One.Type = EAAPieceType::Press;
+			One.StorePieceId = 100 + Index % 3;
+			One.Recipes = { TEXT("wrought_iron") };
+			One.Work = Index < 3 ? EAAWork::Working : EAAWork::WaitingForGoods;
+			One.Recipe = Index < 3 ? FName(TEXT("wrought_iron")) : NAME_None;
+			One.Missing = Index < 3 ? FAAGoods() : FAAGoods{ { TEXT("wrought_iron_bar"), 1.0 } };
+		}
+		FAARunWatch Watch;
+		Watch.Begin(Machines, RecipesOf);
+		Asked = 0;
+		TestEqual(TEXT("Bars are on their way: none has stopped"), Watch.Look(Machines, RecipesOf).Num(), 0);
+		const int32 Work = Asked;
+		// The press that worked at the first store stops: those that waited for it have stopped with it, and no others.
+		Machines[0].Work = EAAWork::NoStore;
+		TestEqual(TEXT("At that store all"), Watch.Look(Machines, RecipesOf).Num(), Presses / 3);
+		return Work;
+	};
+	const int32 Few = WorkFor(30);
+	const int32 Many = WorkFor(120);
+	TestTrue(FString::Printf(TEXT("Four times the machines, asked for their recipes %d and %d times"), Few, Many), Few > 0 && Many <= 5 * Few);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeKeyTest, "AboveAmbient.FastTime.KeyNeverSticks", AATests::Flags)
 bool FAAFastTimeKeyTest::RunTest(const FString& Parameters)
 {
