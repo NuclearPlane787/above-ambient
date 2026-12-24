@@ -317,9 +317,14 @@ FText AAPanels::LastsText(const AAFuel::FForecast& Forecast, double NowHours)
 	{
 		return FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsLonger", "{0} lasts more than {1}."), Fuel, ClockSpan(Hours));
 	}
-	return Hours >= 24.0
-		? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsDays", "{0} lasts {1}."), Fuel, ClockSpan(Hours))
-		: FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsUntil", "{0} lasts {1}, until {2}."), Fuel, ClockSpan(Hours), ClockText(NowHours + Hours));
+	if (Hours >= 24.0)
+	{
+		return FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsDays", "{0} lasts {1}."), Fuel, ClockSpan(Hours));
+	}
+	// From the minute on the clock to the minute named, so that the three add up on the screen.
+	const double End = NowHours + Hours;
+	const double Minutes = FMath::FloorToDouble(End * 60.0 + 1.0e-6) - FMath::FloorToDouble(NowHours * 60.0 + 1.0e-6);
+	return FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_LastsUntil", "{0} lasts {1}, until {2}."), Fuel, ClockSpan(Minutes / 60.0), ClockText(End));
 }
 
 namespace AAPanelPlaces

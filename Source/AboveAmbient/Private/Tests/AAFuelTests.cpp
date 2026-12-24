@@ -201,6 +201,29 @@ bool FAAFuelForecastTest::RunTest(const FString& /*Parameters*/)
 	TestEqual(TEXT("more than two"), Text(TEXT("coal"), 3, 20.0, 12.0), FString(TEXT("Coal for all 3 fires lasts 12 min, until 12:12.")));
 	TestEqual(TEXT("days"), Text(TEXT("timber"), 1, 6000.0, 12.0), FString(TEXT("Timber lasts 2.5 days.")));
 	TestEqual(TEXT("farther than anybody looks"), Text(TEXT("timber"), 1, MostSeconds, 12.0, true), FString(TEXT("Timber lasts more than 10.0 days.")));
+
+	// With the clock on the screen it adds up to the minute: now, how long, until when.
+	auto MinutesOf = [](const FString& Clock) { return FCString::Atoi(*Clock.Left(2)) * 60 + FCString::Atoi(*Clock.Right(2)); };
+	int32 Looked = 0;
+	for (double Now = 16.5; Now < 26.0; Now += 0.0371)
+	{
+		for (const double Seconds : { 12.3, 35.2, 111.1, 240.0, 993.4 })
+		{
+			const FString Said = Text(TEXT("charcoal"), 1, Seconds, Now);
+			FString Rest;
+			FString Until;
+			Said.Split(TEXT(" lasts "), nullptr, &Rest);
+			Rest.Split(TEXT(", until "), &Rest, &Until);
+			FString Hours;
+			FString Minutes = Rest;
+			Rest.Split(TEXT(" h"), &Hours, &Minutes);
+			const int32 Span = FCString::Atoi(*Hours) * 60 + FCString::Atoi(*Minutes.TrimStart());
+			const int32 Between = (MinutesOf(Until.LeftChop(1)) - MinutesOf(AAPanels::ClockText(Now).ToString()) + 24 * 60) % (24 * 60);
+			TestEqual(FString::Printf(TEXT("%s: %s"), *AAPanels::ClockText(Now).ToString(), *Said), Span, Between);
+			++Looked;
+		}
+	}
+	TestTrue(TEXT("many of them"), Looked > 1000);
 	return true;
 }
 
