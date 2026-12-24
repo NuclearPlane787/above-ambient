@@ -4,6 +4,7 @@
 #   hands.ps1 -Start -Session p1            starts the game; prints the path of the first picture
 #   hands.ps1 -Session p1 -Do "W 1.5; E"    does the actions in order; prints a picture's path for each
 #   hands.ps1 -Session p1 -Stop             ends the game
+#   hands.ps1 -Help                         prints this
 #
 # Actions, separated with ; (a word that isn't one is refused with the list, and nothing of the line is done):
 #   W 1.5           holds a key for so many seconds of the game's time; several at once: W+Shift 2
@@ -18,9 +19,10 @@
 # Keys: A to Z, 0 to 9, F1 to F12, Space, Shift, Ctrl, Alt, Tab, Enter, Escape, Backspace, Up, Down, Left,
 # Right, and all others of a keyboard by the engine's names (LeftBracket, NumPadOne, ...).
 #
-# The mouse: 2143 counts turn the view by 90 degrees (24 counts are one degree). While a window is open the mouse
-# moves the window's cursor instead, by 6.5 pixels of a picture 720 high for 100 counts. -Start prints both numbers
-# as they are with the present settings.
+# The mouse: 2143 counts turn the view by 90 degrees (24 counts are one degree). To aim at something in a picture
+# 1280 wide: 2.1 counts for each pixel that it is away from the middle, 1.7 at the edges. While a window is open the
+# mouse moves the window's cursor instead, by 6.5 pixels of a picture 720 high for 100 counts. -Start prints these
+# numbers as they are with the present settings.
 #
 # Time: an action takes the seconds it says, a tap a tenth of a second, a movement of the mouse up to half a
 # second; after it the game goes on until the player stands (at most 1.5 s). Then the whole world stands still.
@@ -28,11 +30,12 @@
 # Several games can run side by side, each with a -Session of its own. A session has its folder,
 # Tools/harness/out/hands/<session>: the pictures 001.png, 002.png and so on, the log (game.log), all actions
 # and answers (do-<n>.txt, answer-<n>.txt), and its own saved game (quick.json), never the player's.
-# -Start begins anew: the pictures and the saved game of an older session of that name are deleted;
-# -KeepSave leaves the saved game (F7 loads it).
+# -Start begins anew: the pictures and the saved game of an older session of that name are deleted, and what it set
+# in the game's settings is gone. -KeepSave keeps the saved game (F7 loads it) and the settings.
 #
 #   -Exe <path>     plays a packaged game instead of the editor's build of this checkout
-#   -Map <name>     the map to start in (Valley); not with -Exe, which starts as it does for a player
+#   -Map <name>     the map to start in, under /Game/Maps. Without it: Valley, and with -Exe whatever the game
+#                   itself starts with
 #   -GameArgs       extra switches for the game, such as '-AAHour=22'; see the README
 #   -TimeoutSec     -Start: how long to wait for the first picture (600). -Do: how long all of its actions may
 #                   take on this PC (100): the action that is running then is cut short and the answer says so.
@@ -45,9 +48,10 @@ param(
     [switch]$Start,
     [string]$Do,
     [switch]$Stop,
+    [switch]$Help,
     [string]$Session = 'p1',
     [string]$Exe,
-    [string]$Map = 'Valley',
+    [string]$Map = '',
     [ValidateRange(320, 3840)][int]$Width = 1280,
     [ValidateRange(180, 2160)][int]$Height = 720,
     [string]$GameArgs = '',
@@ -121,8 +125,9 @@ if ($Guard) {
             if ($watch.Elapsed.TotalSeconds -gt 1200) { $result.reason = 'there was no free place for an Unreal run for 20 minutes'; return }
             Start-Sleep -Milliseconds 500
         }
-        if ($setup.exe -and (Get-Command Enter-AAPackageLock -ErrorAction SilentlyContinue)) {
-            # Keeps package.ps1 from replacing the game while it runs.
+        if ($setup.file -match '^(.*\\Saved)\\Package\\[^\\]+$') {
+            # Keeps the package.ps1 of that checkout from replacing the game while it runs.
+            $AAPackageLockFile = Join-Path $Matches[1] 'Package.lock'
             $packageLock = Enter-AAPackageLock
             if (-not $packageLock) { $result.reason = 'package.ps1 is making a new game in that folder right now'; return }
         }
@@ -220,11 +225,15 @@ function Stop-AAGame {
     return $true
 }
 
-$asked = @($Start, $Stop, $PSBoundParameters.ContainsKey('Do')) | Where-Object { $_ }
-if (@($asked).Count -ne 1) {
-    Write-Host 'Give one of -Start, -Do "<actions>" and -Stop, and the -Session it is for. The first lines of this script say more:'
-    Get-Content $PSCommandPath | Select-Object -First 45 | ForEach-Object { if ($_ -match '^#') { Write-Host $_.Substring(1) } }
-    exit 1
+$asked = @(@($Start, $Stop, $PSBoundParameters.ContainsKey('Do')) | Where-Object { $_ })
+if ($Help -or $asked.Count -ne 1) {
+    # The lines at the top of this file.
+    foreach ($line in [System.IO.File]::ReadAllLines($PSCommandPath)) {
+        if (-not $line.StartsWith('#')) { break }
+        Write-Host ($line -replace '^# ?', '')
+    }
+    if ($Help) { exit 0 }
+    Stop-AAHarness 'give one of -Start, -Do "<actions>" and -Stop, and the -Session it is for'
 }
 
 # One call at a time for each session: the others wait for their turn.
@@ -246,23 +255,31 @@ if ($Stop) {
 if ($Start) {
     if ($TimeoutSec -eq 0) { $TimeoutSec = 600 }
     if ($GameArgs -notmatch '^[A-Za-z0-9_=.,:/ -]*$') { Stop-AAHarness '-GameArgs may only contain letters, digits and _ = . , : / - and spaces' }
-    if ($Map -notmatch '^[A-Za-z0-9_/]+$') { Stop-AAHarness "-Map may only contain letters, digits, '_' and '/'" }
+    if (-not $Map -and -not $Exe) { $Map = 'Valley' }
+    if ($Map -and $Map -notmatch '^[A-Za-z0-9_/]+$') { Stop-AAHarness "-Map may only contain letters, digits, '_' and '/'" }
+    $mapPath = if ($Map.StartsWith('/')) { $Map } else { "/Game/Maps/$Map" }
     if ((Get-AANamedProcess $guardFile) -or (Get-AANamedProcess $gameFile)) {
         Stop-AAHarness "session $Session is running already. End it with: hands.ps1 -Stop -Session $Session"
+    }
+
+    # A new player has no settings of an older one: every start gets a user folder of its own (6 MB).
+    $userDir = Join-Path $folder ('user-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    if ($KeepSave -and (Test-Path $setupFile)) {
+        $before = (Get-AASharedText $setupFile | ConvertFrom-Json).userDir
+        if (Test-Path $before) { $userDir = $before }
     }
 
     $gameSwitches = ' -RenderOffScreen -windowed -ResX=' + $Width + ' -ResY=' + $Height + ' -ForceRes' +
         ' -unattended -nosplash -nopause -nosound -NoLoadingScreen' +
         ' -AAHands="' + $folder + '" -AAHandsIdleMinutes=' + $IdleMinutes.ToString([cultureinfo]::InvariantCulture) +
         ' -AAHandsTotalMinutes=' + $TotalMinutes.ToString([cultureinfo]::InvariantCulture) +
-        ' -AAQuickSave="' + (Join-Path $folder 'quick.json') + '" -UserDir="' + (Join-Path $folder 'user') + '"' +
+        ' -AAQuickSave="' + (Join-Path $folder 'quick.json') + '" -UserDir="' + $userDir + '"' +
         ' -abslog="' + $gameLog + '"' + $(if ($GameArgs) { ' ' + $GameArgs } else { '' })
     if ($Exe) {
         if (-not (Test-Path $Exe -PathType Leaf)) { Stop-AAHarness "there is no game at $Exe" }
         $file = (Resolve-Path $Exe).Path
-        $arguments = $gameSwitches.Trim()
+        $arguments = $(if ($Map) { "$mapPath " } else { '' }) + $gameSwitches.Trim()
     } else {
-        $mapPath = if ($Map.StartsWith('/')) { $Map } else { "/Game/Maps/$Map" }
         if ($mapPath.StartsWith('/Game/')) {
             $mapFile = Join-Path $AARepoRoot ('Content\' + $mapPath.Substring(6).Replace('/', '\') + '.umap')
             if (-not (Test-Path $mapFile)) { Stop-AAHarness "map not found: $mapFile" }
@@ -274,14 +291,14 @@ if ($Start) {
             ' -ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False'
     }
 
-    # The older session of that name goes, file by file; what the game wrote into its user folder may stay.
+    # The older session of that name goes, file by file.
     if (-not (Test-Path $folder)) { New-Item -ItemType Directory -Path $folder -Force | Out-Null }
     Get-ChildItem -Path $folder -File | Where-Object {
         $_.Name -match '^(\d+\.png|(do|answer)-\d+\.txt|(ready|ended|stop)\.txt|(session|game|guard|exit)\.json|.*\.tmp)$' -or ($_.Name -like 'quick.json*' -and -not $KeepSave)
     } | Remove-Item -Force
     Remove-AAOldLog $gameLog
 
-    Set-AAWholeFile $setupFile (ConvertTo-Json @{ file = $file; arguments = $arguments; exe = [bool]$Exe; totalMinutes = $TotalMinutes })
+    Set-AAWholeFile $setupFile (ConvertTo-Json @{ file = $file; arguments = $arguments; userDir = $userDir; totalMinutes = $TotalMinutes })
     $guardProcess = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -PassThru `
         -ArgumentList ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Guard -Session ' + $Session)
     Set-AAWholeFile $guardFile (Get-AASelfAsJson $guardProcess)
@@ -294,7 +311,7 @@ if ($Start) {
         Stop-AAHarness "no picture after $TimeoutSec s; the game was stopped (log: $gameLog)"
     }
     if (-not $end.StartsWith('#ready')) { Stop-AAGameGone }
-    Write-Host "The game stands still until you act:  hands.ps1 -Session $Session -Do ""W 1.5; mouse 300 0""   (all words: hands.ps1)"
+    Write-Host "The game stands still until you act:  hands.ps1 -Session $Session -Do ""W 1.5; mouse 300 0""   (all there is: hands.ps1 -Help)"
     exit 0
 }
 

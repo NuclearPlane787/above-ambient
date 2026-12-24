@@ -5,6 +5,7 @@
 #include "AAHudWindow.h"
 #include "AboveAmbient.h"
 #include "AssetCompilingManager.h"
+#include "Camera/PlayerCameraManager.h"
 #include "ContentStreaming.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -30,7 +31,9 @@
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
 
-namespace
+// Not an unnamed namespace: several files are compiled as one, and a constant here would be in the way of
+// every variable of the same name in the files after it.
+namespace AAHandsParts
 {
 	constexpr int32 MaxActionsPerLine = 50;
 	/** Half an hour of play: a whole night is 25 minutes. */
@@ -274,8 +277,10 @@ namespace
 	constexpr int32 LongSettleFrames = 150;
 	/** Only the last steps of a long action are drawn in full: nobody sees the ones before. */
 	constexpr int32 DrawnSteps = 60;
+	constexpr double StepSeconds = 1.0 / FAAHands::StepsPerSecond;
 	/** Windows repeats the key pressed last after half a second, some 30 times a second. */
-	constexpr int32 RepeatAfterSteps = 15;
+	constexpr double RepeatAfterSeconds = 0.5;
+	constexpr double RepeatEverySeconds = 1.0 / 30.0;
 
 	class FHandsSession
 	{
@@ -371,8 +376,8 @@ namespace
 				break;
 
 			case EPhase::Resting:
-				RepeatKey();
-				if (Frames >= 2 && (KeysDown.Num() > 0 || Frames >= MaxRestSteps || IsAtRest(*World)))
+				Fingers.Hold(StepSeconds);
+				if (Frames >= 2 && (Fingers.GetDown().Num() > 0 || Frames >= MaxRestSteps || IsAtRest(*World)))
 				{
 					World->SetShouldTick(false);
 					Enter(EPhase::Settling);
@@ -513,23 +518,23 @@ namespace
 			{
 			case EKind::Keys:
 				ActionSteps = FMath::Max(TapSteps, ActionSteps);
-				PressKeys(Action.Keys);
+				Fingers.Press(Action.Keys);
 				break;
 			case EKind::KeyDown:
-				PressKeys(Action.Keys);
+				Fingers.Press(Action.Keys);
 				break;
 			case EKind::KeyUp:
-				ReleaseKeys(Action.Keys.Num() > 0 ? Action.Keys : TArray<FKey>(KeysDown));
+				Fingers.Release(Action.Keys.Num() > 0 ? Action.Keys : TArray<FKey>(Fingers.GetDown()));
 				break;
 			case EKind::Mouse:
 				MouseSteps = FAAHands::SplitCounts(Action.Counts, Action.Seconds);
 				ActionSteps = MouseSteps.Num();
-				MoveMouse(MouseSteps[0]);
+				Fingers.MoveMouse(MouseSteps[0]);
 				break;
 			case EKind::Wheel:
 				// A notch every second step.
 				ActionSteps = 2 * FMath::Abs(Action.Notches);
-				TurnWheel(Action.Notches);
+				Fingers.TurnWheel(Action.Notches);
 				break;
 			default:
 				break;
@@ -543,14 +548,14 @@ namespace
 			const FAAHandsAction& Action = Actions[ActionIndex];
 			if (Frames < ActionSteps && Now() - LineStarted <= LineSeconds && !((Frames & 31) == 0 && IsToldToStop()))
 			{
-				RepeatKey();
+				Fingers.Hold(StepSeconds);
 				if (Action.Kind == EKind::Mouse)
 				{
-					MoveMouse(MouseSteps[Frames]);
+					Fingers.MoveMouse(MouseSteps[Frames]);
 				}
 				else if (Action.Kind == EKind::Wheel && (Frames & 1) == 0)
 				{
-					TurnWheel(Action.Notches);
+					Fingers.TurnWheel(Action.Notches);
 				}
 				// A 3D picture of every step would make a long wait ten times as long.
 				View.bDisableWorldRendering = ActionSteps - Frames > DrawnSteps;
@@ -564,7 +569,7 @@ namespace
 			}
 			if (Action.Kind == EKind::Keys)
 			{
-				ReleaseKeys(Action.Keys);
+				Fingers.Release(Action.Keys);
 			}
 			Enter(EPhase::Resting);
 		}
@@ -580,10 +585,10 @@ namespace
 			{
 				Line += FString::Printf(TEXT("  (only %.1f s of it: the time of this line, %.0f s, is over)"), CutAfterSeconds, LineSeconds);
 			}
-			if (KeysDown.Num() > 0)
+			if (Fingers.GetDown().Num() > 0)
 			{
 				Line += TEXT("  (still down:");
-				for (const FKey& Key : KeysDown)
+				for (const FKey& Key : Fingers.GetDown())
 				{
 					Line += TEXT(" ") + Key.ToString();
 				}
@@ -592,11 +597,7 @@ namespace
 			Answer(Line + TEXT("  ") + (bPictureDone ? PicturePath : FString(TEXT("no picture: it could not be taken or written"))));
 			if (bStart)
 			{
-				// What a person feels in the first seconds with a mouse.
-				const UGameViewportClient* View = World.GetGameViewport();
-				const int32 PictureHeight = View && View->Viewport ? View->Viewport->GetSizeXY().Y : 0;
-				Answer(FString::Printf(TEXT("The mouse: %.0f counts turn the view by 90 degrees; while a window is open, 100 counts move its cursor by %.1f pixels."),
-					FAAHands::GetCountsPerQuarterTurn(), 100.0 * FAAHands::GetCursorUnitsPerCount() * PictureHeight / 1080.0));
+				AnswerMouse(World);
 				Answer(TEXT("#ready"));
 				Enter(EPhase::Waiting);
 				return;
@@ -621,104 +622,24 @@ namespace
 			Enter(EPhase::Waiting);
 		}
 
-		// ---- Fingers ----
-
-		FModifierKeysState GetModifiers() const
+		/** What a person feels in the first seconds with a mouse: how far a movement goes. */
+		void AnswerMouse(const UWorld& World) const
 		{
-			auto Down = [this](const FKey& Key) { return KeysDown.Contains(Key); };
-			return FModifierKeysState(Down(EKeys::LeftShift), Down(EKeys::RightShift), Down(EKeys::LeftControl), Down(EKeys::RightControl),
-				Down(EKeys::LeftAlt), Down(EKeys::RightAlt), false, false, false);
-		}
-
-		void SendKey(const FKey& Key, bool bDown, bool bRepeat) const
-		{
-			FSlateApplication& Slate = FSlateApplication::Get();
-			if (Key.IsMouseButton())
+			const UGameViewportClient* View = World.GetGameViewport();
+			const APlayerController* Controller = World.GetFirstPlayerController();
+			if (View == nullptr || View->Viewport == nullptr || Controller == nullptr || Controller->PlayerCameraManager == nullptr)
 			{
-				const EMouseButtons::Type Button = Key == EKeys::LeftMouseButton ? EMouseButtons::Left : Key == EKeys::RightMouseButton ? EMouseButtons::Right
-					: Key == EKeys::MiddleMouseButton ? EMouseButtons::Middle : Key == EKeys::ThumbMouseButton ? EMouseButtons::Thumb01 : EMouseButtons::Thumb02;
-				if (bDown)
-				{
-					Slate.OnMouseDown(TSharedPtr<FGenericWindow>(), Button);
-				}
-				else
-				{
-					Slate.OnMouseUp(Button);
-				}
 				return;
 			}
-			const uint32* KeyCode = nullptr;
-			const uint32* CharCode = nullptr;
-			FInputKeyManager::Get().GetCodesFromKey(Key, KeyCode, CharCode);
-			// Not OnKeyDown: it asks the window's application for the modifier keys, and there is no window.
-			const FKeyEvent Event(Key, GetModifiers(), Slate.GetUserIndexForKeyboard(), bRepeat, CharCode ? *CharCode : 0, KeyCode ? *KeyCode : 0);
-			if (bDown)
-			{
-				Slate.ProcessKeyDownEvent(Event);
-			}
-			else
-			{
-				Slate.ProcessKeyUpEvent(Event);
-			}
+			const FIntPoint Size = View->Viewport->GetSizeXY();
+			const double CountsPerDegree = FAAHands::GetCountsPerQuarterTurn() / 90.0;
+			// In the middle of a picture, a pixel is this many degrees; towards the edges it is less.
+			const double DegreesPerPixel = FMath::RadiansToDegrees(2.0 * FMath::Tan(FMath::DegreesToRadians(Controller->PlayerCameraManager->GetFOVAngle() * 0.5)) / FMath::Max(1, Size.X));
+			Answer(FString::Printf(TEXT("The mouse: %.0f counts turn the view by 90 degrees. To aim at something near the middle of the picture: %.1f counts for each pixel ")
+				TEXT("(%.1f halfway to the edge). While a window is open, 100 counts move its cursor by %.1f pixels."),
+				FAAHands::GetCountsPerQuarterTurn(), DegreesPerPixel * CountsPerDegree, CountsPerDegree * FMath::RadiansToDegrees(FMath::Atan(FMath::DegreesToRadians(DegreesPerPixel * Size.X * 0.25))) / (Size.X * 0.25),
+				100.0 * FAAHands::GetCursorUnitsPerCount() * Size.Y / 1080.0));
 		}
-
-		void PressKeys(const TArray<FKey>& Keys)
-		{
-			// Shift and its like first: W+Shift is meant as Shift and W.
-			TArray<FKey> InOrder = Keys;
-			InOrder.StableSort([](const FKey& A, const FKey& B) { return A.IsModifierKey() && !B.IsModifierKey(); });
-			for (const FKey& Key : InOrder)
-			{
-				if (KeysDown.Contains(Key))
-				{
-					continue;
-				}
-				KeysDown.Add(Key);
-				SendKey(Key, true, false);
-				if (!Key.IsMouseButton())
-				{
-					RepeatingKey = Key;
-					RepeatingSteps = 0;
-				}
-			}
-		}
-
-		void ReleaseKeys(const TArray<FKey>& Keys)
-		{
-			for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
-			{
-				if (KeysDown.Remove(Keys[Index]) == 0)
-				{
-					continue;
-				}
-				SendKey(Keys[Index], false, false);
-				if (RepeatingKey == Keys[Index])
-				{
-					RepeatingKey = FKey();
-				}
-			}
-		}
-
-		/** What the keyboard does while a key stays down. */
-		void RepeatKey()
-		{
-			if (RepeatingKey.IsValid() && ++RepeatingSteps >= RepeatAfterSteps)
-			{
-				SendKey(RepeatingKey, true, true);
-			}
-		}
-
-		static void MoveMouse(const FIntPoint& Counts)
-		{
-			FSlateApplication::Get().OnRawMouseMove(Counts.X, Counts.Y);
-		}
-
-		static void TurnWheel(int32 Notches)
-		{
-			FSlateApplication::Get().OnMouseWheel(Notches > 0 ? 1.0f : -1.0f);
-		}
-
-		// ---- The rest ----
 
 		static bool IsAtRest(const UWorld& World)
 		{
@@ -791,13 +712,112 @@ namespace
 		/** Seconds of the action that were done when its time was over; below 0 if it was done to the end. */
 		double CutAfterSeconds = -1.0;
 
-		TArray<FKey> KeysDown;
-		FKey RepeatingKey;
-		int32 RepeatingSteps = 0;
+		FAAFingers Fingers;
 	};
 
 	TUniquePtr<FHandsSession> GHands;
 }
+
+// ---- Fingers ----
+
+void FAAFingers::Send(const FKey& Key, bool bPressed, bool bRepeat) const
+{
+	FSlateApplication& Slate = FSlateApplication::Get();
+	if (Key.IsMouseButton())
+	{
+		const EMouseButtons::Type Button = Key == EKeys::LeftMouseButton ? EMouseButtons::Left : Key == EKeys::RightMouseButton ? EMouseButtons::Right
+			: Key == EKeys::MiddleMouseButton ? EMouseButtons::Middle : Key == EKeys::ThumbMouseButton ? EMouseButtons::Thumb01 : EMouseButtons::Thumb02;
+		if (bPressed)
+		{
+			Slate.OnMouseDown(TSharedPtr<FGenericWindow>(), Button);
+		}
+		else
+		{
+			Slate.OnMouseUp(Button);
+		}
+		return;
+	}
+	// Not Slate's OnKeyDown: that asks the window's application for the modifier keys, and offscreen there is no window.
+	auto IsDown = [this](const FKey& Modifier) { return Down.Contains(Modifier); };
+	const FModifierKeysState Modifiers(IsDown(EKeys::LeftShift), IsDown(EKeys::RightShift), IsDown(EKeys::LeftControl), IsDown(EKeys::RightControl),
+		IsDown(EKeys::LeftAlt), IsDown(EKeys::RightAlt), false, false, false);
+	const uint32* KeyCode = nullptr;
+	const uint32* CharCode = nullptr;
+	FInputKeyManager::Get().GetCodesFromKey(Key, KeyCode, CharCode);
+	const FKeyEvent Event(Key, Modifiers, Slate.GetUserIndexForKeyboard(), bRepeat, CharCode ? *CharCode : 0, KeyCode ? *KeyCode : 0);
+	if (bPressed)
+	{
+		Slate.ProcessKeyDownEvent(Event);
+	}
+	else
+	{
+		Slate.ProcessKeyUpEvent(Event);
+	}
+}
+
+void FAAFingers::Press(const TArray<FKey>& Keys)
+{
+	// Shift and its like first: W+Shift is meant as Shift and W.
+	TArray<FKey> InOrder = Keys;
+	InOrder.StableSort([](const FKey& A, const FKey& B) { return A.IsModifierKey() && !B.IsModifierKey(); });
+	for (const FKey& Key : InOrder)
+	{
+		if (Down.Contains(Key))
+		{
+			continue;
+		}
+		Down.Add(Key);
+		Send(Key, true, false);
+		if (!Key.IsMouseButton())
+		{
+			Repeating = Key;
+			RepeatIn = AAHandsParts::RepeatAfterSeconds;
+		}
+	}
+}
+
+void FAAFingers::Release(const TArray<FKey>& Keys)
+{
+	for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
+	{
+		if (Down.Remove(Keys[Index]) == 0)
+		{
+			continue;
+		}
+		Send(Keys[Index], false, false);
+		if (Repeating == Keys[Index])
+		{
+			Repeating = FKey();
+		}
+	}
+}
+
+void FAAFingers::Hold(double DeltaSeconds)
+{
+	if (!Repeating.IsValid())
+	{
+		return;
+	}
+	RepeatIn -= DeltaSeconds;
+	if (RepeatIn <= 0.0)
+	{
+		// One a frame at most: with long frames a real keyboard's repeats would pile up, and nobody needs that here.
+		RepeatIn = FMath::Max(0.0, RepeatIn + AAHandsParts::RepeatEverySeconds);
+		Send(Repeating, true, true);
+	}
+}
+
+void FAAFingers::MoveMouse(const FIntPoint& Counts)
+{
+	FSlateApplication::Get().OnRawMouseMove(Counts.X, Counts.Y);
+}
+
+void FAAFingers::TurnWheel(int32 Notches)
+{
+	FSlateApplication::Get().OnMouseWheel(Notches > 0 ? 1.0f : -1.0f);
+}
+
+// ---- Hands ----
 
 FString FAAHands::GetHelp()
 {
@@ -831,7 +851,7 @@ bool FAAHands::Parse(const FString& Line, TArray<FAAHandsAction>& OutActions, FS
 		}
 		FAAHandsAction Action;
 		FString Why;
-		if (!ReadAction(Text, Action, Why))
+		if (!AAHandsParts::ReadAction(Text, Action, Why))
 		{
 			OutActions.Reset();
 			OutError = FString::Printf(TEXT("'%s': %s."), *Text, *Why);
@@ -839,9 +859,10 @@ bool FAAHands::Parse(const FString& Line, TArray<FAAHandsAction>& OutActions, FS
 		}
 		OutActions.Add(MoveTemp(Action));
 	}
-	if (OutActions.Num() == 0 || OutActions.Num() > MaxActionsPerLine)
+	constexpr int32 Limit = AAHandsParts::MaxActionsPerLine;
+	if (OutActions.Num() == 0 || OutActions.Num() > Limit)
 	{
-		OutError = OutActions.Num() == 0 ? FString(TEXT("There is no action in it.")) : FString::Printf(TEXT("These are %d actions; the limit is %d."), OutActions.Num(), MaxActionsPerLine);
+		OutError = OutActions.Num() == 0 ? FString(TEXT("There is no action in it.")) : FString::Printf(TEXT("These are %d actions; the limit is %d."), OutActions.Num(), Limit);
 		OutActions.Reset();
 		return false;
 	}
@@ -865,7 +886,7 @@ TArray<FIntPoint> FAAHands::SplitCounts(const FIntPoint& Counts, double Seconds)
 	return Result;
 }
 
-namespace
+namespace AAHandsParts
 {
 	/** The engine scales the mouse before the game sees it (0.07, in BaseInput.ini). */
 	double GetMouseScale()
@@ -891,23 +912,23 @@ namespace
 
 double FAAHands::GetCountsPerQuarterTurn()
 {
-	return 90.0 / FMath::Max(1.0e-6, GetMouseScale() * UAAGameSettings::Get().LookSensitivity);
+	return 90.0 / FMath::Max(1.0e-6, AAHandsParts::GetMouseScale() * UAAGameSettings::Get().LookSensitivity);
 }
 
 double FAAHands::GetCursorUnitsPerCount()
 {
 	FAAWindows Windows;
-	Windows.Open(MakeShared<FEmptyWindow>());
+	Windows.Open(MakeShared<AAHandsParts::FEmptyWindow>());
 	const FVector2D Before = Windows.GetCursor();
 	constexpr double Counts = 100.0;  // few enough to stay on the screen
-	Windows.MoveCursor(FVector2D(Counts * GetMouseScale(), 0.0));
+	Windows.MoveCursor(FVector2D(Counts * AAHandsParts::GetMouseScale(), 0.0));
 	return (Windows.GetCursor().X - Before.X) / Counts;
 }
 
 void FAAHands::StartIfRequested()
 {
 	FString Folder;
-	if (GHands.IsValid() || !FParse::Value(FCommandLine::Get(), TEXT("AAHands="), Folder) || Folder.IsEmpty())
+	if (AAHandsParts::GHands.IsValid() || !FParse::Value(FCommandLine::Get(), TEXT("AAHands="), Folder) || Folder.IsEmpty())
 	{
 		return;
 	}
@@ -932,6 +953,6 @@ void FAAHands::StartIfRequested()
 	GetMutableDefault<UAAGameSettings>()->SimBudgetMsPerFrame = 1000.0f;
 
 	UE_LOG(LogAboveAmbient, Display, TEXT("AAHands: session in %s; ends after %.1f minutes without an action and %.1f in all"), *Folder, IdleMinutes, TotalMinutes);
-	GHands = MakeUnique<FHandsSession>(Folder, IdleMinutes * 60.0, TotalMinutes * 60.0);
-	FCoreDelegates::OnEnginePreExit.AddLambda([]() { GHands.Reset(); });
+	AAHandsParts::GHands = MakeUnique<AAHandsParts::FHandsSession>(Folder, IdleMinutes * 60.0, TotalMinutes * 60.0);
+	FCoreDelegates::OnEnginePreExit.AddLambda([]() { AAHandsParts::GHands.Reset(); });
 }

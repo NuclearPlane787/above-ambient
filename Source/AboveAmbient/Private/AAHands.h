@@ -36,6 +36,36 @@ struct FAAHandsAction
 };
 
 /**
+ * Fingers on a keyboard and a hand on a mouse, for the hands below and for FAAInputProbe. What they do goes in
+ * where the messages of Windows do (FSlateApplication's message handler), so all that comes after is the real
+ * road: Slate's focus and mouse capture, the game viewport, the player controller, Enhanced Input. No window is
+ * needed, and nothing ever reaches the desktop.
+ */
+class FAAFingers
+{
+public:
+	/** Presses those keys and mouse buttons that aren't down yet, Shift and its like first. */
+	void Press(const TArray<FKey>& Keys);
+	/** Lets go of those that are down. */
+	void Release(const TArray<FKey>& Keys);
+	const TArray<FKey>& GetDown() const { return Down; }
+	/** To be called every frame: a key that stays down is repeated after half a second, as Windows does. */
+	void Hold(double DeltaSeconds);
+
+	/** Counts of a mouse: to the right and towards the player. */
+	static void MoveMouse(const FIntPoint& Counts);
+	/** One notch, away from the player if Notches is above 0. */
+	static void TurnWheel(int32 Notches);
+
+private:
+	void Send(const FKey& Key, bool bPressed, bool bRepeat) const;
+
+	TArray<FKey> Down;
+	FKey Repeating;
+	double RepeatIn = 0.0;
+};
+
+/**
  * A pair of hands for somebody who can't sit at this PC (Tools/harness/hands.ps1): takes keys and
  * mouse movements from a file, does them in the running game, and answers with a picture after each.
  *
@@ -43,9 +73,7 @@ struct FAAHandsAction
  *   -AAHandsIdleMinutes=20        the game ends after so many minutes without an action
  *   -AAHandsTotalMinutes=180      the game ends after so many minutes in all
  *
- * The events go in where the messages of Windows do (FSlateApplication's message handler), so all that
- * comes after is the real road: Slate's focus and mouse capture, the game viewport, the player
- * controller, Enhanced Input. Nothing here reaches past that: no value of the game is set, and the
+ * All they do, they do with FAAFingers. Nothing here reaches past that: no value of the game is set, and the
  * answers say nothing that isn't in the picture.
  *
  * Between actions the whole world stands still, and while an action runs it goes on in fixed steps of
