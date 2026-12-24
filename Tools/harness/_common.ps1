@@ -93,6 +93,8 @@ function Stop-AAProcessTree {
 # several agents testing at the same time cannot overload it. A script that finds no free slot waits.
 # A slot is a named mutex: Windows frees it by itself if the script that holds it dies.
 $AAEditorSlots = 6
+# A session of hands.ps1 stands still most of the time: whoever plays may ask for a few more places (12 at most).
+if ($env:AA_EDITOR_SLOTS -match '^\d{1,2}$') { $AAEditorSlots = [Math]::Min([Math]::Max([int]$env:AA_EDITOR_SLOTS, 1), 12) }
 $AAHeldSlots   = @{}
 
 # Takes a free slot and returns its number, or -1 if all are taken.
