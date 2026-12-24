@@ -386,6 +386,27 @@ bool FAARoofOutOfViewTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Inside, looking down: ") + ToolLine(Rig), SaysOutOfView());
 	Rig.LookAt(2.0, 3.0, 4.0);
 	TestFalse(TEXT("Inside, looking up: ") + ToolLine(Rig), SaysOutOfView());
+
+	// Beside a base of a thousand walls the looks that find nothing in view, which are the longest, stay short.
+	for (int32 Index = 0; Index < 1000; ++Index)
+	{
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(-60 + 4 * (Index % 25), 20 + Index / 25, 0), 1));
+	}
+	TestTrue(TEXT("A large base"), Rig.Build->GetPieces().Num() > 1000);
+	const FVector Eye(2.0, -1.4, 1.7);
+	double Shortest = 1.0e9;
+	for (int32 Try = 0; Try < 30; ++Try)
+	{
+		const double Began = FPlatformTime::Seconds();
+		for (int32 Look = 0; Look < 10; ++Look)
+		{
+			Rig.Tool->UpdateAim(AABuild::GridToWorld(Eye), (FVector(2.4, 0.0, 2.2) - Eye).GetSafeNormal());
+		}
+		Shortest = FMath::Min(Shortest, (FPlatformTime::Seconds() - Began) * 100.0);
+	}
+	AddInfo(FString::Printf(TEXT("A look with a roof in the hand, %d pieces: %.3f ms"), Rig.Build->GetPieces().Num(), Shortest));
+	TestTrue(TEXT("Still out of view"), SaysOutOfView());
+	TestTrue(FString::Printf(TEXT("A look takes %.3f ms, at most 1"), Shortest), Shortest < 1.0);
 	return true;
 }
 
@@ -592,7 +613,7 @@ bool FAARemoveOpensTest::RunTest(const FString& Parameters)
 			}
 			else if (bJoined)
 			{
-				Right = FString::Printf(TEXT("Opens the room (%d \u00B0C) to the one beside it (%d \u00B0C)"), FMath::RoundToInt32(FMath::Max(Warm.Celsius, Cold.Celsius)), FMath::RoundToInt32(FMath::Min(Warm.Celsius, Cold.Celsius)));
+				Right = FString::Printf(TEXT("Opens the room (%d \u00B0C) to the next one (%d \u00B0C)"), FMath::RoundToInt32(FMath::Max(Warm.Celsius, Cold.Celsius)), FMath::RoundToInt32(FMath::Min(Warm.Celsius, Cold.Celsius)));
 			}
 			TestEqual(What, Said, Right);
 			(Right.IsEmpty() ? Nothing : bJoined ? ToRoom : ToOutside) += 1;

@@ -455,7 +455,7 @@ namespace AAPlacing
 			return FText::GetEmpty();
 		}
 		return Cold.Kind == FAARoomView::EKind::Room
-			? FText::Format(NSLOCTEXT("AboveAmbient", "Tool_OpensToRoom", "Opens the room ({0}) to the one beside it ({1})"), AAPanels::Degrees(Warm.Celsius), AAPanels::Degrees(Cold.Celsius))
+			? FText::Format(NSLOCTEXT("AboveAmbient", "Tool_OpensToRoom", "Opens the room ({0}) to the next one ({1})"), AAPanels::Degrees(Warm.Celsius), AAPanels::Degrees(Cold.Celsius))
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Tool_OpensOutside", "Opens the room ({0}) to the outside"), AAPanels::Degrees(Warm.Celsius));
 	}
 
@@ -574,6 +574,16 @@ namespace AAPlacing
 		{
 			Whole += FBox(Part.Min, Part.Max);
 		}
+		// Only what stands in the box round the eye and the place can be before it: of a large base that is little.
+		TArray<const FAAPiece*> Near;
+		for (const FAAPiece& Piece : Pieces)
+		{
+			const FAAGridBox Area = AABuild::GetCells(Piece);
+			if ((AABuild::IsWall(Piece.Type) || AABuild::IsRoof(Piece.Type)) && (Whole + Eye).Intersect(FBox(FVector(Area.Min), FVector(Area.Max))))
+			{
+				Near.Add(&Piece);
+			}
+		}
 		const FMatrix View = FRotationMatrix::MakeFromX(Direction);
 		auto IsInPicture = [&](const FVector& Point)
 		{
@@ -583,23 +593,19 @@ namespace AAPlacing
 		};
 		auto IsHidden = [&](const FVector& Point)
 		{
-			return Pieces.ContainsByPredicate([&](const FAAPiece& Piece)
+			return Near.ContainsByPredicate([&](const FAAPiece* Piece)
 			{
-				if (!AABuild::IsWall(Piece.Type) && !AABuild::IsRoof(Piece.Type))
-				{
-					return false;
-				}
 				// Where the look passes the piece's plane.
-				const int32 Across = AABuild::IsRoof(Piece.Type) ? 2 : (Piece.Rotation & 1);
-				const double From = Eye[Across] - Piece.Origin[Across];
-				const double To = Point[Across] - Piece.Origin[Across];
+				const int32 Across = AABuild::IsRoof(Piece->Type) ? 2 : (Piece->Rotation & 1);
+				const double From = Eye[Across] - Piece->Origin[Across];
+				const double To = Point[Across] - Piece->Origin[Across];
 				if (From * To >= 0.0)
 				{
 					return false;
 				}
 				FVector At = Eye + (Point - Eye) * (From / (From - To));
-				At[Across] = Piece.Origin[Across];
-				const FAAGridBox Area = AABuild::GetCells(Piece);
+				At[Across] = Piece->Origin[Across];
+				const FAAGridBox Area = AABuild::GetCells(*Piece);
 				return FBox(FVector(Area.Min), FVector(Area.Max)).IsInsideOrOn(At);
 			});
 		};
