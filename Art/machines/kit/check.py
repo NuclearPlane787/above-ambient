@@ -1,13 +1,16 @@
 """What every machine has to pass before anybody looks at it. problems(kit) returns a list of sentences; empty means it passes."""
 import math
 from collections import defaultdict
+import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import tessellate_polygon
+from . import ice
 from .motion import KINDS, PUT, pose
 from .parts import MATERIALS, PORT_HEIGHT, eyes, tree
 
+Z = Vector((0, 0, 1))
 FLUE = 1.0                                     # a flue or mast may stand up to FLUE metres above the cells
 def limits(k):
     """Triangles and collision boxes: more for machines over 20 cells of floor or over 4 m tall."""
@@ -150,6 +153,38 @@ def outside(k, far=.15):
         if min((max(max(a[j] - c[j], c[j] - b[j], 0) for j in range(3)) for a, b in k.boxes), default=9) > far: seen.add(p); out.append((k.called_for(i), r2(c)))
     return out
 
+def icicles(k, hand=.10):
+    """The icicles, judged by their mesh alone: each hangs straight down from an edge that drips, has air below, meets no other part, no moving one anywhere on its round either, and carries the numbers its material needs. And they come out the same a second time."""
+    me = k.ice.data; V = [v.co for v in me.vertices]; low, side = [None] * len(V), [None] * len(V); up = list(range(len(V))); bad = defaultdict(list); W = k.cells
+    for l in me.loops: low[l.vertex_index], side[l.vertex_index] = tuple(me.uv_layers["low"].data[l.index].uv), tuple(me.uv_layers["side"].data[l.index].uv)
+    def find(i):
+        while up[i] != i: up[i] = up[up[i]]; i = up[i]
+        return i
+    for q in me.polygons:
+        for a, b in zip(q.vertices, q.vertices[1:]): up[find(b)] = find(a)
+    each, faces = defaultdict(list), defaultdict(list); [each[find(i)].append(i) for i in range(len(V))]; [faces[find(q.vertices[0])].append(q) for q in me.polygons]
+    if len(each) > ice.MOST: bad[f"more than {ice.MOST} icicles"].append(len(each))
+    body = k.objects[0].data; B, frost, bt = [v.co for v in body.vertices], [d.color[2] for d in body.color_attributes["aa"].data], tree(body); all_, _ = whole(k); T = [q.vertices[:] for q in me.polygons]; crosses = defaultdict(set); [crosses[a].add(b) for a, b in BVHTree.FromPolygons(V, T).overlap(all_)]
+    for n, vs in each.items():
+        root = V[vs[0]] - Vector((*side[vs[0]], -low[vs[0]][0])); long = low[vs[0]][1]; tip = min((V[i] for i in vs), key=lambda v: v.z); at = r2(root)
+        if len(faces[n]) != ice.EACH: bad[f"not {ice.EACH} triangles"].append(at)
+        if any((V[i] - Vector((*side[i], -low[i][0])) - root).length > 1e-4 or abs(low[i][1] - long) > 1e-6 for i in vs): bad["the numbers for its material don't lead back to one root"].append(at)
+        if not ice.SHORT - 1e-4 <= long <= ice.LONG + 1e-4 or abs(root.z - tip.z - long) > 1e-4: bad[f"not {ice.SHORT * 100:.0f} to {ice.LONG * 100:.0f} cm long"].append(at)
+        if (tip - root).xy.length > .1 * long or max(V[i].z for i in vs) - root.z > .03: bad["doesn't hang straight down"].append(at)
+        drips = False
+        for _, _, i, _ in bt.find_nearest_range(root, .012):                                              # on a face 3 m long and 1 cm wide the tree is wrong by some millimetres; the edge below is measured exactly
+            normal = body.polygons[i].normal; P = [B[j] for j in body.polygons[i].vertices]; ends = list(zip(P, P[1:] + P[:1])); lowest = min(a.z + b.z for a, b in ends)
+            if ice.DOWN[0] - 1e-3 <= normal.z <= ice.DOWN[1] + 1e-3 and min(frost[j] for j in body.polygons[i].vertices) >= ice.READY - .005: drips |= any(a.z + b.z < lowest + .003 and (b - a).length >= ice.EDGE - 1e-4 and (root - a - (b - a) * min(1, max(0, (root - a).dot(b - a) / (b - a).length_squared))).length < .003 for a, b in ends)
+        if not drips: bad["hangs from no edge that drips"].append(at)
+        h = all_.ray_cast(root - Z * .02, -Z, long - .02 + .005)
+        if h[0] is not None or k.floor and tip.z < .005 or any(min(v.z for v in (V[j] for j in T[q.index])) < root.z - .02 and max(V[j].z for j in T[q.index]) < root.z - .003 and crosses[q.index] for q in faces[n]): bad["runs into a part below"].append(at)
+        if any(V[i][j] < -hand or V[i][j] > W[j] + (FLUE if j == 2 else 0) + hand for i in vs for j in range(3)): bad["more than a hand's width outside the cells"].append(at)
+    for n in sorted({find(T[i][0]) for i in ice.struck(k, V, T, 16)}): bad["stands in the way of a moving part"].append(r2(V[n]))
+    again = ice.grow(k); same = again and len(again.data.vertices) == len(V) and all((a.co - b).length < 1e-6 for a, b in zip(again.data.vertices, V))
+    if again: bpy.data.meshes.remove(again.data)
+    if not same: bad["come out differently a second time"].append("all")
+    return [f"{len(ps)} icicles: {what}, first at {ps[0]}" for what, ps in bad.items()]
+
 def problems(k):
     out, W = [], k.cells; most, boxes = limits(k); pts = [o.location + v.co for o in k.objects for v in o.data.vertices]; lo = [min(p[i] for p in pts) for i in range(3)]; hi = [max(p[i] for p in pts) for i in range(3)]; e = .002
     if min(lo) < -e or hi[0] > W[0] + e or hi[1] > W[1] + e: out.append(f"sticks out of its cells: {[round(c, 3) for c in lo]} to {[round(c, 3) for c in hi]}, cells {W}")
@@ -186,6 +221,8 @@ def problems(k):
     for side, where, step in catches(k): out.append(f"somebody walking along {side} is caught at {where} m: the collision boxes step out by {step} m there")
     bare = outside(k)
     if len(bare) > 3: out.append(f"{len(bare)} pieces stand outside the collision boxes, for example " + "; ".join(f"{m} at {p}" for m, p in bare[::len(bare) // 4 + 1]))
+    if k.ice: out += icicles(k)
+    elif k.drip > .3: out.append(f"{k.drip:.1f} m of edge drip, but there are no icicles")
     heat = [c for o in k.objects for c in (d.color[1] for d in o.data.color_attributes["aa"].data)]
     if k.family == "heat" and max(heat) < .5: out.append("nothing in it can glow: give the hot parts heat")
     return out

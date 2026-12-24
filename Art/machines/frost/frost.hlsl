@@ -1,7 +1,7 @@
 // The look of frost on a machine. unreal/material.py puts this text into the code of M_Machine, after soot and before heat.
 // Made and tested outside Unreal first, on the exported crusher, kiln, press, bloomery, steam engine and water intake: docs/specs/004/*.jpg
 //
-// Uses from SHADE     c (paint, after soot), rough, metal, Clean, FrostK, Frost, rib, OutRoughness, OutMetallic
+// Uses from SHADE     c (paint, after soot), n (soft noise, 0 to 1), rough, metal, Clean, FrostK, Frost, rib, OutRoughness, OutMetallic
 //                     PosX, PosY, TurnX, TurnY   how far the place (cm) and the normal change from one pixel to the next, in the world's axes; taken before the branch, as gradients are not allowed inside
 // Inputs              FrostTex   T_Frost.png as a texture object, linear, not compressed, repeating, with mips
 //                     Cm         local position in cm, shifted per instance like Noise
@@ -21,13 +21,14 @@ if (Frost > 0.001) {
     T = Texture2DSampleGrad(FrostTex, FrostTexSampler, p.yz, px.yz, py.yz).rgb * w.x + Texture2DSampleGrad(FrostTex, FrostTexSampler, p.xz, px.xz, py.xz).rgb * w.y + Texture2DSampleGrad(FrostTex, FrostTexSampler, p.xy, px.xy, py.xy).rgb * w.z;
   }
   float bend = length(abs(TurnX) + abs(TurnY)) / max(length(abs(PosX) + abs(PosY)) / 100.0, 1e-5);       // how sharply the surface turns, radians a metre: bevels, bolts, thin rods
-  float edge = smoothstep(12.0, 55.0, bend) * (1.0 - smoothstep(10.0, 24.0, Depth));
+  float edge = smoothstep(12.0, 55.0, bend) * (1.0 - smoothstep(30.0, 60.0, Depth));
   float load = Frost * FrostK * (0.80 + 0.20 * Clean) * (1.0 - 0.5 * rib);                             // less in sheltered corners and on the ribs of a belt
   float ice = saturate(load * (1.0 + 0.25 * saturate(Up)) + (0.5 - T.r) * 0.88 * (1.0 - far) * load * (1.15 - load));
   float settled = smoothstep(0.20, 0.85, Up + (T.g - 0.5) * 0.40 * (1.0 - far)) * smoothstep(0.10, 0.80, load);          // white where it lies, on top
-  float veil = 0.54 * pow(ice, 0.75) + 0.16 * (T.g - 0.5) * (1.0 - far) * ice + (0.28 * rim + 0.42 * edge) * smoothstep(0.0, 0.45, load);
+  float thick = smoothstep(0.60, 1.0, load);                                                           // from 0.6 on it grows from a veil into a cover: from afar a machine under an even veil looks painted in pale colours, not frozen
+  float veil = (0.54 + 0.28 * thick) * pow(ice, 0.75) + ((0.16 + 0.30 * thick) * (T.g - 0.5) * (1.0 - far) + 0.22 * thick * (n - 0.5)) * ice + (0.28 * rim + 0.42 * edge) * smoothstep(0.0, 0.45, load);      // n: soft clouds a hand wide and larger
   float f = saturate(max(veil, settled * 0.94));
-  float3 rime = lerp(float3(0.58, 0.74, 0.90), float3(0.88, 0.94, 0.98), saturate(settled + 0.7 * edge + 0.4 * rim));     // thin frost is bluish, thick frost white
+  float3 rime = lerp(float3(0.42, 0.65, 0.92), float3(0.78, 0.90, 1.00), saturate(settled + 0.7 * edge + 0.4 * rim));     // thin frost is bluish, thick frost white. Bluer than ice is: the game's sun is warm, and white in it looks like cream
   c = lerp(sqrt(c), sqrt(rime), f); c *= c;                                                            // mixed as the eye sees it: half frost looks half white on dark paint too
   float dull = smoothstep(0.0, 0.35, load); OutRoughness = lerp(lerp(rough, 0.84, dull), 0.25, T.b * ice * (1.0 - far)); OutMetallic = metal * (1.0 - 0.95 * dull);      // enamel and steel go matt, a few crystals glitter
   OutHeight = (settled * 0.0010 + T.g * 0.0006 * ice) * (1.0 - saturate(Depth / 7.0));

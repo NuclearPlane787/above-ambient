@@ -1,7 +1,7 @@
 """Runs inside Unreal's editor, started by machines.ps1. Brings the exported machines in, makes their one material, builds the map.
 
   1. palette    two small pictures from the table in kit/style.py: colour, and roughness with metal
-  2. material   M_Machine, the one material of every machine, from the texts in material.py and frost/frost.hlsl, and the picture of frost it reads
+  2. material   M_Machine, the one material of every machine, from the texts in material.py and frost/frost.hlsl, and the picture of frost it reads; M_MachineIce for the icicles
   3. import     every export/<name>.glb with its .json: Nanite, collision boxes, moving parts about their pivots; the .json as it is also to Content/Machines/Json, for the game
   4. check      every machine: size against Blender's, inside its cells, one material slot, moving parts; test_bars: place and vertex colours
   5. map        /Game/Machines/Machines, the machines in rows
@@ -77,11 +77,11 @@ def describe(name):
     """The machine's description as a plain file beside its meshes, Content/Machines/Json/<name>.json: the game reads ports, moving parts and collision there."""
     folder = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()), "Machines", "Json"); os.makedirs(folder, exist_ok=True); shutil.copyfile(os.path.join(EXPORT, name + ".json"), os.path.join(folder, name + ".json"))
 
-def import_machine(name, material, options):
+def import_machine(name, material, ice, options):
     folder, info = f"{ROOT}/{name}", machine_json(name)
     if eal.does_directory_exist(folder) and not eal.delete_directory(folder): raise RuntimeError(f"could not empty {folder}")      # importing over old meshes tells only of the first one, and keeps parts that are gone
     made = bring_in([os.path.join(EXPORT, name + ".glb")], folder, options); meshes = {}
-    want = [info["body"]] + [m["mesh"] for m in info["moving"]]
+    frozen = info["ice"]["mesh"] if "ice" in info else None; want = [info["body"]] + [m["mesh"] for m in info["moving"]] + [frozen] * bool(frozen)
     for mesh in made:
         if isinstance(mesh, unreal.StaticMesh): meshes[mesh.get_name()] = mesh
         else: wrong(f"{name}: the import also made {mesh.get_name()} ({type(mesh).__name__})")
@@ -89,11 +89,12 @@ def import_machine(name, material, options):
     for mesh_name, mesh in meshes.items():
         slots = len(mesh.static_materials)
         if slots != 1: wrong(f"{mesh_name}: {slots} material slots, 1 wanted")
-        for i in range(slots): mesh.set_material(i, material)
+        for i in range(slots): mesh.set_material(i, ice if mesh_name == frozen else material)
         n = mesh.get_editor_property("nanite_settings"); n.set_editor_property("enabled", True)
-        n.set_editor_property("lerp_u_vs", False)                                              # UV 0 is a number in a table: half way between two materials is a third one
+        if mesh_name == frozen: n.set_editor_property("shape_preservation", unreal.NaniteShapePreservation.PRESERVE_AREA)      # from afar fewer icicles, but thicker ones: no less ice
+        else: n.set_editor_property("lerp_u_vs", False)                                        # UV 0 is a number in a table: half way between two materials is a third one
         mesh.set_editor_property("nanite_settings", n)
-        # boxes from the .json on the body; moving parts have none, so a player never gets shoved by a flywheel
+        # boxes from the .json on the body; moving parts and icicles have none, so a player never gets shoved by a flywheel
         body = mesh.get_editor_property("body_setup"); shapes, boxes = unreal.KAggregateGeom(), []
         for lo, hi in (info["collision"] if mesh_name == info["body"] else []):
             b = unreal.KBoxElem(); b.set_editor_properties(dict(center=unreal.Vector(*[(p + q) * 50 for p, q in zip(lo, hi)]), x=(hi[0] - lo[0]) * 100, y=(hi[1] - lo[1]) * 100, z=(hi[2] - lo[2]) * 100)); boxes.append(b)
@@ -119,12 +120,15 @@ def check(name, info, meshes):
     if min(lo) < -.005 or hi[0] > W + .005 or hi[1] > D + .005 or hi[2] > H + 1.005: wrong(f"{name}: stands outside its cells, {lo} to {hi}, cells {W} x {D} x {H}")
     body = meshes[info["body"]]; boxes_in = len(body.get_editor_property("body_setup").get_editor_property("agg_geom").get_editor_property("box_elems"))
     if boxes_in != len(info["collision"]): wrong(f"{name}: {boxes_in} collision boxes, {len(info['collision'])} wanted")
-    nanite = sum(m.get_num_nanite_triangles() for m, _ in boxes)
-    for m, _ in boxes:
-        want, got = info["mesh_triangles"][m.get_name()], m.get_num_nanite_triangles()
+    nanite = sum(m.get_num_nanite_triangles() for m, _ in boxes); ice = info.get("ice"); wanted = dict(info["mesh_triangles"])
+    if ice:
+        wanted[ice["mesh"]] = ice["triangles"]; b = meshes[ice["mesh"]].get_bounding_box(); low, high = (b.min.x, b.min.y, b.min.z), (b.max.x, b.max.y, b.max.z)
+        if any(p < (l - .10) * 100 - .5 or q > (h + .10) * 100 + .5 for p, q, l, h in zip(low, high, lo, hi)): wrong(f"{name}: icicles more than a hand's width off the machine, {low} to {high} cm")
+    for m in meshes.values():
+        want, got = wanted[m.get_name()], m.get_num_nanite_triangles()
         if want != got: wrong(f"{m.get_name()}: {got} triangles in Nanite, {want} in Blender")
-    report["machines"][name] = dict(cells=info["cells"], low=[round(c * 100, 2) for c in lo], high=[round(c * 100, 2) for c in hi], off_cm=round(off, 3), triangles_blender=info["triangles"], triangles_nanite=nanite, parts=len(boxes), collision=boxes_in)
-    say(f"{name}: {len(boxes)} meshes, {nanite} triangles, x {lo[0] * 100:.1f} to {hi[0] * 100:.1f}, y {lo[1] * 100:.1f} to {hi[1] * 100:.1f}, z {lo[2] * 100:.1f} to {hi[2] * 100:.1f} cm, {off:.3f} cm off Blender's")
+    report["machines"][name] = dict(cells=info["cells"], low=[round(c * 100, 2) for c in lo], high=[round(c * 100, 2) for c in hi], off_cm=round(off, 3), triangles_blender=info["triangles"], triangles_nanite=nanite, parts=len(boxes), collision=boxes_in, icicles=ice["icicles"] if ice else 0)
+    say(f"{name}: {len(boxes)} meshes, {nanite} triangles, x {lo[0] * 100:.1f} to {hi[0] * 100:.1f}, y {lo[1] * 100:.1f} to {hi[1] * 100:.1f}, z {lo[2] * 100:.1f} to {hi[2] * 100:.1f} cm, {off:.3f} cm off Blender's" + (f", {ice['icicles']} icicles" if ice else ""))
 
 def check_moves(name, info, meshes):
     """Every moving part, moved about its pivot by Unreal's own transforms, fills the box it filled in Blender a third of the way through its cycle."""
@@ -157,11 +161,11 @@ def check_bars(meshes):
 def main():
     steps = JOB["steps"]; colour, surface = palette() if "palette" in steps else [unreal.load_asset(f"{ROOT}/Look/{n}") for n in ("T_MachinePalette", "T_MachineSurface")]
     if "material" in steps: machine_material.make(ROOT + "/Look", colour, surface, frost(), looks.STYLES[JOB["style"]], save); say("material made")
-    mat = unreal.load_asset(ROOT + "/Look/M_Machine")
+    mat, ice = (unreal.load_asset(ROOT + "/Look/" + n) for n in ("M_Machine", "M_MachineIce"))
     if "import" in steps:
         options, keep = pipeline()
         for name in JOB["names"]:
-            info, meshes = import_machine(name, mat, options); check(name, info, meshes); check_moves(name, info, meshes); describe(name)
+            info, meshes = import_machine(name, mat, ice, options); check(name, info, meshes); check_moves(name, info, meshes); describe(name)
             if name == "test_bars": check_bars(meshes)
     if "map" in steps:
         folder = os.path.join(EXPORT, "sets"); sets = {f[:-5]: json.load(open(os.path.join(folder, f))) for f in os.listdir(folder)} if os.path.isdir(folder) else {}

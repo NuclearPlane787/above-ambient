@@ -55,3 +55,5 @@ STYLES = {
 
 def palette(name, family):
     s = STYLES[name]; return {**BASE, **s.colours, **s.families.get(family, {})}
+
+FROM, TO = .7, 1.0          # icicles: the frost at which they begin to grow, and at which they are full length. The kit, the material in Unreal and the game (from the .json) go by these

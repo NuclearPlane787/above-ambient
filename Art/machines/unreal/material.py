@@ -10,9 +10,11 @@ In  UV 0           a place in the palette (T_MachinePalette: colour, T_MachineSu
 Vertex colours arrive as they were in Blender, to 1 part in 255: the glTF importer turns them round once and building the mesh turns them back.
 So nothing is undone here. unreal/check-bars.ps1 proves it on the pixels of the running game.
 
-Frost is a text of its own, frost/frost.hlsl, with a picture of its own, T_Frost. It sits in a branch: a machine without frost does not pay for it."""
+Frost is a text of its own, frost/frost.hlsl, with a picture of its own, T_Frost. It sits in a branch: a machine without frost does not pay for it.
+M_MachineIce, the material of the icicles, lets them grow by moving their corners: GROW below. What lies in their mesh: kit/ice.py. It reads one of the four numbers, frost."""
 import os
 import unreal
+from kit import style as looks
 mel, eal = unreal.MaterialEditingLibrary, unreal.EditorAssetLibrary
 FROST = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frost", "frost.hlsl"), encoding="utf-8").read()
 
@@ -44,6 +46,19 @@ glow *= pow(max(x - 0.30, 0), 2.6) * (8 + 44 * n); OutGlow = @C@ * (1 - exp(-glo
 float hot = smoothstep(0.36, 0.62, x); c = lerp(c, float3(0.012, 0.009, 0.008), 0.85 * hot); OutMetallic *= 1 - hot; OutRoughness = lerp(OutRoughness, max(OutRoughness, 0.8), hot);      // what glows is scale and gives back little daylight
 if (kind > 0.25 && kind < 0.75 && Run > 0) OutGlow += Palette.rgb / max(max(Palette.r, Palette.g), max(Palette.b, 0.01)) * float3(0.78, 0.90, 1.0) * 2;       // a lamp lights in the colour of its glass
 return c;
+"""
+
+# ---- icicles ---- what lies in their mesh: kit/ice.py
+GROW = r"""
+float grown = saturate((Frost - @FROM@) / (@TO@ - @FROM@)), late = 0.35 * Luck;                       // the same number for the whole machine; some icicles begin a little later, all are done at the end
+float s = saturate((grown - late) / (1 - late)), w = sqrt(saturate(s * 4));                          // how long, how thick: thick early, then only longer
+return -100 * float3(Side * (1 - w), -Low.x * (Low.x > 0 ? 1 - s : 1 - w));                          // from where the corner is in the mesh back towards the root
+"""
+
+ICE = r"""
+float root = smoothstep(0.35, 0.0, Down);                                                            // clear ice: dark in itself, it shines with what it mirrors and what falls through it; white with air only where it clings
+OutRoughness = 0.05 + 0.25 * root; OutThrough = float3(0.11, 0.22, 0.35);
+return lerp(float3(0.03, 0.07, 0.12), float3(0.45, 0.60, 0.74), (0.35 + 0.30 * Luck) * root);
 """
 
 GRID = r"""
@@ -84,6 +99,7 @@ def per_instance(m, name, index, y):
     many = node(m, "PerInstanceCustomData", -900, y, data_index=index, const_default_value=0.0); join(alone, "", many, ""); return many
 
 def make(folder, palette, surface, frost, style, save):
+    """All materials. style: of kit/style.py, which also knows from which frost to which icicles grow."""
     P = unreal.MaterialProperty
     # the machines
     m = fresh(folder, "M_Machine"); m.set_editor_properties(dict(used_with_instanced_static_meshes=True, used_with_nanite=True, tangent_space_normal=False)); vc = vertex_colour(m); uv = node(m, "TextureCoordinate", -1200, -500, coordinate_index=0)
@@ -102,6 +118,13 @@ def make(folder, palette, surface, frost, style, save):
         Heat=(per_instance(m, "Heat", 0, 650), ""), Frost=(per_instance(m, "Frost", 1, 750), ""), Run=(per_instance(m, "Run", 2, 850), ""), Phase=(per_instance(m, "Phase", 3, 950), ""), Tone=(number("Tone", style.tone, 1050), ""), Dirt=(number("Dirt", style.dirt, 1120), ""), Glow=(number("Glow", GLOW, 1190), ""),
         FrostTex=(tile, ""), Cm=(shift, ""), LocalN=(local, ""), WorldN=(normal, ""), Up=(up, ""), Facing=(facing, ""), Depth=(metres, "")), -300, 0, (("OutRoughness", 1), ("OutMetallic", 1), ("OutGlow", 3), ("OutNormal", 3)))
     to(m, c, "", P.MP_BASE_COLOR); to(m, c, "OutNormal", P.MP_NORMAL); to(m, c, "OutRoughness", P.MP_ROUGHNESS); to(m, c, "OutMetallic", P.MP_METALLIC); to(m, c, "OutGlow", P.MP_EMISSIVE_COLOR); mel.recompile_material(m); save(m)
+    # the icicles, a mesh of their own
+    i = fresh(folder, "M_MachineIce"); i.set_editor_properties(dict(used_with_instanced_static_meshes=True, used_with_nanite=True, shading_model=unreal.MaterialShadingModel.MSM_SUBSURFACE)); vc = vertex_colour(i); ends = {"@FROM@": f"{looks.FROM:.4f}", "@TO@": f"{looks.TO:.4f}"}; text = GROW
+    for a, b in ends.items(): text = text.replace(a, b)
+    grow = code(i, "Grow", text, dict(Low=(node(i, "TextureCoordinate", -900, 700, coordinate_index=0), ""), Side=(node(i, "TextureCoordinate", -900, 800, coordinate_index=1), ""), Luck=(vc, "G"), Frost=(per_instance(i, "Frost", 1, 600), "")), -600, 700)
+    turn = node(i, "Transform", -300, 700, transform_source_type=unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE, transform_type=unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD); join(grow, "", turn, ""); to(i, turn, "", P.MP_WORLD_POSITION_OFFSET)
+    c = code(i, "Ice", ICE, dict(Down=(vc, "R"), Luck=(vc, "G")), -300, 0, (("OutRoughness", 1), ("OutThrough", 3)))
+    to(i, c, "", P.MP_BASE_COLOR); to(i, c, "OutRoughness", P.MP_ROUGHNESS); to(i, c, "OutThrough", P.MP_SUBSURFACE_COLOR); to(i, node(i, "Constant", -300, 250, r=.35), "", P.MP_OPACITY); to(i, node(i, "Constant", -300, 330, r=1.0), "", P.MP_SPECULAR); mel.recompile_material(i); save(i)
     # for the test: vertex colours G, B and A as they reach the pixel, as a base colour
     q = fresh(folder, "M_MachineProbe"); q.set_editor_properties(dict(used_with_instanced_static_meshes=True, used_with_nanite=True)); vc = vertex_colour(q)
     c = code(q, "Probe", "return float3(G, B, A);", dict(G=(vc, "G"), B=(vc, "B"), A=(vc, "A")), -300, 0); to(q, c, "", P.MP_BASE_COLOR); mel.recompile_material(q); save(q)

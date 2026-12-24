@@ -109,7 +109,7 @@ class Room:
         """One machine with its moving parts, each a mesh of its own. at: its lowest corner, in metres. to_sun: turned half round inside its cells, so the front faces -y, where the sun is; the game turns pieces the same way.
         t: how far its moving parts are through their cycle. running: they move, its belts run at `run` times their full speed, its lamps are lit. quarters: turned by so many quarters, seen from above, in place of to_sun."""
         info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; q = quarters % 4 or (2 if to_sun else 0); shift = (W / 2, D / 2) if info.get("item") else {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}[q]; whole = unreal.Transform(location=cm((at[0] + shift[0], at[1] + shift[1], at[2])), rotation=unreal.Rotator(yaw=90.0 * q))
-        for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]]:
+        for mesh, pivot, part in [(info["body"], (0, 0, 0), None)] + [(m["mesh"], m["pivot"], m) for m in info["moving"]] + (self.ice(name, frost) if not material else []):
             on = running and frost == 0
             if not part: own = unreal.Transform()
             elif part["motion"]["kind"] in ("set", "shift"): own = moved(part, part["motion"]["run"]) if on else unreal.Transform(location=cm(pivot))              # what the game sets stands as modelled while the machine is off
@@ -125,17 +125,19 @@ class Room:
             if m["kind"] == "turn": turning(a, part["axis"], m["per_minute"])
             elif "per_minute" in m: self.moves.add(a, part, whole, q)
 
+    def ice(self, name, frost): return [(self.infos[name]["ice"]["mesh"], (0, 0, 0), None)] if "ice" in self.infos[name] and frost > self.infos[name]["ice"]["from"] else []
+
     def many(self, name, places, data):
-        """The same machine many times over, the way the game draws it: one instanced mesh for the body and one for each moving part. places: lowest corner and quarter turns seen from above. data: heat, frost, run, phase."""
-        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary
-        for mesh, part in [(info["body"], None)] + [(m["mesh"], m) for m in info["moving"]]:
+        """The same machine many times over, the way the game draws it: one instanced mesh for the body, one for each moving part, one for the icicles of those with enough frost. places: lowest corner and quarter turns seen from above. data: heat, frost, run, phase."""
+        info = self.infos[name]; W, D, H = info["cells"]; L = unreal.MathLibrary; everyone = list(zip(places, data)); frozen = [p for p in everyone if self.ice(name, p[1][1])]
+        for mesh, part, those in [(info["body"], None, everyone)] + [(m["mesh"], m, everyone) for m in info["moving"]] + ([(info["ice"]["mesh"], None, frozen)] if frozen else []):
             a = actors.spawn_actor_from_class(unreal.StaticMeshActor, V(0, 0, 0), unreal.Rotator()); a.set_actor_label("many " + mesh); a.static_mesh_component.set_mobility(unreal.ComponentMobility.MOVABLE)
             subs, lib = unreal.get_engine_subsystem(unreal.SubobjectDataSubsystem), unreal.SubobjectDataBlueprintFunctionLibrary; root = subs.k2_gather_subobject_data_for_instance(a)[0]
             handle, why = subs.add_new_subobject(unreal.AddNewSubobjectParams(parent_handle=root, new_class=unreal.InstancedStaticMeshComponent)); c = lib.get_associated_object(lib.get_data(handle))
             if c is None: raise RuntimeError(f"no instanced mesh: {why}")
-            c.set_static_mesh(self.mesh(name, mesh)); c.set_num_custom_data_floats(4); own = moved(part, 0) if part else unreal.Transform(); turned = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}; c.add_instances([L.compose_transforms(own, unreal.Transform(location=cm((at[0] + turned[at[3]][0], at[1] + turned[at[3]][1], at[2])), rotation=unreal.Rotator(yaw=90.0 * at[3]))) for at in places], False)
-            for i, numbers in enumerate(data):
-                for j, q in enumerate(numbers): c.set_custom_data_value(i, j, q, i == len(data) - 1 and j == 3)
+            c.set_static_mesh(self.mesh(name, mesh)); c.set_num_custom_data_floats(4); own = moved(part, 0) if part else unreal.Transform(); turned = {0: (0, 0), 1: (D, 0), 2: (W, D), 3: (0, W)}; c.add_instances([L.compose_transforms(own, unreal.Transform(location=cm((at[0] + turned[at[3]][0], at[1] + turned[at[3]][1], at[2])), rotation=unreal.Rotator(yaw=90.0 * at[3]))) for at, _ in those], False)
+            for i, (_, numbers) in enumerate(those):
+                for j, q in enumerate(numbers): c.set_custom_data_value(i, j, q, i == len(those) - 1 and j == 3)
 
     def stand(self, name, at, look_at):
         """A place to take a picture from: the player's feet are 1.6 m under the eye. Above the floor it gets an unseen block to stand on."""

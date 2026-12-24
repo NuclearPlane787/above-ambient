@@ -13,6 +13,7 @@ import bmesh, bpy
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
+from . import ice
 from .heavy import Heavy
 from .motion import PUT, at_work, pose, setting
 from .shared import Shared, onto
@@ -30,6 +31,7 @@ class Kit(Shared, Heavy):
         self.modern = False                                                  # True in drafts, which play later: motors get cooling ribs
         self.v, self.f, self.mat, self.smooth, self.data, self.group, self.piece, self.uv = [], [], [], [], [], [], [], {}   # data per vertex: heat, frost, tone, soot; piece: which call made a face; uv: metres along a belt
         self.slots, self.ports, self.moving, self.boxes, self.now, self.pieces, self.frame, self.loose, self.backless = [], [], [], [], 0, 0, Matrix(), set(), set()
+        self.ice, self.icicles, self.drip = None, [], 0.0                    # the icicles, an object beside those in self.objects; where they hang; metres of edge that drip. See kit/ice.py
         self.limit, self.floor, self.hidden, self.where = 0, True, set(), {}        # limit: most triangles, if not the usual; floor: False for what hangs on a wall or a rope; where: which line of the machine's file made each piece
 
     # ---- where things go ----
@@ -191,7 +193,7 @@ class Kit(Shared, Heavy):
     def called(self, mat): return f"{mat}@{self.family}" if mat in self.style.families.get(self.family, {}) else mat       # Blender's name for a material: paint is another one in each family
 
     def mesh(self, trim=True, rays=20):
-        """One object, and one more for each moving part. trim: drop the faces nobody can ever see (behind bricks, inside pipes)."""
+        """One object, and one more for each moving part; and self.ice. trim: drop the faces nobody can ever see (behind bricks, inside pipes)."""
         me = bpy.data.meshes.new(self.name); me.from_pydata(self.v, [], self.f)
         for m in self.slots: me.materials.append(bpy.data.materials.get(self.called(m)) or bpy.data.materials.new(self.called(m)))
         me.polygons.foreach_set("material_index", self.mat); me.polygons.foreach_set("use_smooth", self.smooth); g = me.attributes.new("group", "INT", "FACE"); g.data.foreach_set("value", self.group); g = me.attributes.new("piece", "INT", "FACE"); g.data.foreach_set("value", self.piece); me.update()
@@ -207,7 +209,7 @@ class Kit(Shared, Heavy):
             m2 = bpy.data.meshes.new(self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"); piv = Vector(self.moving[n - 1]["pivot"]) if n else Vector((0, 0, 0)); bmesh.ops.translate(bm, verts=bm.verts, vec=-piv); bm.to_mesh(m2); bm.free(); flat = [False] * len(m2.polygons); m2.polygons.foreach_get("use_smooth", flat); m2.set_sharp_from_angle(angle=math.radians(38)); m2.polygons.foreach_set("use_smooth", flat)      # that call makes every face smooth, so what was meant to be flat is set again
             for m in self.slots: m2.materials.append(bpy.data.materials[self.called(m)])
             nm = self.name if not n else f"{self.name}.{self.moving[n - 1]['name']}"; o = bpy.data.objects.new(nm, m2); o.location = piv; bpy.context.scene.collection.objects.link(o); out.append(o)
-        bpy.data.meshes.remove(me); self.objects = out; return out
+        bpy.data.meshes.remove(me); self.objects = out; self.ice = ice.grow(self); return out
 
     def export(self, folder):
         """<name>.glb with one material for everything, and <name>.json with what the game needs.
@@ -230,8 +232,12 @@ class Kit(Shared, Heavy):
             c.materials.clear(); c.materials.append(one); o.data = c; o.select_set(True)
             if i: o.location.y -= D
             else: c.transform(Matrix.Translation((-ox, -D, 0)))
+        if self.ice:                                                                   # a mesh in the body's space, with a material of its own. V runs the other way in a .glb, and y the other way in Unreal
+            frozen = self.ice.copy(); frozen.data = c = self.ice.data.copy(); c.name = mesh_name(self.name, "ice"); c.transform(Matrix.Translation((-ox, -D, 0))); bpy.context.scene.collection.objects.link(frozen); frozen.select_set(True)
+            for l in range(len(c.loops)): low, side = c.uv_layers["low"].data[l], c.uv_layers["side"].data[l]; low.uv.y = 1 - low.uv.y; side.uv.y = 1 + side.uv.y
         path = os.path.join(folder, self.name); bpy.ops.export_scene.gltf(filepath=path + ".glb", export_format="GLB", use_selection=True, export_yup=True, export_vertex_color="NAME", export_vertex_color_name="aa", export_all_vertex_colors=False, export_attributes=False)
         for o, me, loc in keep: c = o.data; o.data = me; o.location = loc; bpy.data.meshes.remove(c); me.name = me.name.removeprefix("kept.")
+        if self.ice: bpy.data.meshes.remove(frozen.data)
         at = lambda p: [round(p[0] - ox, 4) if ox else p[0], round(D - p[1], 4), p[2]]; turn = {"-y": "+y", "+y": "-y"}
         ports = [dict(p, at=at(p["at"]), facing=turn.get(p["facing"], p["facing"])) for p in self.ports]
         moving = []
@@ -245,7 +251,8 @@ class Kit(Shared, Heavy):
         for m, o in zip(self.moving, self.objects[1:]): M = Matrix.Translation(m["pivot"]) @ pose(m, .34); q = [M @ v.co for v in o.data.vertices]; b = [(min(c), max(c)) for c in zip(*q)]; moved[m["name"]] = [[round(b[0][0], 4), round(b[0][1], 4)], [round(D - b[1][1], 4), round(D - b[1][0], 4)], [round(b[2][0], 4), round(b[2][1], 4)]]
         boxes = [[[round(a[0] - ox, 3), round(D - b[1], 3), a[2]], [round(b[0] - ox, 3), round(D - a[1], 3), b[2]]] for a, b in self.boxes]
         size = [[round(min(c), 4), round(max(c), 4)] for c in zip(*[o.location + v.co for o in self.objects for v in o.data.vertices])]; size[1] = [round(D - size[1][1], 4), round(D - size[1][0], 4)]; size[0] = [round(c - ox, 4) for c in size[0]]
-        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, **(dict(item=True) if item else {}), body=mesh_name(self.name), size=size, ports=ports, moving=moving, moved=dict(t=.34, boxes=moved), collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
+        frost = dict(ice=dict(mesh=mesh_name(self.name, "ice"), **{"from": ice.FROM, "to": ice.TO}, icicles=len(self.icicles), triangles=len(self.ice.data.polygons))) if self.ice else {}      # a machine without a place for icicles has no such mesh
+        json.dump(dict(id=self.name, cells=list(self.cells), family=self.family, **(dict(item=True) if item else {}), body=mesh_name(self.name), **frost, size=size, ports=ports, moving=moving, moved=dict(t=.34, boxes=moved), collision=boxes, triangles=self.tris(), mesh_triangles={o.data.name: sum(len(q.vertices) - 2 for q in o.data.polygons) for o in self.objects}), open(path + ".json", "w"), indent=1); return path
 
     def tris(self): return sum(len(q.vertices) - 2 for o in self.objects for q in o.data.polygons)
 
