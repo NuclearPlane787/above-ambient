@@ -345,6 +345,7 @@ namespace
 		Out->SetNumberField(TEXT("iron_share"), Night.IronShare);
 		Out->SetNumberField(TEXT("frames"), Night.Frames);
 		Out->SetNumberField(TEXT("slowest"), Night.SlowestSpeed);
+		Out->SetBoolField(TEXT("worked"), Night.bWorked);
 		Out->SetNumberField(TEXT("so_far"), Night.SoFarHours);
 		TArray<TSharedPtr<FJsonValue>> Strips;
 		for (const FAANightStrip& Strip : Night.Strips)
@@ -409,7 +410,9 @@ namespace
 			}
 			Out.Lines.Add(FText::FromString(Line));
 		}
-		return true;
+		// Older saves don't say whether a machine had work. One had where iron or a frame was made, or one was slow.
+		Out.bWorked = Out.IronShare > 0.0 || Out.Frames > 0 || Out.SlowestSpeed < 1.0 || Out.FindSlowest() != nullptr;
+		return !Saved.HasField(TEXT("worked")) || ReadNightFlag(Saved, TEXT("worked"), Out.bWorked);
 	}
 }
 
@@ -760,7 +763,7 @@ bool FAANightBook::Add(const FAANightSample& Sample, double Start, double End)
 		}
 		const double Speed = FMath::IsFinite(Machine.Speed) ? FMath::Clamp(Machine.Speed, 0.0, 1.0) : 0.0;
 		const double Lost = (End - Start) * (1.0 - Speed);
-		Strip.bWorked = true;
+		Strip.bWorked = Tonight.bWorked = true;
 		Strip.Now.Work += End - Start;
 		(Machine.bCold ? Strip.Now.ColdLost : Strip.Now.HotLost) += Lost;
 		(Machine.bCold ? Strip.Now.ColdFelt : Strip.Now.HotFelt) += Lost * (FMath::IsFinite(Machine.FeltCelsius) ? Machine.FeltCelsius : 0.0);

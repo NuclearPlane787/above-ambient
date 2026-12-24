@@ -54,7 +54,6 @@ TArray<AANightPanel::FScore> AANightPanel::ScoresOf(const FAANightResult& Night)
 	const FText Asked = NSLOCTEXT("AboveAmbient", "Night_AskedFor", "asked: {0}");
 	const bool bIronLost = Night.bOver ? Night.IronShare < AANight::IronShare - 1.0e-9 : Night.HasLostIron();
 	const bool bFrames = Night.Frames >= AANight::LeastFrames;
-	const FAANightStrip* Slowest = Night.FindSlowest();
 	const bool bSlow = Night.Strips.ContainsByPredicate([](const FAANightStrip& Strip) { return Strip.bWasSlow; })
 		|| Night.SlowestSpeed < AANight::LeastSpeed - 1.0e-9;
 
@@ -64,7 +63,7 @@ TArray<AANightPanel::FScore> AANightPanel::ScoresOf(const FAANightResult& Night)
 	Scores.Add({ NSLOCTEXT("AboveAmbient", "Night_Frames", "Frames"), FText::AsNumber(Night.Frames),
 		FText::Format(Asked, FText::AsNumber(AANight::LeastFrames)), ColorOf(bFrames, Night.bOver && !bFrames) });
 	Scores.Add({ NSLOCTEXT("AboveAmbient", "Night_Slowest", "Slowest machine"),
-		Slowest == nullptr && Night.SlowestSpeed >= 1.0 ? NSLOCTEXT("AboveAmbient", "Night_NoneWorked", "none") : AANight::PercentText(Night.SlowestSpeed),
+		Night.bWorked ? AANight::PercentText(Night.SlowestSpeed) : NSLOCTEXT("AboveAmbient", "Night_NoneWorked", "none"),
 		FText::Format(Asked, AANight::PercentText(AANight::LeastSpeed)), ColorOf(Night.bOver, bSlow) });
 	return Scores;
 }

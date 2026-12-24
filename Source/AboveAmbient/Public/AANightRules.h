@@ -145,6 +145,7 @@ struct FAANightResult
 	double IronShare = 0.0;      // in which iron was made: of the night, or of what there was of it so far
 	int32 Frames = 0;
 	double SlowestSpeed = 1.0;
+	bool bWorked = false;        // a machine had work to do: the strips that say so are gone after some nights
 	double SoFarHours = 0.0;     // how much of the night has passed
 	bool bLost = false;          // it was said that it can't be passed any more
 	/** In the order the machines came. Only the last few nights keep their strips and gaps. */

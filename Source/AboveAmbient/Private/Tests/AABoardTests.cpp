@@ -13,6 +13,7 @@
 #include "AANightSubsystem.h"
 #include "AAPlayerController.h"
 #include "AATimeOfDaySubsystem.h"
+#include "Dom/JsonObject.h"
 
 /**
  * The notice board and the status panel, drawn with the made-up nights of -AAShowNight by a painter
@@ -354,6 +355,70 @@ namespace AABoardTests
 				}
 			}
 		}
+		return true;
+	}
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAABoardOldNightTest, "AboveAmbient.Night.Board.AnOldNightKeepsItsNumbers", AATests::Flags)
+	bool FAABoardOldNightTest::RunTest(const FString& /*Parameters*/)
+	{
+		// Ten nights, all well but the second, in which nobody has work, and the third, without iron and with a machine at half
+		// its speed. The strips of these three are gone in the end.
+		auto NumbersOf = [](const FAANightResult& Night)
+		{
+			FString All;
+			for (const AANightPanel::FScore& Score : AANightPanel::ScoresOf(Night))
+			{
+				All += FString::Printf(TEXT("%s: %s, "), *Score.Name.ToString(), *Score.Value.ToString());
+			}
+			return All;
+		};
+		FAANightBook Book;
+		TArray<FString> InTheMorning;
+		for (int32 Step = 0; Step < 10 * 480 && InTheMorning.Num() < 10; ++Step)
+		{
+			FAANightSample Sample;
+			Sample.Hours = 17.0 + Step * AANight::SlotHours;
+			const int32 Day = AANight::DayOf(Sample.Hours - 12.0);
+			Sample.bIron = Day != 2 && Day != 3;
+			FAANightMachineSample& Machine = Sample.Machines.AddDefaulted_GetRef();
+			Machine.PieceId = 1;
+			Machine.Name = FText::FromString(TEXT("Bloomery"));
+			Machine.bHasWork = Day != 2;
+			Machine.Speed = Day == 3 ? 0.5 : 1.0;
+			Machine.bCold = true;
+			if (Book.Step(Sample) == FAANightBook::EEvent::Ended)
+			{
+				InTheMorning.Add(NumbersOf(Book.GetNights().Last()));
+			}
+		}
+		if (!TestTrue(TEXT("Ten nights, and the first three without strips"), Book.GetNights().Num() == 10 && Book.GetNights()[2].Strips.Num() == 0 && Book.GetNights()[3].Strips.Num() == 1))
+		{
+			return false;
+		}
+		TestTrue(TEXT("The first morning: all at full speed"), InTheMorning[0].Contains(TEXT("Slowest machine: 100 %")));
+		TestTrue(TEXT("The second: no machine had work"), InTheMorning[1].Contains(TEXT("Slowest machine: none")));
+		TestTrue(TEXT("The third: half speed"), InTheMorning[2].Contains(TEXT("Slowest machine: 50 %")));
+		auto Check = [&](const TCHAR* When, const FAANightBook& Of)
+		{
+			for (int32 Index = 0; Index < InTheMorning.Num() && Index < Of.GetNights().Num(); ++Index)
+			{
+				TestEqual(FString::Printf(TEXT("%s, night %d"), When, Index + 1), NumbersOf(Of.GetNights()[Index]), InTheMorning[Index]);
+			}
+		};
+		Check(TEXT("A week later"), Book);
+		const TSharedRef<FJsonObject> Saved = MakeShared<FJsonObject>();
+		Book.Save(*Saved);
+		FAANightBook Loaded;
+		FString Error;
+		TestTrue(TEXT("It loads"), FAANightBook::Load(*Saved, Loaded, Error));
+		Check(TEXT("Loaded"), Loaded);
+		// A game from before it was written down whether a machine had work: the other numbers tell.
+		for (const TSharedPtr<FJsonValue>& Night : Saved->GetArrayField(TEXT("nights")))
+		{
+			Night->AsObject()->RemoveField(TEXT("worked"));
+		}
+		TestTrue(TEXT("An older one loads"), FAANightBook::Load(*Saved, Loaded, Error));
+		Check(TEXT("From an older game"), Loaded);
 		return true;
 	}
 
