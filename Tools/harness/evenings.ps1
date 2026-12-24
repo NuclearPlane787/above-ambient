@@ -28,7 +28,7 @@ if ($Pictures) {
     # Played up to the hour, then the sim stands still. View: x,y,z,pitch,yaw of the player, in metres and degrees.
     $shots = @(
         @{ Evening = 2; Name = 'evening-2-dusk';          Args = '-AAEveningUntil=17.35 -AAView=-14,2,0,2,32' }                       # from the station, before sunset
-        @{ Evening = 2; Name = 'evening-2-night';         Args = '-AAEveningUntil=23.5 -AAView=-3.6,8.4,0,-3,0' }                     # inside, from the door
+        @{ Evening = 2; Name = 'evening-2-night';         Args = '-AAEveningUntil=23.5 -AAView=3.4,7.2,0,-2,152' }                    # inside, at the burning bloomery
         @{ Evening = 3; Name = 'evening-3-press';         Args = '-AAEveningUntil=1.67 -AAVisor=1 -AAView=0.4,9.3,0,-5,-95' }         # the press at its slowest
         @{ Evening = 3; Name = 'evening-3-press-between'; Args = '-AAEveningPress=1 -AAEveningUntil=22.1 -AAVisor=1 -AAView=0.5,7.2,0,0,100' }   # the press has just stopped
         @{ Evening = 4; Name = 'evening-4-door';          Args = '-AAEveningUntil=5.1 -AAVisor=1 -AAView=2.8,8.2,0,-6,172' }          # ten seconds after the door was opened
