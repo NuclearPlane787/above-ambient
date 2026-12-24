@@ -154,9 +154,25 @@ double AAFrost::Glow(double HearthCelsius)
 	return FMath::Clamp((HearthCelsius - GlowBeginsCelsius) / (GlowFullCelsius - GlowBeginsCelsius), 0.0, 1.0);
 }
 
+double AAFrost::Flame(double Share)
+{
+	return Share > 0.0 ? FMath::Lerp(SmallestFlame, 1.0, FMath::Min(Share, 1.0)) : 0.0;
+}
+
 double AAFrost::StepFire(double Fire, double Target, double SimSeconds)
 {
 	return Fire + FMath::Clamp(Target - Fire, -SimSeconds / SecondsToDieDown, SimSeconds / SecondsToLight);
+}
+
+double AAFrost::FireGlow(double Fire)
+{
+	// It begins where the glow does: so one sees it from the first moment, and it never jumps.
+	return Fire > 0.0 ? FMath::Lerp(GlowShowsFrom, FullFireGlow, FMath::Min(Fire, 1.0)) : 0.0;
+}
+
+double AAFrost::Shine(double Heat)
+{
+	return FMath::Clamp((Heat - GlowShowsFrom) / (1.0 - GlowShowsFrom), 0.0, 1.0);
 }
 
 double AAFrost::StepRun(double Run, double Target, double Seconds)

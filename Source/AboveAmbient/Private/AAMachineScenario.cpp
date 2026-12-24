@@ -18,11 +18,15 @@ namespace
 	/** The ids of the machines in rows, which are no placed pieces: far above those of pieces. */
 	constexpr int32 FirstMachineScenarioPiece = 1000000;
 
-	/** The numbers of a machine in a state that a picture asks for; false for an unknown word. */
+	/** The numbers of a machine in a state that a picture asks for: a word, or its heat number. False for an unknown word. */
 	bool MachineStateNumbers(const FString& State, FAAMachineNumbers& Out)
 	{
 		Out = FAAMachineNumbers();
-		if (State == TEXT("run"))
+		if (State.IsNumeric())
+		{
+			Out.Heat = FMath::Clamp(FCString::Atod(*State), 0.0, 1.0);
+		}
+		else if (State == TEXT("run"))
 		{
 			Out.Heat = 1.0;
 			Out.Run = 1.0;

@@ -155,9 +155,13 @@ namespace AAFrost
 	constexpr double SecondsToThaw = 30.0;
 	constexpr double GlowBeginsCelsius = 450.0;
 	constexpr double GlowFullCelsius = 1200.0;
-	/** A stove has a fire but no hearth whose temperature the sim knows: at full fire it glows like one of this. */
-	constexpr double StoveCelsius = 900.0;
-	/** How long its glow takes to come and to go. */
+	/** The heat number at which one begins to see a glow: M_Machine leaves its coals dark below that. */
+	constexpr double GlowShowsFrom = 0.35;
+	/** The heat number of a machine whose fire burns as high as it can, even if its hearth is still cold or, as in a stove, none that the sim knows. */
+	constexpr double FullFireGlow = 0.8;
+	/** The smallest fire beside a full one: whoever stands before a machine sees that a fire burns in it. */
+	constexpr double SmallestFlame = 0.7;
+	/** How long that glow takes to come and to go. */
 	constexpr double SecondsToLight = 10.0;
 	constexpr double SecondsToDieDown = 20.0;
 	/** How long a machine takes to come up to speed and to run down. */
@@ -170,8 +174,14 @@ namespace AAFrost
 	ABOVEAMBIENT_API double Step(double Frost, double BodyCelsius, double SimSeconds);
 	/** The heat number, 0 to 1, of a hearth. */
 	ABOVEAMBIENT_API double Glow(double HearthCelsius);
-	/** A stove's fire after SimSeconds on its way to Target, both 0 (out) to 1 (full fire). */
+	/** How high a fire stands, 0 (out) to 1, that burns at this share of its most. */
+	ABOVEAMBIENT_API double Flame(double Share);
+	/** Its height after SimSeconds on its way to Target. */
 	ABOVEAMBIENT_API double StepFire(double Fire, double Target, double SimSeconds);
+	/** The heat number of a fire of this height. */
+	ABOVEAMBIENT_API double FireGlow(double Fire);
+	/** How much of its full light a machine with this heat number throws around it, 0 to 1: none while no glow is seen in it. */
+	ABOVEAMBIENT_API double Shine(double Heat);
 	/** The run number after Seconds on its way to Target, both 0 (stands) to 1 (full speed). */
 	ABOVEAMBIENT_API double StepRun(double Run, double Target, double Seconds);
 	/** How long a machine has run when it is new, in seconds: another number for each, so that a row of them is out of step. */

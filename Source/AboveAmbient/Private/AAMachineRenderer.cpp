@@ -517,8 +517,8 @@ bool AAAMachineRenderer::StepMachine(int32 PieceId, const FAAMachineLook& Look, 
 	{
 		return false;
 	}
-	Machine->Fire = AAFrost::StepFire(Machine->Fire, FMath::Clamp(Look.Fire, 0.0, 1.0), SimSeconds);
-	Machine->Numbers.Heat = FMath::Max(AAFrost::Glow(Look.HearthCelsius), Machine->Fire * AAFrost::Glow(AAFrost::StoveCelsius));
+	Machine->Fire = AAFrost::StepFire(Machine->Fire, AAFrost::Flame(Look.Fire), SimSeconds);
+	Machine->Numbers.Heat = FMath::Max(AAFrost::Glow(Look.HearthCelsius), AAFrost::FireGlow(Machine->Fire));
 	Machine->Numbers.Frost = AAFrost::Step(Machine->Numbers.Frost, Look.BodyCelsius, SimSeconds);
 	// A machine that only just turns still turns: its lamps are lit.
 	Machine->RunTarget = Look.Speed > 0.0 ? FMath::Clamp(FMath::GridSnap(Look.Speed, MachineSpeedStep), MachineSpeedStep, 1.0) : 0.0;
@@ -644,7 +644,7 @@ FRay AAAMachineRenderer::FindFireLight(const FMachine& Machine) const
 
 void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 {
-	// Every fire that glows, the nearest first.
+	// Every fire whose glow is seen, the nearest first.
 	struct FFire
 	{
 		double DistanceCm = 0.0;
@@ -656,14 +656,14 @@ void AAAMachineRenderer::UpdateFireLights(const FEye& Eye)
 	for (TPair<int32, FMachine>& Pair : Machines)
 	{
 		FMachine& Machine = Pair.Value;
-		if (Machine.Set->Model->bHasFire && Machine.SentNumbers.Heat > 0.0)
+		if (const double Shine = AAFrost::Shine(Machine.SentNumbers.Heat); Machine.Set->Model->bHasFire && Shine > 0.0)
 		{
 			if (!Machine.FireShines.IsSet())
 			{
 				Machine.FireShines = FindFireLight(Machine);
 			}
 			const FRay& Shines = Machine.FireShines.GetValue();
-			Fires.Add({ Eye.bValid ? FVector::Dist(Shines.Origin, Eye.Location) : 0.0, Pair.Key, Machine.SentNumbers.Heat * FullFireCandela, Shines });
+			Fires.Add({ Eye.bValid ? FVector::Dist(Shines.Origin, Eye.Location) : 0.0, Pair.Key, Shine * FullFireCandela, Shines });
 		}
 	}
 	Fires.Sort([](const FFire& A, const FFire& B) { return A.DistanceCm != B.DistanceCm ? A.DistanceCm < B.DistanceCm : A.PieceId < B.PieceId; });

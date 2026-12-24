@@ -1143,7 +1143,7 @@ bool UAAHeatBridgeSubsystem::GetMachineLook(int32 PieceId, FAAMachineLook& Out) 
 	Out.Speed = WorkOf(*Sim, Index) == EAAWork::Working ? Body.Speed : 0.0;
 	Out.BodyCelsius = Body.BodyTemperature - KelvinOffset;
 	Out.HearthCelsius = Fire.HasHearth() ? Sim->Processes.GetHearthKelvin(Index) - KelvinOffset : 0.0;
-	Out.Fire = Fire.Exists() ? FMath::Clamp(Machine.FireWatts / Fire.MostWatts, 0.0, 1.0) : 0.0;
+	Out.Fire = Fire.Exists() ? FMath::Clamp((Machine.FireWatts + FMath::Max(Machine.RecipeWatts, 0.0)) / Fire.MostWatts, 0.0, 1.0) : 0.0;
 	return true;
 }
 

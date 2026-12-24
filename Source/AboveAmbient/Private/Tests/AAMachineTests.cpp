@@ -772,10 +772,31 @@ bool FAAMachineFrostTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("all at 1,200 C"), AAFrost::Glow(1200.0), 1.0, 1.0e-12);
 	TestEqual(TEXT("no more at 1,500 C"), AAFrost::Glow(1500.0), 1.0);
 
-	TestEqual(TEXT("a stove's fire comes up"), AAFrost::StepFire(0.0, 1.0, AAFrost::SecondsToLight), 1.0, 1.0e-12);
+	TestEqual(TEXT("a fire comes up"), AAFrost::StepFire(0.0, 1.0, AAFrost::SecondsToLight), 1.0, 1.0e-12);
 	TestEqual(TEXT("half way after half the time"), AAFrost::StepFire(0.0, 1.0, AAFrost::SecondsToLight * 0.5), 0.5, 1.0e-12);
 	TestEqual(TEXT("to a small fire and no further"), AAFrost::StepFire(0.0, 0.3, 1000.0), 0.3, 1.0e-12);
 	TestEqual(TEXT("and dies down"), AAFrost::StepFire(1.0, 0.0, AAFrost::SecondsToDieDown * 0.25), 0.75, 1.0e-12);
+
+	// Whoever stands before a machine sees whether a fire burns in it, the smallest too. And its light falls on the ground
+	// only while a glow is seen: the material shows one above 0.3 of its own scale, which the hottest coals reach.
+	TestEqual(TEXT("no fire, no glow"), AAFrost::FireGlow(AAFrost::Flame(0.0)), 0.0);
+	TestEqual(TEXT("a full fire"), AAFrost::FireGlow(AAFrost::Flame(1.0)), AAFrost::FullFireGlow, 1.0e-12);
+	double Before = AAFrost::FireGlow(AAFrost::Flame(0.001));
+	TestTrue(FString::Printf(TEXT("the smallest fire glows clearly (%.2f) and lights the ground"), Before), Before > 0.6 && AAFrost::Shine(Before) > 0.4);
+	for (double Share = 0.05; Share <= 1.0; Share += 0.05)
+	{
+		const double Now = AAFrost::FireGlow(AAFrost::Flame(Share));
+		TestTrue(FString::Printf(TEXT("a fire at %.2f glows more than a smaller one"), Share), Now > Before);
+		Before = Now;
+	}
+	TestTrue(TEXT("it comes and goes without a jump one could see"), AAFrost::FireGlow(0.001) < 0.36 && AAFrost::Shine(AAFrost::FireGlow(0.001)) < 0.001);
+	auto Seen = [](double Heat) { return FMath::Pow(FMath::Max(Heat - 0.30, 0.0), 2.6); };
+	for (double Heat = 0.0; Heat <= 1.0; Heat += 0.01)
+	{
+		TestTrue(FString::Printf(TEXT("no light without a glow at %.2f"), Heat), AAFrost::Shine(Heat) == 0.0 || Seen(Heat) > 0.0);
+	}
+	TestEqual(TEXT("a hearth of 500 C is dark and gives no light"), AAFrost::Shine(AAFrost::Glow(500.0)), 0.0);
+	TestEqual(TEXT("one of 1,200 C gives all of it"), AAFrost::Shine(AAFrost::Glow(1200.0)), 1.0, 1.0e-12);
 
 	TestEqual(TEXT("up to speed"), AAFrost::StepRun(0.0, 1.0, AAFrost::SecondsToRunUp), 1.0, 1.0e-12);
 	TestTrue(TEXT("not before"), AAFrost::StepRun(0.0, 1.0, AAFrost::SecondsToRunUp * 0.9) < 1.0);
@@ -1499,13 +1520,13 @@ bool FAAMachineLookTest::RunTest(const FString& Parameters)
 		Renderer->StepMachine(1, Stove, 0.1);
 		World.Tick(1);
 	}
-	const float FullGlow = static_cast<float>(AAFrost::Glow(AAFrost::StoveCelsius));
-	TestTrue(TEXT("half lit after 5 s"), Renderer->GetDrawnNumbers(1, 0, Drawn) && FMath::Abs(Drawn[0] - 0.5f * FullGlow) < 0.01f);
-	TestEqual(TEXT("its light grows with it"), Renderer->GetFireLight(1), Drawn[0] * AAAMachineRenderer::FullFireCandela, 0.01 * AAAMachineRenderer::FullFireCandela);
+	const float FullGlow = static_cast<float>(AAFrost::FullFireGlow);
+	TestTrue(TEXT("half lit after 5 s"), Renderer->GetDrawnNumbers(1, 0, Drawn) && FMath::Abs(Drawn[0] - static_cast<float>(AAFrost::FireGlow(0.5))) < 0.01f && Drawn[0] < FullGlow);
+	TestEqual(TEXT("its light grows with it"), Renderer->GetFireLight(1), AAFrost::Shine(Drawn[0]) * AAAMachineRenderer::FullFireCandela, 0.01 * AAAMachineRenderer::FullFireCandela);
 	Renderer->StepMachine(1, Stove, 5.0);
 	World.Tick(1);
 	TestTrue(TEXT("full fire after 10 s"), Renderer->GetDrawnNumbers(1, 0, Drawn) && FMath::Abs(Drawn[0] - FullGlow) < 0.005f);
-	TestEqual(TEXT("as its light"), Renderer->GetFireLight(1), Drawn[0] * AAAMachineRenderer::FullFireCandela, 0.01 * AAAMachineRenderer::FullFireCandela);
+	TestEqual(TEXT("as its light"), Renderer->GetFireLight(1), AAFrost::Shine(Drawn[0]) * AAAMachineRenderer::FullFireCandela, 0.01 * AAAMachineRenderer::FullFireCandela);
 	TestEqual(TEXT("a machine without a fire gives none"), Renderer->GetFireLight(2), 0.0);
 
 	// A game that was loaded: everything is where it belongs at once, without a tick.
@@ -1612,7 +1633,8 @@ bool FAAMachineFireLightTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestTrue(FString::Printf(TEXT("no light jumps: at most %.0f %% of its strength for a step of 10 cm"), 100.0 * Largest / Full), Largest < 0.1 * Full);
-	TestTrue(TEXT("the fires at the other end have the lights now"), Renderer->GetFireLight(20) == Full && Renderer->GetFireLight(1) == 0.0);
+	// A light is told of a change once that is half a hundredth of a full fire's.
+	TestTrue(TEXT("the fires at the other end have the lights now"), FMath::Abs(Renderer->GetFireLight(20) - Full) <= 0.005 * AAAMachineRenderer::FullFireCandela && Renderer->GetFireLight(1) == 0.0);
 
 	// A fire goes out, a machine goes away: their lights go too, and the next fires get them.
 	Burning.Heat = 0.0;
@@ -1729,7 +1751,7 @@ bool FAAMachinePlacedTest::RunTest(const FString& Parameters)
 	World.Tick(150);
 	FAAMachineLook Look;
 	TestTrue(TEXT("the stove burns"), Heat->GetMachineLook(Stove, Look) && Look.Fire > 0.5);
-	TestTrue(TEXT("and glows as high as it burns"), Renderer->GetNumbers(Stove, Numbers) && FMath::Abs(Numbers.Heat - Look.Fire * AAFrost::Glow(AAFrost::StoveCelsius)) < 0.02);
+	TestTrue(TEXT("and glows as high as it burns"), Renderer->GetNumbers(Stove, Numbers) && FMath::Abs(Numbers.Heat - AAFrost::FireGlow(AAFrost::Flame(Look.Fire))) < 0.02);
 	TestTrue(TEXT("and gives light"), Renderer->GetFireLight(Stove) > 0.0);
 	TestTrue(TEXT("the crusher works"), Heat->GetMachineLook(Crusher, Look) && Look.Speed > 0.0);
 	TestTrue(TEXT("and turns as fast as it works"), Renderer->GetNumbers(Crusher, Numbers) && FMath::Abs(Numbers.Run - Look.Speed) < 0.03);
@@ -1768,6 +1790,84 @@ bool FAAMachinePlacedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("nothing is drawn while visuals are off"), Renderer->GetMachineCount(), 0);
 	Build->SetVisualsEnabled(true);
 	TestTrue(TEXT("and everything after that"), Renderer->HasMachine(Store) && Renderer->HasMachine(Crusher));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAMachineFireSeenTest, "AboveAmbient.Machines.AFireIsSeenFromOutside", AATests::Flags)
+bool FAAMachineFireSeenTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World;
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+	if (!TestTrue(TEXT("a world with pieces and heat"), Build && Heat && Heat->IsReady()))
+	{
+		return false;
+	}
+	const int32 Store = Build->PlacePiece(FAAPiece(EAAPieceType::Store, FIntVector(20, 20, 0)));
+	const int32 Kiln = Build->PlacePiece(FAAPiece(EAAPieceType::Kiln, FIntVector(24, 20, 0)));
+	const int32 Bloomery = Build->PlacePiece(FAAPiece(EAAPieceType::Bloomery, FIntVector(29, 20, 0)));
+	const AAAMachineRenderer* Renderer = Build->GetMachineRenderer();
+	if (!AAAMachineRenderer::IsAvailable())
+	{
+		AddInfo(TEXT("Content/Machines is not built: the pieces are gray boxes"));
+		return TestTrue(TEXT("no machine renderer without models"), Renderer == nullptr);
+	}
+	Heat->PutGoods(Store, { { TEXT("timber"), 900.0 }, { TEXT("crushed_hematite"), 200.0 }, { TEXT("charcoal"), 200.0 } });
+	Heat->SetRecipes(Kiln, { TEXT("charcoal") });
+	Heat->SetMachineOn(Kiln, false);
+	Heat->SetMachineOn(Bloomery, false);
+	FAAMachineView View;
+	FAAMachineNumbers Numbers;
+	auto Play = [&](double Seconds)
+	{
+		for (int32 Step = 0; Step < FMath::RoundToInt32(Seconds * 10.0); ++Step)
+		{
+			Heat->AdvanceSim(0.1);
+		}
+		World.Tick(3);
+	};
+	// Asks for both, and writes down what it got.
+	auto Look = [&](int32 Id, const TCHAR* What)
+	{
+		TestTrue(TEXT("it is there"), Heat->GetMachineView(Id, View) && Renderer->GetNumbers(Id, Numbers));
+		return FString::Printf(TEXT("%s: work %d, fire %.1f kW, hearth %.0f C, heat number %.2f, light %.2f cd"), What, static_cast<int32>(View.Work), View.FireKilowatts, View.HearthCelsius,
+			Numbers.Heat, Renderer->GetFireLight(Id));
+	};
+	auto IsDark = [&]() { return Numbers.Heat < AAFrost::GlowShowsFrom && Renderer->GetFireLight(View.PieceId) == 0.0; };
+	auto Burns = [&](double Glow) { return Numbers.Heat > Glow && Renderer->GetFireLight(View.PieceId) > 0.0; };
+	Play(1.0);
+	FString Says = Look(Kiln, TEXT("the kiln is off"));
+	TestTrue(Says, IsDark());
+	Says = Look(Bloomery, TEXT("the bloomery is off"));
+	TestTrue(Says, IsDark());
+
+	// From the moment it burns, over a hearth that is still cold.
+	Heat->SetMachineOn(Kiln, true);
+	Heat->SetMachineOn(Bloomery, true);
+	Play(2.0);
+	Says = Look(Kiln, TEXT("the kiln is lit"));
+	TestTrue(Says, View.HearthCelsius < AAFrost::GlowBeginsCelsius && Burns(AAFrost::GlowShowsFrom));
+	Says = Look(Bloomery, TEXT("the bloomery is lit"));
+	TestTrue(Says, View.HearthCelsius < AAFrost::GlowBeginsCelsius && Burns(AAFrost::GlowShowsFrom));
+	Play(9.0);
+	Says = Look(Bloomery, TEXT("the bloomery heats up"));
+	TestTrue(Says, View.Work == EAAWork::HeatingUp && Burns(0.6));
+
+	// Timber on its way to charcoal keeps itself hot: no fuel burns, and the hearth is at 500 C.
+	Play(60.0);
+	Says = Look(Kiln, TEXT("the kiln makes charcoal"));
+	TestTrue(Says, View.Work == EAAWork::Working && View.FireKilowatts < 0.1 && View.HearthCelsius < 600.0 && Burns(0.6));
+
+	// Its fire goes out. As long as light falls on the snow one sees the glow it comes from, and then both are gone.
+	Heat->SetMachineOn(Kiln, false);
+	for (int32 Second = 0; Second < FMath::CeilToInt32(AAFrost::SecondsToDieDown); ++Second)
+	{
+		Play(1.0);
+		Says = Look(Kiln, TEXT("the fire dies down"));
+		TestTrue(Says, IsDark() || Burns(AAFrost::GlowShowsFrom));
+	}
+	Says = Look(Kiln, TEXT("the fire is out"));
+	TestTrue(Says, IsDark());
 	return true;
 }
 
