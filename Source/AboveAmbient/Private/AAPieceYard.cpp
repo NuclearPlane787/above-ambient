@@ -179,6 +179,24 @@ void FAAPieceYard::Apply(UWorld* World)
 			Pieces->RemovePiece(Id);
 		}
 	}
+	FString Text;
+	if (UAABuildSubsystem* Pieces = World ? World->GetSubsystem<UAABuildSubsystem>() : nullptr;
+		Pieces && FParse::Value(FCommandLine::Get(), TEXT("AAPlace="), Text, false))
+	{
+		TArray<FString> Asked;
+		Text.ParseIntoArray(Asked, TEXT("/"));
+		for (const FString& One : Asked)
+		{
+			TArray<FString> Fields;
+			One.ParseIntoArray(Fields, TEXT(","));
+			EAAPieceType Type;
+			if (Fields.Num() != 5 || !AABuild::TypeFromId(Fields[0], Type)
+				|| Pieces->PlacePiece(FAAPiece(Type, FIntVector(FCString::Atoi(*Fields[1]), FCString::Atoi(*Fields[2]), FCString::Atoi(*Fields[3])), static_cast<uint8>(FCString::Atoi(*Fields[4]) & 3))) == 0)
+			{
+				UE_LOG(LogAboveAmbient, Warning, TEXT("AAScenario: -AAPlace: \"%s\" can't be placed (type,x,y,z,turns)"), *One);
+			}
+		}
+	}
 	if (FParse::Value(FCommandLine::Get(), TEXT("AAYard="), Value) && Value != 0)
 	{
 		UE_LOG(LogAboveAmbient, Display, TEXT("AAScenario: the yard has %d pieces"), Build(World));

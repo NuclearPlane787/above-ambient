@@ -19,6 +19,8 @@ class UWorld;
  * `-AAWorkshop=1` puts the workshop up east of the station, with its corner at WorkshopOrigin: a hut of
  * 8 x 12 m with all it takes to make frames of ore, at work. 2: its door stands open; 3: its roof vent too.
  * 4: the stretch of wall across from the door is missing; 5: the whole roof is.
+ *
+ * `-AAPlace=Press,14,0,0,1/Foundation,8,0,0,0` places single pieces: type (its TypeId), x, y, z in cells, quarter turns.
  */
 class FAAPieceYard
 {
