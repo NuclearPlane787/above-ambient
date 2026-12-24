@@ -1,6 +1,6 @@
 # A02 — Machine models for Eras 2 and 3, drafts for Eras 4 to 8: report
 
-Run on 2026-12-24, 06:26 to 11:20 KST, unattended. Branch `spec/A01-machine-models`, in
+Run on 2026-12-24, 06:26 to 11:50 KST, unattended. Branch `spec/A01-machine-models`, in
 `C:\Dev\AboveAmbient-wt\c`. Blender 5.2.3 LTS, Unreal 5.9, one RTX 4090.
 
 ![All machines of Eras 1 to 3](A02/all-day.jpg)
@@ -17,8 +17,8 @@ of Era 1, left over from A01, are made too.**
 | Check | Result |
 |---|---|
 | `check.py` | All pass: 74 models of Eras 1 to 3 (24 of them pipes in three kinds), 16 pieces of the drafts and 18 small items |
-| Named by a fresh agent | 18 of 18 machines, at every look, at last 94 to 98 % sure; 12 of 12 drafts |
-| "Broken" faults left | At the last look none of weight 3, ten of weight 2, 54 of weight 1, on 18 machines. All but two small ones are repaired (see "Known and left"). **No fresh agent has checked these last repairs one by one**, I did |
+| Named by a fresh agent | 18 of 18 machines at the second look; 24 of 24 at the very last one, 82 to 98 % sure (the other 4 were not finished in time); 12 of 12 drafts |
+| "Broken" faults left | After all repairs seven new agents looked at 24 of the 28 machines of Eras 1 to 3: none of weight 3, 5 of weight 2, 20 of weight 1. One of them, a motor without its frame, came from the kit and is repaired; the rest is under "Known and left" |
 | Outlines, Eras 1 to 3 together | 28 of 28 matched, by two fresh agents one after the other, 86 to 99 % sure, with three names too many in the list |
 | Working line in Unreal | Drill, belt, crusher, separator, belt, blast furnace: 5 joints, 0.00 cm off, all at 0.5 m |
 | Size in Unreal | All 74 models and 18 small items: inside their cells, at most 0.005 cm off Blender's size, with the same triangle counts; parts in mid-movement at most 0.005 cm off. `test_bars` passes: heat, frost and tone within 0.002 |
@@ -31,17 +31,17 @@ of Era 1, left over from A01, are made too.**
 | Machine | Cells (w x d x h) | Triangles | Moving parts | Looks | Taken for, at the last look | Sure | "Broken" at the last look |
 |---|---|---|---|---|---|---|---|
 | drill | 3 x 4 x 6 | 63,448 | 13 | 2 | Ore drilling rig with auger | 94 % | 4 of weight 1 |
-| water_intake | 2 x 3 x 2 | 23,141 | 7 | 2 | motor-driven centrifugal water pump | 97 % | 1 of weight 2, 2 of weight 1 |
-| inline_pump | 1 x 2 x 1 | 14,172 | 5 | 2 | electric centrifugal pump | 97 % | 2 of weight 1 |
-| boiler | 3 x 5 x 3 | 39,633 | 9 | 2 | coal-fired steam boiler | 97 % | 2 of weight 2, 1 of weight 1 |
-| steam_engine | 3 x 5 x 3 | 39,723 | 13 | 2 | steam engine with electric generator | 98 % | 4 of weight 1 |
-| separator | 2 x 3 x 3 | 29,661 | 11 | 2 | Magnetic drum ore separator | 96 % | 1 of weight 2, 3 of weight 1 |
-| foundry | 4 x 4 x 3 | 39,958 | 15 | 2 | Foundry with turning mould table | 95 % | 1 of weight 2, 4 of weight 1 |
-| lathe | 2 x 4 x 2 | 39,889 | 13 | 2 | engine lathe with bar feeder | 98 % | 2 of weight 1 |
-| hot_belt | 9 pieces | 1,826 to 6,994 | 52 | 2 | steel slat conveyor set | 95 % | 3 of weight 1 |
-| pipes | 24 pieces | 696 to 3,218 | 3 | 2 | set of pipe pieces | 97 % | 1 of weight 2, 1 of weight 1 |
+| water_intake | 2 x 3 x 2 | 23,141 | 7 | 3 | electric centrifugal pump with valves | 98 % | 1 of weight 2 |
+| inline_pump | 1 x 2 x 1 | 14,172 | 5 | 3 | electric centrifugal pump | 97 % | 1 of weight 1 |
+| boiler | 3 x 5 x 3 | 39,633 | 9 | 3 | coal-fired steam boiler with stoker | 96 % | none |
+| steam_engine | 3 x 5 x 3 | 39,723 | 13 | 3 | Steam engine driving electric generator | 97 % | 1 of weight 1 |
+| separator | 2 x 3 x 3 | 29,661 | 11 | 3 | magnetic drum separator for ore | 95 % | 2 of weight 1 |
+| foundry | 4 x 4 x 3 | 39,958 | 15 | 3 | foundry casting wheels on mould turntable | 95 % | 1 of weight 1 |
+| lathe | 2 x 4 x 2 | 39,889 | 13 | 3 | engine lathe with bar feeder | 97 % | 1 of weight 2, 1 of weight 1 |
+| hot_belt | 9 pieces | 1,826 to 6,994 | 52 | 3 | Set of powered slat conveyors | 97 % | 1 of weight 1 |
+| pipes | 24 pieces | 696 to 3,218 | 3 | 3 | pipe pieces: bare, insulated, heated | 95 % | none |
 | tanks | 2 pieces | 16,252 to 25,367 | 11 | 2 | liquid storage tanks, two sizes | 96 % | 1 of weight 1 |
-| power_line | 2 pieces | 4,189 to 6,900 | 1 | 2 | power line poles, wall bracket | 97 % | 1 of weight 2, 3 of weight 1 |
+| power_line | 2 pieces | 4,189 to 6,900 | 1 | 3 | wooden power-line poles with wall bracket | 96 % | none |
 | ropeway | 3 pieces | 3,699 to 47,489 | 17 | 2 | aerial ropeway station and tower | 97 % | 2 of weight 1 |
 
 ![Era 2 by day](A02/era2-front.jpg)
@@ -54,11 +54,11 @@ of Era 1, left over from A01, are made too.**
 
 | Machine | Cells (w x d x h) | Triangles | Moving parts | Looks | Taken for, at the last look | Sure | "Broken" at the last look |
 |---|---|---|---|---|---|---|---|
-| blast_furnace | 5 x 8 x 12 | 79,312 | 20 | 2 | Blast furnace with pig-casting machine | 98 % | 1 of weight 2, 4 of weight 1 |
-| coke_ovens | 6 x 4 x 4 | 76,988 | 13 | 2 | battery of five coke ovens | 96 % | 1 of weight 2, 5 of weight 1 |
-| converter | 4 x 5 x 6 | 78,137 | 31 | 2 | Bessemer converter with ingot caster | 97 % | 1 of weight 2, 5 of weight 1 |
-| rolling_mill | 3 x 8 x 3 | 56,807 | 12 | 2 | Rolling mill for steel plate | 96 % | 4 of weight 1 |
-| fans | 3 pieces | 14,729 to 20,689 | 19 | 2 | set of three electric fans | 97 % | 4 of weight 1 |
+| blast_furnace | 5 x 8 x 12 | 79,312 | 20 | 3 | blast furnace with pig casting machine | 97 % | 2 of weight 1 |
+| coke_ovens | 6 x 4 x 4 | 76,988 | 13 | 3 | coke oven battery with pusher | 97 % | 2 of weight 1 |
+| converter | 4 x 5 x 6 | 78,137 | 31 | 3 | tilting steel converter with ingot casting | 93 % | 2 of weight 1 |
+| rolling_mill | 3 x 8 x 3 | 57,220 | 12 | 3 | hot rolling mill with roller tables | 97 % | 1 of weight 2 |
+| fans | 3 pieces | 14,729 to 20,689 | 19 | 3 | Set of three industrial ventilators | 97 % | none |
 
 ![Era 3 by day](A02/era3-front.jpg)
 
@@ -103,7 +103,7 @@ of Era 1, left over from A01, are made too.**
 | blast_furnace | 5 x 8 x 12 | 12.38 m | 79,312 | 15 | gas out +x, air in +x, ore in -y, coke in -y, limestone in -y, iron out +y, slag out -x, power in +z |
 | coke_ovens | 6 x 4 x 4 | 4.95 m | 76,988 | 8 | coke out +y, power in +z, gas out -x, coal in -y |
 | converter | 4 x 5 x 6 | 6.97 m | 78,137 | 6 | pig iron in -y, air in +x, slag out -x, steel out +y, power in +z |
-| rolling_mill | 3 x 8 x 3 | 2.94 m | 56,807 | 2 | slab in -y, plate out +y, power in +z |
+| rolling_mill | 3 x 8 x 3 | 2.94 m | 57,220 | 2 | slab in -y, plate out +y, power in +z |
 | wall_fan | 2 x 1 x 2 | 2.00 m | 14,769 | 1 | power in +z |
 | roof_vent | 2 x 2 x 2 | 2.00 m | 14,729 | 1 | power in +z |
 | blower | 2 x 2 x 2 | 1.91 m | 20,689 | 1 | air out -x, power in +z |
@@ -159,7 +159,19 @@ The second found 18 points, all in single parts, seven of them of weight 2. Repa
 - **Small things:** stones in the kiln's hopper and coke in the ovens are nearer the size they have on chute and
   belt; a thinner board behind the bloomery's plate; screws on the plates of the pipes' covers.
 
-No fresh agent has seen this last round. I compared the pictures before and after.
+I compared the pictures before and after.
+
+**The very last look.** After that seven new agents, each with four machines under neutral file names, looked at
+24 of the 28 machines of Eras 1 to 3 once more. All 24 were named right, 82 to 98 % sure. They found
+5 broken spots of weight 2 and 20 of weight 1, and 6 and 23 spots that look unfinished, none of weight 3.
+
+One was a fault of the kit. The rolling mill's back roller table is a mirror image of its front one. In a mirror
+image the kit turned some single-sided faces inwards, so the motor of that table had no frame: only its core, its
+terminal box and its feet were left. `check.py` said nothing, because the step that drops faces nobody can see had dropped them
+before. Two builders had met the same trap and worked around it in their own files. Now `kit/parts.py` turns such
+faces the right way, and the workarounds are gone. I built everything again after it: 91 of the 93
+files for Unreal are the same to the byte. The rolling mill has 413 triangles more, and the plate belt's left curve
+differs a little. The three pictures that show the mill up close or from behind are new, all others are from before.
 
 ## In Unreal
 
@@ -231,7 +243,7 @@ They show size, outline and ports; details and movements are only as far as the 
 | 5 | heat_pump | 2 x 4 x 2 | 2 x 4 x 2 | 9,981 | 300 kW taken in, 400 kW given off, 100 kW of power. The tubes decide the length, two drums the width |
 | 6 | gas_turbine | 3 x 8 x 3 | **3 x 9 x 3** | 9,884 | 4 MW. A generator for that at 1,500 turns is 2.8 m long, so 9 m and not 8. The stack stands 1 m above the cells |
 | 6 | crystal_puller | 3 x 3 x 5 | 3 x 3 x 5 | 9,957 | 30 kg of silicon make a crystal of 11 cm by 1.5 m a day. The crystal needs a tube of its own length above the furnace |
-| 7 | cleanroom | 4 x 8 x 3 | **8 x 4 x 4** | 9,960 | The long side is the front, since people work there. Four cabinets, two air locks. Blowers and filters lie on top of the room: 4 m |
+| 7 | cleanroom | 4 x 8 x 3 | **8 x 4 x 4** | 9,942 | The long side is the front, since people work there. Four cabinets, two air locks. Blowers and filters lie on top of the room: 4 m |
 | 8 | test_stand | 6 x 16 x 7 | **6 x 16 x 8** | 9,895 | An engine of 50 kN with its tube wants 300 kg of air a second. The exhaust has to leave above the intake: 8 m |
 | 8 | aircraft | 28 x 24 x 8 | **28 x 24 x 9** | 9,840 | 8 t of freight for 1,500 km from ice: 28 t, 90 m2 of wing. If one engine stops the fin must hold the nose: 15 m2, so 9 m |
 
@@ -382,10 +394,23 @@ One of each: Era 1 45 m2, Era 2 139 m2, Era 3 118 m2, Era 4 255 m2, Era 5 32 m2,
 
 **About the checking**
 
-- Two fresh agents looked at each machine, one after the other. The repairs after the second look are the
-  third round. I checked those myself; besides that only the two agents of "One family" saw them.
+- Two fresh agents looked at each machine, one after the other, and after the third round of repairs a third
+  one looked at 24 of the 28 machines of Eras 1 to 3. I checked the motor that was repaired after that myself.
 - Agents that judged could see the names of new files in their `git status`. Some said so. They were told to
   go by the pictures alone, but the names may have helped.
+
+**Found at the very last look (weight 2), not repaired.** Three rounds were used up.
+
+- Belts: at a free end the belt has a sharp upper edge where it should go round its roller. A piece that follows hides it.
+- Lathe: the grip of one lever touches the small handwheel above it.
+- Water intake: the front flange hides most of the arrow plate behind it.
+- Press: the glowing scale in its trough looks like torn paper.
+- Stove: up close its fire is a few flat, sharp pieces.
+- Foundry: a square conduit with sharp corners stands free in front of two of its motors.
+- Plate belt: the inner side of its toothed wheels is a plain disc; the outer side is right.
+- Kiln: its draw door glows red all over, while the straps and bolts on it stay cold.
+- Coke ovens: the coke on the belt is one group of lumps again and again, each time with the same tall one.
+- Power line: the stones round the foot of the pole have few, flat faces.
 
 **Things that stand still or jump**
 
@@ -399,9 +424,9 @@ One of each: Era 1 45 m2, Era 2 139 m2, Era 3 118 m2, Era 4 255 m2, Era 5 32 m2,
 **Things that look less real than the rest**
 
 - Bricks of boiler and coke ovens are about twice as high as real ones. Smaller ones would cost the coke
-  ovens about 5,000 triangles they do not have (left from the last look).
+  ovens about 5,000 triangles they do not have.
 - The ropeway's tubs look nearly empty at night, since that picture shows contents at a third of their
-  height (left from the last look).
+  height.
 - The blast furnace's shell is bare between its hoops, and its big pipes are bright; it is at its limit.
 - Large gears of rolling mill and plate belt are flat discs without spokes.
 - The rolling mill's plate has one thickness on both sides of the rolls.
