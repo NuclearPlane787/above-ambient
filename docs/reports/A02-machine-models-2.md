@@ -23,7 +23,7 @@ of Era 1, left over from A01, are made too.**
 | Working line in Unreal | Drill, belt, crusher, separator, belt, blast furnace: 5 joints, 0.00 cm off, all at 0.5 m |
 | Size in Unreal | All 74 models and 18 small items: inside their cells, at most 0.005 cm off Blender's size, with the same triangle counts; parts in mid-movement at most 0.005 cm off. `test_bars` passes: heat, frost and tone within 0.002 |
 | 200 machines, 1920x1080, RTX 4090 | GPU 3.26 ms from above, 3.85 ms at eye height; whole frame 3.60 and 3.95 ms |
-| Clean checkout, one command | In a fresh clone it built and checked all models and drafts, compiled the code and filled Unreal in 293 s |
+| Clean checkout, one command | In a fresh clone it built and checked all models and drafts, compiled the code and filled Unreal in 308 s |
 | Harness | Build OK, 146 of 146 tests pass. No game code was changed |
 
 ## Era 2
@@ -465,7 +465,7 @@ The branch is the same, so these files of A01 changed too:
     powershell -NoProfile -ExecutionPolicy Bypass -File Art\machines\build.ps1 -Unreal
 
 This builds and checks every machine and every draft, builds the project's code if needed, brings Eras 1 to 3
-into Unreal and lays out the map. In a fresh clone it took 293 s, 41 s of that for the project's own code. It has a time cap of 40 minutes for the models and one
+into Unreal and lays out the map. In a fresh clone it took 308 s, 42 s of that for the project's own code. It has a time cap of 40 minutes for the models and one
 for each step in Unreal; each Blender stops after 10 minutes, and at most three run at once.
 
 - One machine with pictures: `build.ps1 -Names drill -Shots front,near`
