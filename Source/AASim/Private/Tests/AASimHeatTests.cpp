@@ -70,7 +70,7 @@ namespace
 	bool RunEnergyConserved(FAutomationTestBase& Test, float CellSize)
 	{
 		FAAMaterialTable Table;
-		if (!LoadMaterials(Test, Table))
+		if (!LoadFastMaterials(Test, Table))
 		{
 			return false;
 		}
@@ -141,7 +141,7 @@ namespace
 	bool RunStability(FAutomationTestBase& Test, float CellSize)
 	{
 		FAAMaterialTable Table;
-		if (!LoadMaterials(Test, Table))
+		if (!LoadFastMaterials(Test, Table))
 		{
 			return false;
 		}
@@ -206,7 +206,9 @@ bool FAAHeatMaterialsLoadTest::RunTest(const FString& Parameters)
 	}
 	TestFalse(TEXT("Air is not solid"), Table[Air].bIsSolid);
 	TestTrue(TEXT("Steel is solid"), Table[Steel].bIsSolid);
-	TestTrue(TEXT("The file states its scale factors"), Table.ConductivityScale > 0.0 && Table.SpecificHeatScale > 0.0);
+	TestEqual(TEXT("The table was loaded with the time scale of Data/scale.json"), Table.TimeScale, 36.0);
+	TestEqual(TEXT("Conductivities are real: steel 50 W/(m K)"), Table[Steel].Conductivity, 50.0f);
+	TestEqual(TEXT("Specific heats are divided by the time scale: steel 490 / 36 J/(kg K)"), static_cast<double>(Table[Steel].SpecificHeat), 490.0 / 36.0, 1.0e-5);
 
 	// Real ratios survive the scaling: metal >> concrete >> air (tolerance 1e-4 relative).
 	TestEqual(TEXT("steel : air conductivity"), static_cast<double>(Table[Steel].Conductivity) / Table[Air].Conductivity, 50.0 / 0.026, 0.2);
@@ -226,7 +228,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatQueriesTest, "AASim.Heat.Queries", AASim
 bool FAAHeatQueriesTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -300,7 +302,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatSymmetryTest, "AASim.Heat.PointSourceSym
 bool FAAHeatSymmetryTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -367,7 +369,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatRodTest, "AASim.Heat.RodSteadyStateLinea
 bool FAAHeatRodTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -422,7 +424,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatBuoyancyTest, "AASim.Heat.BuoyancyMovesH
 bool FAAHeatBuoyancyTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -484,7 +486,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatAmbientLossTest, "AASim.Heat.AmbientLoss
 bool FAAHeatAmbientLossTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -565,7 +567,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatTripTest, "AASim.Heat.TripHysteresis", A
 bool FAAHeatTripTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -671,7 +673,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatSleepingTest, "AASim.Heat.SleepingMatche
 bool FAAHeatSleepingTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -725,7 +727,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatSleepWakeTest, "AASim.Heat.SleepAndWake"
 bool FAAHeatSleepWakeTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -800,7 +802,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatDeterminismTest, "AASim.Heat.Determinist
 bool FAAHeatDeterminismTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -850,7 +852,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatSubstepTest, "AASim.Heat.Substeps", AASi
 bool FAAHeatSubstepTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -912,7 +914,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatSleepDriftTest, "AASim.Heat.SleepingKeep
 bool FAAHeatSleepDriftTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}
@@ -965,7 +967,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatFastKernelTest, "AASim.Heat.FastKernelsM
 bool FAAHeatFastKernelTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Table;
-	if (!LoadMaterials(*this, Table))
+	if (!LoadFastMaterials(*this, Table))
 	{
 		return false;
 	}

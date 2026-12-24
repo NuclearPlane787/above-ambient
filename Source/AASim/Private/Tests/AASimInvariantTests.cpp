@@ -206,11 +206,11 @@ namespace AASimInvariant
 		FAAMaterialTable Materials;
 		FAAFluidTable FluidTable;
 		FString LoadError;
-		if (!Materials.LoadDefault(LoadError))
+		if (!LoadFastMaterials(Materials, LoadError))
 		{
 			return Fail(TEXT("setup"), FString::Printf(TEXT("Data/materials.json did not load: %s"), *LoadError));
 		}
-		if (!FluidTable.LoadDefault(LoadError) || FluidTable.Num() <= 0)
+		if (!LoadFastFluids(FluidTable, LoadError) || FluidTable.Num() <= 0)
 		{
 			return Fail(TEXT("setup"), FString::Printf(TEXT("Data/fluids.json did not load: %s"), *LoadError));
 		}
@@ -878,7 +878,7 @@ bool FAAInvariantSeed34Test::RunTest(const FString& Parameters)
 {
 	using namespace AASimInvariant;
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}

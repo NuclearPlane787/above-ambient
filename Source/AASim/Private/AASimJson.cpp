@@ -1,5 +1,6 @@
 #include "AASimJson.h"
 
+#include "AASimLimits.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -340,6 +341,60 @@ bool FAAJsonValue::Parse(const FString& Text, FAAJsonValue& OutValue, FString& O
 FString AASim::GetDataDir()
 {
 	return FPaths::Combine(FPaths::ProjectDir(), TEXT("Data"));
+}
+
+bool AASim::TimeScaleIsUsable(double TimeScale)
+{
+	return AALimits::InRange(TimeScale, AALimits::MinTimeScale, AALimits::MaxTimeScale);
+}
+
+bool AASim::ParseTimeScale(const FString& Json, double& OutTimeScale, FString& OutError)
+{
+	FAAJsonValue Root;
+	if (!FAAJsonValue::Parse(Json, Root, OutError))
+	{
+		return false;
+	}
+	double Time = 0.0;
+	if (!Root.IsObject() || !Root.GetNumber(TEXT("time"), Time) || !TimeScaleIsUsable(Time))
+	{
+		OutError = FString::Printf(TEXT("scale: 'time' must be a number from %g to %g"), AALimits::MinTimeScale, AALimits::MaxTimeScale);
+		return false;
+	}
+	OutTimeScale = Time;
+	return true;
+}
+
+bool AASim::LoadTimeScale(double& OutTimeScale, FString& OutError)
+{
+	const FString Path = FPaths::Combine(GetDataDir(), TEXT("scale.json"));
+	FString Text;
+	if (!FFileHelper::LoadFileToString(Text, *Path))
+	{
+		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
+		return false;
+	}
+	if (!ParseTimeScale(Text, OutTimeScale, OutError))
+	{
+		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
+		return false;
+	}
+	return true;
+}
+
+bool AASim::CheckScale(const FAAJsonValue& Root, double TimeScale, const TCHAR* What, FString& OutError)
+{
+	if (!TimeScaleIsUsable(TimeScale))
+	{
+		OutError = FString::Printf(TEXT("%s: the time scale must be from %g to %g"), What, AALimits::MinTimeScale, AALimits::MaxTimeScale);
+		return false;
+	}
+	if (Root.IsObject() && Root.Find(TEXT("scale")) != nullptr)
+	{
+		OutError = FString::Printf(TEXT("%s: a 'scale' block does nothing any more; the one scale is Data/scale.json"), What);
+		return false;
+	}
+	return true;
 }
 
 bool AASim::LoadJsonFile(const FString& Path, FAAJsonValue& OutValue, FString& OutError)

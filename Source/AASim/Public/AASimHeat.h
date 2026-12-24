@@ -6,13 +6,13 @@
 class FArchive;
 class FAASimWorld;
 
-/** One thermal material. The values held here are already game-scaled (see Data/materials.json). */
+/** One thermal material. What stores heat is already divided by the time scale (see AASim::LoadTimeScale); the rest is real. */
 struct FAAMaterial
 {
 	FString Name;
 	float Density = 1.0f;       // kg/m3
-	float SpecificHeat = 1.0f;  // J/(kg K), game-scaled
-	float Conductivity = 0.0f;  // W/(m K), game-scaled
+	float SpecificHeat = 1.0f;  // J/(kg K), divided by the time scale
+	float Conductivity = 0.0f;  // W/(m K), real
 	bool bIsSolid = false;      // solids take no part in buoyancy
 
 	// Phase change (spec 003a, stage G). MeltingPoint 0: the material has none.
@@ -20,8 +20,8 @@ struct FAAMaterial
 	// SpecificHeat; at it, the cell takes in (or gives out) LatentHeatFusion per kilogram without
 	// changing temperature. Conductivity and bIsSolid are the same for both phases in this version.
 	float MeltingPoint = 0.0f;        // kelvin
-	float LatentHeatFusion = 0.0f;    // J/kg, game-scaled by the same factor as specific heat
-	float SolidSpecificHeat = 0.0f;   // J/(kg K), game-scaled; 0 = the same as SpecificHeat
+	float LatentHeatFusion = 0.0f;    // J/kg, divided by the time scale
+	float SolidSpecificHeat = 0.0f;   // J/(kg K), divided by the time scale; 0 = the same as SpecificHeat
 };
 
 /** The list of thermal materials. Index 0 is what new chunks are filled with (air in the data file). */
@@ -30,13 +30,14 @@ class AASIM_API FAAMaterialTable
 public:
 	static constexpr int32 MaxMaterials = 64;
 
-	/** Reads Data/materials.json style text and applies the scale factors it states. */
-	bool LoadFromJsonString(const FString& Json, FString& OutError);
+	/** Reads Data/materials.json style text (real values) and divides specific and latent heats by the time scale. */
+	bool LoadFromJsonString(const FString& Json, FString& OutError, double InTimeScale = 1.0);
+	/** The same from a file, with the time scale of <project>/Data/scale.json. */
 	bool LoadFromFile(const FString& Path, FString& OutError);
 	/** Loads <project>/Data/materials.json. */
 	bool LoadDefault(FString& OutError);
 
-	/** Adds a material whose values are already game-scaled. Returns its index, or -1 if the table is full or the values are unusable. */
+	/** Adds a material whose specific and latent heats are already divided by the time scale. Returns its index, or -1 if the table is full or the values are unusable. */
 	int32 Add(const FAAMaterial& Material);
 
 	/** Index of the material with this name, or -1. */
@@ -45,40 +46,40 @@ public:
 	int32 Num() const { return Materials.Num(); }
 	const FAAMaterial& operator[](int32 Index) const { return Materials[Index]; }
 
-	/** The factors the file asked for (1 if built by hand). Kept so tools can show them. */
-	double ConductivityScale = 1.0;
-	double SpecificHeatScale = 1.0;
+	/** What the heats were divided by when the table was loaded (1 if it was built by hand). */
+	double TimeScale = 1.0;
 
 private:
 	TArray<FAAMaterial> Materials;
 };
 
-/** One kind of wall that can stand on a cell face. Conductivity is already game-scaled (see Data/walls.json). */
+/** One kind of wall that can stand on a cell face (see Data/walls.json). */
 struct FAAWallType
 {
 	FString Name;
 	double Thickness = 0.1;      // m
-	double Conductivity = 1.0;   // W/(m K), game-scaled. 0 is a perfect insulator.
+	double Conductivity = 1.0;   // W/(m K), real. 0 is a perfect insulator.
 };
 
 /** The kinds of wall. Loaded from Data/walls.json. */
 class AASIM_API FAAWallTable
 {
 public:
-	/** Reads Data/walls.json style text and applies the conductivity scale factor it states. */
-	bool LoadFromJsonString(const FString& Json, FString& OutError);
+	/** Reads Data/walls.json style text (real values). */
+	bool LoadFromJsonString(const FString& Json, FString& OutError, double InTimeScale = 1.0);
+	/** The same from a file, with the time scale of <project>/Data/scale.json. */
 	bool LoadFromFile(const FString& Path, FString& OutError);
 	/** Loads <project>/Data/walls.json. */
 	bool LoadDefault(FString& OutError);
 
-	/** Adds a wall type whose conductivity is already game-scaled. Returns its index, or -1 if the table is full (AALimits::MaxWallTypes) or a value is outside AALimits. */
+	/** Adds a wall type. Returns its index, or -1 if the table is full (AALimits::MaxWallTypes) or a value is outside AALimits. */
 	int32 Add(const FAAWallType& Type);
 	int32 Find(const TCHAR* Name) const;
 	int32 Num() const { return Types.Num(); }
 	const FAAWallType& operator[](int32 Index) const { return Types[Index]; }
 
-	/** The factor the file asked for (1 if built by hand). */
-	double ConductivityScale = 1.0;
+	/** The time scale the table was loaded with (1 if it was built by hand). */
+	double TimeScale = 1.0;
 
 private:
 	TArray<FAAWallType> Types;
@@ -189,7 +190,7 @@ struct FAAHeatParams
 	float AmbientTemperature = 263.15f;
 
 	/**
-	 * Heat loss through a cell face on the edge of the simulated region, W/(m2 K), game-scaled.
+	 * Heat loss through a cell face on the edge of the simulated region, W/(m2 K).
 	 * A cell with N such faces relaxes toward ambient with h = N * coefficient / (rho * c * CellSize),
 	 * which is the "dT = -h (T - T_amb) dt" of docs/sim-model.md, written per face so that the
 	 * loss in watts does not depend on the cell size. 0 turns ambient loss off.

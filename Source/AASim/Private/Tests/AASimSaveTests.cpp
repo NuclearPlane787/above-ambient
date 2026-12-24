@@ -33,11 +33,11 @@ namespace
 		FAAMaterialTable Materials;
 		FAAFluidTable Fluids;
 		FString Error;
-		if (!LoadMaterials(Test, Materials))
+		if (!LoadFastMaterials(Test, Materials))
 		{
 			return false;
 		}
-		if (!Fluids.LoadDefault(Error))
+		if (!LoadFastFluids(Fluids, Error))
 		{
 			Test.AddError(Error);
 			return false;
@@ -300,7 +300,7 @@ bool FAASaveRefusesTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Refused first"), World.Load(Bad, Error));
 	TestTrue(TEXT("Then a good save loads"), World.Load(Good, Error));
 	TestEqual(TEXT("...into the saved state"), World.ComputeStateHash(), GoodHash);
-	TestEqual(TEXT("The format version is 9"), FAASimWorld::SaveVersion, 9u);
+	TestEqual(TEXT("The format version is 10"), FAASimWorld::SaveVersion, 10u);
 	return true;
 }
 
@@ -377,7 +377,7 @@ namespace
 		FAAMaterialTable Materials;
 		FAAFluidTable Fluids;
 		FString Error;
-		if (!LoadMaterials(Test, Materials) || !Fluids.LoadDefault(Error))
+		if (!LoadFastMaterials(Test, Materials) || !LoadFastFluids(Fluids, Error))
 		{
 			return false;
 		}

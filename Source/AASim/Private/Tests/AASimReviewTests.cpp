@@ -32,7 +32,7 @@ bool FAAReviewMixedBoxTest::RunTest(const FString& Parameters)
 	FAAMaterialTable Materials;
 	FAAFluidTable Fluids;
 	FString Error;
-	if (!LoadMaterials(*this, Materials) || !Fluids.LoadDefault(Error))
+	if (!LoadFastMaterials(*this, Materials) || !LoadFastFluids(Fluids, Error))
 	{
 		return false;
 	}
@@ -99,7 +99,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAReviewSlowHeatTest, "AASim.Heat.SlowOutsideH
 bool FAAReviewSlowHeatTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -299,7 +299,7 @@ bool FAAReviewLongStepTest::RunTest(const FString& Parameters)
 	FAAMaterialTable Materials;
 	FAAFluidTable Fluids;
 	FString Error;
-	if (!LoadMaterials(*this, Materials) || !Fluids.LoadDefault(Error))
+	if (!LoadFastMaterials(*this, Materials) || !LoadFastFluids(Fluids, Error))
 	{
 		return false;
 	}

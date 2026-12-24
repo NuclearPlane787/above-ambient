@@ -14,11 +14,10 @@
 // Materials
 // ---------------------------------------------------------------------------------------------
 
-bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError)
+bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError, double InTimeScale)
 {
 	Materials.Reset();
-	ConductivityScale = 1.0;
-	SpecificHeatScale = 1.0;
+	TimeScale = 1.0;
 
 	FAAJsonValue Root;
 	if (!FAAJsonValue::Parse(Json, Root, OutError))
@@ -30,14 +29,8 @@ bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError
 		OutError = TEXT("materials: the top level must be an object");
 		return false;
 	}
-	if (const FAAJsonValue* Scale = Root.Find(TEXT("scale")))
+	if (!AASim::CheckScale(Root, InTimeScale, TEXT("materials"), OutError))
 	{
-		Scale->GetNumber(TEXT("conductivity"), ConductivityScale);
-		Scale->GetNumber(TEXT("specificHeat"), SpecificHeatScale);
-	}
-	if (!(ConductivityScale > 0.0) || !(SpecificHeatScale > 0.0))
-	{
-		OutError = TEXT("materials: scale factors must be positive");
 		return false;
 	}
 	const FAAJsonValue* List = Root.Find(TEXT("materials"));
@@ -61,8 +54,8 @@ bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError
 			return false;
 		}
 		Material.Density = static_cast<float>(Density);
-		Material.SpecificHeat = static_cast<float>(SpecificHeat * SpecificHeatScale);
-		Material.Conductivity = static_cast<float>(Conductivity * ConductivityScale);
+		Material.SpecificHeat = static_cast<float>(SpecificHeat / InTimeScale);
+		Material.Conductivity = static_cast<float>(Conductivity);
 		// Optional: a melting point, with the latent heat and the solid's specific heat (both scaled like specific heat).
 		double MeltingPoint = 0.0;
 		double LatentHeatFusion = 0.0;
@@ -72,8 +65,8 @@ bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError
 			Entry.GetNumber(TEXT("latentHeatFusion"), LatentHeatFusion);
 			Entry.GetNumber(TEXT("solidSpecificHeat"), SolidSpecificHeat);
 			Material.MeltingPoint = static_cast<float>(MeltingPoint);
-			Material.LatentHeatFusion = static_cast<float>(LatentHeatFusion * SpecificHeatScale);
-			Material.SolidSpecificHeat = static_cast<float>(SolidSpecificHeat * SpecificHeatScale);
+			Material.LatentHeatFusion = static_cast<float>(LatentHeatFusion / InTimeScale);
+			Material.SolidSpecificHeat = static_cast<float>(SolidSpecificHeat / InTimeScale);
 		}
 		if (Find(*Material.Name) >= 0 || Add(Material) < 0)
 		{
@@ -82,18 +75,24 @@ bool FAAMaterialTable::LoadFromJsonString(const FString& Json, FString& OutError
 			return false;
 		}
 	}
+	TimeScale = InTimeScale;
 	return true;
 }
 
 bool FAAMaterialTable::LoadFromFile(const FString& Path, FString& OutError)
 {
 	FString Text;
+	double Scale = 1.0;
+	if (!AASim::LoadTimeScale(Scale, OutError))
+	{
+		return false;
+	}
 	if (!FFileHelper::LoadFileToString(Text, *Path))
 	{
 		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
 		return false;
 	}
-	if (!LoadFromJsonString(Text, OutError))
+	if (!LoadFromJsonString(Text, OutError, Scale))
 	{
 		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
 		return false;
@@ -141,10 +140,10 @@ int32 FAAMaterialTable::Find(const TCHAR* Name) const
 // Wall types
 // ---------------------------------------------------------------------------------------------
 
-bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError)
+bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError, double InTimeScale)
 {
 	Types.Reset();
-	ConductivityScale = 1.0;
+	TimeScale = 1.0;
 
 	FAAJsonValue Root;
 	if (!FAAJsonValue::Parse(Json, Root, OutError))
@@ -156,13 +155,8 @@ bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError)
 		OutError = TEXT("walls: the top level must be an object");
 		return false;
 	}
-	if (const FAAJsonValue* Scale = Root.Find(TEXT("scale")))
+	if (!AASim::CheckScale(Root, InTimeScale, TEXT("walls"), OutError))
 	{
-		Scale->GetNumber(TEXT("conductivity"), ConductivityScale);
-	}
-	if (!(ConductivityScale > 0.0) || !FMath::IsFinite(ConductivityScale))
-	{
-		OutError = TEXT("walls: the conductivity scale must be positive");
 		return false;
 	}
 	const FAAJsonValue* List = Root.Find(TEXT("walls"));
@@ -181,7 +175,6 @@ bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError)
 			Types.Reset();
 			return false;
 		}
-		Type.Conductivity *= ConductivityScale;
 		if (Find(*Type.Name) >= 0 || Add(Type) < 0)
 		{
 			OutError = FString::Printf(TEXT("walls: '%s' is a duplicate, has unusable values, or the table is full"), *Type.Name);
@@ -189,18 +182,24 @@ bool FAAWallTable::LoadFromJsonString(const FString& Json, FString& OutError)
 			return false;
 		}
 	}
+	TimeScale = InTimeScale;
 	return true;
 }
 
 bool FAAWallTable::LoadFromFile(const FString& Path, FString& OutError)
 {
 	FString Text;
+	double Scale = 1.0;
+	if (!AASim::LoadTimeScale(Scale, OutError))
+	{
+		return false;
+	}
 	if (!FFileHelper::LoadFileToString(Text, *Path))
 	{
 		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
 		return false;
 	}
-	if (!LoadFromJsonString(Text, OutError))
+	if (!LoadFromJsonString(Text, OutError, Scale))
 	{
 		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
 		return false;
@@ -2359,10 +2358,9 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 		Init(FAAMaterialTable(), FAAHeatParams());
 		return false;
 	}
-	double ConductivityScale = Materials.ConductivityScale;
-	double SpecificHeatScale = Materials.SpecificHeatScale;
-	Ar << ConductivityScale << SpecificHeatScale;
-	if (bLoading && (Ar.IsError() || !(ConductivityScale > 0.0) || !FMath::IsFinite(ConductivityScale) || !(SpecificHeatScale > 0.0) || !FMath::IsFinite(SpecificHeatScale)))
+	double TimeScale = Materials.TimeScale;
+	Ar << TimeScale;
+	if (bLoading && (Ar.IsError() || !AASim::TimeScaleIsUsable(TimeScale)))
 	{
 		Init(FAAMaterialTable(), FAAHeatParams());
 		return false;
@@ -2381,8 +2379,7 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 
 	if (bLoading)
 	{
-		Table.ConductivityScale = ConductivityScale;
-		Table.SpecificHeatScale = SpecificHeatScale;
+		Table.TimeScale = TimeScale;
 		if (MaterialCount == 0)
 		{
 			// An uninitialised world was saved. Its settings are held to the same rules as any.
@@ -2408,16 +2405,16 @@ bool FAAHeatWorld::Serialize(FArchive& Ar)
 
 	// Wall types
 	int32 WallTypeCount = WallTypes.Num();
-	double WallScale = WallTypes.ConductivityScale;
+	double WallScale = WallTypes.TimeScale;
 	Ar << WallTypeCount << WallScale;
-	if (bLoading && (Ar.IsError() || WallTypeCount < 0 || WallTypeCount > AALimits::MaxWallTypes || !(WallScale > 0.0) || !FMath::IsFinite(WallScale) ||
+	if (bLoading && (Ar.IsError() || WallTypeCount < 0 || WallTypeCount > AALimits::MaxWallTypes || !AASim::TimeScaleIsUsable(WallScale) ||
 		(WallTypeCount > 0 && NumMaterials == 0)))
 	{
 		Init(FAAMaterialTable(), FAAHeatParams());
 		return false;
 	}
 	FAAWallTable LoadedWalls;
-	LoadedWalls.ConductivityScale = WallScale;
+	LoadedWalls.TimeScale = WallScale;
 	for (int32 Index = 0; Index < WallTypeCount; ++Index)
 	{
 		FAAWallType Type = bLoading ? FAAWallType() : WallTypes[Index];

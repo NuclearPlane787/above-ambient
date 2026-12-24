@@ -79,7 +79,7 @@ bool FAAColdCurveTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
 	FAAMachineThresholds Defaults;
-	if (!LoadMaterials(*this, Materials) || !LoadThresholds(*this, Defaults))
+	if (!LoadFastMaterials(*this, Materials) || !LoadThresholds(*this, Defaults))
 	{
 		return false;
 	}
@@ -222,7 +222,7 @@ bool FAAColdHysteresisTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
 	FAAMachineThresholds T;
-	if (!LoadMaterials(*this, Materials) || !LoadThresholds(*this, T))
+	if (!LoadFastMaterials(*this, Materials) || !LoadThresholds(*this, T))
 	{
 		return false;
 	}
@@ -384,7 +384,7 @@ bool FAAColdNightTest::RunTest(const FString& Parameters)
 	FAAWallTable Walls;
 	FAAMachineThresholds T;
 	FString Error;
-	if (!LoadMaterials(*this, Data) || !LoadThresholds(*this, T) || !Walls.LoadDefault(Error))
+	if (!LoadFastMaterials(*this, Data) || !LoadThresholds(*this, T) || !LoadFastWalls(Walls, Error))
 	{
 		AddError(TEXT("data did not load"));
 		return false;

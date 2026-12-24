@@ -1,11 +1,11 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER belt tiers (spec 003a, stage F). Real game content comes later from Shane. A belt carries load by volume: 'cross_section' is the m3 of load one metre of belt holds and 'speed' is in metres a minute, so a tier's capacity is cross_section x speed in m3 a minute. A bulk lot takes mass / bulk density, a lot of parts takes pieces x volume per piece (items.json), so the same belt moves far more kilograms of a dense material than of a light one. 'max_lot_temperature' is the hottest lot the belt takes: a hotter lot is not taken on and waits. 'heat_ua_per_metre' is how fast a lot on the belt exchanges heat with the cell it is passing, in watts per kelvin for each metre of belt; it is a game value (already scaled), not a real one.",
+  "about": "PLACEHOLDER belt tiers (spec 003a, stage F). Real game content comes later from Shane. A belt carries load by volume: 'cross_section' is the m3 of load one metre of belt holds and 'speed' is in metres a minute, so a tier's capacity is cross_section x speed in m3 a minute. A bulk lot takes mass / bulk density, a lot of parts takes pieces x volume per piece (items.json), so the same belt moves far more kilograms of a dense material than of a light one. 'max_lot_temperature' is the hottest lot the belt takes: a hotter lot is not taken on and waits. 'heat_ua_per_metre' is how fast a lot on the belt exchanges heat with the cell it is passing, in watts per kelvin for each metre of belt (a guess of a real value: conductances are not scaled).",
   "units": {
     "cross_section": "m3 of load per metre of belt",
     "speed": "m/min",
     "max_lot_temperature": "K",
-    "heat_ua_per_metre": "W/K per metre, game-scaled"
+    "heat_ua_per_metre": "W/K per metre"
   },
   "tiers": [
     { "name": "belt",     "cross_section": 0.02, "speed": 60.0, "max_lot_temperature": 353.15, "heat_ua_per_metre": 5.0,

@@ -261,11 +261,11 @@ namespace
 		FAAMaterialTable Materials;
 		FAAFluidTable Fluids;
 		FString Error;
-		if (!LoadMaterials(Test, Materials))
+		if (!LoadFastMaterials(Test, Materials))
 		{
 			return false;
 		}
-		if (!Fluids.LoadDefault(Error))
+		if (!LoadFastFluids(Fluids, Error))
 		{
 			Test.AddError(Error);
 			return false;
@@ -433,7 +433,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileBadHeatInputsTest, "AASim.Hostile.Bad
 bool FAAHostileBadHeatInputsTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -850,7 +850,7 @@ bool FAAHostileEmptyNetworksTest::RunTest(const FString& Parameters)
 	FAAMaterialTable Materials;
 	FAAFluidTable Fluids;
 	FString Error;
-	if (!LoadMaterials(*this, Materials) || !Fluids.LoadDefault(Error))
+	if (!LoadFastMaterials(*this, Materials) || !LoadFastFluids(Fluids, Error))
 	{
 		AddError(TEXT("data files did not load"));
 		return false;
@@ -1720,8 +1720,8 @@ namespace
 		bool Load(FAutomationTestBase& Test)
 		{
 			FString Error;
-			if (!Materials.LoadDefault(Error) || !Walls.LoadDefault(Error) || !Fluids.LoadDefault(Error) || !Components.LoadDefault(Error) ||
-				!Items.LoadDefault(Components, Error) || !Buildings.LoadDefault(Error) || !Recipes.LoadDefault(Components, Items, Buildings, Error) ||
+			if (!LoadFastMaterials(Materials, Error) || !LoadFastWalls(Walls, Error) || !LoadFastFluids(Fluids, Error) || !Components.LoadDefault(Error) ||
+				!LoadFastItems(Items, Components, Error) || !Buildings.LoadDefault(Error) || !LoadFastRecipes(Recipes, Components, Items, Buildings, Error) ||
 				!Tiers.LoadDefault(Error) || !Thresholds.LoadDefault(Error))
 			{
 				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
@@ -2259,7 +2259,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileHugeHeatTest, "AASim.Hostile.HugeHeat
 bool FAAHostileHugeHeatTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -2362,7 +2362,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileZeroKelvinTest, "AASim.Hostile.HeatSt
 bool FAAHostileZeroKelvinTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -2448,7 +2448,7 @@ bool FAAHostileHugeFluidTest::RunTest(const FString& Parameters)
 {
 	FAAFluidTable Fluids;
 	FString Error;
-	if (!Fluids.LoadDefault(Error))
+	if (!LoadFastFluids(Fluids, Error))
 	{
 		AddError(Error);
 		return false;
@@ -2737,7 +2737,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileCopySliceTest, "AASim.Hostile.CopySli
 bool FAAHostileCopySliceTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -2774,7 +2774,7 @@ bool FAAHostileHugeBoxTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("An inside-out box is empty"), HostileBox(MAX_int32, 0, 0, MIN_int32, 1, 1).NumCells(), static_cast<int64>(0));
 
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -2949,7 +2949,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHostileConductionFloorTest, "AASim.Hostile.C
 bool FAAHostileConductionFloorTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}

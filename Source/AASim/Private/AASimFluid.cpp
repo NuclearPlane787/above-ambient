@@ -11,10 +11,10 @@
 // Fluid table
 // ---------------------------------------------------------------------------------------------
 
-bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError, const FAAComponentTable* Components)
+bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError, const FAAComponentTable* Components, double InTimeScale)
 {
 	Fluids.Reset();
-	SpecificHeatScale = 1.0;
+	TimeScale = 1.0;
 
 	// Compositions are written with component names; they are looked up here.
 	FAAComponentTable DefaultComponents;
@@ -32,13 +32,8 @@ bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError, c
 	{
 		return false;
 	}
-	if (const FAAJsonValue* Scale = Root.Find(TEXT("scale")))
+	if (!AASim::CheckScale(Root, InTimeScale, TEXT("fluids"), OutError))
 	{
-		Scale->GetNumber(TEXT("specificHeat"), SpecificHeatScale);
-	}
-	if (!(SpecificHeatScale > 0.0))
-	{
-		OutError = TEXT("fluids: the specific heat scale must be positive");
 		return false;
 	}
 	const FAAJsonValue* List = Root.Find(TEXT("fluids"));
@@ -57,17 +52,17 @@ bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError, c
 			Fluids.Reset();
 			return false;
 		}
-		Fluid.SpecificHeat *= SpecificHeatScale;
+		Fluid.SpecificHeat /= InTimeScale;
 		// Optional: melting and boiling points with their latent heats (scaled like specific heat).
 		if (Entry.GetNumber(TEXT("meltingPoint"), Fluid.MeltingPoint))
 		{
 			Entry.GetNumber(TEXT("latentHeatFusion"), Fluid.LatentHeatFusion);
-			Fluid.LatentHeatFusion *= SpecificHeatScale;
+			Fluid.LatentHeatFusion /= InTimeScale;
 		}
 		if (Entry.GetNumber(TEXT("boilingPoint"), Fluid.BoilingPoint))
 		{
 			Entry.GetNumber(TEXT("latentHeatVaporisation"), Fluid.LatentHeatVaporisation);
-			Fluid.LatentHeatVaporisation *= SpecificHeatScale;
+			Fluid.LatentHeatVaporisation /= InTimeScale;
 		}
 
 		// "composition": { "<component name>": amount, ... }. Fluid always has one (spec 003a).
@@ -96,18 +91,24 @@ bool FAAFluidTable::LoadFromJsonString(const FString& Json, FString& OutError, c
 			return false;
 		}
 	}
+	TimeScale = InTimeScale;
 	return true;
 }
 
 bool FAAFluidTable::LoadFromFile(const FString& Path, FString& OutError, const FAAComponentTable* Components)
 {
 	FString Text;
+	double Scale = 1.0;
+	if (!AASim::LoadTimeScale(Scale, OutError))
+	{
+		return false;
+	}
 	if (!FFileHelper::LoadFileToString(Text, *Path))
 	{
 		OutError = FString::Printf(TEXT("cannot read %s"), *Path);
 		return false;
 	}
-	if (!LoadFromJsonString(Text, OutError, Components))
+	if (!LoadFromJsonString(Text, OutError, Components, Scale))
 	{
 		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
 		return false;
@@ -1902,16 +1903,16 @@ bool FAAFluidSystem::Serialize(FArchive& Ar)
 	};
 
 	int32 FluidCount = Fluids.Num();
-	double Scale = Fluids.SpecificHeatScale;
+	double Scale = Fluids.TimeScale;
 	int32 SavedComponentCount = ComponentCount;
 	Ar << FluidCount << Scale << SavedComponentCount;
-	if (bLoading && (Ar.IsError() || FluidCount < 0 || FluidCount > 4096 || !(Scale > 0.0) || !FMath::IsFinite(Scale) ||
+	if (bLoading && (Ar.IsError() || FluidCount < 0 || FluidCount > 4096 || !AASim::TimeScaleIsUsable(Scale) ||
 		SavedComponentCount < 1 || SavedComponentCount > AALimits::MaxComponents))
 	{
 		return Fail();
 	}
 	FAAFluidTable Table;
-	Table.SpecificHeatScale = Scale;
+	Table.TimeScale = Scale;
 	for (int32 Index = 0; Index < FluidCount; ++Index)
 	{
 		FAAFluid Fluid = bLoading ? FAAFluid() : Fluids[Index];

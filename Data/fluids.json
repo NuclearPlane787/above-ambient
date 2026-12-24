@@ -1,17 +1,13 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER fluids for the fluid networks (spec 002). Real game content comes later from Shane. The numbers under 'fluids' are real-world values (SI units); the loader multiplies every specific heat by the factor under 'scale'.",
-  "scale": {
-    "specificHeat": 0.01,
-    "about": "Must be the same factor as 'specificHeat' in materials.json, so that a cubic metre of coolant holds the right amount of heat next to a cubic metre of steel or air."
-  },
+  "about": "PLACEHOLDER fluids for the fluid networks (spec 002). Real game content comes later from Shane. The numbers under 'fluids' are real-world values (SI units); the loader divides specific and latent heats by the time scale in scale.json, like those of the materials, so that a cubic metre of coolant holds the right amount of heat next to a cubic metre of steel or air.",
   "units": {
     "density": "kg/m3",
-    "specificHeat": "J/(kg K), before scaling",
+    "specificHeat": "J/(kg K), before the time scale",
     "meltingPoint": "K (optional). Below it the fluid freezes in pipes and tanks as heat leaves; a pipe more than half frozen is blocked.",
-    "latentHeatFusion": "J/kg, before scaling: it uses the specificHeat factor",
+    "latentHeatFusion": "J/kg, before the time scale",
     "boilingPoint": "K (optional). In a tank, heat above it boils the fluid off as steam, which is vented.",
-    "latentHeatVaporisation": "J/kg, before scaling: it uses the specificHeat factor",
+    "latentHeatVaporisation": "J/kg, before the time scale",
     "composition": "component names from components.json with amounts in any one unit (they are normalised). Required: fluid always has a composition (spec 003a)."
   },
   "fluids": [

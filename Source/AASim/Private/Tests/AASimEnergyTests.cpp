@@ -66,7 +66,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEnergyStateTest, "AASim.Heat.EnergyIsTheStat
 bool FAAEnergyStateTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -163,7 +163,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEnergyFaceTest, "AASim.Heat.FaceFluxIsTakenA
 bool FAAEnergyFaceTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Data;
-	if (!LoadMaterials(*this, Data))
+	if (!LoadFastMaterials(*this, Data))
 	{
 		return false;
 	}
@@ -240,7 +240,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAEnergyMarginTest, "AASim.Heat.ConductionAtTh
 bool FAAEnergyMarginTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
@@ -405,7 +405,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHeatSaveAloneTest, "AASim.Heat.SaveAloneEnds
 bool FAAHeatSaveAloneTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}

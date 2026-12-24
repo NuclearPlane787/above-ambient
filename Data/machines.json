@@ -4,7 +4,7 @@
   "units": {
     "t_warn": "K", "t_trip": "K", "t_reset": "K", "t_cold": "K", "t_freeze": "K",
     "freeze_reset_margin": "K (a difference)",
-    "idle_watts": "W, game-scaled",
+    "idle_watts": "W",
     "buffer_batches": "batches"
   },
   "defaults": {

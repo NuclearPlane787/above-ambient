@@ -45,4 +45,30 @@ namespace AASim
 
 	/** Loads and parses one JSON file. */
 	AASIM_API bool LoadJsonFile(const FString& Path, FAAJsonValue& OutValue, FString& OutError);
+
+	/**
+	 * The one number that puts heat on the game's clock (spec 004, A1): how many times faster than in
+	 * the real world time runs. It is <project>/Data/scale.json, { "time": 36 }: a day of 24 hours
+	 * passes in 40 real minutes.
+	 *
+	 * Conductivities, walls and watts are real numbers. Whatever stores heat (specific heats, latent
+	 * heats, a wall's stored heat) and the heat of a recipe are divided by this number when they are
+	 * loaded, so everything warms and cools 36 times faster than it really would. No other data file
+	 * has a scale of its own.
+	 *
+	 * The game's clock must agree: minutes a day lasts x this number = 1,440.
+	 * False, with the reason in OutError and OutTimeScale left alone, if the file is missing or the
+	 * number is not one from AALimits::MinTimeScale to MaxTimeScale.
+	 */
+	AASIM_API bool LoadTimeScale(double& OutTimeScale, FString& OutError);
+	/** The same from text like that file's. */
+	AASIM_API bool ParseTimeScale(const FString& Json, double& OutTimeScale, FString& OutError);
+	/** Whether a table may be loaded with this time scale: a number from AALimits::MinTimeScale to MaxTimeScale. */
+	AASIM_API bool TimeScaleIsUsable(double TimeScale);
+	/**
+	 * For the loaders of the tables: false, with OutError set, if the time scale is not usable or the
+	 * text still has a "scale" block of its own, as it did before spec 004. (Reading such a file as if
+	 * the block were not there would give numbers that are off by a hundred.)
+	 */
+	bool CheckScale(const FAAJsonValue& Root, double TimeScale, const TCHAR* What, FString& OutError);
 }

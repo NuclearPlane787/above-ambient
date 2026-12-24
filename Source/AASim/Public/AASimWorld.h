@@ -24,7 +24,7 @@ struct FAAHeatExchanger
 	EAAExchangerKind Kind = EAAExchangerKind::Cells;
 	int32 Segment = -1;   // fluid segment
 	FAACellBox Box;       // Cells only
-	double U = 0.0;       // W/(m2 K), game-scaled
+	double U = 0.0;       // W/(m2 K)
 	double Area = 0.0;    // m2
 
 	// Results
@@ -102,7 +102,7 @@ public:
 	// ---- Save and load ----
 
 	/** Version written by Save. Load refuses anything else. */
-	static constexpr uint32 SaveVersion = 9;
+	static constexpr uint32 SaveVersion = 10;
 
 	/**
 	 * Writes the whole world (heat cells, machines, fluid networks, exchangers, belts and the lots

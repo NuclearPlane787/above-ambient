@@ -16,11 +16,11 @@ namespace
 	bool LoadTables(FAutomationTestBase& Test, FAAMaterialTable& Materials, FAAFluidTable& Fluids)
 	{
 		FString Error;
-		if (!LoadMaterials(Test, Materials))
+		if (!LoadFastMaterials(Test, Materials))
 		{
 			return false;
 		}
-		if (!Fluids.LoadDefault(Error))
+		if (!LoadFastFluids(Fluids, Error))
 		{
 			Test.AddError(FString::Printf(TEXT("Data/fluids.json did not load: %s"), *Error));
 			return false;

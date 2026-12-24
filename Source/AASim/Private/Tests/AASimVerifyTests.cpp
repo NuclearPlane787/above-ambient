@@ -78,7 +78,7 @@ namespace
 	bool LoadBehindInsulatorV(FAutomationTestBase& Test, FAAMaterialTable& Out)
 	{
 		FAAMaterialTable Data;
-		if (!LoadMaterials(Test, Data))
+		if (!LoadFastMaterials(Test, Data))
 		{
 			return false;
 		}
@@ -114,8 +114,8 @@ namespace
 		bool Load(FAutomationTestBase& Test)
 		{
 			FString Error;
-			if (!Materials.LoadDefault(Error) || !Walls.LoadDefault(Error) || !Fluids.LoadDefault(Error) || !Components.LoadDefault(Error) ||
-				!Items.LoadDefault(Components, Error) || !Buildings.LoadDefault(Error) || !Recipes.LoadDefault(Components, Items, Buildings, Error) ||
+			if (!LoadFastMaterials(Materials, Error) || !LoadFastWalls(Walls, Error) || !LoadFastFluids(Fluids, Error) || !Components.LoadDefault(Error) ||
+				!LoadFastItems(Items, Components, Error) || !Buildings.LoadDefault(Error) || !LoadFastRecipes(Recipes, Components, Items, Buildings, Error) ||
 				!Tiers.LoadDefault(Error))
 			{
 				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
@@ -841,7 +841,7 @@ bool FAAVerifySingleCellTest::RunTest(const FString& Parameters)
 	// three neighbours inside and three outside the world.
 	{
 		FAAMaterialTable Data;
-		if (!LoadMaterials(*this, Data))
+		if (!LoadFastMaterials(*this, Data))
 		{
 			return false;
 		}
@@ -890,7 +890,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAVerifyManyChunksTest, "AASim.Verify.Extremes
 bool FAAVerifyManyChunksTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}

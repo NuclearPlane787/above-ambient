@@ -30,8 +30,9 @@ namespace
 		bool Load(FAutomationTestBase& Test)
 		{
 			FString Error;
-			if (!Components.LoadDefault(Error) || !Items.LoadDefault(Components, Error) || !Buildings.LoadDefault(Error) ||
-				!Recipes.LoadDefault(Components, Items, Buildings, Error) || !Tiers.LoadDefault(Error) || !Materials.LoadDefault(Error))
+			// The fast materials, and items and recipes with the same time scale: lots that cool within the tests' runs.
+			if (!Components.LoadDefault(Error) || !LoadFastItems(Items, Components, Error) || !Buildings.LoadDefault(Error) ||
+				!LoadFastRecipes(Recipes, Components, Items, Buildings, Error) || !Tiers.LoadDefault(Error) || !LoadFastMaterials(Test, Materials))
 			{
 				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
 				return false;
@@ -72,11 +73,11 @@ bool FAALotEnergyTest::RunTest(const FString& Parameters)
 	FBeltData D;
 	FAAMaterialTable Materials;
 	FString Error;
-	if (!D.Load(*this) || !Materials.LoadDefault(Error))
+	if (!D.Load(*this) || !LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}
-	TestEqual(TEXT("Item specific heat is scaled by the same factor as materials"), D.Items.SpecificHeatScale, Materials.SpecificHeatScale, 1.0e-12);
+	TestEqual(TEXT("Item specific heat is scaled by the same factor as materials"), D.Items.TimeScale, Materials.TimeScale, 1.0e-12);
 	const int32 Bloom = D.Items.Find(TEXT("iron_bloom"));
 	const int32 Charcoal = D.Items.Find(TEXT("charcoal"));
 	const FAAItem& BloomItem = D.Items[Bloom];
@@ -624,7 +625,7 @@ bool FAAHotChargingTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	const FAAItem& BloomItem = D.Items[Bloom];
-	const double BodyCapacity = 8.0 * 785.0 * 490.0 * D.Items.SpecificHeatScale;  // 8 cells of machine_body, J/K
+	const double BodyCapacity = 8.0 * 785.0 * 490.0 / D.Items.TimeScale;  // 8 cells of machine_body, J/K
 	AddInfo(FString::Printf(TEXT("pressing one bloom: charged at 293 K the press warms by %.3f K (recipe heat %.0f J, lots %.1f J); charged at 1,400 K by %.3f K (lots %.0f J). The bloom carried %.0f J more; the press body holds %.0f J/K"),
 		Cold.PressRise, Cold.RecipeHeat, Cold.LotHeat, Hot.PressRise, Hot.LotHeat, BloomItem.MassPerPiece * BloomItem.SpecificHeat * (1400.0 - 293.15), BodyCapacity));
 	// Not exactly nothing: bars and slag together hold more heat per kelvin than the bloom they were (slag's

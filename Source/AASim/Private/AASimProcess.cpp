@@ -135,22 +135,17 @@ namespace
 // Items
 // ---------------------------------------------------------------------------------------------
 
-bool FAAItemTable::LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, FString& OutError)
+bool FAAItemTable::LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, FString& OutError, double InTimeScale)
 {
 	Items.Reset();
-	SpecificHeatScale = 1.0;
+	TimeScale = 1.0;
 	FAAJsonValue Root;
 	if (!FAAJsonValue::Parse(Json, Root, OutError))
 	{
 		return false;
 	}
-	if (const FAAJsonValue* Scale = Root.IsObject() ? Root.Find(TEXT("scale")) : nullptr)
+	if (!AASim::CheckScale(Root, InTimeScale, TEXT("items"), OutError))
 	{
-		Scale->GetNumber(TEXT("specificHeat"), SpecificHeatScale);
-	}
-	if (!(SpecificHeatScale > 0.0) || !FMath::IsFinite(SpecificHeatScale))
-	{
-		OutError = TEXT("items: the specific heat scale must be positive");
 		return false;
 	}
 	const FAAJsonValue* List = Root.IsObject() ? Root.Find(TEXT("items")) : nullptr;
@@ -164,7 +159,7 @@ bool FAAItemTable::LoadFromJsonString(const FString& Json, const FAAComponentTab
 		FAAItem Item;
 		FString Kind;
 		bool bOk = Entry.GetString(TEXT("name"), Item.Name) && Entry.GetString(TEXT("kind"), Kind) && Entry.GetNumber(TEXT("specific_heat"), Item.SpecificHeat);
-		Item.SpecificHeat *= SpecificHeatScale;
+		Item.SpecificHeat /= InTimeScale;
 		if (bOk && Kind.Equals(TEXT("bulk"), ESearchCase::IgnoreCase))
 		{
 			Item.Kind = EAAItemKind::Bulk;
@@ -191,17 +186,19 @@ bool FAAItemTable::LoadFromJsonString(const FString& Json, const FAAComponentTab
 			return false;
 		}
 	}
+	TimeScale = InTimeScale;
 	return true;
 }
 
 bool FAAItemTable::LoadFromFile(const FString& Path, const FAAComponentTable& Components, FString& OutError)
 {
 	FString Text;
-	if (!LoadText(Path, Text, OutError))
+	double Scale = 1.0;
+	if (!AASim::LoadTimeScale(Scale, OutError) || !LoadText(Path, Text, OutError))
 	{
 		return false;
 	}
-	if (!LoadFromJsonString(Text, Components, OutError))
+	if (!LoadFromJsonString(Text, Components, OutError, Scale))
 	{
 		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
 		return false;
@@ -286,11 +283,11 @@ double FAAItemTable::VolumeOf(const FAALot& Lot) const
 void FAAItemTable::Serialize(FArchive& Ar, int32 NumComponents, bool& bOutOk)
 {
 	int32 Count = Items.Num();
-	Ar << SpecificHeatScale << Count;
+	Ar << TimeScale << Count;
 	if (Ar.IsLoading())
 	{
 		Items.Reset();
-		if (Ar.IsError() || !(SpecificHeatScale > 0.0) || !FMath::IsFinite(SpecificHeatScale) || Count < 0 || Count > AALimits::MaxItems || !AASim::CountFitsInArchive(Ar, Count, 41))
+		if (Ar.IsError() || !AASim::TimeScaleIsUsable(TimeScale) || Count < 0 || Count > AALimits::MaxItems || !AASim::CountFitsInArchive(Ar, Count, 41))
 		{
 			bOutOk = false;
 			return;
@@ -451,30 +448,30 @@ double FAARecipeShare::Of(int32 Component) const
 	return Default;
 }
 
-bool FAARecipeTable::LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError)
+bool FAARecipeTable::LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError, double InTimeScale)
 {
 	Recipes.Reset();
-	HeatScale = 1.0;
+	TimeScale = 1.0;
 	FAAJsonValue Root;
 	if (!FAAJsonValue::Parse(Json, Root, OutError))
 	{
 		return false;
 	}
-	if (const FAAJsonValue* Scale = Root.Find(TEXT("scale")))
+	if (!AASim::CheckScale(Root, InTimeScale, TEXT("recipes"), OutError))
 	{
-		Scale->GetNumber(TEXT("heat"), HeatScale);
+		return false;
 	}
 	double VentReal = 0.0;
 	VentSpecificHeat = 10.0;
 	if (Root.GetNumber(TEXT("vent_specific_heat"), VentReal))
 	{
-		VentSpecificHeat = VentReal * HeatScale;
+		VentSpecificHeat = VentReal / InTimeScale;
 	}
 	const FAAJsonValue* List = Root.Find(TEXT("recipes"));
-	if (!(HeatScale > 0.0) || !FMath::IsFinite(HeatScale) || !AALimits::InRange(VentSpecificHeat, AALimits::MinItemSpecificHeat, AALimits::MaxItemSpecificHeat) ||
+	if (!AALimits::InRange(VentSpecificHeat, AALimits::MinItemSpecificHeat, AALimits::MaxItemSpecificHeat) ||
 		List == nullptr || !List->IsArray() || List->Items.Num() == 0)
 	{
-		OutError = TEXT("recipes: 'recipes' must be a non-empty array and the heat scale positive");
+		OutError = TEXT("recipes: 'recipes' must be a non-empty array and vent_specific_heat within limits");
 		return false;
 	}
 	for (const FAAJsonValue& Entry : List->Items)
@@ -486,7 +483,7 @@ bool FAARecipeTable::LoadFromJsonString(const FString& Json, const FAAComponentT
 			Entry.GetNumber(TEXT("batch_seconds"), Recipe.BatchSeconds);
 		Recipe.Building = Buildings.Find(*BuildingName);
 		Entry.GetNumber(TEXT("heat"), Recipe.HeatJoules);
-		Recipe.HeatJoules *= HeatScale;
+		Recipe.HeatJoules /= InTimeScale;
 		Recipe.TMax = AALimits::MaxTemperature;
 		if (const FAAJsonValue* Window = Entry.Find(TEXT("window")))
 		{
@@ -535,17 +532,19 @@ bool FAARecipeTable::LoadFromJsonString(const FString& Json, const FAAComponentT
 			return false;
 		}
 	}
+	TimeScale = InTimeScale;
 	return true;
 }
 
 bool FAARecipeTable::LoadFromFile(const FString& Path, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError)
 {
 	FString Text;
-	if (!LoadText(Path, Text, OutError))
+	double Scale = 1.0;
+	if (!AASim::LoadTimeScale(Scale, OutError) || !LoadText(Path, Text, OutError))
 	{
 		return false;
 	}
-	if (!LoadFromJsonString(Text, Components, Items, Buildings, OutError))
+	if (!LoadFromJsonString(Text, Components, Items, Buildings, OutError, Scale))
 	{
 		OutError = FString::Printf(TEXT("%s: %s"), *Path, *OutError);
 		return false;
@@ -830,11 +829,11 @@ bool FAARecipeTable::RunBatch(const FAARecipe& Recipe, const FAAItemTable& Items
 void FAARecipeTable::Serialize(FArchive& Ar, int32 NumComponents, int32 NumItems, int32 NumBuildings, bool& bOutOk)
 {
 	int32 Count = Recipes.Num();
-	Ar << HeatScale << VentSpecificHeat << Count;
+	Ar << TimeScale << VentSpecificHeat << Count;
 	if (Ar.IsLoading())
 	{
 		Recipes.Reset();
-		if (Ar.IsError() || !(HeatScale > 0.0) || !FMath::IsFinite(HeatScale) || !AALimits::InRange(VentSpecificHeat, AALimits::MinItemSpecificHeat, AALimits::MaxItemSpecificHeat) ||
+		if (Ar.IsError() || !AASim::TimeScaleIsUsable(TimeScale) || !AALimits::InRange(VentSpecificHeat, AALimits::MinItemSpecificHeat, AALimits::MaxItemSpecificHeat) ||
 			Count < 0 || Count > AALimits::MaxRecipes || !AASim::CountFitsInArchive(Ar, Count, 60))
 		{
 			bOutOk = false;
@@ -902,7 +901,7 @@ bool FAAProcessSystem::Init(const FAAComponentTable& Components, const FAAItemTa
 		}
 	}
 	FAARecipeTable Checked;
-	Checked.HeatScale = InRecipes.HeatScale;
+	Checked.TimeScale = InRecipes.TimeScale;
 	Checked.VentSpecificHeat = InRecipes.VentSpecificHeat;
 	for (int32 Index = 0; Index < InRecipes.Num(); ++Index)
 	{
