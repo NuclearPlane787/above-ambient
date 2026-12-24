@@ -136,6 +136,17 @@ bool FAAHeatWorld::FindWayOut(const FIntVector& Cell, TArray<FIntVector>& OutPat
 	return Rooms.IsValid() && Rooms->FindWayOut(Cell, OutPath);
 }
 
+bool FAAHeatWorld::FindGap(const TArray<FIntVector>& Way, FIntVector& OutCell, EAAAxis& OutAxis) const
+{
+	int32 Axis = 0;
+	if (!Rooms.IsValid() || !Rooms->FindGap(Way, OutCell, Axis))
+	{
+		return false;
+	}
+	OutAxis = static_cast<EAAAxis>(Axis);
+	return true;
+}
+
 int32 FAAHeatWorld::GetBodyMaterial(double HeatMassKg, int64 NumCells)
 {
 	if (!IsInitialized() || !AALimits::InRange(HeatMassKg, AALimits::MinHeatMass, AALimits::MaxHeatMass) || NumCells <= 0)
@@ -216,9 +227,19 @@ bool FAAHeatWorld::FRooms::CoordOk(const FIntVector& Cell)
 	return Cell.X >= -CoordLimit && Cell.X <= CoordLimit && Cell.Y >= -CoordLimit && Cell.Y <= CoordLimit && Cell.Z >= -CoordLimit && Cell.Z <= CoordLimit;
 }
 
-bool FAAHeatWorld::FRooms::BuildBoxOk(const FAACellBox& Box)
+bool FAAHeatWorld::FRooms::CanBuildOn(const FAACellBox& Box) const
 {
-	return !Box.IsEmpty() && CoordOk(Box.Min) && CoordOk(Box.Max) && Box.NumCells() <= MaxCellsPerCall;
+	if (Box.IsEmpty() || !CoordOk(Box.Min) || !CoordOk(Box.Max) || Box.NumCells() > MaxCellsPerCall)
+	{
+		return false;
+	}
+	const FIntVector Span = ToSite(Box.Max - FIntVector(1, 1, 1)) - ToSite(Box.Min) + FIntVector(1, 1, 1);
+	return static_cast<int64>(Span.X) * Span.Y * Span.Z + Sites.Num() - FreeSites.Num() <= MaxSites;
+}
+
+bool FAAHeatWorld::FRooms::CanBuildAround(const FAACellBox& Room) const
+{
+	return CanBuildOn(Room) && CanBuildOn(FAACellBox(Room.Max, Room.Max + FIntVector(1, 1, 1)));
 }
 
 FIntVector FAAHeatWorld::FRooms::CellOf(const FRef& Ref) const
@@ -661,7 +682,7 @@ void FAAHeatWorld::FRooms::TakeWall(int32 Index)
 
 int32 FAAHeatWorld::FRooms::SetWalls(const FAACellBox& Cells, int32 Axis, int32 Type)
 {
-	if (!BuildBoxOk(Cells) || Axis < 0 || Axis > 2 || !WallCoef.IsValidIndex(Type))
+	if (!CanBuildOn(Cells) || Axis < 0 || Axis > 2 || !WallCoef.IsValidIndex(Type))
 	{
 		return 0;
 	}
@@ -773,7 +794,7 @@ int32 FAAHeatWorld::FRooms::HighestWallType() const
 
 int32 FAAHeatWorld::FRooms::AddFoundation(const FAACellBox& Cells)
 {
-	if (!BuildBoxOk(Cells) || SlabMaterial < 0)
+	if (!CanBuildOn(Cells) || SlabMaterial < 0)
 	{
 		return 0;
 	}
@@ -856,7 +877,7 @@ int32 FAAHeatWorld::FRooms::RemoveFoundation(const FAACellBox& Cells)
 
 bool FAAHeatWorld::FRooms::CanPlaceMachine(const FAACellBox& Box, int32 BodyMaterial) const
 {
-	if (!BuildBoxOk(Box) || BodyMaterial < 0 || BodyMaterial >= W.NumMaterials || W.SolidFlags[BodyMaterial] == 0 || W.PhaseFlags[BodyMaterial] != 0)
+	if (!CanBuildOn(Box) || Box.NumCells() > MaxMachineCells || BodyMaterial < 0 || BodyMaterial >= W.NumMaterials || W.SolidFlags[BodyMaterial] == 0 || W.PhaseFlags[BodyMaterial] != 0)
 	{
 		return false;
 	}
@@ -946,7 +967,7 @@ void FAAHeatWorld::FRooms::MachineRemoved(int32 Machine)
 bool FAAHeatWorld::FRooms::OpeningOk(const FAAOpening& Opening) const
 {
 	const int32 Axis = static_cast<int32>(Opening.Axis);
-	if (!BuildBoxOk(Opening.Cells) || Axis < 0 || Axis > 2 || !WallCoef.IsValidIndex(Opening.WallType) ||
+	if (!CanBuildOn(Opening.Cells) || Axis < 0 || Axis > 2 || !WallCoef.IsValidIndex(Opening.WallType) ||
 		Opening.Cells.Max[Axis] - Opening.Cells.Min[Axis] != 1 || Opening.Cells.NumCells() > AALimits::MaxOpeningFaces ||
 		!AALimits::InRange(Opening.Area, AALimits::MinOpeningArea, AALimits::MaxOpeningArea) || !AALimits::InRange(Opening.Height, 0.0, AALimits::MaxOpeningHeight) ||
 		!AALimits::InRange(Opening.Middle, -AALimits::MaxElevation, AALimits::MaxElevation))
@@ -1613,7 +1634,7 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 			const FRef To = Next(Ref, Face);
 			if (Wall >= 0)
 			{
-				if (SideResistance(Ref, Face, To) < Never)
+				if (SideResistance(Ref, Face, To) < Never || (Kind == Air && Walls[Wall].Opening >= 0))
 				{
 					ReachWall(Parts, Wall);
 				}
@@ -1661,11 +1682,18 @@ void FAAHeatWorld::FRooms::Gather(FParts& Parts)
 			{
 				ReachCell(Parts, Sides.High);
 			}
-			// An opening moves the air of the rooms at all of its faces: they belong together.
+			// An opening moves the air of the rooms at all of its faces: they belong together, even if its faces pass no heat.
 			if (Walls[Index].Opening >= 0)
 			{
 				const FAAOpening& Info = Openings[Walls[Index].Opening].Info;
 				ForEachCell(Info.Cells, [&](const FIntVector& Cell) { ReachWall(Parts, WallAt(Cell, static_cast<int32>(Info.Axis))); });
+				for (const FRef& Side : { Sides.Low, Sides.High })
+				{
+					if (Side.Site >= 0 && Sites[Side.Site]->Room[Side.Cell] >= 0)
+					{
+						ReachRoom(Parts, Sites[Side.Site]->Room[Side.Cell]);
+					}
+				}
 			}
 		}
 		else
@@ -2581,6 +2609,126 @@ const FAARoom& FAAHeatWorld::FRooms::GetRoom(int32 Room)
 	return Rec.Info;
 }
 
+/** Whether a wall or a foundation stands between a cell and the one beyond a face of it. */
+bool FAAHeatWorld::FRooms::IsBlocked(const FIntVector& From, int32 Face) const
+{
+	const FIntVector Beyond = From + Toward[Face];
+	return WallAt((Face & 1) ? Beyond : From, Face >> 1) >= 0 || IsFoundation(Beyond);
+}
+
+/** Whether a cell with the sky above it lies under a hole in a roof, or in a yard: from it, on its level, there is no way on under the open sky. */
+bool FAAHeatWorld::FRooms::IsPit(const FIntVector& Cell) const
+{
+	for (int32 Face = 0; Face < 4; ++Face)
+	{
+		FIntVector At = Cell;
+		int32 Step = 0;
+		while (Step < SightCells && !IsBlocked(At, Face) && SeesSky(At + Toward[Face]))
+		{
+			At += Toward[Face];
+			++Step;
+		}
+		if (Step == SightCells)
+		{
+			return false;  // nothing in the way
+		}
+	}
+	TSet<FIntVector> Seen;
+	TArray<FIntVector> Ahead;
+	Seen.Add(Cell);
+	Ahead.Add(Cell);
+	while (Ahead.Num() > 0)
+	{
+		const FIntVector At = Ahead.Pop(EAllowShrinking::No);
+		for (int32 Face = 0; Face < 4; ++Face)
+		{
+			const FIntVector Beyond = At + Toward[Face];
+			if (IsBlocked(At, Face) || !SeesSky(Beyond) || Seen.Contains(Beyond))
+			{
+				continue;
+			}
+			if (Seen.Num() >= MaxPitCells)
+			{
+				return false;
+			}
+			Seen.Add(Beyond);
+			Ahead.Add(Beyond);
+		}
+	}
+	return true;
+}
+
+bool FAAHeatWorld::FRooms::FindGap(const TArray<FIntVector>& Way, FIntVector& OutCell, int32& OutAxis) const
+{
+	int32 Best = 0;        // the step with the most closed faces beside it, in its plane: the last of them
+	int32 Most = 0;
+	bool bUnder = false;   // that step goes under a wall, with nothing below
+	int32 LastDown = 0;    // the last step down before it
+	int32 Leaves = 0;      // the first step from under a roof to the open sky
+	int32 Down = 0;
+	for (int32 Step = 0; Step < Way.Num(); ++Step)
+	{
+		if (!CoordOk(Way[Step]))
+		{
+			return false;
+		}
+		if (Step == 0)
+		{
+			continue;
+		}
+		const FIntVector& From = Way[Step - 1];
+		int32 Face = 0;
+		while (Face < 6 && From + Toward[Face] != Way[Step])
+		{
+			++Face;
+		}
+		if (Face == 6 || IsBlocked(From, Face))
+		{
+			return false;  // no way
+		}
+		int32 Closed = 0;
+		int32 Above = 0;
+		for (int32 Beside = 0; Beside < 6; ++Beside)
+		{
+			if (Beside >> 1 != Face >> 1 && IsBlocked(From + Toward[Beside], Face))
+			{
+				++Closed;
+				Above += Beside == 5 ? 1 : 0;
+			}
+		}
+		if (Closed > 0 && Closed >= Most)
+		{
+			Most = Closed;
+			Best = Step;
+			LastDown = Down;
+			bUnder = false;
+			if (Closed == 1 && Above == 1)
+			{
+				// Only the wall above it: a low hole in a wall, or the way under the feet of a hut without a floor.
+				bUnder = true;
+				for (FIntVector Below = From; bUnder && (Below.Z >> 4) >= LowestSite; --Below.Z)
+				{
+					bUnder = !IsBlocked(Below, 4);
+				}
+			}
+		}
+		Down = Face == 4 ? Step : Down;
+		if (Leaves == 0 && SeesSky(Way[Step]) && !SeesSky(From))
+		{
+			Leaves = Step;
+		}
+	}
+	const int32 Gap = Best > 0 ? (bUnder && LastDown > 0 ? LastDown : Best) : Leaves;
+	if (Gap == 0)
+	{
+		return false;
+	}
+	const FIntVector Moved = Way[Gap] - Way[Gap - 1];
+	OutAxis = Moved.X != 0 ? 0 : (Moved.Y != 0 ? 1 : 2);
+	OutCell = Moved[OutAxis] > 0 ? Way[Gap] : Way[Gap - 1];  // a face belongs to the cell above it on its axis
+	return true;
+}
+
 bool FAAHeatWorld::FRooms::FindWayOut(const FIntVector& Cell, TArray<FIntVector>& OutPath)
 {
 	if (!CoordOk(Cell))
@@ -2593,9 +2741,19 @@ bool FAAHeatWorld::FRooms::FindWayOut(const FIntVector& Cell, TArray<FIntVector>
 	{
 		return false;
 	}
+	const auto ClimbOut = [&]
+	{
+		FIntVector Last = OutPath.Last();
+		for (int32 Level = 0; Level < MaxPitDepth && IsPit(Last); ++Level)
+		{
+			++Last.Z;
+			OutPath.Add(Last);
+		}
+	};
 	if (SeesSky(Cell))
 	{
 		OutPath.Add(Cell);
+		ClimbOut();
 		return true;
 	}
 	// Step by step in all directions at once: the first cell under open sky is one of the nearest.
@@ -2644,6 +2802,7 @@ bool FAAHeatWorld::FRooms::FindWayOut(const FIntVector& Cell, TArray<FIntVector>
 		}
 		OutPath.Add(Cell);
 		Algo::Reverse(OutPath);
+		ClimbOut();
 	}
 	SweepSites();  // those only this search came through
 	return OutPath.Num() > 0;

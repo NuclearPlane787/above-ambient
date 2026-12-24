@@ -862,7 +862,7 @@ bool FAAHeatWorld::FRooms::Serialize(FArchive& Ar)
 		Ar << Wall.Cell << Wall.Axis << Wall.Type;
 		if (bLoading)
 		{
-			if (Ar.IsError() || !CoordOk(Wall.Cell) || Wall.Axis > 2 || !WallCoef.IsValidIndex(Wall.Type) || WallAt(Wall.Cell, Wall.Axis) >= 0)
+			if (Ar.IsError() || !CoordOk(Wall.Cell) || !CanBuildOn(FAACellBox(Wall.Cell, Wall.Cell + FIntVector(1, 1, 1))) || Wall.Axis > 2 || !WallCoef.IsValidIndex(Wall.Type) || WallAt(Wall.Cell, Wall.Axis) >= 0)
 			{
 				return false;
 			}

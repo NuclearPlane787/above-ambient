@@ -1466,7 +1466,7 @@ int32 FAAHeatWorld::SetWallsAround(const FAACellBox& Room, int32 WallType)
 {
 	// The room must leave space for the cells on the far side of its high faces.
 	if (WallType < 0 || WallType >= WallTypes.Num() || Room.IsEmpty() || Room.NumCells() > MAX_int32 ||
-		Room.Max.X == MAX_int32 || Room.Max.Y == MAX_int32 || Room.Max.Z == MAX_int32)
+		Room.Max.X == MAX_int32 || Room.Max.Y == MAX_int32 || Room.Max.Z == MAX_int32 || (Rooms.IsValid() && !Rooms->CanBuildAround(Room)))
 	{
 		return 0;
 	}
