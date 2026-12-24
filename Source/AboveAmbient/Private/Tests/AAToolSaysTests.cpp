@@ -408,8 +408,104 @@ bool FAAWhatItStandsOnTest::RunTest(const FString& Parameters)
 	Rig.LookAt(-3.0, -40.0, 0.0);
 	TestTrue(TEXT("Out of reach: nothing about the ground"), !Rig.Tool->HasCandidate() && Rig.Tool->GetRemark().IsEmpty());
 	Rig.Tool->SelectPiece(EAAPieceType::Foundation);
-	Rig.LookAt(-4.0, -4.0, 0.0);
+	Rig.LookAt(-2.0, 2.0, 0.0);
 	TestTrue(TEXT("Nor for a foundation"), Rig.Tool->HasCandidate() && Rig.Tool->GetRemark().IsEmpty());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFoundationJoinsTest, "AboveAmbient.Tool.AFoundationJoinsOrSaysThatItDoesNot", AATests::Flags)
+bool FAAFoundationJoinsTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(UAAEconomySubsystem::StartingGoods());
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	StockEverything(Rig);
+	Rig.Tool->SelectPiece(EAAPieceType::Foundation);
+	auto Aim = [&Rig](double X, double Y)
+	{
+		const FVector Eye(X - 3.0, Y - 2.0, 2.5);
+		Rig.Tool->UpdateAim(AABuild::GridToWorld(Eye), (FVector(X, Y, 0.0) - Eye).GetSafeNormal());
+		return Rig.Tool->HasCandidate() ? Rig.Tool->GetCandidate().Origin : FIntVector(-999);
+	};
+	auto Says = [&Rig]() { return Rig.Tool->GetRemark().ToString(); };
+	const auto Quiet = FString();
+
+	// One floor. The player's own case: 5 m beside it, a little off its line.
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(0, 0, 0)));
+	TestTrue(TEXT("5 m beside it: joined"), Aim(9.0, 3.5) == FIntVector(4, 0, 0) && Says() == Quiet && Rig.Tool->IsCandidateValid());
+	TestTrue(TEXT("also a step past its corner"), Aim(9.0, 4.8) == FIntVector(4, 0, 0) && Says() == Quiet);
+	TestTrue(TEXT("5.4 m on the other side"), Aim(-5.4, 1.0) == FIntVector(-4, 0, 0) && Says() == Quiet);
+	TestTrue(TEXT("6 m beside it: apart, and it says how far. ") + Says(), Aim(10.0, 2.0) == FIntVector(8, 0, 0) && Says() == TEXT("not joined: 4 m from the next floor") && Rig.Tool->IsCandidateValid());
+	TestTrue(TEXT("Off the corner. ") + Says(), Aim(6.0, 6.0) == FIntVector(4, 4, 0) && Says() == TEXT("joined only at a corner"));
+	TestFalse(TEXT("That is worth a warning"), Rig.Tool->IsRemarkIdle());
+	TestTrue(TEXT("9 m beside it: he sees it, a quiet word. ") + Says(), Aim(13.0, 2.0) == FIntVector(11, 0, 0) && Says() == TEXT("not joined: 7 m from the next floor") && Rig.Tool->IsRemarkIdle());
+	TestTrue(TEXT("Farther away: none"), Aim(14.0, 2.0) == FIntVector(12, 0, 0) && Says() == Quiet);
+
+	// A floor with a corner in it, and one a metre off its lines.
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(4, 0, 0)));
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(0, 4, 0)));
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, FIntVector(5, 12, 0)));
+	TArray<FIntVector> Floors;
+	TSet<FIntPoint> Cells;
+	for (const FAAPiece& Piece : Rig.Build->GetPieces())
+	{
+		if (Piece.Type == EAAPieceType::Foundation)
+		{
+			Floors.Add(Piece.Origin);
+			for (int32 Cell = 0; Cell < 16; ++Cell)
+			{
+				Cells.Add(FIntPoint(Piece.Origin.X + Cell % 4, Piece.Origin.Y + Cell / 4));
+			}
+		}
+	}
+	int32 Said[4] = {};
+	int32 Faults = 0;
+	for (double X = -9.8; X < 18.0; X += 0.37)
+	{
+		for (double Y = -9.8; Y < 24.0; Y += 0.41)
+		{
+			const FIntVector At = Aim(X, Y);
+			if (!Rig.Build->CanPlace(FAAPiece(EAAPieceType::Foundation, At)))
+			{
+				continue;  // on a floor, or in the gap between the two
+			}
+			// Counted cell by cell: how many metres of its edge touch a floor, and else how far the nearest one is.
+			int32 Edge = 0;
+			int32 Apart = 99;
+			for (const FIntPoint& Cell : Cells)
+			{
+				const int32 DX = FMath::Max3(At.X - Cell.X, Cell.X - (At.X + 3), 0);
+				const int32 DY = FMath::Max3(At.Y - Cell.Y, Cell.Y - (At.Y + 3), 0);
+				Edge += DX + DY == 1 ? 1 : 0;
+				Apart = FMath::Min(Apart, FMath::Max(DX, DY) - 1);
+			}
+			const FString Expected = Edge > 0 || Apart >= 8 ? Quiet : Apart == 0 ? TEXT("joined only at a corner") : FString::Printf(TEXT("not joined: %d m from the next floor"), Apart);
+			++Said[Edge > 0 ? 0 : Apart == 0 ? 1 : Apart <= 4 ? 2 : 3];
+			// Whoever aims no more than 1.5 m past a place along an edge gets one along an edge, if he doesn't point into a square at a corner.
+			bool bNear = false;
+			bool bPointsAtOne = false;
+			for (const FIntVector& Floor : Floors)
+			{
+				bPointsAtOne |= FMath::Max3(Floor.X - X, X - Floor.X - 4.0, FMath::Max(Floor.Y - Y, Y - Floor.Y - 4.0)) < 4.0;
+				for (uint8 Side = 0; Side < 4; ++Side)
+				{
+					const FIntVector Place = Floor + AABuild::WallNormal(Side) * 4;
+					const double Away = FVector2D(FMath::Max3(Place.X - X, X - Place.X - 4.0, 0.0), FMath::Max3(Place.Y - Y, Y - Place.Y - 4.0, 0.0)).Size();
+					bNear |= Away < 1.45 && Rig.Build->CanPlace(FAAPiece(EAAPieceType::Foundation, Place));
+				}
+			}
+			const bool bRight = Says() == Expected && (Says() == Quiet || Rig.Tool->IsRemarkIdle() == (Apart > 4)) && (bPointsAtOne || !bNear || Edge > 0) && (Edge > 0 || Apart == 0 || Apart >= 3);
+			Faults += bRight ? 0 : 1;
+			if (Faults <= 5)
+			{
+				TestTrue(FString::Printf(TEXT("Aimed at (%.2f, %.2f): at %d %d, %d m of edge, %d m apart; it says '%s'"), X, Y, At.X, At.Y, Edge, Apart, *Says()), bRight);
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d along an edge, %d at a corner, %d near but apart, %d far away; %d wrong"), Said[0], Said[1], Said[2], Said[3], Faults));
+	TestTrue(TEXT("Enough of each, none wrong"), Said[0] > 500 && Said[1] > 100 && Said[2] > 100 && Said[3] > 100 && Faults == 0);
 	return true;
 }
 

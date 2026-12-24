@@ -28,6 +28,8 @@ namespace AAPlacing
 	constexpr double EdgeSnapReach = 0.5;
 	/** The same for a wall where the edge has none yet. */
 	constexpr double WallSnapReach = 1.5;
+	/** How far past a place where a foundation joins another one the crosshair may be and still mean it. */
+	constexpr double FloorSnapReach = 1.5;
 	/** The surface of a machine's model may lie this far above its cells: a flue, the head of a lift. */
 	constexpr double ModelOverhead = 1.2;
 	/** A hit counts as "on top" if its normal is steeper than this. */
@@ -52,6 +54,13 @@ namespace AAPlacing
 		const double DX = FMath::Max3(Slab.Origin.X - P.X, 0.0, P.X - (Slab.Origin.X + AABuild::FoundationSize));
 		const double DY = FMath::Max3(Slab.Origin.Y - P.Y, 0.0, P.Y - (Slab.Origin.Y + AABuild::FoundationSize));
 		return FMath::Sqrt(DX * DX + DY * DY);
+	}
+
+	/** Metres between two foundations on one level: 0 if they touch along an edge or at a corner, less than 0 if one lies in the other. A great many for anything else. */
+	int32 FloorsApart(const FAAPiece& A, const FAAPiece& B)
+	{
+		return A.Type == EAAPieceType::Foundation && B.Type == EAAPieceType::Foundation && A.Origin.Z == B.Origin.Z
+			? FMath::Max(FMath::Abs(A.Origin.X - B.Origin.X), FMath::Abs(A.Origin.Y - B.Origin.Y)) - AABuild::FoundationSize : MAX_int32;
 	}
 
 	/** The edge of a foundation or roof that one means by a point in the ground plane: inside it the nearest, beside it the one before which it lies. */
@@ -292,6 +301,31 @@ namespace AAPlacing
 				Out.Origin.Y = Next.Origin.Y + F * FMath::FloorToInt32(FromCorner.Y / F);
 			}
 		}
+		// A little past those one still means them: the nearest place along the edge of a foundation, else at a corner.
+		for (const bool bCorners : { false, true })
+		{
+			double Best = Nearest < F ? 0.0 : FloorSnapReach;
+			for (const FAAPiece& Next : Pieces)
+			{
+				if (Next.Type != EAAPieceType::Foundation || Next.Origin.Z != Level)
+				{
+					continue;
+				}
+				for (int32 Around = 0; Around < 9; ++Around)
+				{
+					const FIntVector Step(Around % 3 - 1, Around / 3 - 1, 0);
+					const FAAPiece Place(EAAPieceType::Foundation, Next.Origin + Step * F);
+					const double Distance = DistanceToSlab(Place, P);
+					if (Step.X * Step.X + Step.Y * Step.Y == (bCorners ? 2 : 1) && Distance < Best
+						&& !Pieces.ContainsByPredicate([&Place](const FAAPiece& Piece) { return FloorsApart(Piece, Place) < 0; }))
+					{
+						Best = Distance;
+						Nearest = 0.0;
+						Out.Origin = Place.Origin;
+					}
+				}
+			}
+		}
 		return true;
 	}
 
@@ -441,6 +475,28 @@ namespace AAPlacing
 		return OnFloor == 0 ? NSLOCTEXT("AboveAmbient", "Tool_OnTheSnow", "on the snow")
 			: OnFloor < CellsOf(Cells.Min, Cells.Max) ? NSLOCTEXT("AboveAmbient", "Tool_OverTheEdge", "over the edge of the floor, no wall fits there")
 			: FText::GetEmpty();
+	}
+
+	/**
+	 * How a foundation misses the floor near it. Nothing is said if it has an edge in common with another one, or if two
+	 * would fit between. From where one fits between he sees it, and may well want it so (bOutIdle).
+	 */
+	FText JoinText(const FPieces& Pieces, const FAAPiece& Foundation, bool& bOutIdle)
+	{
+		int32 Apart = MAX_int32;
+		for (const FAAPiece& Next : Pieces)
+		{
+			const int32 Metres = FloorsApart(Next, Foundation);
+			if (Metres == 0 && (FMath::Abs(Next.Origin.X - Foundation.Origin.X) < AABuild::FoundationSize || FMath::Abs(Next.Origin.Y - Foundation.Origin.Y) < AABuild::FoundationSize))
+			{
+				return FText::GetEmpty();
+			}
+			Apart = FMath::Min(Apart, Metres);
+		}
+		bOutIdle = Apart > AABuild::FoundationSize;
+		return Apart >= AABuild::FoundationSize * 2 ? FText::GetEmpty()
+			: Apart > 0 ? FText::Format(NSLOCTEXT("AboveAmbient", "Tool_NotJoined", "not joined: {0} m from the next floor"), Apart)
+			: NSLOCTEXT("AboveAmbient", "Tool_JoinedAtCorner", "joined only at a corner");
 	}
 
 	/** A room that is no more than this many degrees warmer than what lies beside it loses nothing worth a word. */
@@ -959,6 +1015,10 @@ void UAABuildToolComponent::JudgeCandidate(const TMap<int32, FAAGoods>* Promised
 		if (AAPlacing::HasFront(Candidate.Type))
 		{
 			Remark = AAPlacing::GroundText(Build->GetPieces(), Candidate, bRemarkIdle);
+		}
+		else if (Candidate.Type == EAAPieceType::Foundation)
+		{
+			Remark = AAPlacing::JoinText(Build->GetPieces(), Candidate, bRemarkIdle);
 		}
 		BlockedReason = OverlapsPlayer(Candidate) ? NSLOCTEXT("AboveAmbient", "Tool_StandingThere", "You are standing there").ToString() : Payment.Why.ToString();
 	}

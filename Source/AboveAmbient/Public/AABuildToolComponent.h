@@ -116,7 +116,7 @@ public:
 	 * piece that would be removed: "Opens the room (45 °C) to the outside". Empty if there is nothing.
 	 */
 	const FText& GetRemark() const { return Remark; }
-	/** True if nothing follows from what the remark says: a machine on the snow works as one on a floor does. */
+	/** True if the remark is a mere fact, no warning: a machine on the snow works as one on a floor does. */
 	bool IsRemarkIdle() const { return bRemarkIdle; }
 
 	/** Id of the piece the remover points at, or 0. */
@@ -139,7 +139,8 @@ public:
 	/**
 	 * Snapping: where a piece of this type goes when the crosshair hits a surface at HitPointCm with the
 	 * given normal. Everything lands on the 1 m grid. Returns false if no placement makes sense.
-	 *  - A foundation is centred on the crosshair; near another one it goes on in its rows.
+	 *  - A foundation is centred on the crosshair; near another one it goes on in its rows, and so it does up to
+	 *    1.5 m past the place where it joins.
 	 *  - A wall aimed at a foundation takes its nearest edge and faces outwards, and so it does up to 1.5 m before
 	 *    an edge without a wall; aimed at a wall it takes that one's place; elsewhere it lies on the nearest grid
 	 *    line across the direction given by Rotation.
