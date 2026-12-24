@@ -1,10 +1,11 @@
-# Builds Shane's map F, "Three summits" (8 x 8 km), in Unreal: Content/Maps/World.umap and Content/Maps/World/. One command, no window.
+# Builds map F, "Three summits" (8 x 8 km), in Unreal: Content/Maps/World.umap and Content/Maps/World/. One command, no window.
 #   build-world.ps1             gets the map's data if it isn't there, compiles the project if nobody has, builds the map
 #   build-world.ps1 -Force      replaces an existing World.umap
 #   build-world.ps1 -Data DIR   takes the data from another folder: the one with world.json, height.png, layers and formations
 # The data is the folder world/export of github.com/NuclearPlane787/above-ambient-mockup, cloned into Saved/world/ (git ignores Saved).
 # Nothing that this script makes is committed. check-world.ps1 checks the result, measure-world.ps1 measures and photographs it.
-# Time cap: -TimeoutSec for all of it, 45 minutes at most. Logs and results: Tools/world/out/. Exit code 0 only if the map was saved without a problem.
+# Time cap: -TimeoutSec for all of it, 45 minutes at most. Logs and results: Tools/world/out/. Exit code 0 only if the map was saved without a problem
+# and the game could show it.
 # AA_WORLD_HARNESS names another harness folder than Tools/harness, to share that one's limit of Unreal runs at a time.
 param(
     [switch]$Force,
@@ -82,6 +83,12 @@ if (-not (Test-Path $result))  { Stop-AAHarness "no result; exit code $($run.Exi
 $problems = @((Get-Content -Raw $result | ConvertFrom-Json).problems)
 if ($problems.Count)           { $problems | ForEach-Object { Write-Host "  - $_" }; Stop-AAHarness "$($problems.Count) problem(s)" }
 if (-not (Test-Path $map))     { Stop-AAHarness "the map was not written (log: $out\build-ue.log)" }
+
+# ---- 4. a first look ----
+# The game compiles the landscape's shaders when it first draws it, and shows a grey grid until then. So one run of the game now: it
+# leaves the shaders in the PC's cache and a picture from the field station in Tools/world/out/pictures, which shows that the map works.
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'measure-world.ps1') -Only first -Data $export -TimeoutSec ([math]::Max(60, (Get-SecondsLeft)))
+if ($LASTEXITCODE -ne 0) { Stop-AAHarness 'the map was built, but the game could not show it' }
 
 $parts = @(Get-ChildItem (Join-Path $AARepoRoot 'Content\Maps\World') -Recurse -File)
 Write-Host ('World.umap {0:N0} MB, {1} other files {2:N0} MB' -f ((Get-Item $map).Length / 1MB), $parts.Count, (($parts | Measure-Object Length -Sum).Sum / 1MB))

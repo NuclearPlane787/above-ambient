@@ -1,0 +1,18 @@
+{
+  "pictures": [
+    { "name": "1-station",        "x": -2740, "y": 2280,  "look": [-2998, 2360, 196], "what": "Field station: The Anvil at the edge of Station Tarn, under the west wall of Frost Hollow" },
+    { "name": "2-frost-hollow",   "x": -3170, "y": 1540,  "look": [-3215, 1470, 176], "hour": 16.5, "what": "The Quarters by the West valley flat, an hour before sunset; The Beak on the rim" },
+    { "name": "3-the-gate",       "x": -1720, "y": 640,   "look": [-1690, 380, 170],  "what": "The way out of the start valley: the Valley water, Cinder Head and the sea" },
+    { "name": "4-saltgrass",      "x": -2300, "y": -250,  "look": [-1004, -116, 175], "hour": 15, "what": "From the Chemical works: The Thorn, The Sail before The Knuckles, and Windpan" },
+    { "name": "5-the-larches",    "x": 1420,  "y": 420,   "look": [956, 1208, 220],   "what": "From the Larch works: The Oldest, The Whale, and The Giant Steps on The White Mountain" },
+    { "name": "6-white-mountain", "x": 520,   "y": 1440,  "look": [552, 1535, 210],   "what": "The Blue Door, where the ice of The Step ends and the Ice Beck comes out" },
+    { "name": "7-windpan",        "x": 2030,  "y": -1330, "look": [2079, -1366, 572], "what": "The Lantern on the edge of The Cut" },
+    { "name": "8-long-strand",    "x": 1330,  "y": -3230, "look": [1224, -3616, 60],  "what": "The Gateposts from the beach" }
+  ],
+  "frames": [
+    { "name": "station",     "view": [-2740, -2280, 176.1, 2, 197] },
+    { "name": "Saltgrass",   "view": [-2430, 340, 121.1, 2, -9] },
+    { "name": "Windpan",     "view": [1800, 1180, 560.1, 2, -16] },
+    { "name": "Long Strand", "view": [1600, 2880, 36.1, 2, 100] }
+  ]
+}

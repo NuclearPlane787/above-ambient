@@ -1,4 +1,4 @@
-"""Reads the exported map ("Three summits", world/export/ of Shane's map repository) for the scripts beside this file.
+"""Reads the exported map ("Three summits", world/export/ of the map's own repository) for the scripts beside this file.
 
 Plain Python, no Unreal and no other packages, so that it runs inside Unreal and outside of it.
 
@@ -13,15 +13,16 @@ import struct
 import zlib
 
 # One flat colour for each kind of country, as sRGB. PLACEHOLDERS: the ground and snow colours of the map's own planner, mixed
-# at the kind's mean temperature, and pulled apart a little where two neighbours came out the same.
+# at the kind's mean temperature, less loud (this sun and exposure make them brighter), and pulled apart a little where two
+# neighbours came out the same.
 KINDS = {
-    "blue_ice": "b5cad9", "fellfield": "b4b5b3", "pine_valley": "e4eaf2", "dwarf_pine": "c3cdc4", "tundra": "a1a393",
-    "russet": "8f6f5c", "bleached": "ab9c7c", "birch": "9b9659", "larch": "98794a", "sage": "afb2a1", "cold_desert": "c4af94",
-    "heather": "7d6a74", "green_cliffs": "64844e", "meadow": "879a5a", "steppe": "bdb57f", "gold_grass": "c09a58",
-    "gallery": "868a45", "cinder": "453c37", "black_shore": "6b675a", "dune_grass": "cfc28f", "cold_shore": "9a9fa0",
+    "blue_ice": "b5cad9", "fellfield": "b0b1b0", "pine_valley": "e4eaf2", "dwarf_pine": "c0c9c3", "tundra": "97998c",
+    "russet": "776a62", "bleached": "99907b", "birch": "8c8861", "larch": "7e715d", "sage": "a1a397", "cold_desert": "afa290",
+    "heather": "70636a", "green_cliffs": "607552", "meadow": "7e8a61", "steppe": "aba583", "gold_grass": "9f9074",
+    "gallery": "73754d", "cinder": "453c37", "black_shore": "55524c", "dune_grass": "bab291", "cold_shore": "8e9293",
 }
 # Water, in the same way, with a roughness.
-WATERS = {"sea": ("1f3f52", 0.12), "lake": ("28505f", 0.10), "river": ("3a6470", 0.14), "ice": ("b9d3df", 0.18)}
+WATERS = {"sea": ("20394a", 0.12), "lake": ("2a464f", 0.10), "river": ("3b535a", 0.14), "ice": ("b9d3df", 0.18)}
 
 SEA_REACH_M = 60000.0     # how far the sea goes on past the middle of the map: out to a horizon
 LAKE_GROW_M = 3.0         # a lake's surface goes on this far into its shore, so that no gap shows
@@ -45,47 +46,54 @@ def load(folder):
         return json.load(file)
 
 
-def read_height(folder, world):
-    """height.png without any other package: how many samples a side, and a function (row, column) -> metres above the sea."""
-    height = world["height"]
-    with open(os.path.join(folder, height["file"]), "rb") as file:
+def read_grey(path, samples, wide):
+    """A grey PNG without any other package: its rows as bytes, `wide` bytes for each sample, the high one first."""
+    with open(path, "rb") as file:
         png = file.read()
+    name = os.path.basename(path)
     if png[:8] != b"\x89PNG\r\n\x1a\n":
-        raise RuntimeError(height["file"] + " is no PNG")
-    at, packed = 8, b""
+        raise RuntimeError(name + " is no PNG")
+    at, packed = 8, []
     while at < len(png):
         size, kind = struct.unpack_from(">I4s", png, at)
         body = png[at + 8:at + 8 + size]
         if kind == b"IHDR":
-            wide, high, depth, colour, _, _, interlace = struct.unpack(">2I5B", body)
-            if (wide, high) != (height["samples"],) * 2 or (depth, colour, interlace) != (16, 0, 0):
-                raise RuntimeError("%s: %d x %d, %d bits, colour type %d; %d x %d and 16 bits grey expected" % (height["file"], wide, high, depth, colour, height["samples"], height["samples"]))
+            columns, high, depth, colour, _, _, interlace = struct.unpack(">2I5B", body)
+            if (columns, high) != (samples, samples) or (depth, colour, interlace) != (8 * wide, 0, 0):
+                raise RuntimeError("%s: %d x %d, %d bits, colour type %d; %d x %d and %d bits grey expected" % (name, columns, high, depth, colour, samples, samples, 8 * wide))
         elif kind == b"IDAT":
-            packed += body
+            packed.append(body)
         at += 12 + size
-    raw = zlib.decompress(packed)
-    row = wide * 2
+    raw = zlib.decompress(b"".join(packed))
+    row = samples * wide
     rows, above = [], bytearray(row)
-    for r in range(high):
+    for r in range(samples):
         start = r * (row + 1)
         how, line = raw[start], bytearray(raw[start + 1:start + 1 + row])
         if how == 1:
-            for i in range(2, row):
-                line[i] = (line[i] + line[i - 2]) & 255
+            for i in range(wide, row):
+                line[i] = (line[i] + line[i - wide]) & 255
         elif how == 2:
             line = bytearray((a + b) & 255 for a, b in zip(line, above))
         elif how == 3:
             for i in range(row):
-                line[i] = (line[i] + (((line[i - 2] if i > 1 else 0) + above[i]) >> 1)) & 255
+                line[i] = (line[i] + (((line[i - wide] if i >= wide else 0) + above[i]) >> 1)) & 255
         elif how == 4:
             for i in range(row):
-                a, b, c = (line[i - 2] if i > 1 else 0), above[i], (above[i - 2] if i > 1 else 0)
+                a, b, c = (line[i - wide] if i >= wide else 0), above[i], (above[i - wide] if i >= wide else 0)
                 pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
                 line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
         rows.append(line)
         above = line
+    return rows
+
+
+def read_height(folder, world):
+    """height.png: how many samples a side, and a function (row, column) -> metres above the sea."""
+    height = world["height"]
+    rows = read_grey(os.path.join(folder, height["file"]), height["samples"], 2)
     low, span = height["min_m"], height["max_m"] - height["min_m"]
-    return wide, lambda r, c: (rows[r][2 * c] * 256 + rows[r][2 * c + 1]) / 65535.0 * span + low
+    return height["samples"], lambda r, c: (rows[r][2 * c] * 256 + rows[r][2 * c + 1]) / 65535.0 * span + low
 
 
 # ---- shapes of the water ----

@@ -10,6 +10,7 @@ It can run again at any time: assets are replaced in place, and build-world.ps1 
 The paths come in the environment variable AA_WORLD, as JSON: export (the folder with world.json), out (for results).
 """
 
+import array
 import json
 import os
 import sys
@@ -124,6 +125,16 @@ def water_materials():
 
 # ---- 2. landscape ----
 
+def merged(name, export):
+    """What the engine has made of all edit layers, by way of a file."""
+    path = os.path.join(OUT, name)
+    export(path)
+    with open(path, "rb") as file:
+        content = file.read()
+    os.remove(path)
+    return content
+
+
 def landscape(world, material, kinds):
     height = world["height"]
     samples, quads = height["samples"], 63
@@ -149,11 +160,17 @@ def landscape(world, material, kinds):
         land.set_target_layer_info(kind, info)
         lands.import_weightmap_from_file(land, layer, kind, os.path.join(EXPORT, "layers", kind + ".png"))
     say("%d masks are in" % len(kinds))
-    # A read of the merged result makes the engine merge now. The files are what check-world.ps1 compares with the export.
-    lands.export_heightmap_to_file(land, "", os.path.join(OUT, "merged-height.r16"))
+    # A read of the merged result makes the engine merge now. Every height and every colour has to be the export's.
+    wanted = array.array("H", b"".join(data.read_grey(os.path.join(EXPORT, height["file"]), samples, 2)))
+    wanted.byteswap()
+    wrong = [] if merged("merged.r16", lambda path: lands.export_heightmap_to_file(land, "", path)) == wanted.tobytes() else ["the heights"]
     for kind in kinds:
-        lands.export_weightmap_to_file(land, "", kind, os.path.join(OUT, "merged-%s.r8" % kind))
-    say("merged")
+        colour = b"".join(data.read_grey(os.path.join(EXPORT, "layers", kind + ".png"), samples, 1))
+        if merged("merged.r8", lambda path: lands.export_weightmap_to_file(land, "", kind, path)) != colour:
+            wrong.append(kind)
+    if wrong:
+        raise RuntimeError("the landscape is not the export's: " + ", ".join(wrong))
+    say("merged; all %d heights and %d masks are the export's, bit for bit" % (samples * samples, len(kinds)))
     report["counts"]["landscape_components"] = count * count
     return land
 
@@ -178,23 +195,45 @@ def pipeline(nanite):
     return stack, p     # the caller keeps p: nothing else does
 
 
-def bring_in(file, folder, options):
-    task = unreal.AssetImportTask()
-    for key, value in dict(filename=file, destination_path=folder, automated=True, replace_existing=True, replace_existing_settings=True,
-                           save=False, options=options).items():
-        task.set_editor_property(key, value)
-    tools.import_asset_tasks([task])
-    meshes = [made for made in task.get_objects() if isinstance(made, unreal.StaticMesh)]
-    if len(meshes) != 1:
-        raise RuntimeError("%s: %d static meshes came out of it, 1 wanted" % (file, len(meshes)))
-    return meshes[0]
+def bring_in(files, folder, options):
+    """Imports .glb files with one static mesh in each; returns the meshes in the order of the files."""
+    tasks = []
+    for file in files:
+        task = unreal.AssetImportTask()
+        for key, value in dict(filename=file, destination_path=folder, automated=True, replace_existing=True, replace_existing_settings=True,
+                               save=False, options=options).items():
+            task.set_editor_property(key, value)
+        tasks.append(task)
+    tools.import_asset_tasks(tasks)
+    meshes = []
+    for file, task in zip(files, tasks):
+        made = [asset for asset in task.get_objects() if isinstance(asset, unreal.StaticMesh)]
+        if len(made) != 1:
+            raise RuntimeError("%s: %d static meshes came out of it, 1 wanted" % (file, len(made)))
+        meshes.append(made[0])
+    return meshes
 
 
-def solid_as_it_looks(mesh):
-    """Many formations have a way through or under them that a simple shape would close."""
+def finish(mesh, material, nanite):
+    """Material, collision and Nanite in one go: each change that Unreal hears of builds the mesh again, so it hears of the last one only."""
+    quiet = unreal.PropertyAccessChangeNotifyMode.NEVER
+    # Solid exactly as it looks: many formations have a way through or under them that a simple shape would close.
     body = mesh.get_editor_property("body_setup")
-    body.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
-    mesh.set_editor_property("body_setup", body)
+    body.set_editor_property("collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE, quiet)
+    settings = mesh.get_editor_property("nanite_settings")
+    settings.set_editor_property("enabled", nanite)
+    # What you bump into and what Lumen sees is the mesh without Nanite: all of its triangles, not a simpler one.
+    settings.set_editor_property("fallback_target", unreal.NaniteFallbackTarget.PERCENT_TRIANGLES)
+    settings.set_editor_property("fallback_percent_triangles", 1.0)
+    mesh.set_editor_property("nanite_settings", settings, quiet)
+    slots = len(mesh.get_editor_property("static_materials"))
+    if slots != 1:
+        raise RuntimeError("%s has %d material slots, 1 wanted" % (mesh.get_name(), slots))
+    mesh.set_material(0, material)
+    if (mesh.get_material(0) != material or mesh.get_editor_property("nanite_settings").get_editor_property("enabled") != nanite
+            or mesh.get_editor_property("body_setup").get_editor_property("collision_trace_flag") != unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE):
+        raise RuntimeError(mesh.get_name() + " did not take its material, collision or Nanite setting")
+    save(mesh)
 
 
 def put(mesh, label, folder, place, yaw=0.0):
@@ -218,13 +257,11 @@ def water(world, looks):
     options, keep = pipeline(False)
     sheets, notes = data.water_surfaces(world)
     report["notes"] += notes
-    for sheet in sheets:
-        file = os.path.join(OUT, "SM_%s.glb" % sheet["id"])
+    files = [os.path.join(OUT, "SM_%s.glb" % sheet["id"]) for sheet in sheets]
+    for file, sheet in zip(files, sheets):
         data.write_glb(file, "SM_" + sheet["id"], sheet["corners"], sheet["triangles"])
-        mesh = bring_in(file, folder, options)
-        mesh.set_material(0, looks[sheet["look"]])
-        solid_as_it_looks(mesh)
-        save(mesh)
+    for sheet, mesh in zip(sheets, bring_in(files, folder, options)):
+        finish(mesh, looks[sheet["look"]], False)
         actor = put(mesh, sheet["name"], "Water", data.to_unreal(*sheet["origin"]))
         part = actor.static_mesh_component
         part.set_cast_shadow(False)
@@ -239,29 +276,17 @@ def formations(world, material):
     folder = FOLDER + "/Formations"
     empty(folder)
     options, keep = pipeline(True)
-    count = triangles = 0
-    for one in world["formations"]:
-        if "file" not in one:
-            report["notes"].append("%s has no mesh: it is part of the ground" % one["name"])
-            continue
-        mesh = bring_in(os.path.join(EXPORT, one["file"]), folder, options)
-        settings = mesh.get_editor_property("nanite_settings")
-        settings.set_editor_property("enabled", True)
-        # What you bump into and what Lumen sees is the mesh without Nanite: all of its triangles, not a simpler one.
-        settings.set_editor_property("fallback_target", unreal.NaniteFallbackTarget.PERCENT_TRIANGLES)
-        settings.set_editor_property("fallback_percent_triangles", 1.0)
-        mesh.set_editor_property("nanite_settings", settings)
-        for slot in range(len(mesh.static_materials)):
-            mesh.set_material(slot, material)
-        solid_as_it_looks(mesh)
-        save(mesh)
+    wanted = [one for one in world["formations"] if "file" in one]
+    report["notes"] += ["%s has no mesh: it is part of the ground" % one["name"] for one in world["formations"] if "file" not in one]
+    meshes = bring_in([os.path.join(EXPORT, one["file"]) for one in wanted], folder, options)
+    say("%d formations are in" % len(meshes))
+    for one, mesh in zip(wanted, meshes):
+        finish(mesh, material, True)
         put(mesh, one["name"], "Formations", data.to_unreal(one["x"], one["y"], one["z"]), yaw=float(one["yaw_deg"]))
-        count += 1
-        triangles += mesh.get_num_triangles(0)
-    if count != 47:
-        wrong("%d formations with a mesh, 47 expected" % count)
-    report["counts"].update(formations=count, formation_triangles=triangles)
-    say("%d formations, %d triangles" % (count, triangles))
+    if len(meshes) != 47:
+        wrong("%d formations with a mesh, 47 expected" % len(meshes))
+    report["counts"].update(formations=len(meshes), formation_triangles=sum(mesh.get_num_triangles(0) for mesh in meshes))
+    say("%d formations stand, %d triangles" % (len(meshes), report["counts"]["formation_triangles"]))
 
 
 # ---- 5. the rest ----
