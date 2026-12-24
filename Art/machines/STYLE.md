@@ -52,7 +52,7 @@ Works machinery of about 1900 to 1930, looked after by people who are proud of i
 ## Hot and frozen
 - `heat` is how hot a part gets when the machine runs flat out: 1.0 the fire itself, .75 to .95 what lies in it, .5 to .7 the lining and the lip of its door, .35 to .45 a door or a bar that begins to glow, .1 to .28 warm but not glowing. **Below .30 nothing glows.** Glow is seen through an opening, never on the outside of a wall. A machine without fire has no heat above .28.
 - What glows shows its shape. A bed all at one heat is a flat patch of light: give coals, slag and hot iron faces of different heat (`k.ember`, `k.embers`), dark crusts on top, bright gaps. What lies open looks cooler than its number: .57 to .75 on an upward face shows as salmon, .50 as orange, .45 as red-orange, .40 as deep red, .35 as dark red; from about .8 on everything is one pale tone.
-- `frost`: 1 for everything outside, 0 to .3 for what lies in the fire. Frost settles on top faces by itself.
+- `frost`: 1 for everything outside, 0 to .3 for what lies in the fire. Frost settles on top faces by itself, and icicles hang from lower edges by themselves, but only where `frost` is .6 or more.
 - `soot`: .2 to .8 above fire doors and on the lower half of what stands in dirt. Little: it is a clean shop.
 
 ## Moving
