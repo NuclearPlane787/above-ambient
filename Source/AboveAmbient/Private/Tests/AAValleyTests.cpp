@@ -12,6 +12,7 @@
 #include "AATimeOfDaySubsystem.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Engine/Level.h"
+#include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameMapsSettings.h"
@@ -167,6 +168,40 @@ bool FAAValleyDayAndNightLightsTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestTrue(FString::Printf(TEXT("No moment is darker than midnight (%.3f lux at %.2f h, %.3f at midnight)"), Darkest, DarkestHour, Night), Darkest >= Night * 0.95f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAValleyShadeTest, "AboveAmbient.Valley.NoBouncedSunInTheShadeOfARidge", AATests::Flags)
+bool FAAValleyShadeTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World;
+	UAATimeOfDaySubsystem* Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
+	FString Error;
+	const APlayerController* Player = World.LogInPlayer(Error);
+	const AAAEnvironment* Environment = World->SpawnActor<AAAEnvironment>();
+	if (!TestNotNull(TEXT("Clock"), Clock) || !TestNotNull(TEXT("Environment"), Environment) || !TestNotNull(TEXT("Player"), Player))
+	{
+		return false;
+	}
+	Clock->SetHours(16.6);
+	Clock->SetGameSpeed(0.0);
+	auto Bounce = [Environment]() { return Environment->GetSun()->IndirectLightingIntensity; };
+	World.Tick(120);
+	TestEqual(TEXT("In the open the sun's light bounces"), Bounce(), 1.0f);
+
+	// A ridge before the low sun, and nothing before the high one.
+	AStaticMeshActor* Ridge = World->SpawnActor<AStaticMeshActor>(-Environment->GetSun()->GetForwardVector() * 40000.0, FRotator::ZeroRotator);
+	Ridge->GetStaticMeshComponent()->SetMobility(EComponentMobility::Movable);
+	Ridge->GetStaticMeshComponent()->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Ridge->SetActorScale3D(FVector(100.0, 100.0, 160.0));
+	World.Tick(120);
+	TestEqual(TEXT("In the shade of a ridge it doesn't"), Bounce(), 0.0f);
+	TestTrue(TEXT("The sun itself shines on"), Environment->GetSun()->Intensity > 1.0f);
+	Clock->SetHours(12.0);
+	World.Tick(20);
+	TestTrue(TEXT("It comes slowly"), Bounce() < 0.7f);
+	World.Tick(100);
+	TestEqual(TEXT("At noon it bounces again"), Bounce(), 1.0f);
 	return true;
 }
 

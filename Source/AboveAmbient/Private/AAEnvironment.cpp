@@ -9,6 +9,7 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 
 AAAEnvironment::AAAEnvironment()
 {
@@ -116,4 +117,36 @@ void AAAEnvironment::Tick(float DeltaSeconds)
 	{
 		ApplyHour(Clock->GetDrawnHours());
 	}
+	StepBounce(DeltaSeconds);
+}
+
+void AAAEnvironment::StepBounce(double DeltaSeconds)
+{
+	const bool bFirst = SecondsToNextLook == 0.0;
+	SecondsToNextLook -= DeltaSeconds;
+	if (SecondsToNextLook <= 0.0)
+	{
+		SecondsToNextLook = 0.5;
+		bInTheSun = IsPlayerInTheSun();
+	}
+	const float Goal = bInTheSun ? 1.0f : 0.0f;
+	Sun->SetIndirectLightingIntensity(bFirst ? Goal : FMath::FInterpConstantTo(Sun->IndirectLightingIntensity, Goal, static_cast<float>(DeltaSeconds), 1.0f));
+}
+
+bool AAAEnvironment::IsPlayerInTheSun() const
+{
+	const UWorld* World = GetWorld();
+	const APlayerController* Player = World ? World->GetFirstPlayerController() : nullptr;
+	if (Player == nullptr)
+	{
+		return true;
+	}
+	FVector Eye;
+	FRotator Looking;
+	Player->GetPlayerViewPoint(Eye, Looking);
+	// Only what is far away: what counts is the shade of a mountain, and not of the roof one stands under.
+	constexpr double NearCm = 8000.0;
+	constexpr double FarCm = 200000.0;
+	const FVector ToSun = -Sun->GetForwardVector();
+	return !World->LineTraceTestByChannel(Eye + ToSun * NearCm, Eye + ToSun * FarCm, ECC_Visibility, FCollisionQueryParams(SCENE_QUERY_STAT(AASunShade), /*bTraceComplex*/ false));
 }

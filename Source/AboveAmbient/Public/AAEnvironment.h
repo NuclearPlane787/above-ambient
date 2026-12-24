@@ -40,6 +40,14 @@ public:
 	static double MoonStrengthAt(double Hours);
 
 private:
+	/**
+	 * Whether the sun reaches the place where the player is, looked up twice a second and followed within a
+	 * second. The light that bounces is worked out from what stands near alone. It misses the ridges, so in
+	 * their shade the sides of a hut that one can't see shone on the snow in the colour of the low sun.
+	 */
+	void StepBounce(double DeltaSeconds);
+	bool IsPlayerInTheSun() const;
+
 	UPROPERTY(VisibleAnywhere, Category = "Above Ambient")
 	TObjectPtr<UDirectionalLightComponent> Sun;
 
@@ -66,4 +74,6 @@ private:
 	float MoonLux = 0.12f;
 
 	double AppliedHours = -1.0;
+	double SecondsToNextLook = 0.0;
+	bool bInTheSun = true;
 };
