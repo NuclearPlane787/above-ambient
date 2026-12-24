@@ -21,7 +21,7 @@
 #
 # The mouse: 2143 counts turn the view by 90 degrees (24 counts are one degree). To aim at something in a picture
 # 1280 wide: 2.1 counts for each pixel that it is away from the middle, 1.7 at the edges. While a window is open the
-# mouse moves the window's cursor instead, by 6.5 pixels of a picture 720 high for 100 counts. -Start prints these
+# mouse moves the window's cursor instead, by 93.3 pixels of a picture 720 high for 100 counts. -Start prints these
 # numbers as they are with the present settings.
 #
 # Time: an action takes the seconds it says, a tap a tenth of a second, a movement of the mouse up to half a

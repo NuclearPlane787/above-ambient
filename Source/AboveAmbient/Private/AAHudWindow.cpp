@@ -4,8 +4,9 @@
 
 namespace
 {
-	/** Units the cursor moves per mouse count. PLACEHOLDER: a full sweep of a common mouse crosses the screen. */
-	constexpr double UnitsPerCount = 1.4;
+	/** Units the cursor moves for 1 on the mouse axes. They give 0.07 a count of the mouse (Config/DefaultInput.ini),
+		so this is 1.4 units a count. PLACEHOLDER: a full sweep of a common mouse crosses the screen. */
+	constexpr double UnitsPerAxis = 20.0;
 }
 
 void FAAWindows::Open(const TSharedRef<FAAHudWindow>& Window)
@@ -45,7 +46,7 @@ bool FAAWindows::Click()
 
 void FAAWindows::MoveCursor(const FVector2D& Counts)
 {
-	SetCursor(Cursor + FVector2D(Counts.X, -Counts.Y) * UnitsPerCount);
+	SetCursor(Cursor + FVector2D(Counts.X, -Counts.Y) * UnitsPerAxis);
 }
 
 void FAAWindows::SetCursor(const FVector2D& Units)
