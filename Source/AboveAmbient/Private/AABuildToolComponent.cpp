@@ -24,6 +24,8 @@ namespace AAPlacing
 {
 	/** How close to a foundation's footprint the crosshair must be for a wall or a roof to take it. */
 	constexpr double EdgeSnapReach = 0.5;
+	/** The same for a wall where the edge has none yet. */
+	constexpr double WallSnapReach = 1.5;
 	/** The surface of a machine's model may lie this far above its cells: a flue, the head of a lift. */
 	constexpr double ModelOverhead = 1.2;
 	/** A hit counts as "on top" if its normal is steeper than this. */
@@ -48,6 +50,20 @@ namespace AAPlacing
 		const double DX = FMath::Max3(Slab.Origin.X - P.X, 0.0, P.X - (Slab.Origin.X + AABuild::FoundationSize));
 		const double DY = FMath::Max3(Slab.Origin.Y - P.Y, 0.0, P.Y - (Slab.Origin.Y + AABuild::FoundationSize));
 		return FMath::Sqrt(DX * DX + DY * DY);
+	}
+
+	/** The edge of a foundation or roof that one means by a point in the ground plane: inside it the nearest, beside it the one before which it lies. */
+	uint8 EdgeAt(const FAAPiece& Slab, const FVector& P)
+	{
+		// How far the point is beyond each edge; negative on the slab's side of it.
+		const FVector Far = FVector(Slab.Origin) + FVector(AABuild::FoundationSize);
+		const double Beyond[4] = { P.X - Far.X, P.Y - Far.Y, Slab.Origin.X - P.X, Slab.Origin.Y - P.Y };
+		uint8 Best = 0;
+		for (uint8 Edge = 1; Edge < 4; ++Edge)
+		{
+			Best = Beyond[Edge] > Beyond[Best] ? Edge : Best;
+		}
+		return Best;
 	}
 
 	/** The foundation, or with bRoofs also the roof, of a level that is nearest to a point and no farther than Reach. */
@@ -334,20 +350,16 @@ namespace AAPlacing
 				return true;
 			}
 		}
-		// At a foundation, or on a roof: the nearest edge, facing outwards.
-		if (const FAAPiece* Slab = FindSlab(Pieces, P, Level, EdgeSnapReach, /*bRoofs*/ true))
+		// At a foundation, or on a roof: the nearest edge, facing outwards. From the ground a little before it as well,
+		// if no wall stands there yet: one a metre before the edge leaves a gap that is easily overlooked.
+		if (const FAAPiece* Slab = FindSlab(Pieces, P, Level, WallSnapReach, /*bRoofs*/ true))
 		{
-			const int32 F = AABuild::FoundationSize;
-			const double ToEdge[4] = {
-				FMath::Abs(P.X - (Slab->Origin.X + F)), FMath::Abs(P.Y - (Slab->Origin.Y + F)),
-				FMath::Abs(P.X - Slab->Origin.X), FMath::Abs(P.Y - Slab->Origin.Y) };
-			uint8 Nearest = 0;
-			for (uint8 Edge = 1; Edge < 4; ++Edge)
+			const FAAPiece AtEdge = WallOnEdge(Out.Type, Slab->Origin, EdgeAt(*Slab, P));
+			if (DistanceToSlab(*Slab, P) <= EdgeSnapReach || !Pieces.ContainsByPredicate([&AtEdge](const FAAPiece& Piece) { return CoversWall(Piece, AtEdge); }))
 			{
-				Nearest = ToEdge[Edge] < ToEdge[Nearest] ? Edge : Nearest;
+				Out = AtEdge;
+				return true;
 			}
-			Out = WallOnEdge(Out.Type, Slab->Origin, Nearest);
-			return true;
 		}
 		// Anywhere else: on the nearest grid line (a cell face), centred on the crosshair.
 		const double Half = AABuild::WallWidth * 0.5;
@@ -715,6 +727,10 @@ bool UAABuildToolComponent::ComputePlacement(EAAPieceType Type, uint8 InRotation
 	static const FPieces NoPieces;
 	const FPieces& Pieces = Build ? Build->GetPieces() : NoPieces;
 	const FAAPiece* Under = Build && HitId != 0 ? Build->FindPiece(HitId) : PieceAt(Pieces, AABuild::WorldToGrid(HitPointCm));
+	if (Under && AABuild::IsWall(Under->Type) && bOnTop && P.Z < Under->Origin.Z + 1.0)
+	{
+		Under = nullptr;  // not the wall's top but the ground right at its foot
+	}
 	const int32 Level = LevelAt(Pieces, Under, P, Normal);
 
 	// Foundations and roofs have no direction.

@@ -156,6 +156,95 @@ bool FAAJustPlacedTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAWallBeforeAFloorTest, "AboveAmbient.Tool.BeforeAFloorAWallGoesToItsEdge", AATests::Flags)
+bool FAAWallBeforeAFloorTest::RunTest(const FString& Parameters)
+{
+	FToolRig Rig(FAAGoods({ { TEXT("timber"), 1000.0 }, { TEXT("iron_rod"), 100.0 } }));
+	if (!TestTrue(TEXT("A player with a build tool"), Rig.IsReady()))
+	{
+		return false;
+	}
+	// A floor of 8 x 8 m with one wall, on its -Y side from x = 4 to 8.
+	const FIntVector Floor(-12, -8, 0);
+	for (const FIntVector& Slab : { FIntVector(0, 0, 0), FIntVector(4, 0, 0), FIntVector(0, 4, 0), FIntVector(4, 4, 0) })
+	{
+		Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Foundation, Floor + Slab));
+	}
+	Rig.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, Floor + FIntVector(4, 0, 0), 3));
+
+	// Every 13 cm of the ground around it, whichever way R has turned the wall.
+	int32 Checked = 0;
+	int32 AtEdge = 0;
+	int32 Free = 0;
+	int32 Faults = 0;
+	for (const EAAPieceType Type : { EAAPieceType::Wall, EAAPieceType::DoorWall, EAAPieceType::WallVent, EAAPieceType::BrickWall })
+	{
+		for (uint8 Rotation = 0; Rotation < 4; ++Rotation)
+		{
+			for (double X = -4.0; X <= 12.0; X += 0.13)
+			{
+				for (double Y = -4.0; Y <= 12.0; Y += 0.13)
+				{
+					const FVector2D Beside(FMath::Max3(-X, X - 8.0, 0.0), FMath::Max3(-Y, Y - 8.0, 0.0));
+					const double Before = Beside.Size();
+					if (Before <= 0.0 || FMath::Abs(Before - 1.5) < 0.02 || FMath::Abs(Before - 0.5) < 0.02 || FMath::Abs(Beside.X - Beside.Y) < 0.02)
+					{
+						continue;  // on the floor, or so close to a limit that a centimetre decides
+					}
+					const FVector At = FVector(Floor) + FVector(X, Y, 0.0);
+					FAAPiece Piece;
+					const bool bFound = UAABuildToolComponent::ComputePlacement(Type, Rotation, AABuild::GridToWorld(At), FVector::UpVector, Rig.Build, Piece);
+					// The edge he stands before: the one beyond which the point lies farther.
+					const uint8 Edge = Beside.X > Beside.Y ? (X < 0.0 ? 2 : 0) : (Y < 0.0 ? 3 : 1);
+					const bool bBeforeWall = Edge == 3 && X > 4.0;
+					const FVector Out(AABuild::WallNormal(Piece.Rotation));
+					const FVector Middle = UAAEconomySubsystem::FootprintMiddle(Piece) - FVector(Floor);
+					const bool bOnThatEdge = Piece.Rotation == Edge && Middle.Equals(FVector(
+						Edge == 0 ? 8.0 : Edge == 2 ? 0.0 : X < 4.0 ? 2.0 : 6.0,
+						Edge == 1 ? 8.0 : Edge == 3 ? 0.0 : Y < 4.0 ? 2.0 : 6.0, 0.0));
+					bool bRight = bFound;
+					if (Before < (bBeforeWall ? 0.5 : 1.5))
+					{
+						bRight = bRight && bOnThatEdge;
+						++AtEdge;
+					}
+					else
+					{
+						// Free, as R has turned it, with its middle at the crosshair.
+						bRight = bRight && Piece.Rotation == Rotation && FMath::Abs(Middle.X - X) <= 0.501 && FMath::Abs(Middle.Y - Y) <= 0.501;
+						++Free;
+					}
+					++Checked;
+					if (!bRight && ++Faults <= 10)
+					{
+						AddError(FString::Printf(TEXT("%.2f m before the floor, at %.2f %.2f, turned %d: %s"), Before, X, Y, Rotation, *ToText(Piece)));
+					}
+				}
+			}
+		}
+	}
+	AddInfo(FString::Printf(TEXT("%d places on the ground: %d at the floor's edge, %d in the open; %d wrong"), Checked, AtEdge, Free, Faults));
+	TestTrue(TEXT("Enough of both"), AtEdge > 20000 && Free > 100000);
+	TestEqual(TEXT("Wrong ones"), Faults, 0);
+
+	// By the mouse, from outside: a metre before the edge the wall stands at the floor, and so does the row.
+	Rig.WalkTo(-8.0, 5.0);
+	Rig.Tap(EKeys::Two);
+	Rig.Sweep(FVector(-10.0, 1.0, 0.0), FVector(-6.0, 1.0, 0.0));
+	TestEqual(TEXT("Two walls more"), Rig.Build->CountPieces(EAAPieceType::Wall), 3);
+	TestEqual(TEXT("Both at the floor's +Y side"), Rig.Build->GetPieces().FilterByPredicate([](const FAAPiece& Piece)
+	{
+		return Piece.Type == EAAPieceType::Wall && Piece.Rotation == 1 && Piece.Origin.Y == 0;
+	}).Num(), 2);
+	// Two metres before it a fence can stand.
+	Rig.Tap(EKeys::Q);
+	Rig.WalkTo(-10.0, -14.0);
+	Rig.LookAt(-10.0, -10.0, 0.0);
+	Rig.Tap(EKeys::Two);
+	TestTrue(TEXT("Two metres before the floor: ") + ToText(Rig.Tool->GetCandidate()), Rig.Tool->IsCandidateValid() && Rig.Tool->GetCandidate().Origin.Y == -10);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAARowTakenBackTest, "AboveAmbient.Tool.ARowTakenBackIsNoFault", AATests::Flags)
 bool FAARowTakenBackTest::RunTest(const FString& Parameters)
 {

@@ -135,8 +135,9 @@ public:
 	 * Snapping: where a piece of this type goes when the crosshair hits a surface at HitPointCm with the
 	 * given normal. Everything lands on the 1 m grid. Returns false if no placement makes sense.
 	 *  - A foundation is centred on the crosshair; near another one it goes on in its rows.
-	 *  - A wall aimed at a foundation takes its nearest edge and faces outwards; aimed at a wall it takes that
-	 *    one's place; elsewhere it lies on the nearest grid line across the direction given by Rotation.
+	 *  - A wall aimed at a foundation takes its nearest edge and faces outwards, and so it does up to 1.5 m before
+	 *    an edge without a wall; aimed at a wall it takes that one's place; elsewhere it lies on the nearest grid
+	 *    line across the direction given by Rotation.
 	 *  - A roof goes over the foundation that is aimed at, at the top of the walls around it.
 	 *  - A machine or store stands with its middle under the crosshair, or right against the wall or
 	 *    machine that is aimed at.
