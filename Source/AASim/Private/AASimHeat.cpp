@@ -2626,6 +2626,10 @@ uint32 FAAHeatWorld::GetChunkRevision(const FIntVector& Chunk) const
 bool FAAHeatWorld::Serialize(FArchive& Ar)
 {
 	const bool bLoading = Ar.IsLoading();
+	if (!bLoading && Rooms.IsValid())
+	{
+		Rooms->Refresh();  // what a wall built or taken down since the last step let in or out is booked there
+	}
 
 	// Settings and materials
 	FAAHeatParams P = Params;
