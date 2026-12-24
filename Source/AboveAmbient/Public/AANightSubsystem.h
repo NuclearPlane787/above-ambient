@@ -1,53 +1,30 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "AABuildTypes.h"
-#include "AAGoods.h"
+#include "AANightRules.h"
+#include "AAOrders.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "AANightSubsystem.generated.h"
 
-/** One machine's night: a value for each slot of the strip. */
-struct FAANightStrip
-{
-	int32 PieceId = 0;
-	FText Name;                  // "Press", or "Press 2" if there are several
-	TArray<float> Speed;         // 0 to 1 in each slot; -1 where it had nothing to do
-	// Its lowest point, if it fell below the speed the test asks for.
-	bool bWasSlow = false;
-	double SlowFromHours = 0.0;  // clock time at which it first fell below
-	double LowestHours = 0.0;
-	double LowestSpeed = 1.0;
-	bool bCold = false;          // the cold did it (else the heat)
-	double LowestCelsius = 0.0;  // what it felt then
-};
+class UAABuildSubsystem;
+class UAAEconomySubsystem;
+class UAAHeatBridgeSubsystem;
+class UAASaveSubsystem;
+class UAATimeOfDaySubsystem;
 
-/** One night, from 17:30 to 07:30. */
-struct FAANightResult
+/** Something the survey said. */
+struct FAAMessage
 {
-	int32 Day = 0;               // the day it began on, 1 for the first
-	bool bOver = false;
-	bool bPassed = false;
-	double IronShare = 0.0;      // of the night in which iron was made
-	int32 Frames = 0;
-	double SlowestSpeed = 1.0;
-	TArray<FAANightStrip> Strips;
-	/** What went wrong, the first thing first; one line saying that all was well for a night that passed. */
-	TArray<FText> Lines;
-};
-
-/** An order of the survey. */
-struct FAAOrder
-{
-	FName Id;
-	FText Text;                  // "The survey asks for ten frames."
-	FAAGoods Want;
-	FAAGoods Have;               // counted towards it so far
-	double DueHours = -1.0;      // hours from now, or -1 if it has no end
+	FText Text;
+	double Hours = 0.0;    // the clock then, since the start (see AANightRules.h)
+	double SaidAt = -1.0;  // the world's time in seconds, for the screen; -1 if it was said before this game was loaded
 };
 
 /**
- * The night's test, the orders and the morning sledge (spec 004, B6). It samples the machines after
- * every sim step, so its result depends on the sim alone and not on the frame rate.
+ * The night's test, the survey's orders and what the survey says (spec 004, B6). It looks at the
+ * machines after every step of the sim and hands what it sees to two plain books, FAANightBook and
+ * FAAOrderBook, so the results depend on the sim alone and not on the frame rate. What an order asks
+ * for is taken from the stores here, and its thanks are brought.
  */
 UCLASS()
 class ABOVEAMBIENT_API UAANightSubsystem : public UWorldSubsystem
@@ -56,17 +33,82 @@ class ABOVEAMBIENT_API UAANightSubsystem : public UWorldSubsystem
 
 public:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
 
 	/** The night under way, or null in the daytime. */
-	const FAANightResult* GetTonight() const { return nullptr; }
+	const FAANightResult* GetTonight() const { return State.Nights.GetTonight(); }
 	/** Nights that are over, oldest first. */
-	const TArray<FAANightResult>& GetNights() const { return Nights; }
+	const TArray<FAANightResult>& GetNights() const { return State.Nights.GetNights(); }
 	/** The order that stands, or null if there is none. */
-	const FAAOrder* GetOrder() const { return nullptr; }
-	/** What the survey has said, oldest first. */
-	const TArray<FText>& GetMessages() const { return Messages; }
+	const FAAOrder* GetOrder() const { return State.Orders.GetOrder(); }
+	const FAAOrderBook& GetOrders() const { return State.Orders; }
+
+	/** What the survey has said, oldest first; GetNews also knows when. */
+	TArray<FText> GetMessages() const;
+	const TArray<FAAMessage>& GetNews() const { return State.News; }
+	/** Says something in the survey's name: some seconds on the screen, and on the board. */
+	void Say(const FText& Text);
+
+	/** "Press", or "Press 2" if there are several. A machine keeps its number for as long as it stands. */
+	FText GetMachineName(int32 PieceId);
+
+	/**
+	 * One step of the night's test, and one of the orders with what machines have made since the game
+	 * began. The sim's steps come here by themselves; tests bring their own.
+	 */
+	void StepNight(const FAANightSample& Sample);
+	void StepOrders(double Hours, TFunctionRef<double(FName)> Made);
+
+	/** Shows this from now on, whatever the sim does. For pictures and tests. */
+	void ShowMadeUp(const FAANightBook& Nights, const FAAOrderBook& Orders, const TArray<FAAMessage>& News);
 
 private:
-	TArray<FAANightResult> Nights;
-	TArray<FText> Messages;
+	/** Everything that is saved. */
+	struct FState
+	{
+		FAANightBook Nights;
+		FAAOrderBook Orders;
+		TArray<FAAMessage> News;
+		TMap<int32, int32> NumberOfPiece;  // 1 for the first machine of a kind
+	};
+	TSharedRef<FJsonObject> SaveState() const;
+	static bool ReadState(const FJsonObject& Saved, FState& Out, FString& OutError);
+
+	void SayAt(double Hours, const FText& Text);
+	void HandleStep(double DtSeconds);
+	void HandleSledge(const FAAGoods& Goods);
+	/** Lists machines and stores anew if a piece has come or gone. */
+	void RefreshPieces();
+	double GetHoursSinceStart() const;
+	FAANightSample TakeSample();
+	/** Takes goods out of the stores together, the station's first: all of them, or nothing and false. */
+	bool TakeFromStores(const FAAGoods& Goods);
+	/** The sledge's delegate is the economy's. A template, so that this file also builds where it isn't there yet. */
+	template <typename TEconomy> void ListenToSledge(TEconomy& From);
+
+	FState State;
+	bool bMadeUp = false;
+
+	struct FMachine
+	{
+		int32 PieceId = 0;
+		FText Name;
+	};
+	TArray<FMachine> Machines;  // in the order they were placed
+	TArray<int32> Stores;       // piece ids, the station's first
+	uint32 SeenRevision = 0;
+	bool bPiecesKnown = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UAABuildSubsystem> Build;
+	UPROPERTY(Transient)
+	TObjectPtr<UAAHeatBridgeSubsystem> Heat;
+	UPROPERTY(Transient)
+	TObjectPtr<UAATimeOfDaySubsystem> Clock;
+	UPROPERTY(Transient)
+	TObjectPtr<UAAEconomySubsystem> Economy;
+	UPROPERTY(Transient)
+	TObjectPtr<UAASaveSubsystem> Saves;
+	FDelegateHandle StepHandle;
 };
