@@ -268,6 +268,18 @@ bool FAAPanelReasonsTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(TEXT("and not far from what it is"), FMath::Abs(Read - Felt) <= 0.5);
 	}
+	// The state and the number beside it speak of the same speed: "full speed" is 100 %, and nothing else is.
+	for (int32 Hundredths = -1999; Hundredths < 9000; ++Hundredths)
+	{
+		FAAMachineView Near = View(EAAPieceType::Press, EAAWork::Working, Hundredths * 0.01);
+		Near.Speed = FMath::Clamp(FMath::Min((Near.FeltCelsius - Near.StopColdCelsius) / (Near.SlowColdCelsius - Near.StopColdCelsius), (Near.StopHotCelsius - Near.FeltCelsius) / (Near.StopHotCelsius - Near.SlowHotCelsius)), 0.0, 1.0);
+		const bool bFull = Percent(Near.Speed).ToString() == TEXT("100 %");
+		if ((WorkLine(Near).ToString() == TEXT("Works at full speed.")) != bFull || (HeldBack(Near) == EHeldBack::No) != bFull)
+		{
+			AddError(FString::Printf(TEXT("At %.2f °C it says '%s' beside %s speed"), Near.FeltCelsius, *WorkLine(Near).ToString(), *Percent(Near.Speed).ToString()));
+		}
+	}
+
 	Says(View(EAAPieceType::Assembler, EAAWork::Working, 78.0, 0.6), TEXT("Too hot: 78 °C. Stops at 90 °C."));
 	Says(View(EAAPieceType::Press, EAAWork::TooCold, -21.0, 0.0), TEXT("Stopped by the cold at -21 °C. Runs again at -15 °C."));
 	Says(View(EAAPieceType::Press, EAAWork::TooCold, -15.2, 0.0), TEXT("Stopped by the cold at -15.2 °C. Runs again at -15 °C."));

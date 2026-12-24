@@ -121,9 +121,18 @@ FText AAPanels::ClockSpan(double Hours)
 		: FText::Format(NSLOCTEXT("AboveAmbient", "Span_HoursMinutes", "{0} h {1} min"), FText::AsNumber(Whole / 60), FText::AsNumber(Rest));
 }
 
+namespace AAPanelWords
+{
+	/** Full speed is what Percent writes as 100 %: "Works at full speed." beside "99 %" would be two answers. */
+	bool IsFull(double Speed)
+	{
+		return Speed * 100.0 + 1.0e-6 >= 100.0;
+	}
+}
+
 AAPanels::EHeldBack AAPanels::HeldBack(const FAAMachineView& View)
 {
-	if (!View.bHasLimits || View.Work != EAAWork::Working || View.Speed >= 0.995)
+	if (!View.bHasLimits || View.Work != EAAWork::Working || AAPanelWords::IsFull(View.Speed))
 	{
 		return EHeldBack::No;
 	}
@@ -168,7 +177,7 @@ FText AAPanels::WorkLine(const FAAMachineView& View)
 				? FText::Format(NSLOCTEXT("AboveAmbient", "Work_StoveKilowatts", "Burns at {0}."), Kilowatts(View.FireKilowatts))
 				: NSLOCTEXT("AboveAmbient", "Work_Stove", "Burns.");
 		}
-		return View.Speed >= 0.995
+		return AAPanelWords::IsFull(View.Speed)
 			? NSLOCTEXT("AboveAmbient", "Work_Full", "Works at full speed.")
 			: FText::Format(NSLOCTEXT("AboveAmbient", "Work_Part", "Works at {0} of its speed."), Percent(View.Speed));
 
