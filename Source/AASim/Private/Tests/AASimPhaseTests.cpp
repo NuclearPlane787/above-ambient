@@ -21,7 +21,7 @@ namespace
 	/** The data file's materials behind a filler that conducts nothing (material 0). */
 	bool LoadBehindInsulator(FAutomationTestBase& Test, FAAMaterialTable& Out, FAAMaterialTable& Data)
 	{
-		if (!LoadMaterials(Test, Data))
+		if (!LoadFastMaterials(Test, Data))
 		{
 			return false;
 		}
@@ -54,7 +54,7 @@ namespace
 	bool LoadFluids(FAutomationTestBase& Test, FAAFluidTable& Fluids)
 	{
 		FString Error;
-		if (!Fluids.LoadDefault(Error))
+		if (!LoadFastFluids(Fluids, Error))
 		{
 			Test.AddError(FString::Printf(TEXT("Data/fluids.json did not load: %s"), *Error));
 			return false;
@@ -88,7 +88,7 @@ bool FAAPhaseIceTest::RunTest(const FString& Parameters)
 	}
 	const FAAMaterial& W = Materials[Water];
 	TestEqual(TEXT("Water melts at 0 C"), W.MeltingPoint, 273.15f);
-	TestTrue(TEXT("Latent heat uses the same game factor as specific heat"), FMath::Abs(W.LatentHeatFusion - 334000.0 * Data.SpecificHeatScale) < 1.0e-3);
+	TestTrue(TEXT("Latent heat uses the same game factor as specific heat"), FMath::Abs(W.LatentHeatFusion - 334000.0 / Data.TimeScale) < 1.0e-3);
 	TestTrue(TEXT("Ice has its own specific heat"), W.SolidSpecificHeat > 0.0f && W.SolidSpecificHeat < W.SpecificHeat);
 
 	const double Mass = static_cast<double>(W.Density) * 1.0;  // one cubic metre
@@ -346,7 +346,7 @@ bool FAAPhasePipeTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Materials;
 	FAAFluidTable Fluids;
-	if (!LoadMaterials(*this, Materials) || !LoadFluids(*this, Fluids))
+	if (!LoadFastMaterials(*this, Materials) || !LoadFluids(*this, Fluids))
 	{
 		return false;
 	}
@@ -354,8 +354,8 @@ bool FAAPhasePipeTest::RunTest(const FString& Parameters)
 	const FAAFluid& W = Fluids[Water];
 	TestEqual(TEXT("Water freezes at 0 C"), W.MeltingPoint, 273.15, 1.0e-9);
 	TestEqual(TEXT("...and boils at 100 C"), W.BoilingPoint, 373.15, 1.0e-9);
-	TestEqual(TEXT("Latent heat of fusion uses the specific heat factor"), W.LatentHeatFusion, 334000.0 * Fluids.SpecificHeatScale, 1.0e-6);
-	TestEqual(TEXT("Latent heat of vaporisation too"), W.LatentHeatVaporisation, 2257000.0 * Fluids.SpecificHeatScale, 1.0e-6);
+	TestEqual(TEXT("Latent heat of fusion uses the specific heat factor"), W.LatentHeatFusion, 334000.0 / Fluids.TimeScale, 1.0e-6);
+	TestEqual(TEXT("Latent heat of vaporisation too"), W.LatentHeatVaporisation, 2257000.0 / Fluids.TimeScale, 1.0e-6);
 
 	const float Outside = 258.15f;  // -15 C
 	const float Dt = 1.0f;

@@ -20,6 +20,9 @@ namespace AALimits
 
 	/** Seconds. The longest single step: a minute (spec 003a). The game ticks at 0.1 s; a fast-forward may take seconds at a time. */
 	constexpr float MaxStepSeconds = 60.0f;
+	/** How many times faster than real time the game may run (Data/scale.json, spec 004): 36 there. 1 is real time. */
+	constexpr double MinTimeScale = 1.0e-3;
+	constexpr double MaxTimeScale = 1.0e6;
 	/** Conduction substeps one step may need. A step that would need more is refused and changes nothing. */
 	constexpr int32 MaxConductionSubsteps = 1024;
 
@@ -47,14 +50,14 @@ namespace AALimits
 	/** kg/m3, for materials and fluids. From a thin gas to well above osmium (22,600). */
 	constexpr double MinDensity = 1.0e-3;
 	constexpr double MaxDensity = 1.0e6;
-	/** J/(kg K), game-scaled, for materials and fluids. */
+	/** J/(kg K), divided by the time scale, for materials and fluids. */
 	constexpr double MinSpecificHeat = 1.0e-3;
 	constexpr double MaxSpecificHeat = 1.0e9;
 	/** Kelvin. Lowest melting or boiling point a material or fluid may have (0 means it has none). */
 	constexpr double MinMeltingPoint = 1.0;
-	/** J/kg, game-scaled. Latent heat of fusion or of vaporisation. */
+	/** J/kg, divided by the time scale. Latent heat of fusion or of vaporisation. */
 	constexpr double MaxLatentHeat = 1.0e9;
-	/** W/(m K), game-scaled. Zero is allowed: a perfect insulator. */
+	/** W/(m K). Zero is allowed: a perfect insulator. */
 	constexpr double MaxConductivity = 1.0e9;
 	/** W/(m2 K). Ambient loss coefficient of the heat world, and U of a heat exchanger or radiator. */
 	constexpr double MaxHeatTransferCoefficient = 1.0e12;
@@ -81,7 +84,7 @@ namespace AALimits
 	constexpr double MaxPieceMass = 1.0e9;
 	constexpr double MinPieceVolume = 1.0e-12;
 	constexpr double MaxPieceVolume = 1.0e6;
-	/** J/(kg K), game-scaled. Specific heat of an item. */
+	/** J/(kg K), divided by the time scale. Specific heat of an item. */
 	constexpr double MinItemSpecificHeat = 1.0e-6;
 	constexpr double MaxItemSpecificHeat = 1.0e6;
 	/** Seconds a batch takes at full speed. */
@@ -90,7 +93,7 @@ namespace AALimits
 	/** kg or pieces of one input or output per batch. */
 	constexpr double MinBatchAmount = 1.0e-9;
 	constexpr double MaxBatchAmount = 1.0e9;
-	/** Joules a batch gives or takes (game-scaled). */
+	/** Joules a batch gives or takes (divided by the time scale). */
 	constexpr double MaxBatchJoules = 1.0e15;
 
 	/** Kinds of wall a world may have (walls on cell faces, spec 003a). */
@@ -134,7 +137,7 @@ namespace AALimits
 	/** m/min. Speed of a belt. */
 	constexpr double MinBeltMetresPerMinute = 1.0e-3;
 	constexpr double MaxBeltMetresPerMinute = 1.0e5;
-	/** W/K per metre of belt, game-scaled: heat exchange between a lot and the cell it is passing. */
+	/** W/K per metre of belt: heat exchange between a lot and the cell it is passing. */
 	constexpr double MaxBeltHeatUAPerMetre = 1.0e9;
 	constexpr int32 MaxBeltTiers = 256;
 	/** Lots per minute: speed / slot length. Also the unit of the old AddBelt call, which gives it directly. */

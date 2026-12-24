@@ -1,0 +1,4 @@
+{
+  "about": "The one number that puts heat on the game's clock (spec 004, A1): time runs this many times faster than in the real world, so a day of 24 hours passes in 40 real minutes. Conductivities, walls and watts are real everywhere. Whatever stores heat (specific heats, latent heats, what a wall stores) and the heat of a recipe are real numbers in their files and are divided by this when they are loaded. The game's DayLengthMinutes x this must be 1,440.",
+  "time": 36
+}

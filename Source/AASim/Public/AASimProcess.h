@@ -23,7 +23,7 @@ struct FAAItem
 	double BulkDensity = 1000.0;    // bulk: kg per m3 of loose pile
 	double MassPerPiece = 1.0;      // part: kg
 	double VolumePerPiece = 0.001;  // part: m3 a piece takes up on a belt or in a box
-	double SpecificHeat = 10.0;     // J/(kg K), game-scaled (stage F): what a lot's energy and temperature go by
+	double SpecificHeat = 10.0;     // J/(kg K), divided by the time scale: what a lot's energy and temperature go by
 	FAAComposition Composition;     // what a fresh lot of it is made of (by mass)
 
 	/** kg in a quantity of this item (kg for bulk, pieces for parts). */
@@ -38,8 +38,9 @@ struct FAAItem
 class AASIM_API FAAItemTable
 {
 public:
-	/** Reads Data/items.json style text. Compositions are given by component name, so the component table is needed. Specific heat is multiplied by the factor under "scale". */
-	bool LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, FString& OutError);
+	/** Reads Data/items.json style text. Compositions are given by component name, so the component table is needed. Specific heats in the text are real; they are divided by the time scale. */
+	bool LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, FString& OutError, double InTimeScale = 1.0);
+	/** The same from a file, with the time scale of <project>/Data/scale.json. */
 	bool LoadFromFile(const FString& Path, const FAAComponentTable& Components, FString& OutError);
 	/** Loads <project>/Data/items.json. */
 	bool LoadDefault(const FAAComponentTable& Components, FString& OutError);
@@ -63,8 +64,8 @@ public:
 	/** kg in a lot: by its item, or its quantity itself if it has no item. */
 	double MassOf(const FAALot& Lot) const;
 
-	/** The factor the file asked for (1 if built by hand). The same as the specific heat factor of materials.json. */
-	double SpecificHeatScale = 1.0;
+	/** What the specific heats were divided by when the table was loaded (1 if it was built by hand). */
+	double TimeScale = 1.0;
 
 	void Serialize(FArchive& Ar, int32 NumComponents, bool& bOutOk);
 
@@ -78,8 +79,8 @@ struct FAABuildingType
 	FString Name;
 	FAAMachineThresholds Thresholds;
 	/**
-	 * Heat the building gives all the time it is switched on, batch or no batch, in watts
-	 * (game-scaled): a firebox, a motor. PLACEHOLDER: it stands in for fuel and power, which are not
+	 * Heat the building gives all the time it is switched on, batch or no batch, in watts:
+	 * a firebox, a motor. PLACEHOLDER: it stands in for fuel and power, which are not
 	 * simulated yet, and is how a kiln comes up to its working temperature.
 	 */
 	double IdleWatts = 0.0;
@@ -161,7 +162,7 @@ struct FAARecipe
 	double TMin = 0.0;            // kelvin: the machine works only from here...
 	double TMax = 1.0e6;          // ...to here (its own temperature)
 	double BatchSeconds = 1.0;    // at full speed
-	double HeatJoules = 0.0;      // per batch, game-scaled; negative takes heat from the machine
+	double HeatJoules = 0.0;      // per batch, divided by the time scale; negative takes heat from the machine
 	TArray<FAARecipeReaction> Reactions;
 	TArray<FAARecipeOutput> Outputs;
 	FAARecipeShare Vent;          // what leaves as gas: booked, not kept
@@ -183,14 +184,15 @@ struct FAABatchResult
 class AASIM_API FAARecipeTable
 {
 public:
-	/** Reads Data/recipes.json style text. Heat is multiplied by the factor under "scale". */
-	bool LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError);
+	/** Reads Data/recipes.json style text. Heats in the text are real; they are divided by the time scale. */
+	bool LoadFromJsonString(const FString& Json, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError, double InTimeScale = 1.0);
+	/** The same from a file, with the time scale of <project>/Data/scale.json. */
 	bool LoadFromFile(const FString& Path, const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError);
 	/** Loads <project>/Data/recipes.json. */
 	bool LoadDefault(const FAAComponentTable& Components, const FAAItemTable& Items, const FAABuildingTable& Buildings, FString& OutError);
 
 	/**
-	 * Adds a recipe whose heat is already game-scaled. Returns its index, or -1 if it is not usable:
+	 * Adds a recipe whose heat is already divided by the time scale. Returns its index, or -1 if it is not usable:
 	 * an unknown item, building or component, amounts or times that are not positive, shares outside
 	 * 0..1 or adding to more than 1 for some component, not exactly one taker of the rest, or a
 	 * reaction whose two sides differ in mass by more than 1 part in 10,000.
@@ -200,9 +202,9 @@ public:
 	int32 Num() const { return Recipes.Num(); }
 	const FAARecipe& operator[](int32 Index) const { return Recipes[Index]; }
 
-	/** The factor the file asked for (1 if built by hand). The same as the specific heat factor of materials.json. */
-	double HeatScale = 1.0;
-	/** J/(kg K), game-scaled: specific heat of whatever leaves by the vent. PLACEHOLDER. */
+	/** What the heats were divided by when the table was loaded (1 if it was built by hand). */
+	double TimeScale = 1.0;
+	/** J/(kg K), divided by the time scale: specific heat of whatever leaves by the vent. PLACEHOLDER. */
 	double VentSpecificHeat = 10.0;
 
 	/**

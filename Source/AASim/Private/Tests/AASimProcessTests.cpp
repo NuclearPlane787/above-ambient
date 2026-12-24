@@ -25,7 +25,7 @@ namespace
 		FAABuildingTable Buildings;
 		FAARecipeTable Recipes;
 		FAAMaterialTable Materials;
-		double SpecificHeatScale = 1.0;
+		double TimeScale = 1.0;
 		int32 BodyMaterial = -1;
 
 		bool Load(FAutomationTestBase& Test)
@@ -38,7 +38,7 @@ namespace
 				Test.AddError(FString::Printf(TEXT("data did not load: %s"), *Error));
 				return false;
 			}
-			SpecificHeatScale = Data.SpecificHeatScale;
+			TimeScale = Data.TimeScale;
 			FAAMaterial Insulator;
 			Insulator.Name = TEXT("perfect_insulator");
 			Insulator.Density = 100.0f;
@@ -103,7 +103,7 @@ bool FAAProcessDataTest::RunTest(const FString& Parameters)
 	{
 		return false;
 	}
-	TestEqual(TEXT("Recipe heat is scaled by the same factor as specific heat"), D.Recipes.HeatScale, D.SpecificHeatScale, 1.0e-12);
+	TestEqual(TEXT("Recipe heat is scaled by the same factor as specific heat"), D.Recipes.TimeScale, D.TimeScale, 1.0e-12);
 	const TCHAR* Names[] = { TEXT("charcoal"), TEXT("bricks"), TEXT("quicklime"), TEXT("crushed_ore"), TEXT("iron_bloom"), TEXT("wrought_iron"),
 		TEXT("iron_plate_and_rod"), TEXT("annealed_copper"), TEXT("copper_wire"), TEXT("frame"), TEXT("coil") };
 	const TCHAR* BuildingOf[] = { TEXT("kiln"), TEXT("kiln"), TEXT("kiln"), TEXT("crusher"), TEXT("shaft_furnace"), TEXT("press"),

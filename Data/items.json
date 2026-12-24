@@ -1,12 +1,8 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER items for Era 1 (spec 003a, stage E). Which items the game has, their names and every number come later from Shane; ore names may change. An item is 'bulk' (a lot's quantity is in kg; bulk_density is kg per m3 of loose pile, which is what a belt carries) or a 'part' (quantity in pieces; mass and volume per piece). 'composition' is what a fresh lot of the item is made of, by mass, in components of components.json; a lot that comes out of a recipe has the composition the recipe gave it. Densities and masses are real-world values or plain guesses. Add new items at the end: lots refer to them by position.",
-  "scale": {
-    "specificHeat": 0.01,
-    "about": "Game scaling: every specific_heat below is a real-world value (stage F: a lot carries its temperature as energy) and is multiplied by this. It must be the same factor as 'specificHeat' in materials.json."
-  },
+  "about": "PLACEHOLDER items for Era 1 (spec 003a, stage E). Which items the game has, their names and every number come later from Shane; ore names may change. An item is 'bulk' (a lot's quantity is in kg; bulk_density is kg per m3 of loose pile, which is what a belt carries) or a 'part' (quantity in pieces; mass and volume per piece). 'composition' is what a fresh lot of the item is made of, by mass, in components of components.json; a lot that comes out of a recipe has the composition the recipe gave it. Densities, masses and specific heats are real-world values or plain guesses; the loader divides specific heats by the time scale in scale.json (a lot carries its temperature as energy). Add new items at the end: lots refer to them by position.",
   "units": {
-    "specific_heat": "J/(kg K), before scaling",
+    "specific_heat": "J/(kg K), before the time scale",
     "bulk_density": "kg/m3",
     "mass_per_piece": "kg",
     "volume_per_piece": "m3"

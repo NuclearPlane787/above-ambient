@@ -6,14 +6,14 @@
 class FArchive;
 class FAASimWorld;
 
-/** One fluid. Specific heat is already game-scaled (see Data/fluids.json). */
+/** One fluid. Specific and latent heats are already divided by the time scale (see AASim::LoadTimeScale). */
 struct FAAFluid
 {
 	FString Name;
 	double Density = 1000.0;      // kg/m3
-	double SpecificHeat = 1.0;    // J/(kg K), game-scaled
-	// Phase change (spec 003a, stage G). 0 = the fluid has no such point. Latent heats are game-scaled
-	// by the same factor as specific heat.
+	double SpecificHeat = 1.0;    // J/(kg K), divided by the time scale
+	// Phase change (spec 003a, stage G). 0 = the fluid has no such point. Latent heats are divided by
+	// the time scale as well.
 	double MeltingPoint = 0.0;            // kelvin: below this it freezes as heat leaves
 	double LatentHeatFusion = 0.0;        // J/kg
 	double BoilingPoint = 0.0;            // kelvin: in a tank, above this it boils off as heat enters
@@ -32,8 +32,10 @@ public:
 	 * Reads Data/fluids.json style text. Every fluid names its composition by component name
 	 * ("composition": { "water": 1.0 }); the names are looked up in Components, or in
 	 * Data/components.json if none is given. A fluid without a composition is refused.
+	 * Specific and latent heats in the text are real; they are divided by the time scale.
 	 */
-	bool LoadFromJsonString(const FString& Json, FString& OutError, const FAAComponentTable* Components = nullptr);
+	bool LoadFromJsonString(const FString& Json, FString& OutError, const FAAComponentTable* Components = nullptr, double InTimeScale = 1.0);
+	/** The same from a file, with the time scale of <project>/Data/scale.json. */
 	bool LoadFromFile(const FString& Path, FString& OutError, const FAAComponentTable* Components = nullptr);
 	/** Loads <project>/Data/fluids.json. */
 	bool LoadDefault(FString& OutError);
@@ -44,7 +46,8 @@ public:
 	int32 Num() const { return Fluids.Num(); }
 	const FAAFluid& operator[](int32 Index) const { return Fluids[Index]; }
 
-	double SpecificHeatScale = 1.0;
+	/** What the heats were divided by when the table was loaded (1 if it was built by hand). */
+	double TimeScale = 1.0;
 
 private:
 	TArray<FAAFluid> Fluids;

@@ -16,7 +16,7 @@ namespace
 	bool CarryLoadTables(FAutomationTestBase& Test, FAAComponentTable& Components, FAAFluidTable& Fluids)
 	{
 		FString Error;
-		if (!Components.LoadDefault(Error) || !Fluids.LoadDefault(Error))
+		if (!Components.LoadDefault(Error) || !LoadFastFluids(Fluids, Error))
 		{
 			Test.AddError(FString::Printf(TEXT("Data did not load: %s"), *Error));
 			return false;
@@ -402,7 +402,7 @@ bool FAACarryStepLimitTest::RunTest(const FString& Parameters)
 
 	// With a heat world at 0.5 m cells, 1,024 substeps are reached well inside 60 s.
 	FAAMaterialTable Materials;
-	if (!LoadMaterials(*this, Materials))
+	if (!LoadFastMaterials(*this, Materials))
 	{
 		return false;
 	}

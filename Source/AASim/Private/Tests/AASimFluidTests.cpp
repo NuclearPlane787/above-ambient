@@ -101,7 +101,7 @@ bool FAAFluidTableTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Water density"), Table[Water].Density, 1000.0, 1e-9);
 	TestEqual(TEXT("Specific heats keep their real ratio"), Table[Water].SpecificHeat / Table[Oil].SpecificHeat, 4186.0 / 1900.0, 1e-9);
-	TestEqual(TEXT("The scale factor is applied"), Table[Water].SpecificHeat, 4186.0 * Table.SpecificHeatScale, 1e-9);
+	TestEqual(TEXT("The scale factor is applied"), Table[Water].SpecificHeat, 4186.0 / Table.TimeScale, 1e-9);
 
 	FAAFluidTable Bad;
 	FString Error;

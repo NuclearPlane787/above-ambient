@@ -1,17 +1,13 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER recipes for Era 1 (spec 003a, stage E). Which recipes the game has and every number come later from Shane. A recipe is one process step in one kind of building (machines.json). Per batch it takes its 'inputs' (kg of a bulk item, pieces of a part), needs the machine's own temperature inside 'window' (kelvin; no window means any temperature), takes 'batch_seconds' at full speed, and gives or takes 'heat' (joules per batch; negative takes heat from the machine). 'reactions' change components into others by mass: 'from' and 'to' are in any one unit (molar mass x coefficient here) and must weigh the same; 'extent' is the share of what could react that does. Then the batch is shared out: each output and the 'vent' take a share (0 to 1) of each component, 'default' for the components not named, and exactly one of them has 'rest': true and gets what the others leave. That makes mass conserved for every component. What the vent takes leaves as gas and is booked. An output's 'amount' is nominal (it sizes the output buffer); the real amount follows from what went in. Burned fuel is booked as carbon leaving by the vent: the oxygen it takes from the air is not booked.",
-  "scale": {
-    "heat": 0.01,
-    "about": "Game scaling: every 'heat' below is a real-world value and is multiplied by this. It must be the same factor as 'specificHeat' in materials.json, so that a recipe warms a machine by a true-to-life number of kelvin."
-  },
+  "about": "PLACEHOLDER recipes for Era 1 (spec 003a, stage E). Which recipes the game has and every number come later from Shane. A recipe is one process step in one kind of building (machines.json). Per batch it takes its 'inputs' (kg of a bulk item, pieces of a part), needs the machine's own temperature inside 'window' (kelvin; no window means any temperature), takes 'batch_seconds' at full speed, and gives or takes 'heat' (joules per batch; negative takes heat from the machine; the loader divides it by the time scale in scale.json, so that a recipe warms a machine by a true-to-life number of kelvin). 'reactions' change components into others by mass: 'from' and 'to' are in any one unit (molar mass x coefficient here) and must weigh the same; 'extent' is the share of what could react that does. Then the batch is shared out: each output and the 'vent' take a share (0 to 1) of each component, 'default' for the components not named, and exactly one of them has 'rest': true and gets what the others leave. That makes mass conserved for every component. What the vent takes leaves as gas and is booked. An output's 'amount' is nominal (it sizes the output buffer); the real amount follows from what went in. Burned fuel is booked as carbon leaving by the vent: the oxygen it takes from the air is not booked.",
   "vent_specific_heat": 1000.0,
   "units": {
-    "vent_specific_heat": "J/(kg K), before scaling (it uses the heat factor): the specific heat of whatever leaves by the vent, which leaves at the machine's temperature",
+    "vent_specific_heat": "J/(kg K), before the time scale: the specific heat of whatever leaves by the vent, which leaves at the machine's temperature",
     "amount": "kg (bulk) or pieces (part), per batch",
     "window": "K",
     "batch_seconds": "s at full speed",
-    "heat": "J per batch, before scaling"
+    "heat": "J per batch, before the time scale"
   },
   "recipes": [
     { "name": "charcoal", "building": "kiln",

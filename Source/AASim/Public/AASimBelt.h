@@ -17,7 +17,7 @@ struct FAABeltTier
 	double CrossSection = 0.02;            // m3 of load per metre of belt
 	double Speed = 60.0;                   // m/min
 	double MaxLotTemperature = 353.15;     // kelvin: a hotter lot is not taken onto the belt and waits
-	double HeatUAPerMetre = 5.0;           // W/K per metre of belt, game-scaled: a lot's heat exchange with the cell it is passing
+	double HeatUAPerMetre = 5.0;           // W/K per metre of belt: a lot's heat exchange with the cell it is passing
 
 	/** m3 per minute. */
 	double GetCapacity() const { return CrossSection * Speed; }

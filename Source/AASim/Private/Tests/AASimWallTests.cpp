@@ -98,8 +98,8 @@ bool FAAWallBasicsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A timber plank is 50 mm"), Walls[Timber].Thickness, 0.050, 1.0e-12);
 	TestEqual(TEXT("Sheet steel is 2 mm"), Walls[Sheet].Thickness, 0.002, 1.0e-12);
 	TestEqual(TEXT("An insulated panel is 100 mm"), Walls[Panel].Thickness, 0.100, 1.0e-12);
-	TestEqual(TEXT("Wall conductivity is scaled by the same factor as materials"), Walls.ConductivityScale, Materials.ConductivityScale, 1.0e-12);
-	TestEqual(TEXT("The scale factor is applied"), Walls[Sheet].Conductivity, 50.0 * Walls.ConductivityScale, 1.0e-9);
+	TestEqual(TEXT("Walls are loaded with the same time scale as materials"), Walls.TimeScale, Materials.TimeScale, 1.0e-12);
+	TestEqual(TEXT("A wall's conductivity is real"), Walls[Sheet].Conductivity, 50.0, 1.0e-9);
 
 	// The table refuses what it should.
 	{
@@ -298,7 +298,8 @@ bool FAAWallSteadyTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Data;
 	FAAWallTable Walls;
-	if (!LoadMaterials(*this, Data) || !LoadWalls(*this, Walls))
+	FString LoadError;
+	if (!LoadFastMaterials(*this, Data) || !LoadFastWalls(Walls, LoadError))
 	{
 		return false;
 	}
@@ -414,7 +415,8 @@ bool FAAWallRoomTest::RunTest(const FString& Parameters)
 {
 	FAAMaterialTable Data;
 	FAAWallTable Walls;
-	if (!LoadMaterials(*this, Data) || !LoadWalls(*this, Walls))
+	FString LoadError;
+	if (!LoadFastMaterials(*this, Data) || !LoadFastWalls(Walls, LoadError))
 	{
 		return false;
 	}

@@ -1,13 +1,9 @@
 {
   "placeholder": true,
-  "about": "PLACEHOLDER wall types for walls on cell faces (spec 003a, stage C). Real game content comes later from Shane. The numbers under 'walls' are real-world values (SI units); the loader multiplies every conductivity by the factor under 'scale'. A wall stands on the face between two cells and conducts in series with the half-cell on either side: the face passes 1 / (R_half_a + R_wall + R_half_b) watts per kelvin, with R_wall = thickness / (conductivity x face area). It also blocks buoyancy through that face. In this version a wall holds no heat of its own.",
-  "scale": {
-    "conductivity": 100.0,
-    "about": "Must be the same factor as 'conductivity' in materials.json, so that a wall and the cells beside it are scaled alike."
-  },
+  "about": "PLACEHOLDER wall types for walls on cell faces (spec 003a, stage C). Real game content comes later from Shane. The numbers under 'walls' are real-world values (SI units). A wall stands on the face between two cells and conducts in series with the half-cell on either side: the face passes 1 / (R_half_a + R_wall + R_half_b) watts per kelvin, with R_wall = thickness / (conductivity x face area). It also blocks buoyancy through that face. In this version a wall holds no heat of its own.",
   "units": {
     "thickness": "m",
-    "conductivity": "W/(m K), before scaling"
+    "conductivity": "W/(m K)"
   },
   "walls": [
     { "name": "brick",           "thickness": 0.240, "conductivity": 0.70 },
