@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "AAFuel.h"
+#include "AAHudPainter.h"
 #include "AAPanels.h"
 
 // How long the fuel lasts: worked out by hand, and against the sim, which is run on until the fuel is really gone.
@@ -396,6 +397,70 @@ bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
 		Asked[0].Check(*this, TEXT("two bloomeries, by the first"), Gone, Lit + 0.02);
 		Asked[1].Check(*this, TEXT("and by the second"), Gone, Lit + 0.02);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHearthMeetsSimTest, "AboveAmbient.Panels.TheHearthIsHotWhenTheWindowSaidSo", AATests::Flags)
+bool FAAHearthMeetsSimTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	auto Written = [](const AAPanels::FMachineScene& Scene)
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		TArray<AAPanels::FButton> Buttons;
+		AAPanels::DrawMachine(Painter, Scene, FVector2D::ZeroVector, Buttons);
+		FString All;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			All += Mark.Text + TEXT("\n");
+		}
+		return All;
+	};
+	const FAAGoods Plenty = { { TEXT("timber"), 900.0 }, { TEXT("charcoal"), 150.0 }, { TEXT("crushed_hematite"), 80.0 }, { TEXT("clay"), 100.0 }, { TEXT("limestone"), 60.0 }, { TEXT("native_copper"), 40.0 } };
+	const TPair<EAAPieceType, FName> Cases[] = { { EAAPieceType::Bloomery, TEXT("iron_bloom") }, { EAAPieceType::Kiln, TEXT("charcoal") }, { EAAPieceType::Kiln, TEXT("bricks") },
+		{ EAAPieceType::Kiln, TEXT("quicklime") }, { EAAPieceType::Kiln, TEXT("annealed_copper") } };
+	for (const TPair<EAAPieceType, FName>& Case : Cases)
+	{
+		// Set up cold on the evening of the arrival. From the first moment on the window names the minute.
+		const FString What = FString::Printf(TEXT("%s, %s"), AABuild::TypeId(Case.Key), *Case.Value.ToString());
+		FEvening Evening(16.68, Plenty);
+		const int32 Id = Evening.Rig.Place(Case.Key, 0, 0);
+		TestTrue(What + TEXT(": told what to make"), Evening.Rig.Heat->SetRecipes(Id, { Case.Value }));
+		Evening.Rig.Heat->AdvanceSim(0.1, true);
+		AAPanels::FMachineScene Scene;
+		TArray<double> Said;
+		bool bWritten = true;
+		for (int32 Look = 0; Look < 1000 && AAPanels::GatherMachine(*Evening.Rig.World.Get(), Id, Scene) && Scene.View.Work == EAAWork::HeatingUp; ++Look)
+		{
+			Said.Add(Scene.ClockHours + AAPanels::ClockHours(Scene.HotSeconds));
+			bWritten &= Written(Scene).Contains(FString::Printf(TEXT("°C. Hot at %s."), *AAPanels::ClockText(Said.Last()).ToString()));
+			Evening.Rig.Heat->AdvanceSim(0.5, true);
+		}
+		const double Hot = Evening.Now();
+		if (TestTrue(What + TEXT(": it heats up, and then it works"), Said.Num() >= 10 && Scene.View.Work == EAAWork::Working))
+		{
+			double Worst = 0.0;
+			for (const double Hours : Said)
+			{
+				Worst = FMath::Max(Worst, FMath::Abs(Hours - Hot) * 60.0);
+			}
+			TestTrue(FString::Printf(TEXT("%s: first it said %s, it was hot at %s; at worst %.1f minutes off"), *What, *AAPanels::ClockText(Said[0]).ToString(), *AAPanels::ClockText(Hot).ToString(), Worst), Worst <= 1.5);
+			AddInfo(FString::Printf(TEXT("%s: lit at 16:41, first it said %s, hot at %s, at worst %.1f minutes off"), *What, *AAPanels::ClockText(Said[0]).ToString(), *AAPanels::ClockText(Hot).ToString(), Worst));
+		}
+		TestTrue(What + TEXT(": the window wrote it, every time"), bWritten);
+		TestFalse(What + TEXT(": not a word of it once it works"), Written(Scene).Contains(TEXT("Hot at")));
+	}
+
+	// The fuel is gone before the hearth is hot: then the window doesn't name a time at which it won't be.
+	FEvening Poor(16.68, { { TEXT("timber"), 3.0 }, { TEXT("clay"), 100.0 } });  // burns for 25 seconds, and hot after 34
+	const int32 Kiln = Poor.Rig.Place(EAAPieceType::Kiln, 0, 0);
+	Poor.Rig.Heat->SetRecipes(Kiln, { TEXT("bricks") });
+	Poor.Rig.Heat->AdvanceSim(2.0, true);
+	AAPanels::FMachineScene Scene;
+	TestTrue(TEXT("a kiln with too little timber heats up"), AAPanels::GatherMachine(*Poor.Rig.World.Get(), Kiln, Scene) && Scene.View.Work == EAAWork::HeatingUp);
+	TestTrue(TEXT("its window names no time"), Scene.HotSeconds < 0.0 && !Written(Scene).Contains(TEXT("Hot at")) && Written(Scene).Contains(TEXT("Heats up:")));
+	Poor.Rig.Heat->AdvanceSim(60.0, true);
+	TestTrue(TEXT("and it never gets hot"), Poor.Rig.See(Kiln).Work == EAAWork::NoFuel);
 	return true;
 }
 

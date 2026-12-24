@@ -90,6 +90,7 @@ namespace AAShowViewParts
 			Fire.Kind = &FireOf(World, EAAPieceType::Stove);
 		}
 		Scene.Lasts = AAFuel::Forecast(Goods, Fires, 0);
+		Scene.HotSeconds = SecondsUntilHot(World, Scene);
 	}
 
 	/** The goods of an evening's base. */

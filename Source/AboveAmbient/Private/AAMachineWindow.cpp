@@ -560,7 +560,9 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	// ---- What it does now, or why it does not ----
 	const FLinearColor State = WorkColor(View);
 	Painter.Box(Left, Y + 9.0, 14.0, 14.0, State);
-	Painter.TextIn(Left + 26.0, Y, Inner - 190.0, WorkLine(View), 24.0, State, EAAAlign::Left, true);
+	const FText Line = Scene.HotSeconds < 0.0 ? WorkLine(View)
+		: FText::Format(NSLOCTEXT("AboveAmbient", "Machine_HotAt", "{0} Hot at {1}."), WorkLine(View), ClockText(Scene.ClockHours + ClockHours(Scene.HotSeconds)));
+	Painter.TextIn(Left + 26.0, Y, Inner - 190.0, Line, 24.0, State, EAAAlign::Left, true);
 	if (!bStove)
 	{
 		const double Speed = View.Work == EAAWork::Working ? View.Speed : 0.0;
@@ -846,8 +848,20 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 			}
 		}
 		Out.Lasts = AAFuel::Forecast(Out.Store, Fires, 0);
+		Out.HotSeconds = SecondsUntilHot(World, Out);
 	}
 	return true;
+}
+
+double AAPanels::SecondsUntilHot(const UWorld& World, const FMachineScene& Scene)
+{
+	const FAAMachineView& View = Scene.View;
+	if (View.Work != EAAWork::HeatingUp || View.HearthCelsius >= View.WindowLowCelsius)
+	{
+		return -1.0;  // it is hot, or cools down to a recipe that wants less
+	}
+	const double Seconds = AAFuel::SecondsToHeat(FireOf(World, View.Type), View.WindowLowCelsius, View.HearthCelsius, View.BodyCelsius);
+	return !Scene.Lasts.Fuel.IsNone() && (Scene.Lasts.bLonger || Scene.Lasts.Seconds >= Seconds) ? Seconds : -1.0;
 }
 
 bool AAPanels::GatherStore(const UWorld& World, int32 PieceId, FStoreScene& Out)
