@@ -97,6 +97,13 @@ FTransform AAMachine::PartTransform(const FAAMachinePart& Part, double RunSecond
 	return FTransform(Move.GetRotation(), (Part.Pivot + Move.GetTranslation()) * CellCm);
 }
 
+FTransform AAMachine::PartTransformBefore(const FAAMachinePart& Part, double RunSecondsBefore, double RunSeconds)
+{
+	const double CyclesPerSecond = Part.Motion.PerMinute / 60.0;
+	const FTransform Move = AAMachineMotion::PoseBefore(Part.Motion, RunSecondsBefore * CyclesPerSecond, RunSeconds * CyclesPerSecond);
+	return FTransform(Move.GetRotation(), (Part.Pivot + Move.GetTranslation()) * CellCm);
+}
+
 void AAMachine::GetBoxes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FBox>& OutBoxes)
 {
 	OutBoxes.Reset(Model.Collision.Num());
@@ -165,7 +172,7 @@ double AAFrost::StartRunSeconds(int32 PieceId)
 namespace
 {
 	/** Reads values out of a description and keeps the first thing that was wrong. */
-	struct FAADescriptionReader
+	struct FAAMachineDescriptionReader
 	{
 		FString Error;
 
@@ -227,14 +234,14 @@ namespace
 	};
 
 	/** The object inside a JSON value, or null. */
-	const FJsonObject* AsObject(const TSharedPtr<FJsonValue>& Value)
+	const FJsonObject* MachineJsonObject(const TSharedPtr<FJsonValue>& Value)
 	{
 		const TSharedPtr<FJsonObject>* Object = nullptr;
 		return Value.IsValid() && Value->TryGetObject(Object) && Object != nullptr ? Object->Get() : nullptr;
 	}
 
 	/** An asset path of a mesh in a model's folder. The names go into paths, so only plain characters are allowed. */
-	bool MeshPath(FAADescriptionReader& Reader, const FString& Root, FName Model, const FString& Mesh, FSoftObjectPath& Out)
+	bool MachineMeshPath(FAAMachineDescriptionReader& Reader, const FString& Root, FName Model, const FString& Mesh, FSoftObjectPath& Out)
 	{
 		for (const TCHAR Character : Mesh)
 		{
@@ -247,12 +254,12 @@ namespace
 		return true;
 	}
 
-	bool MeshExists(const FSoftObjectPath& Path)
+	bool MachineMeshExists(const FSoftObjectPath& Path)
 	{
 		return FPackageName::DoesPackageExist(Path.GetLongPackageName());
 	}
 
-	bool ReadPort(FAADescriptionReader& Reader, const FJsonObject& Object, const FString& Where, FAAMachinePort& Out)
+	bool ReadMachinePort(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, const FString& Where, FAAMachinePort& Out)
 	{
 		FString Kind;
 		FString Facing;
@@ -296,7 +303,7 @@ namespace
 		return true;
 	}
 
-	bool ReadMotion(FAADescriptionReader& Reader, const FJsonObject& Object, const FString& Where, FAAMachineMotion& Out)
+	bool ReadMachineMotion(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, const FString& Where, FAAMachineMotion& Out)
 	{
 		FString Kind;
 		if (!Reader.Text(Object, TEXT("kind"), Where, Kind))
@@ -349,7 +356,7 @@ namespace
 		}
 	}
 
-	bool ReadModel(FAADescriptionReader& Reader, const FJsonObject& Object, FName Name, const FString& Root, FAAMachineModel& Out)
+	bool ReadMachineModel(FAAMachineDescriptionReader& Reader, const FJsonObject& Object, FName Name, const FString& Root, FAAMachineModel& Out)
 	{
 		const FString Whole(TEXT("the description"));
 		Out.Name = Name;
@@ -370,7 +377,7 @@ namespace
 		{
 			return Reader.Fail(TEXT("\"cells\" are not three whole numbers from 1 to 64"));
 		}
-		if (!MeshPath(Reader, Root, Name, Body, Out.Body))
+		if (!MachineMeshPath(Reader, Root, Name, Body, Out.Body))
 		{
 			return false;
 		}
@@ -437,12 +444,12 @@ namespace
 		for (int32 Index = 0; Index < Ports->Num(); ++Index)
 		{
 			const FString Where = FString::Printf(TEXT("port %d"), Index);
-			const FJsonObject* Port = AsObject((*Ports)[Index]);
+			const FJsonObject* Port = MachineJsonObject((*Ports)[Index]);
 			if (Port == nullptr)
 			{
 				return Reader.Fail(FString::Printf(TEXT("%s is no object"), *Where));
 			}
-			if (!ReadPort(Reader, *Port, Where, Out.Ports.AddDefaulted_GetRef()))
+			if (!ReadMachinePort(Reader, *Port, Where, Out.Ports.AddDefaulted_GetRef()))
 			{
 				return false;
 			}
@@ -456,7 +463,7 @@ namespace
 		for (int32 Index = 0; Index < Parts->Num(); ++Index)
 		{
 			FString Where = FString::Printf(TEXT("moving part %d"), Index);
-			const FJsonObject* Part = AsObject((*Parts)[Index]);
+			const FJsonObject* Part = MachineJsonObject((*Parts)[Index]);
 			if (Part == nullptr)
 			{
 				return Reader.Fail(FString::Printf(TEXT("%s is no object"), *Where));
@@ -471,7 +478,7 @@ namespace
 			FAAMachinePart& New = Out.Parts.AddDefaulted_GetRef();
 			New.Name = FName(*PartName);
 			const TSharedPtr<FJsonObject>* Motion = nullptr;
-			if (!Reader.Text(*Part, TEXT("mesh"), Where, Mesh) || !MeshPath(Reader, Root, Name, Mesh, New.Mesh)
+			if (!Reader.Text(*Part, TEXT("mesh"), Where, Mesh) || !MachineMeshPath(Reader, Root, Name, Mesh, New.Mesh)
 				|| !Reader.Vector(*Part, TEXT("pivot"), Where, New.Pivot) || !Reader.Direction(*Part, TEXT("axis"), Where, New.Motion.Axis))
 			{
 				return false;
@@ -480,7 +487,7 @@ namespace
 			{
 				return Reader.Fail(FString::Printf(TEXT("%s has no \"motion\""), *Where));
 			}
-			if (!ReadMotion(Reader, **Motion, Where, New.Motion))
+			if (!ReadMachineMotion(Reader, **Motion, Where, New.Motion))
 			{
 				return false;
 			}
@@ -502,8 +509,8 @@ bool FAAMachineModels::Parse(FName Name, const FString& Text, const FString& Roo
 		return false;
 	}
 
-	FAADescriptionReader Reader;
-	if (!ReadModel(Reader, *Object, Name, Root, OutModel))
+	FAAMachineDescriptionReader Reader;
+	if (!ReadMachineModel(Reader, *Object, Name, Root, OutModel))
 	{
 		OutError = Reader.Error;
 		return false;
@@ -514,14 +521,14 @@ bool FAAMachineModels::Parse(FName Name, const FString& Text, const FString& Roo
 	}
 
 	// The meshes: a model without one of them would come out in pieces.
-	if (!MeshExists(OutModel.Body))
+	if (!MachineMeshExists(OutModel.Body))
 	{
 		OutError = FString::Printf(TEXT("its mesh %s is missing"), *OutModel.Body.GetLongPackageName());
 		return false;
 	}
 	for (const FAAMachinePart& Part : OutModel.Parts)
 	{
-		if (!MeshExists(Part.Mesh))
+		if (!MachineMeshExists(Part.Mesh))
 		{
 			OutError = FString::Printf(TEXT("its mesh %s is missing"), *Part.Mesh.GetLongPackageName());
 			return false;
@@ -529,7 +536,7 @@ bool FAAMachineModels::Parse(FName Name, const FString& Text, const FString& Roo
 	}
 	// Icicles are a mesh like the others, <name>__ice. Older models have none, and that is no fault.
 	FSoftObjectPath Ice;
-	if (MeshPath(Reader, Root, Name, Name.ToString() + TEXT("__ice"), Ice) && MeshExists(Ice))
+	if (MachineMeshPath(Reader, Root, Name, Name.ToString() + TEXT("__ice"), Ice) && MachineMeshExists(Ice))
 	{
 		OutModel.Ice = Ice;
 	}

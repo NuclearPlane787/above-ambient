@@ -1,5 +1,14 @@
 #include "AAMachineMotion.h"
 
+namespace
+{
+	/** A loop at a share of its way: 0 at its start, 1 at its end, and beyond both. */
+	FTransform LoopPose(const FAAMachineMotion& Motion, double Share)
+	{
+		return FTransform(FQuat(Motion.Axis, FMath::DegreesToRadians(Motion.Degrees) * Share), Motion.Axis * (Motion.Metres * Share));
+	}
+}
+
 bool AAMachineMotion::KindFromName(const FString& Name, EAAMotionKind& OutKind)
 {
 	static const TPair<const TCHAR*, EAAMotionKind> Kinds[] = {
@@ -64,9 +73,7 @@ FTransform AAMachineMotion::Pose(const FAAMachineMotion& Motion, double T)
 		break;
 
 	case EAAMotionKind::Loop:
-		Go = Motion.Axis * (Motion.Metres * FMath::Frac(T));
-		Radians = FMath::DegreesToRadians(Motion.Degrees) * FMath::Frac(T);
-		break;
+		return LoopPose(Motion, FMath::Frac(T));
 
 	case EAAMotionKind::CrankSlide:
 	{
@@ -101,6 +108,11 @@ FTransform AAMachineMotion::Pose(const FAAMachineMotion& Motion, double T)
 		break;
 	}
 	return FTransform(Radians == 0.0 ? FQuat::Identity : FQuat(Motion.Axis, Radians), Go);
+}
+
+FTransform AAMachineMotion::PoseBefore(const FAAMachineMotion& Motion, double TBefore, double T)
+{
+	return Motion.Kind == EAAMotionKind::Loop ? LoopPose(Motion, TBefore - FMath::FloorToDouble(T)) : Pose(Motion, TBefore);
 }
 
 FTransform AAMachineMotion::PoseInMachine(const FAAMachineMotion& Motion, double RunSeconds, double Run, double Level)

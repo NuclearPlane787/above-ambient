@@ -13,42 +13,42 @@
 namespace
 {
 	/** The numbers per instance that M_Machine reads. */
-	constexpr int32 MachineNumbers = 4;
+	constexpr int32 MachineNumberCount = 4;
 
 	/** A part is moved up to this many times its own radius away: there it is about ten pixels wide at 1080p. */
-	constexpr double SeenFromRadii = 200.0;
-	constexpr double SeenFromMinCm = 1500.0;
-	constexpr double SeenFromMaxCm = 12000.0;
+	constexpr double PartSeenFromRadii = 200.0;
+	constexpr double PartSeenFromMinCm = 1500.0;
+	constexpr double PartSeenFromMaxCm = 12000.0;
 	/** Within this distance parts move wherever the player looks: their shadows may be in view. */
-	constexpr double AlwaysMovedCm = 1000.0;
+	constexpr double MachineAlwaysMovedCm = 1000.0;
 	/** Added to half the view's angle, so that nothing at the edge stands still when the view turns. */
-	constexpr double ViewMarginDegrees = 15.0;
+	constexpr double MachineViewMarginDegrees = 15.0;
 
 	/** Parts smaller than this cast no shadow of their own: needles and switches. */
-	constexpr double ShadowFromRadiusCm = 12.0;
+	constexpr double PartShadowFromRadiusCm = 12.0;
 
 	/** The least change of heat or frost that anybody sees. */
-	constexpr double SmallestStep = 1.0 / 256.0;
+	constexpr double MachineLookStep = 1.0 / 256.0;
 	/** Speeds come from temperatures and drift all the time; a machine follows them in steps of this size. */
-	constexpr double SpeedStep = 0.02;
+	constexpr double MachineSpeedStep = 0.02;
 	/** How long an empty store takes to look full. */
-	constexpr double SecondsToFill = 2.0;
+	constexpr double MachineSecondsToFill = 2.0;
 
 	/** An instance of no size draws nothing; the renderer leaves it out before it costs anything. */
-	FTransform EmptySlot(const FTransform& Where)
+	FTransform EmptyMachineSlot(const FTransform& Where)
 	{
 		return FTransform(FQuat::Identity, Where.GetLocation(), FVector::ZeroVector);
 	}
 
-	bool IsNewNumber(double Now, double Sent)
+	bool IsNewMachineNumber(double Now, double Sent)
 	{
 		// The two ends are always reached exactly: no hint of frost stays on a machine that has thawed.
-		return FMath::Abs(Now - Sent) >= SmallestStep || (Now != Sent && (Now <= 0.0 || Now >= 1.0));
+		return FMath::Abs(Now - Sent) >= MachineLookStep || (Now != Sent && (Now <= 0.0 || Now >= 1.0));
 	}
 
-	bool NeedsSending(const FAAMachineNumbers& Now, const FAAMachineNumbers& Sent)
+	bool MachineNumbersNeedSending(const FAAMachineNumbers& Now, const FAAMachineNumbers& Sent)
 	{
-		return Now.Run != Sent.Run || Now.Phase != Sent.Phase || IsNewNumber(Now.Heat, Sent.Heat) || IsNewNumber(Now.Frost, Sent.Frost);
+		return Now.Run != Sent.Run || Now.Phase != Sent.Phase || IsNewMachineNumber(Now.Heat, Sent.Heat) || IsNewMachineNumber(Now.Frost, Sent.Frost);
 	}
 }
 
@@ -143,7 +143,7 @@ bool AAAMachineRenderer::CreateMeshSet(FMeshSet& Mesh, const FSoftObjectPath& Pa
 	UInstancedStaticMeshComponent* Component = NewObject<UInstancedStaticMeshComponent>(this);
 	Component->SetMobility(EComponentMobility::Movable);
 	Component->SetStaticMesh(StaticMesh);
-	Component->SetNumCustomDataFloats(MachineNumbers);
+	Component->SetNumCustomDataFloats(MachineNumberCount);
 	// The dirt and frost of a machine are shifted by a number that Unreal makes from this seed and the slot:
 	// with one seed for a model, a part carries on where its body ends.
 	Component->InstancingRandomSeed = static_cast<int32>(GetTypeHash(ModelName.ToString()) & 0x7fffffff) | 1;
@@ -157,8 +157,8 @@ bool AAAMachineRenderer::CreateMeshSet(FMeshSet& Mesh, const FSoftObjectPath& Pa
 		// The mesh is modelled about its pivot, so the farthest corner of its box is its reach.
 		const FBox Box = StaticMesh->GetBoundingBox();
 		const double Radius = FVector(FMath::Max(-Box.Min.X, Box.Max.X), FMath::Max(-Box.Min.Y, Box.Max.Y), FMath::Max(-Box.Min.Z, Box.Max.Z)).Size();
-		Mesh.SeenFromCm = FMath::Clamp(Radius * SeenFromRadii, SeenFromMinCm, SeenFromMaxCm);
-		Component->SetCastShadow(Radius >= ShadowFromRadiusCm);
+		Mesh.SeenFromCm = FMath::Clamp(Radius * PartSeenFromRadii, PartSeenFromMinCm, PartSeenFromMaxCm);
+		Component->SetCastShadow(Radius >= PartShadowFromRadiusCm);
 		// Light that bounces does not miss a turning wheel, and following it would cost time every frame.
 		Component->bAffectDistanceFieldLighting = false;
 		Component->bAffectDynamicIndirectLighting = false;
@@ -264,7 +264,7 @@ bool AAAMachineRenderer::AddMachine(int32 PieceId, FName ModelName, const FIntVe
 		Slot = Set->Slots.Add(0);
 		Set->ForEachMesh([](FMeshSet& Mesh)
 		{
-			Mesh.Component->AddInstance(EmptySlot(FTransform::Identity));
+			Mesh.Component->AddInstance(EmptyMachineSlot(FTransform::Identity));
 			Mesh.Now.AddDefaulted();
 			Mesh.Sent.AddDefaulted();
 			Mesh.Changed.Add(false);
@@ -329,7 +329,7 @@ bool AAAMachineRenderer::RemoveMachine(int32 PieceId)
 	Set.Slots[Slot] = 0;
 	Set.ForEachMesh([Slot](FMeshSet& Mesh)
 	{
-		Mesh.Place(Slot, EmptySlot(Mesh.Now[Slot]));
+		Mesh.Place(Slot, EmptyMachineSlot(Mesh.Now[Slot]));
 	});
 	// Empty slots at the end go. One in the middle stays: closing the gap would give another machine a new
 	// slot, and with it other dirt.
@@ -402,7 +402,7 @@ void AAAMachineRenderer::PlaceMachine(FMachine& Machine)
 	Machine.bIce = AAFrost::ShowsIce(Machine.Numbers.Frost);
 	if (Set.Ice.IsValid())
 	{
-		Set.Ice.Place(Machine.Slot, Machine.bIce ? Machine.Whole : EmptySlot(Machine.Whole));
+		Set.Ice.Place(Machine.Slot, Machine.bIce ? Machine.Whole : EmptyMachineSlot(Machine.Whole));
 	}
 }
 
@@ -420,7 +420,7 @@ bool AAAMachineRenderer::StepMachine(int32 PieceId, const FAAMachineState& State
 	Machine->Numbers.Heat = AAFrost::Glow(State.HearthCelsius);
 	Machine->Numbers.Frost = AAFrost::Step(Machine->Numbers.Frost, State.BodyCelsius, SimSeconds);
 	// A machine that only just turns still turns: its lamps are lit.
-	Machine->RunTarget = State.Speed > 0.0 ? FMath::Clamp(FMath::GridSnap(State.Speed, SpeedStep), SpeedStep, 1.0) : 0.0;
+	Machine->RunTarget = State.Speed > 0.0 ? FMath::Clamp(FMath::GridSnap(State.Speed, MachineSpeedStep), MachineSpeedStep, 1.0) : 0.0;
 	Machine->LevelTarget = FMath::Clamp(State.Level, 0.0, 1.0);
 
 	if (SimSeconds >= SettledSeconds)
@@ -433,7 +433,7 @@ bool AAAMachineRenderer::StepMachine(int32 PieceId, const FAAMachineState& State
 		return SetNumbers(PieceId, Settled);
 	}
 
-	if (Machine->Numbers.Run != Machine->RunTarget || Machine->Level != Machine->LevelTarget || NeedsSending(Machine->Numbers, Machine->SentNumbers))
+	if (Machine->Numbers.Run != Machine->RunTarget || Machine->Level != Machine->LevelTarget || MachineNumbersNeedSending(Machine->Numbers, Machine->SentNumbers))
 	{
 		Wake(*Machine);
 	}
@@ -483,14 +483,14 @@ bool AAAMachineRenderer::SetLevel(int32 PieceId, double Level)
 
 void AAAMachineRenderer::SendNumbers(FMachine& Machine)
 {
-	const float Values[MachineNumbers] = {
+	const float Values[MachineNumberCount] = {
 		static_cast<float>(Machine.Numbers.Heat), static_cast<float>(Machine.Numbers.Frost),
 		static_cast<float>(Machine.Numbers.Run), static_cast<float>(Machine.Numbers.Phase),
 	};
 	const int32 Slot = Machine.Slot;
 	Machine.Set->ForEachMesh([Slot, &Values](FMeshSet& Mesh)
 	{
-		Mesh.Component->SetCustomData(Slot, MakeArrayView(Values, MachineNumbers));
+		Mesh.Component->SetCustomData(Slot, MakeArrayView(Values, MachineNumberCount));
 	});
 	Machine.SentNumbers = Machine.Numbers;
 
@@ -500,7 +500,7 @@ void AAAMachineRenderer::SendNumbers(FMachine& Machine)
 		Machine.bIce = bIce;
 		if (Machine.Set->Ice.IsValid())
 		{
-			Machine.Set->Ice.Place(Slot, bIce ? Machine.Whole : EmptySlot(Machine.Whole));
+			Machine.Set->Ice.Place(Slot, bIce ? Machine.Whole : EmptyMachineSlot(Machine.Whole));
 		}
 	}
 }
@@ -536,7 +536,7 @@ AAAMachineRenderer::FEye AAAMachineRenderer::FindEye() const
 		// Half the angle from corner to corner of a 16:9 view, which is wider than from side to side.
 		const double Side = FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(Controller->PlayerCameraManager->GetFOVAngle(), 5.0f, 170.0f) * 0.5));
 		const double Corner = FMath::Atan(Side * 1.1474);
-		Eye.CosHalfAngle = FMath::Cos(FMath::Min(Corner + FMath::DegreesToRadians(ViewMarginDegrees), UE_DOUBLE_PI));
+		Eye.CosHalfAngle = FMath::Cos(FMath::Min(Corner + FMath::DegreesToRadians(MachineViewMarginDegrees), UE_DOUBLE_PI));
 		Eye.bValid = true;
 	}
 	return Eye;
@@ -547,15 +547,15 @@ bool AAAMachineRenderer::TickMachine(FMachine& Machine, double DeltaSeconds, dou
 	// Up to speed, or down. The seconds it has run go on without a jump, whatever the speed does.
 	FAAMachineNumbers& Numbers = Machine.Numbers;
 	const double RunBefore = Numbers.Run;
+	const double RunSecondsBefore = AAMachineMotion::RunSeconds(WorldSeconds - DeltaSeconds, RunBefore, Numbers.Phase);
 	if (RunBefore != Machine.RunTarget)
 	{
-		const double SecondsBefore = AAMachineMotion::RunSeconds(WorldSeconds - DeltaSeconds, RunBefore, Numbers.Phase);
 		Numbers.Run = AAFrost::StepRun(RunBefore, Machine.RunTarget, DeltaSeconds);
-		Numbers.Phase = SecondsBefore + 0.5 * (RunBefore + Numbers.Run) * DeltaSeconds - Numbers.Run * WorldSeconds;
+		Numbers.Phase = RunSecondsBefore + 0.5 * (RunBefore + Numbers.Run) * DeltaSeconds - Numbers.Run * WorldSeconds;
 	}
 	const double LevelBefore = Machine.Level;
-	Machine.Level = FMath::FInterpConstantTo(LevelBefore, Machine.LevelTarget, DeltaSeconds, 1.0 / SecondsToFill);
-	if (NeedsSending(Numbers, Machine.SentNumbers))
+	Machine.Level = FMath::FInterpConstantTo(LevelBefore, Machine.LevelTarget, DeltaSeconds, 1.0 / MachineSecondsToFill);
+	if (MachineNumbersNeedSending(Numbers, Machine.SentNumbers))
 	{
 		SendNumbers(Machine);
 	}
@@ -571,7 +571,7 @@ bool AAAMachineRenderer::TickMachine(FMachine& Machine, double DeltaSeconds, dou
 		const FVector To = Machine.Middle - Eye.Location;
 		const double Length = To.Size();
 		DistanceCm = FMath::Max(0.0, Length - Machine.RadiusCm);
-		bInView = DistanceCm < AlwaysMovedCm || (To | Eye.Forward) >= Eye.CosHalfAngle * Length - Machine.RadiusCm;
+		bInView = DistanceCm < MachineAlwaysMovedCm || (To | Eye.Forward) >= Eye.CosHalfAngle * Length - Machine.RadiusCm;
 	}
 
 	const double RunSeconds = AAMachineMotion::RunSeconds(WorldSeconds, Numbers.Run, Numbers.Phase);
@@ -587,6 +587,11 @@ bool AAAMachineRenderer::TickMachine(FMachine& Machine, double DeltaSeconds, dou
 		if (bMoves)
 		{
 			Mesh.Move(Machine.Slot, AAMachine::PartTransform(Part, RunSeconds, Numbers.Run, Machine.Level) * Machine.Whole);
+			if (Part.Motion.Kind == EAAMotionKind::Loop)
+			{
+				// It begins again without anybody seeing it, so the motion blur must not see it either.
+				Mesh.Sent[Machine.Slot] = AAMachine::PartTransformBefore(Part, RunSecondsBefore, RunSeconds) * Machine.Whole;
+			}
 			++MovedParts;
 		}
 	}
@@ -661,12 +666,12 @@ bool AAAMachineRenderer::GetDrawnNumbers(int32 PieceId, int32 MeshIndex, float (
 		return false;
 	}
 	const FMeshSet& Mesh = MeshIndex == 0 ? Machine->Set->Body : Machine->Set->Parts[MeshIndex - 1];
-	const int32 First = Machine->Slot * MachineNumbers;
-	if (!Mesh.Component->PerInstanceSMCustomData.IsValidIndex(First + MachineNumbers - 1))
+	const int32 First = Machine->Slot * MachineNumberCount;
+	if (!Mesh.Component->PerInstanceSMCustomData.IsValidIndex(First + MachineNumberCount - 1))
 	{
 		return false;
 	}
-	for (int32 Index = 0; Index < MachineNumbers; ++Index)
+	for (int32 Index = 0; Index < MachineNumberCount; ++Index)
 	{
 		OutNumbers[Index] = Mesh.Component->PerInstanceSMCustomData[First + Index];
 	}

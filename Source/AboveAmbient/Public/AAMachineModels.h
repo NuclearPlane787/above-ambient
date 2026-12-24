@@ -103,6 +103,8 @@ namespace AAMachine
 
 	/** Where a moving part stands in the model's own space, in centimetres. See AAMachineMotion::PoseInMachine. */
 	ABOVEAMBIENT_API FTransform PartTransform(const FAAMachinePart& Part, double RunSeconds, double Run, double Level);
+	/** The same for the frame before, for the motion blur of a part that goes round. See AAMachineMotion::PoseBefore. */
+	ABOVEAMBIENT_API FTransform PartTransformBefore(const FAAMachinePart& Part, double RunSecondsBefore, double RunSeconds);
 
 	/** The collision boxes of a placed machine, in metres on the world's grid. */
 	ABOVEAMBIENT_API void GetBoxes(const FAAMachineModel& Model, const FIntVector& Origin, uint8 QuarterTurns, TArray<FBox>& OutBoxes);

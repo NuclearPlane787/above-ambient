@@ -420,7 +420,7 @@ bool FAAMachineQuarterTurnsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	// Worked out by hand on squared paper: a machine of 2 x 3 cells, seen from above, x to the right and y up.
+	// Worked out by hand on squared paper: a machine of 2 x 3 cells, with x to the right and y up the page.
 	// One quarter turn takes +X to +Y, so what was at the back (y = 0) is at the right end (x = 3).
 	struct FTurnCase
 	{
@@ -588,6 +588,34 @@ bool FAAMachineMotionTest::RunTest(const FString& Parameters)
 	const FAAMachinePart* Level = FindPart(Model, TEXT("level"));
 	TestTrue(TEXT("a full store is as modelled"), AAMachineMotion::PoseInMachine(Level->Motion, 3.0, 1.0, 1.0).Equals(FTransform::Identity, 1.0e-9));
 	TestTrue(TEXT("an empty one has its contents 0.6 m lower"), AAMachineMotion::PoseInMachine(Level->Motion, 3.0, 1.0, 0.0).GetTranslation().Equals(FVector(0.0, 0.0, -0.6), 1.0e-9));
+
+	// The frame before, for the motion blur: a loop that has begun again has gone straight on, by a little.
+	for (const FAAMachinePart& Part : Model.Parts)
+	{
+		if (!AAMachineMotion::GoesRound(Part.Motion.Kind))
+		{
+			continue;
+		}
+		const bool bLoop = Part.Motion.Kind == EAAMotionKind::Loop;
+		double Longest = 0.0;
+		for (int32 Frame = 1; Frame < 400; ++Frame)
+		{
+			const double Before = (Frame - 1) * 0.0077;
+			const double T = Frame * 0.0077;
+			const FTransform Was = AAMachineMotion::PoseBefore(Part.Motion, Before, T);
+			const FVector Corner(0.1, 0.1, 0.1);
+			Longest = FMath::Max(Longest, FVector::Distance(Was.TransformPosition(Corner), AAMachineMotion::Pose(Part.Motion, T).TransformPosition(Corner)));
+			if (!bLoop || FMath::FloorToInt(Before) == FMath::FloorToInt(T))
+			{
+				TestTrue(Part.Name.ToString() + TEXT(" was where it was"), Was.Equals(AAMachineMotion::Pose(Part.Motion, Before), 1.0e-9));
+			}
+		}
+		if (bLoop)
+		{
+			const double OneFrame = 0.0077 * (FMath::Abs(Part.Motion.Metres) + FMath::DegreesToRadians(FMath::Abs(Part.Motion.Degrees)) * 0.2);
+			TestTrue(FString::Printf(TEXT("%s never jumps: %.4f m in a frame, at most %.4f"), *Part.Name.ToString(), Longest, OneFrame), Longest > 0.0 && Longest <= OneFrame + 1.0e-9);
+		}
+	}
 
 	// The damper of the stove: at 45 degrees one end of its way, at -45 the other. Off, it stands as modelled, at none of them.
 	FAAMachineMotion Damper;

@@ -64,6 +64,13 @@ namespace AAMachineMotion
 	ABOVEAMBIENT_API FTransform Pose(const FAAMachineMotion& Motion, double T);
 
 	/**
+	 * Where a part that goes round stood at TBefore, for a part that stands at T now. A loop that has begun
+	 * again in between is followed back past its start, as if it had gone straight on: its buckets have moved
+	 * on by a little and not back by a whole bucket, which is what motion blur has to know.
+	 */
+	ABOVEAMBIENT_API FTransform PoseBefore(const FAAMachineMotion& Motion, double TBefore, double T);
+
+	/**
 	 * How long a machine has run, in seconds at full speed: what its belts and its parts go by. The material
 	 * does the same sum for the belts from the machine's numbers 2 (Run) and 3 (Phase) and the world's time.
 	 */

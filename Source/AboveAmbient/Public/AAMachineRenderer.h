@@ -120,7 +120,7 @@ private:
 	struct FMeshSet
 	{
 		UInstancedStaticMeshComponent* Component = nullptr;
-		/** Where each slot's instance stands, and where the renderer was last told it stands. World, centimetres. */
+		/** Where each slot's instance stands, and where it stood when the renderer was last told. World, centimetres. */
 		TArray<FTransform> Now;
 		TArray<FTransform> Sent;
 		/** Slots that have moved since the last send, and slots that moved in the one before. */
