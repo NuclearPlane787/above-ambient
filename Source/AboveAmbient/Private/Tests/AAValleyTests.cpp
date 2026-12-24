@@ -45,10 +45,12 @@ bool FAATimeOfDayClockTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("At speed 10 one real minute is 6 h"), Clock->GetHours(), 14.0, 1.0e-9);
 	Clock->SetGameSpeed(1.0);
 
-	// The world's own tick drives it: one second of frames is 0.01 h.
+	// Frames drive it, through the steps of the sim: one second of them is 0.01 h, give or take the step
+	// (0.001 h) that is just about due; as it is drawn, exactly.
 	Clock->SetHours(12.0);
 	World.Tick(60);
-	TestEqual(TEXT("Sixty frames of 1/60 s move the clock by 0.01 h"), Clock->GetHours(), 12.01, 1.0e-6);
+	TestEqual(TEXT("Sixty frames of 1/60 s move the clock by 0.01 h"), Clock->GetHours(), 12.01, 0.001 + 1.0e-6);
+	TestEqual(TEXT("Sixty frames of 1/60 s move the drawn clock by 0.01 h"), Clock->GetDrawnHours(), 12.01, 1.0e-6);
 
 	Clock->SetHours(25.5);
 	TestEqual(TEXT("Hours wrap at 24"), Clock->GetHours(), 1.5, 1.0e-9);

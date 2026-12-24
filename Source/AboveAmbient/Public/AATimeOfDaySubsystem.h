@@ -7,6 +7,10 @@
 /**
  * The game clock, and what follows from it: where the sun is and how cold the air is.
  *
+ * The clock has no beat of its own: the heat bridge moves it on with every step the sim takes. So the
+ * two stay together at any game speed, and slow down together on a PC that can't keep up. Only where
+ * there is no sim (the bridge isn't ready) does the clock run by itself.
+ *
  * A full day takes UAAGameSettings::DayLengthMinutes real minutes; the game starts at StartHour.
  * The ambient temperature is a PLACEHOLDER curve: two half cosines through the day's low and high.
  * Game speed multiplies the clock and (in the heat bridge) the sim alike.
@@ -28,10 +32,22 @@ public:
 	/** Whole days passed since the start. */
 	int32 GetDay() const { return Day; }
 
-	/** Moves the clock on by this many real seconds at the current game speed. Tick calls it. */
+	/** Moves the clock on by this many real seconds at the current game speed. Tick calls it while no sim drives the clock. */
 	void AdvanceRealSeconds(double RealSeconds);
-	/** Moves the clock on by this many seconds of game-world time (the sim's seconds). */
+	/** Moves the clock on by this many seconds of game-world time (the sim's seconds). The bridge calls it for every step. */
 	void AdvanceGameSeconds(double GameSeconds);
+
+	/** Whether the heat bridge moves the clock on. The bridge sets it once its sim is ready. */
+	void SetDrivenBySim(bool bDriven);
+	bool IsDrivenBySim() const { return bDrivenBySim; }
+
+	/**
+	 * The hours as they are drawn. The sim steps ten times a second, pictures come more often: this adds
+	 * the part of a step that has passed since the last one, so that the sun moves smoothly.
+	 */
+	double GetDrawnHours() const;
+	/** The bridge tells after each frame how much sim time has passed since its last step. */
+	void SetSecondsSinceStep(double SimSeconds) { SecondsSinceStep = SimSeconds; }
 
 	/** 1 is normal. The clock and the sim both run this many times faster. 0 to 1000. */
 	double GetGameSpeed() const { return GameSpeed; }
@@ -59,4 +75,6 @@ private:
 	double Hours = 16.5;
 	int32 Day = 0;
 	double GameSpeed = 1.0;
+	bool bDrivenBySim = false;
+	double SecondsSinceStep = 0.0;
 };

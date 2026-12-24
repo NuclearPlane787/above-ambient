@@ -103,15 +103,15 @@ void AAAEnvironment::BeginPlay()
 {
 	Super::BeginPlay();
 	const UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
-	ApplyHour(Clock ? Clock->GetHours() : UAAGameSettings::Get().StartHour);
+	ApplyHour(Clock ? Clock->GetDrawnHours() : UAAGameSettings::Get().StartHour);
 }
 
 void AAAEnvironment::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	const UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
-	if (Clock && Clock->GetHours() != AppliedHours)
+	if (Clock && Clock->GetDrawnHours() != AppliedHours)
 	{
-		ApplyHour(Clock->GetHours());
+		ApplyHour(Clock->GetDrawnHours());
 	}
 }

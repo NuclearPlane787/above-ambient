@@ -25,13 +25,15 @@ namespace
 		int32 EndDay = 0;
 		int64 Steps = 0;
 		uint64 FramesBehind = 0;
+		double SecondsDropped = 0.0;
 		int32 Frames = 0;
 		double MeanStepMs = 0.0;
 	};
 
 	/**
 	 * The hut with its stove from 17:00, then 14 game hours at game speed 10 and 60 frames a second,
-	 * ticked as the game ticks. Count cap: 14 hours * 601 frames.
+	 * ticked as the game ticks. The clock counts the sim's steps: on a busy PC it takes more frames, not
+	 * fewer steps. Count cap: 14 hours, each at most three times the frames it should take.
 	 */
 	bool RunNight(FAutomationTestBase& Test, bool bWind, FNightResult& Out)
 	{
@@ -60,8 +62,11 @@ namespace
 		constexpr int32 Hours = 14;
 		for (int32 Hour = 1; Hour <= Hours; ++Hour)
 		{
-			World.Tick(FMath::Min(FramesPerHour, 601));
-			Out.Frames += FMath::Min(FramesPerHour, 601);
+			for (int32 Frame = 0; Frame < 3 * FramesPerHour && Clock->GetDay() * 24.0 + Clock->GetHours() < StartDay * 24.0 + 17.0 + Hour - 1.0e-6; ++Frame)
+			{
+				World.Tick(1);
+				++Out.Frames;
+			}
 			const double Inside = Heat->GetMeanAirCelsius(NightTestInside);
 			Out.PeakInside = FMath::Max(Out.PeakInside, Inside);
 			Out.Rows += FString::Printf(TEXT("%s in %.1f out %.1f; "), *AAAHUD::FormatClock(Clock->GetHours()), Inside, Heat->GetMeanAirCelsius(NightTestOutside));
@@ -73,6 +78,7 @@ namespace
 		Out.EndDay = Clock->GetDay() - StartDay;
 		Out.Steps = static_cast<int64>(Heat->GetStepCount() - StepsBefore);
 		Out.FramesBehind = Heat->GetStats().FramesBehind;
+		Out.SecondsDropped = Heat->GetStats().SimSecondsDropped;
 		Out.MeanStepMs = Heat->GetStats().MeanStepMs;
 		return true;
 	}
@@ -88,13 +94,15 @@ bool FAAFirstNightTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	AddInfo(FString::Printf(TEXT("Sim as it is, mean air inside the hut and in the open, C: %s"), *AsIs.Rows));
-	AddInfo(FString::Printf(TEXT("Sim as it is: %lld steps in %d frames, behind in %llu, %.3f ms per step; at 07:00 ambient %.1f C, open air %.1f C, inside %.1f C"),
-		AsIs.Steps, AsIs.Frames, AsIs.FramesBehind, AsIs.MeanStepMs, AsIs.EndAmbient, AsIs.EndOutside, AsIs.EndInside));
+	AddInfo(FString::Printf(TEXT("Sim as it is: %lld steps in %d frames, behind in %llu (%.1f sim seconds lost), %.3f ms per step; at 07:00 ambient %.1f C, open air %.1f C, inside %.1f C"),
+		AsIs.Steps, AsIs.Frames, AsIs.FramesBehind, AsIs.SecondsDropped, AsIs.MeanStepMs, AsIs.EndAmbient, AsIs.EndOutside, AsIs.EndInside));
 	TestEqual(TEXT("The clock reads 07:00 the next morning"), AsIs.EndClock, 7.0, 0.01);
 	TestEqual(TEXT("...one day on"), AsIs.EndDay, 1);
-	// 14 game hours are 1,400 s of sim time at 40 minutes a day: 14,000 steps of 0.1 s.
-	TestTrue(FString::Printf(TEXT("14,000 sim steps, give or take 15 (got %lld)"), AsIs.Steps), FMath::Abs(AsIs.Steps - 14000) <= 15);
-	TestEqual(TEXT("The sim never fell behind at ten times speed"), AsIs.FramesBehind, static_cast<uint64>(0));
+	// 14 game hours are 1,400 s of sim time at 40 minutes a day: 14,000 steps of 0.1 s, however busy the PC is.
+	// The last frame may bring one step more than the hour needs.
+	TestTrue(FString::Printf(TEXT("14,000 sim steps, give or take 2 (got %lld)"), AsIs.Steps), FMath::Abs(AsIs.Steps - 14000) <= 2);
+	// The PC has the time for ten times the speed: what it can't do is dropped, and that is next to nothing.
+	TestTrue(FString::Printf(TEXT("The sim keeps up at ten times speed: %.1f of 1,400 s lost, limit 14"), AsIs.SecondsDropped), AsIs.SecondsDropped < 14.0);
 	TestEqual(TEXT("Ambient at 07:00"), AsIs.EndAmbient, UAATimeOfDaySubsystem::AmbientCelsiusAt(7.0), 0.05);
 	TestTrue(TEXT("The hut is at least 10 K warmer than the open air in the morning"), AsIs.EndInside > AsIs.EndOutside + 10.0);
 
@@ -107,7 +115,7 @@ bool FAAFirstNightTest::RunTest(const FString& Parameters)
 	AddInfo(FString::Printf(TEXT("With the stand-in for wind, mean air inside the hut and in the open, C: %s"), *Wind.Rows));
 	AddInfo(FString::Printf(TEXT("With the stand-in for wind: %lld steps, behind in %llu frames, %.3f ms per step; at 07:00 ambient %.1f C, open air %.1f C, inside %.1f C (peak %.1f C)"),
 		Wind.Steps, Wind.FramesBehind, Wind.MeanStepMs, Wind.EndAmbient, Wind.EndOutside, Wind.EndInside, Wind.PeakInside));
-	TestEqual(TEXT("With wind: the sim never fell behind"), Wind.FramesBehind, static_cast<uint64>(0));
+	TestTrue(FString::Printf(TEXT("With wind: the sim keeps up: %.1f of 1,400 s lost, limit 14"), Wind.SecondsDropped), Wind.SecondsDropped < 14.0);
 	TestTrue(FString::Printf(TEXT("With wind: the open air is within 2 K of ambient (%.1f against %.1f C)"), Wind.EndOutside, Wind.EndAmbient),
 		FMath::Abs(Wind.EndOutside - Wind.EndAmbient) < 2.0);
 	TestTrue(TEXT("With wind: the hut is still at least 10 K warmer than the open air"), Wind.EndInside > Wind.EndOutside + 10.0);

@@ -91,7 +91,7 @@ double UAAHeatBridgeSubsystem::GetStepSeconds() const
 void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
-	const UAATimeOfDaySubsystem* Clock = Collection.InitializeDependency<UAATimeOfDaySubsystem>();
+	UAATimeOfDaySubsystem* Clock = Collection.InitializeDependency<UAATimeOfDaySubsystem>();
 	UAABuildSubsystem* Build = Collection.InitializeDependency<UAABuildSubsystem>();
 
 	bReady = false;
@@ -145,6 +145,10 @@ void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Sim->Heat.EnsureChunks(ToSim(Box));
 	Sim->Heat.SetMaterial(ToSim(FAAGridBox(Box.Min, FIntVector(Box.Max.X, Box.Max.Y, GroundTopZ))), GroundMaterial);
 	bReady = true;
+	if (Clock)
+	{
+		Clock->SetDrivenBySim(true);
+	}
 
 	if (Build)
 	{
@@ -162,6 +166,10 @@ void UAAHeatBridgeSubsystem::Deinitialize()
 	{
 		Build->OnPieceChanged.Remove(PieceChangedHandle);
 	}
+	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
+	{
+		Clock->SetDrivenBySim(false);
+	}
 	bReady = false;
 	Sim.Reset();
 	Super::Deinitialize();
@@ -175,7 +183,7 @@ void UAAHeatBridgeSubsystem::Tick(float DeltaTime)
 	}
 	++Stats.Frames;
 
-	const UAATimeOfDaySubsystem* Clock = GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>();
+	UAATimeOfDaySubsystem* Clock = GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>();
 	const double Speed = Clock ? Clock->GetGameSpeed() : 1.0;
 	const double Dt = GetStepSeconds();
 	Accumulator += static_cast<double>(DeltaTime) * Speed;
@@ -192,13 +200,13 @@ void UAAHeatBridgeSubsystem::Tick(float DeltaTime)
 		{
 			break;
 		}
-		StepOnce(static_cast<float>(Dt));
+		StepOnce(Dt, /*bAdvanceClock*/ true);
 		Accumulator -= Dt;
 		++StepsThisFrame;
 	}
 
 	// Still a whole step or more owed: the sim fell behind. Drop what is owed, so the sim runs slow
-	// instead of trying to catch up at the cost of frames.
+	// instead of trying to catch up at the cost of frames. The clock only counts steps: it runs slow too.
 	if (Accumulator >= Dt)
 	{
 		const double Owed = FMath::FloorToDouble(Accumulator / Dt) * Dt;
@@ -206,20 +214,28 @@ void UAAHeatBridgeSubsystem::Tick(float DeltaTime)
 		Stats.SimSecondsDropped += Owed;
 		++Stats.FramesBehind;
 	}
+	if (Clock)
+	{
+		Clock->SetSecondsSinceStep(Accumulator);
+	}
 }
 
-void UAAHeatBridgeSubsystem::StepOnce(float Dt)
+void UAAHeatBridgeSubsystem::StepOnce(double Dt, bool bAdvanceClock)
 {
 	const double Start = FPlatformTime::Seconds();
 
-	// The ambient temperature follows the game clock, and goes to the sim before every step.
-	if (const UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
+	// The clock counts the sim's steps. The ambient temperature follows it, and goes to the sim before every step.
+	if (UAATimeOfDaySubsystem* Clock = GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr)
 	{
+		if (bAdvanceClock)
+		{
+			Clock->AdvanceGameSeconds(Dt);
+		}
 		Sim->Heat.SetAmbientTemperature(static_cast<float>(Clock->GetAmbientKelvin()));
 	}
 	MixOpenings();
 	ApplyOutdoorAir();
-	Sim->Step(Dt);
+	Sim->Step(static_cast<float>(Dt));
 
 	const double Ms = (FPlatformTime::Seconds() - Start) * 1000.0;
 	++Stats.Steps;
@@ -235,7 +251,6 @@ int32 UAAHeatBridgeSubsystem::AdvanceSim(double SimSeconds, bool bAdvanceClock, 
 	{
 		return 0;
 	}
-	UAATimeOfDaySubsystem* Clock = bAdvanceClock && GetWorld() ? GetWorld()->GetSubsystem<UAATimeOfDaySubsystem>() : nullptr;
 	const double Dt = GetStepSeconds();
 	const int64 Wanted = FMath::CeilToInt64(SimSeconds / Dt - 1.0e-9);
 	const int32 StepsToTake = static_cast<int32>(FMath::Clamp<int64>(Wanted, 0, FMath::Max(0, MaxSteps)));
@@ -247,11 +262,7 @@ int32 UAAHeatBridgeSubsystem::AdvanceSim(double SimSeconds, bool bAdvanceClock, 
 		{
 			break;
 		}
-		if (Clock)
-		{
-			Clock->AdvanceGameSeconds(Dt);
-		}
-		StepOnce(static_cast<float>(Dt));
+		StepOnce(Dt, bAdvanceClock);
 	}
 	return Taken;
 }

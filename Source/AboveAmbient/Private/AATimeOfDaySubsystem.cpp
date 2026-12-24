@@ -30,6 +30,8 @@ void UAATimeOfDaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Hours = WrapHours(UAAGameSettings::Get().StartHour);
 	Day = 0;
 	GameSpeed = 1.0;
+	bDrivenBySim = false;
+	SecondsSinceStep = 0.0;
 
 	// Harness switches (capture.ps1 -GameArgs): -AAHour=22.5 starts at that hour, -AAGameSpeed=10 sets the speed.
 	double Value = 0.0;
@@ -50,7 +52,21 @@ TStatId UAATimeOfDaySubsystem::GetStatId() const
 
 void UAATimeOfDaySubsystem::Tick(float DeltaTime)
 {
-	AdvanceRealSeconds(DeltaTime);
+	if (!bDrivenBySim)
+	{
+		AdvanceRealSeconds(DeltaTime);
+	}
+}
+
+void UAATimeOfDaySubsystem::SetDrivenBySim(bool bDriven)
+{
+	bDrivenBySim = bDriven;
+	SecondsSinceStep = 0.0;
+}
+
+double UAATimeOfDaySubsystem::GetDrawnHours() const
+{
+	return WrapHours(Hours + SecondsSinceStep * ClockSecondsPerSimSecond() / 3600.0);
 }
 
 void UAATimeOfDaySubsystem::SetHours(double InHours)

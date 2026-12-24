@@ -35,9 +35,10 @@ struct FAAHeatBridgeStats
  * cells are the build grid's cells, shifted by a fixed offset.
  *
  * It steps the sim at a fixed rate (10 Hz of sim time), separately from rendering and with a time
- * cap per frame: if the sim cannot keep up it runs slow, and the frame is never held up. It feeds
- * the ambient temperature from the game clock into the sim before every step, and it mirrors the
- * placed pieces of UAABuildSubsystem into sim cells and machines.
+ * cap per frame: if the sim cannot keep up it runs slow, and the frame is never held up. The game
+ * clock moves on with every step and by nothing else, so clock and sim run slow together. The bridge
+ * feeds the clock's ambient temperature into the sim before every step, and it mirrors the placed
+ * pieces of UAABuildSubsystem into sim cells and machines.
  *
  * Mapping (placeholders, all in the .cpp):
  *  - foundations fill their cells with the insulation placeholder (set in config);
@@ -77,7 +78,8 @@ public:
 	/**
 	 * Steps the sim right now by this much sim time, ignoring the per-frame budget. For tests and
 	 * for the capture scenarios. If bAdvanceClock is set the game clock moves along, so the ambient
-	 * temperature follows. Caps: MaxSteps steps and MaxWallSeconds of real time. Returns steps taken.
+	 * temperature follows; without it the clock stands still meanwhile, which a game never does.
+	 * Caps: MaxSteps steps and MaxWallSeconds of real time. Returns steps taken.
 	 */
 	int32 AdvanceSim(double SimSeconds, bool bAdvanceClock = false, int32 MaxSteps = 200000, double MaxWallSeconds = 120.0);
 
@@ -92,7 +94,7 @@ public:
 	/** Lowest grid z of a column from which there is only air up to the top of the sim box. */
 	int32 GetSkyFloor(int32 GridX, int32 GridY) const;
 
-	/** Stops and restarts the stepping done by Tick. AdvanceSim works either way. */
+	/** Stops and restarts the stepping done by Tick, and with it the clock. AdvanceSim works either way. */
 	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
 	bool IsPaused() const { return bPaused; }
 
@@ -167,7 +169,8 @@ private:
 	void HandlePieceChanged(const FAAPiece& Piece, EAAPieceChange Change);
 	/** Sets the sim materials of a box of grid cells from the ground rule and the pieces that touch it. */
 	void RefreshCells(const FAAGridBox& GridBox);
-	void StepOnce(float Dt);
+	/** One step, with the clock moving on first unless it is to stand still. */
+	void StepOnce(double Dt, bool bAdvanceClock);
 	void MixOpenings();
 	void UpdateSkyFloor(const FAAGridBox& GridBox);
 	void ApplyOutdoorAir();
