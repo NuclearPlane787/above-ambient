@@ -46,6 +46,8 @@ public:
 
 	/** The key goes down, or comes up. */
 	void SetHeld(bool bInHeld);
+	/** Another game has been loaded: as if the key, if it is down, had only now been pressed. */
+	void StartOver();
 	bool IsFast() const { return bFast; }
 	/** How many times as fast as normal it should run now: rises from 1 to FastSpeed. 1 while it is not fast. */
 	double GetAskedSpeed() const { return bFast ? Asked : 1.0; }

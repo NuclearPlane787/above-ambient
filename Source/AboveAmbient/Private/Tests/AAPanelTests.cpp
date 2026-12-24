@@ -14,6 +14,7 @@
 #include "AAPanels.h"
 #include "AAPlayerCharacter.h"
 #include "AAPlayerController.h"
+#include "AASaveSubsystem.h"
 #include "AAShowView.h"
 #include "AAThermalVisorComponent.h"
 #include "AATimeOfDaySubsystem.h"
@@ -982,6 +983,36 @@ bool FAAFastTimeKeyTest::RunTest(const FString& Parameters)
 	Stage.Player->Destroy();
 	Stage.World.Tick(1);
 	TestEqual(TEXT("no player: normal"), Stage.Speed(), 1.0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeLoadTest, "AboveAmbient.FastTime.ALoadedGameIsWatchedAnew", AATests::Flags)
+bool FAAFastTimeLoadTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	UAASaveSubsystem* Saves = Stage.BeginFast(*this) ? Stage.World->GetSubsystem<UAASaveSubsystem>() : nullptr;
+	if (!TestNotNull(TEXT("saves"), Saves))
+	{
+		return false;
+	}
+	const FString Saved = Saves->SaveToString();
+	Stage.Add(1, EAAPieceType::Press, EAAWork::Working);
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	TestEqual(TEXT("fast"), Stage.Speed(), 8.0);
+
+	// In the saved game a machine of the same number stands still, and always has.
+	Stage.Machines[0].Work = EAAWork::TooCold;
+	FString Error;
+	TestTrue(TEXT("loaded with the key down"), Saves->LoadFromString(Saved, Error));
+	Stage.World.Tick(2);
+	TestTrue(TEXT("time still runs fast"), Stage.Fast->IsFast() && Stage.Fast->GetStopText().IsEmpty());
+	TestFalse(TEXT("and no machine is said to have stopped"), Stage.Player->GetNotice().Contains(TEXT("Press")));
+	Stage.World.Tick(70);
+	TestEqual(TEXT("as fast as before"), Stage.Speed(), 8.0);
+	Stage.KeyUp();
+	TestEqual(TEXT("let go: normal"), Stage.Speed(), 1.0);
 	return true;
 }
 

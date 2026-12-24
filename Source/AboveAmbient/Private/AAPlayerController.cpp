@@ -246,9 +246,10 @@ void AAAPlayerController::AddSaveSection()
 	};
 	Section.Load = [this, Read](const FJsonObject& Saved)
 	{
-		// A window or a tool may speak of a piece that is gone.
+		// A window or a tool may speak of a piece that is gone, and fast time watches machines that are.
 		Windows.Close();
 		BuildTool->SelectSlot(0);
+		FastTime->StartOver();
 		FPlace Place;
 		APawn* Body = GetPawn();
 		if (!Read(Saved, Place) || !Place.bHasBody || Body == nullptr)

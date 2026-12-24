@@ -137,6 +137,15 @@ void UAAFastTimeComponent::SetHeld(bool bInHeld)
 	}
 }
 
+void UAAFastTimeComponent::StartOver()
+{
+	if (bHeld)
+	{
+		SetHeld(false);
+		SetHeld(true);
+	}
+}
+
 void UAAFastTimeComponent::Begin()
 {
 	const UWorld* World = GetWorld();
