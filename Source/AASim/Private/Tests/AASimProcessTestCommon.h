@@ -308,13 +308,13 @@ namespace AASimTests
 	struct FProcessBooks
 	{
 		double Mass = 0.0;    // in stores, in machines, gone as gas and gone as smoke
-		double Energy = 0.0;  // in cells, goods and hearths, gone with gas, smoke and up the flue, less what fuel and recipes gave
+		double Energy = 0.0;  // in cells, walls, goods and hearths, gone outdoors, with gas, smoke and up the flue, less what fuel, recipes and building gave
 
 		explicit FProcessBooks(const FAASimWorld& World)
 		{
 			const FAAProcessSystem& P = World.Processes;
 			Mass = P.GetMassInStores() + P.GetMassInBuffers() + P.GetMassVented() + P.GetMassBurnt();
-			Energy = World.Heat.GetTotalEnergy() + World.Heat.GetEnergyLostToAmbient() + P.GetEnergyInStores() + P.GetEnergyInBuffers() + P.GetHearthJoules() +
+			Energy = World.Heat.GetTotalEnergy() + World.Heat.GetEnergyLostToAmbient() - World.Heat.GetBooks().FromBuilding + P.GetEnergyInStores() + P.GetEnergyInBuffers() + P.GetHearthJoules() +
 				P.GetEnergyVented() + P.GetFlueJoules() - P.GetFuelJoules() - P.GetRecipeJoules();
 		}
 	};
