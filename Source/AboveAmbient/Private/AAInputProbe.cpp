@@ -32,6 +32,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 
@@ -44,7 +45,6 @@ namespace AAInputProbeParts
 	 */
 	const TCHAR* const StillToCheck[] = {
 		TEXT("the key of a tile and a click on a tile take that piece into the hand, and no number picks a tool behind the window (AABuildMenu.cpp)"),
-		TEXT("F7 brings goods, crates, the machines' orders, the clock and the player back too (AASaveSubsystem.cpp)"),
 	};
 
 	constexpr double MaxProbeSeconds = 120.0;
@@ -193,6 +193,79 @@ namespace AAInputProbeParts
 			}
 			Lines.Sort();
 			return FString::Join(Lines, TEXT("; "));
+		}
+
+		/** Everything that a saved game must bring back, as the game itself tells it: the name of each part and what it is. */
+		TArray<TPair<FString, FString>> Whole() const
+		{
+			TArray<FString> Goods;
+			TArray<FString> Crates;
+			TArray<FString> Orders;
+			for (const FAAPiece& Piece : Build()->GetPieces())
+			{
+				FAAGoods Inside;
+				if (Piece.Type == EAAPieceType::Store && Heat()->GetStoreGoods(Piece.Id, Inside))
+				{
+					Goods.Add(Piece.Origin.ToString() + TEXT(": ") + Inside.ToText().ToString());
+				}
+				FAAMachineView View;
+				if (AABuild::IsMachine(Piece.Type) && Heat()->GetMachineView(Piece.Id, View))
+				{
+					Orders.Add(FString::Printf(TEXT("%s: %s, %d"), *Piece.Origin.ToString(), *Listed(View.Recipes), View.bOn ? 1 : 0));
+				}
+			}
+			for (uint8 Type = 0; Type < static_cast<uint8>(EAAPieceType::Count); ++Type)
+			{
+				Crates.Add(FString::FromInt(Economy()->GetCrates(static_cast<EAAPieceType>(Type))));
+			}
+			Goods.Sort();
+			Orders.Sort();
+			const FVector Place = Avatar()->GetActorLocation();
+			const FRotator View = Player()->GetControlRotation().GetNormalized();
+			return {
+				{ TEXT("pieces"), Base() },
+				{ TEXT("goods"), FString::Join(Goods, TEXT("; ")) },
+				{ TEXT("crates"), FString::Join(Crates, TEXT(" ")) },
+				{ TEXT("machines' orders"), FString::Join(Orders, TEXT("; ")) },
+				{ TEXT("clock"), FString::Printf(TEXT("%.4f"), Clock()->GetDay() * 24.0 + Clock()->GetHours()) },
+				{ TEXT("player"), FString::Printf(TEXT("%.0f %.0f %.0f, %.1f %.1f"), Place.X, Place.Y, Place.Z, View.Yaw, View.Pitch) } };
+		}
+		static FString Listed(const TArray<FName>& Names)
+		{
+			return Names.Num() > 0 ? FString::JoinBy(Names, TEXT(", "), [](const FName& Name) { return Name.ToString(); }) : FString(TEXT("nothing"));
+		}
+		/** The names of the parts that are the same, or not the same, in two such lists. */
+		static FString PartsThat(bool bSame, const TArray<TPair<FString, FString>>& A, const TArray<TPair<FString, FString>>& B)
+		{
+			TArray<FString> Names;
+			for (int32 Index = 0; Index < FMath::Min(A.Num(), B.Num()); ++Index)
+			{
+				if ((A[Index].Value == B[Index].Value) == bSame)
+				{
+					Names.Add(A[Index].Key);
+				}
+			}
+			return FString::Join(Names, TEXT(", "));
+		}
+		/** The sections of the saved game that are not the same in two of them: also those that nobody has thought of here. */
+		static FString SectionsThatDiffer(const FString& A, const FString& B)
+		{
+			TSharedPtr<FJsonObject> First;
+			TSharedPtr<FJsonObject> Second;
+			if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(A), First) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(B), Second) || !First || !Second)
+			{
+				return TEXT("no saved game");
+			}
+			TArray<FString> Names;
+			for (const auto& Section : First->Values)
+			{
+				const TSharedPtr<FJsonValue> Other = Second->TryGetField(FString(Section.Key));
+				if (!Section.Value || !Other || !FJsonValue::CompareEqual(*Section.Value, *Other))
+				{
+					Names.Add(FString(Section.Key));
+				}
+			}
+			return FString::Join(Names, TEXT(", "));
 		}
 
 		// ---- Steps ----
@@ -633,7 +706,7 @@ namespace AAInputProbeParts
 				});
 			};
 			const FString Coils = AAGoods::ItemName(TEXT("coil"), /*bMany*/ true).ToString();
-			TryWindow(TEXT("E, then E again, at a press"), TEXT("Machine"), -9.0, FVector(-9.0, 23.0, 1.2), { AABuild::DisplayName(EAAPieceType::Press).ToString() });
+			TryWindow(TEXT("E, then E again, at a press"), TEXT("Machine"), -9.0, PressBed, { AABuild::DisplayName(EAAPieceType::Press).ToString() });
 			TryWindow(TEXT("E, then E again, at a store"), TEXT("Machine"), -5.0, FVector(-5.0, 23.0, 1.2), { AABuild::DisplayName(EAAPieceType::Store).ToString(), Coils, TEXT("777") });
 			TryWindow(TEXT("E, then E again, at the board"), TEXT("Board"), -1.5, FVector(-1.5, 22.5, 1.4), {});
 		}
@@ -647,7 +720,7 @@ namespace AAInputProbeParts
 				Heat()->GetMachineView(PressId, View);
 				return View;
 			};
-			Go(-9.0, 19.5, FVector(-9.0, 23.0, 1.2));
+			Go(-9.0, 19.5, PressBed);
 			Tap(EKeys::E);
 			Do([this, Look]()
 			{
@@ -689,10 +762,6 @@ namespace AAInputProbeParts
 				return bOnBefore && !bOnBetween && Look().bOn;
 			});
 			Tap(EKeys::Q);
-		}
-		static FString Listed(const TArray<FName>& Names)
-		{
-			return Names.Num() > 0 ? FString::JoinBy(Names, TEXT(", "), [](const FName& Name) { return Name.ToString(); }) : FString(TEXT("nothing"));
 		}
 
 		/** Three foundations in one go: the button held down while the view turns. */
@@ -777,14 +846,19 @@ namespace AAInputProbeParts
 
 		void AddSaving()
 		{
-			// Saved with an open door. Then the door is shut and a stove more stands there, and F7 brings all back.
+			UAASaveSubsystem* Saves = World->GetSubsystem<UAASaveSubsystem>();
+			auto Stand = [this](bool bStill) { Do([this, bStill]() { Clock()->SetGameSpeed(bStill ? 0.0 : 1.0); }, TapFrames); };
+
+			// Saved with an open door, while time stands still: so what is saved and what is loaded can be
+			// compared to the last digit.
 			Go(-14.5, 11.0, FVector(-14.5, 14.0, 1.0));
 			Tap(EKeys::E);
-			Do([this]()
+			Stand(true);
+			Do([this, Saves]()
 			{
 				IFileManager::Get().Delete(*UAASaveSubsystem::GetQuickSavePath());
-				BaseSaved = Base();
-				PiecesBefore = Build()->GetPieces().Num();
+				WholeSaved = Whole();
+				TextSaved = Saves->SaveToString();
 			});
 			Tap(EKeys::F6);
 			Check(TEXT("F6"), [this](FString& Saw)
@@ -793,19 +867,39 @@ namespace AAInputProbeParts
 				Saw = FString::Printf(TEXT("%s; the game says '%s'"), bWritten ? TEXT("saved") : TEXT("no file"), *Player()->GetNotice());
 				return bWritten && !Player()->GetNotice().IsEmpty();
 			});
+			Stand(false);
+
+			// Then everything changes: the door is shut, a stove leaves its crate, a foundation is paid for, the
+			// press gets another order and is switched off, and time runs. F7 comes with its window open.
 			Tap(EKeys::E);
 			Go(-20.0, 1.5, StoveSpot);
 			Tap(EKeys::Five);
 			Tap(EKeys::LeftMouseButton);
-			Do([this]() { BaseChanged = Base(); PiecesBetween = Build()->GetPieces().Num(); });
-			Tap(EKeys::F7);
-			Check(TEXT("A door shut, a stove more, then F7"), [this](FString& Saw)
-			{
-				Saw = FString::Printf(TEXT("%d pieces, then %d, then %d, %s; the game says '%s'"), PiecesBefore, PiecesBetween, Build()->GetPieces().Num(),
-					Base() == BaseSaved ? TEXT("all as before") : TEXT("NOT as before"), *Player()->GetNotice());
-				return PiecesBetween == PiecesBefore + 1 && BaseChanged != BaseSaved && Base() == BaseSaved && !Player()->GetNotice().IsEmpty();
-			});
+			Go(-20.0, 7.0, FVector(-25.0, 7.0, 0.0));
+			Tap(EKeys::One);
+			Tap(EKeys::LeftMouseButton);
 			Tap(EKeys::Q);
+			Go(-9.0, 19.5, PressBed);
+			Tap(EKeys::E);
+			Tap(EKeys::Three);
+			Tap(EKeys::X);
+			Hold(EKeys::F, 0.5);
+			Stand(true);
+			Do([this]() { WholeChanged = Whole(); WindowBetween = OpenWindow(); });
+			Tap(EKeys::F7);
+			Check(TEXT("Everything changed, then F7"), [this, Saves](FString& Saw)
+			{
+				const FString Unchanged = PartsThat(true, WholeSaved, WholeChanged);
+				const FString NotBack = PartsThat(false, WholeSaved, Whole());
+				const FString Sections = SectionsThatDiffer(TextSaved, Saves->SaveToString());
+				Saw = FString::Printf(TEXT("changed: %s; "), *PartsThat(false, WholeSaved, WholeChanged))
+					+ (Unchanged.IsEmpty() ? FString() : FString::Printf(TEXT("NOT changed: %s; "), *Unchanged))
+					+ (NotBack.IsEmpty() ? FString(TEXT("then all as before; ")) : FString::Printf(TEXT("NOT as before: %s; "), *NotBack))
+					+ (Sections.IsEmpty() ? FString(TEXT("saved again it is the same; ")) : FString::Printf(TEXT("saved again it DIFFERS in: %s; "), *Sections))
+					+ FString::Printf(TEXT("window: %s, then %s; the game says '%s'"), *WindowBetween, *OpenWindow(), *Player()->GetNotice());
+				return Unchanged.IsEmpty() && NotBack.IsEmpty() && Sections.IsEmpty() && WindowBetween == TEXT("Machine") && !Windows().IsOpen() && !Player()->GetNotice().IsEmpty();
+			});
+			Stand(false);
 		}
 
 		// ---- The end ----
@@ -901,8 +995,9 @@ namespace AAInputProbeParts
 		double ClockFast = 0.0;
 		double ClockAfter = 0.0;
 		double SpeedFast = 0.0;
-		FString BaseSaved;
-		FString BaseChanged;
+		TArray<TPair<FString, FString>> WholeSaved;
+		TArray<TPair<FString, FString>> WholeChanged;
+		FString TextSaved;
 		int32 PressId = 0;
 		int32 StoreId = 0;
 		FString WordsBetween;
@@ -921,6 +1016,8 @@ namespace AAInputProbeParts
 
 		/** Metres; the middle of a cell on the snow. */
 		const FVector StoveSpot = FVector(-22.5, 1.5, 0.0);
+		/** The press that AddUsing places: below its ram, where the bed is. */
+		const FVector PressBed = FVector(-9.0, 23.0, 0.6);
 	};
 
 	TUniquePtr<FInputProbe> GInputProbe;
