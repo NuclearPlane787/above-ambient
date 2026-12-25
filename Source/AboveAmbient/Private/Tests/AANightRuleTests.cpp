@@ -979,7 +979,7 @@ namespace AANightRuleTests
 		Trade.bStoresLocked = false;
 		Trade.Step();
 		TestEqual(TEXT("The third order"), Trade.Standing(), TEXT("twenty_frames"));
-		TestEqual(TEXT("The board says what becomes of the frames, here too"), Trade.Orders.GetOrder()->Text.ToString(), TEXT("The survey asks for twenty more frames before its party leaves. It takes them from the store when all twenty are there."));
+		TestEqual(TEXT("The board says what becomes of the frames, here too"), Trade.Orders.GetOrder()->Text.ToString(), TEXT("The survey asks for twenty more frames before its party leaves. It takes all twenty from the store, or leaves with none."));
 		TestEqual(TEXT("Exactly ten were taken"), Trade.FramesInStores, 2.0);
 		TestEqual(TEXT("Thanks: timber"), Trade.Got.Count(TEXT("timber")), 600.0);
 		TestEqual(TEXT("Thanks: a bloomery"), Trade.Crates.FindRef(EAAPieceType::Bloomery), 1);

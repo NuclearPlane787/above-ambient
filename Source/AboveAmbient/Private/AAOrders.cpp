@@ -49,7 +49,7 @@ namespace
 			FOrderPlan& Twenty = Result.AddDefaulted_GetRef();
 			Twenty.Id = TEXT("twenty_frames");
 			Twenty.Title = NSLOCTEXT("AboveAmbient", "Order_TwentyTitle", "Twenty more frames");
-			Twenty.Text = NSLOCTEXT("AboveAmbient", "Order_Twenty", "The survey asks for twenty more frames before its party leaves. It takes them from the store when all twenty are there.");
+			Twenty.Text = NSLOCTEXT("AboveAmbient", "Order_Twenty", "The survey asks for twenty more frames before its party leaves. It takes all twenty from the store, or leaves with none.");
 			Twenty.Said = NSLOCTEXT("AboveAmbient", "Order_TwentySaid", "The survey asks for twenty more frames before its party leaves.");
 			Twenty.Answer = NSLOCTEXT("AboveAmbient", "Order_TwentyMet", "Twenty more frames received.");
 			Twenty.Thanks = NSLOCTEXT("AboveAmbient", "Order_TwentyThanks", "Sent with thanks: 600 kg timber and 40 rods in the station's store.");

@@ -178,7 +178,7 @@ namespace
 
 const TArray<FString>& AANightScenes::Names()
 {
-	static const TArray<FString> All = { TEXT("first"), TEXT("underway"), TEXT("late"), TEXT("passed"), TEXT("cold"), TEXT("hot"), TEXT("moved"), TEXT("tonight"), TEXT("many") };
+	static const TArray<FString> All = { TEXT("first"), TEXT("underway"), TEXT("late"), TEXT("passed"), TEXT("order"), TEXT("cold"), TEXT("hot"), TEXT("moved"), TEXT("tonight"), TEXT("many") };
 	return All;
 }
 
@@ -205,6 +205,12 @@ bool AANightScenes::Make(const FString& Name, FScene& Out)
 	{
 		Shop.FramesPerNight = 2.4;
 		Shop.PlayUntil(Morning, &PlayOutdoors);
+		Shop.FramesPerNight = 6.0;
+		Shop.PlayUntil(Morning + 24.0, &PlayWarmHut);
+	}
+	else if (Name == TEXT("order"))
+	{
+		// The third order stands, with the time it has left, and what came for the second one: the most the board says of orders.
 		Shop.FramesPerNight = 6.0;
 		Shop.PlayUntil(Morning + 24.0, &PlayWarmHut);
 	}
