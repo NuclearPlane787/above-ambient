@@ -49,6 +49,31 @@ namespace AATenDays
 		return Text;
 	}
 
+	/** An hour of the game is measured in so many stretches: each short enough to fall between two things that a busy PC does besides. */
+	constexpr int32 StretchesPerHour = 4;
+
+	/**
+	 * How long a step takes on these days, milliseconds: for each hour of the day the quickest of its stretches, and the
+	 * mean of that over the hours. What else the PC does makes a stretch slower and never quicker.
+	 */
+	double BestStepMs(const TArray<double>& Stretches, int32 FirstDay, int32 LastDay)
+	{
+		double Sum = 0.0;
+		for (int32 Hour = 0; Hour < 24; ++Hour)
+		{
+			double Best = TNumericLimits<double>::Max();
+			for (int32 Day = FirstDay; Day <= LastDay; ++Day)
+			{
+				for (int32 Stretch = 0; Stretch < StretchesPerHour; ++Stretch)
+				{
+					Best = FMath::Min(Best, Stretches[((Day - 1) * 24 + Hour) * StretchesPerHour + Stretch]);
+				}
+			}
+			Sum += Best;
+		}
+		return Sum / 24.0;
+	}
+
 	/** Holds F until the sim has taken so many steps in all. Frames of any length; the last steps are taken without F, so that none is too many. */
 	void HoldF(AARandom::FGame& Game, uint64 UntilSteps, int32& OutPresses)
 	{
@@ -75,7 +100,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAATenDays, "AboveAmbient.TenDays.ASmallBaseWor
 
 /**
  * The second evening's base, left to itself for ten days with nothing but the sledge's goods: the books stay right,
- * nothing grows, sledge, orders and nights come as they should, and a game loaded after the fifth day goes on the
+ * nothing grows or slows down, sledge, orders and nights come as they should, and a game loaded after the fifth day goes on the
  * same, also when F is held. -AADays=<n> for more or fewer.
  */
 bool FAATenDays::RunTest(const FString& /*Parameters*/)
@@ -111,6 +136,7 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 	double Began = FPlatformTime::Seconds();
 	double Seconds = 0.0;
 	double CopySeconds = 0.0;
+	TArray<double> Stretches;  // milliseconds a step, with all that follows a step: orders, sledge, the machines' looks
 
 	// From one 16:30 to the next.
 	for (int32 Day = 1; Day <= Days && !HasAnyErrors(); ++Day)
@@ -123,7 +149,12 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 			const FBooks::FPage Page = Goods.GetPage();
 			HeatBefore = AATenDays::HeatBook(Sim);
 			MassBefore = AATenDays::MassBook(Sim);
-			Game.Heat->AdvanceSim(100.0, true);
+			for (int32 Stretch = 0; Stretch < AATenDays::StretchesPerHour; ++Stretch)
+			{
+				const double StretchBegan = FPlatformTime::Seconds();
+				const int32 Steps = Game.Heat->AdvanceSim(100.0 / AATenDays::StretchesPerHour, true);
+				Stretches.Add((FPlatformTime::Seconds() - StretchBegan) * 1000.0 / FMath::Max(Steps, 1));
+			}
 			Goods.Settle();
 			if (Sledges == SledgesBefore && Goods.GetPage().Order == Page.Order)
 			{
@@ -160,9 +191,9 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 		FAARoomView Room;
 		Game.Heat->GetRoomView(AABuild::GridToWorld(FVector(2.0, 8.0, 1.5)), Room);
 		const FAANightResult* Last = Nights.Num() > 0 ? &Nights.Last() : nullptr;
-		UE_LOG(LogAboveAmbient, Display, TEXT("AATenDays: day %d: %d sledges, order %d, night %s (iron %.1f %%, %d frames, slowest %.2f), %.0f frames made so far, room %.1f C; in the store: %s; %.4f ms a step, %.1f MB, save of %d kB"),
+		UE_LOG(LogAboveAmbient, Display, TEXT("AATenDays: day %d: %d sledges, order %d, night %s (iron %.1f %%, %d frames, slowest %.2f), %.0f frames made so far, room %.1f C; in the store: %s; %.4f ms a step at best, %.1f MB, save of %d kB"),
 			Day, Sledges, Goods.GetPage().Order, Last && Last->bPassed ? TEXT("passed") : TEXT("not passed"), Last ? Last->IronShare * 100.0 : 0.0, Last ? Last->Frames : 0, Last ? Last->SlowestSpeed : 0.0,
-			Game.Heat->GetMadeSoFar(TEXT("frame")), Room.Celsius, *InStore.ToText().ToString(), Game.Heat->GetStats().MeanStepMs, static_cast<double>(Memory) / 1048576.0, SaveLength / 1000);
+			Game.Heat->GetMadeSoFar(TEXT("frame")), Room.Celsius, *InStore.ToText().ToString(), Stretches.Num() == Day * 24 * AATenDays::StretchesPerHour ? AATenDays::BestStepMs(Stretches, Day, Day) : 0.0, static_cast<double>(Memory) / 1048576.0, SaveLength / 1000);
 		if (Day == 2)
 		{
 			MemoryEarly = Memory;
@@ -204,6 +235,18 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 	}
 	Game.Economy->OnSledge.Remove(SledgeHandle);
 
+	if (Stretches.Num() == Days * 24 * AATenDays::StretchesPerHour)
+	{
+		// The first and the last three days. Other programs on this PC may slow a step by half or more, but not at all hours of three days.
+		constexpr double MostTimes = 2.0;
+		constexpr double MostMoreMs = 0.005;
+		const int32 Some = FMath::Clamp(Days / 3, 1, 3);
+		const double Early = AATenDays::BestStepMs(Stretches, 1, Some);
+		const double Late = AATenDays::BestStepMs(Stretches, Days - Some + 1, Days);
+		const FString Says = FString::Printf(TEXT("a step takes %.4f ms on the first %d days and %.4f ms on the last"), Early, Some, Late);
+		TestTrue(Says, Late <= Early * MostTimes + MostMoreMs);
+		UE_LOG(LogAboveAmbient, Display, TEXT("AATenDays: %s (%.2f times as long)"), *Says, Late / Early);
+	}
 	TestEqual(TEXT("a sledge every morning"), Sledges, Days);
 	TestEqual(TEXT("with 900 kg of timber each"), SledgeKg, 900.0 * Days);
 	TestTrue(FString::Printf(TEXT("the heat's book moved by %.2e of what there is in an hour, at the most"), WorstHeat), WorstHeat < 1.0e-9);
