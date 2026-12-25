@@ -383,7 +383,7 @@ namespace AAShowViewParts
 
 	const TArray<FString>& Rooms()
 	{
-		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("OutdoorsOpen"), TEXT("OutdoorsOpenFar"), TEXT("UnderRoof"), TEXT("UnderRoofOpen") };
+		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("OutdoorsOpen"), TEXT("OutdoorsOpenFar"), TEXT("UnderRoof"), TEXT("UnderRoofOpen"), TEXT("UnderRoofAhead") };
 		return All;
 	}
 }
@@ -509,6 +509,14 @@ bool AAShowView::MakeRoom(const FString& Name, const FIntVector& Cell, FAARoomVi
 		Set(FAARoomView::EKind::Outdoors, -20.0);
 		Out.OpenRoom = { 0, 143.5, 1.7, 188.0 };
 		Out.OtherOpenRooms = 11;
+		return true;
+	}
+	if (Name == TEXT("UnderRoofAhead"))
+	{
+		// The gap straight ahead, two and a half metres away.
+		Set(FAARoomView::EKind::UnderRoof, -11.0);
+		Out.WayOut = { Cell, Cell + FIntVector(1, 0, 0), Cell + FIntVector(2, 0, 0), Cell + FIntVector(3, 0, 0) };
+		Out.Gap = FVector(Cell) + FVector(3.0, 0.5, 0.5);
 		return true;
 	}
 	if (Name == TEXT("UnderRoof") || Name == TEXT("UnderRoofOpen"))

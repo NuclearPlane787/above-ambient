@@ -221,8 +221,11 @@ namespace AAPanels
 	FBox2D DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres, double FullBar = 0.0);
 	/** A line between two places in the world (grid metres), light with a dark edge, over whatever stands before it. */
 	void DrawWorldLine(FAAHudPainter& Painter, const FVector& From, const FVector& To, double Thickness, const FLinearColor& Color);
-	/** The gap of a place under a roof that is not closed in: its outline, and a dotted way there. Seen through walls. */
-	void DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const FVector& EyeCm, const FRotator& Looking);
+	/**
+	 * The gap of a place under a roof that is not closed in: its outline, and a dotted way there. Seen through walls. bWithWord:
+	 * the card's word for it stands on the outline, so that nobody takes that for the piece in the hand.
+	 */
+	void DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const FVector& EyeCm, const FRotator& Looking, bool bWithWord = true);
 
 	/**
 	 * The room round the player, asked for four times a second and at once when a piece has changed: looking

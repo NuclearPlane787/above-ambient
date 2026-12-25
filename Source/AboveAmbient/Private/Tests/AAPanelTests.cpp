@@ -24,6 +24,7 @@
 #include "AAShowView.h"
 #include "AAThermalVisorComponent.h"
 #include "AATimeOfDaySubsystem.h"
+#include "Algo/AnyOf.h"
 #include "InputAction.h"
 #include "InputKeyEventArgs.h"
 #include "InputMappingContext.h"
@@ -1018,7 +1019,7 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	using namespace AAPanelTests;
 	for (const FIntPoint& Screen : Screens)
 	{
-		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("OutdoorsOpen"), TEXT("OutdoorsOpenFar"), TEXT("UnderRoof"), TEXT("UnderRoofOpen") })
+		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("OutdoorsOpen"), TEXT("OutdoorsOpenFar"), TEXT("UnderRoof"), TEXT("UnderRoofOpen"), TEXT("UnderRoofAhead") })
 		{
 			FAARoomView View;
 			TestTrue(TEXT("a view of that name"), AAShowView::MakeRoom(Name, FIntVector(0, 0, 0), View));
@@ -1353,6 +1354,128 @@ bool FAAPanelGapTest::RunTest(const FString& Parameters)
 	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
 	DrawWayOut(Nothing, View, AABuild::GridToWorld(Eye), FRotator::ZeroRotator);
 	TestEqual(TEXT("nothing to mark"), Nothing.GetMarks().Num(), 0);
+	return true;
+}
+
+namespace AAPanelTests
+{
+	/** A camera that looks anywhere, as wide as the game's. Eye in grid metres. */
+	void SetCamera(FAAHudPainter& Painter, const FVector& Eye, const FRotator& Looking)
+	{
+		const double Half = Painter.Width() * 0.5;
+		const double Focus = FMath::Min(Half, 960.0);
+		Painter.SetProjection([Eye, Looking, Half, Focus](const FVector& WorldCm, FVector2D& Out)
+		{
+			const FVector Local = Looking.UnrotateVector(AABuild::WorldToGrid(WorldCm) - Eye);
+			if (Local.X < 0.01)
+			{
+				return false;
+			}
+			Out = FVector2D(Half + Focus * Local.Y / Local.X, 540.0 - Focus * Local.Z / Local.X);
+			return true;
+		});
+	}
+
+	/** The word on the outline of the gap with its plate; not valid if there is none. */
+	FBox2D WordOnGap(const FAAHudPainter& Painter)
+	{
+		const TArray<FAAHudPainter::FMark>& Marks = Painter.GetMarks();
+		const int32 Index = Marks.IndexOfByPredicate([](const FAAHudPainter::FMark& Mark) { return Mark.Text == TEXT("gap"); });
+		return Index > 0 ? Marks[Index - 1].Area + Marks[Index].Area : FBox2D(ForceInit);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelGapWordTest, "AboveAmbient.Panels.TheOutlineOfTheGapSaysWhatItIs", AATests::Flags)
+bool FAAPanelGapWordTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FAARoomView Wall;
+	AAShowView::MakeRoom(TEXT("UnderRoofAhead"), FIntVector::ZeroValue, Wall);
+	FAARoomView Roof = Wall;  // the same over one's head: a roof is missing
+	Roof.WayOut = { FIntVector(0, 0, 0), FIntVector(1, 0, 0), FIntVector(2, 0, 0), FIntVector(2, 0, 1), FIntVector(2, 0, 2), FIntVector(2, 0, 3), FIntVector(2, 0, 4) };
+	Roof.Gap = FVector(2.5, 0.5, 4.0);
+	auto Draw = [](const FAARoomView& View, const FIntPoint& Screen, const FVector& Eye, const FRotator& Looking, bool bWithWord = true)
+	{
+		FAAHudPainter Painter(Screen.X, Screen.Y);
+		SetCamera(Painter, Eye, Looking);
+		DrawWayOut(Painter, View, AABuild::GridToWorld(Eye), Looking, bWithWord);
+		return Painter;
+	};
+	auto MiddleOf = [](const FAAHudPainter& Painter, const FVector& Place)
+	{
+		FVector2D At(-1.0e6, -1.0e6);
+		Painter.Project(AABuild::GridToWorld(Place), At);
+		return At;
+	};
+
+	// Straight ahead: it stands on the middle of the upper edge.
+	const FVector Eye(0.5, 0.5, 1.6);
+	for (const FIntPoint& Screen : Screens)
+	{
+		const FAAHudPainter Ahead = Draw(Wall, Screen, Eye, FRotator::ZeroRotator);
+		const FBox2D Word = WordOnGap(Ahead);
+		const FVector2D Edge = MiddleOf(Ahead, FVector(3.0, 0.5, 1.0));
+		TestTrue(FString::Printf(TEXT("%d x %d: on the upper edge at %.0f, %.0f: %s"), Screen.X, Screen.Y, Edge.X, Edge.Y, *Word.ToString()),
+			Word.bIsValid && FMath::Abs(Word.GetCenter().X - Edge.X) < 1.5 && Word.Max.Y < Edge.Y && Word.Max.Y > Edge.Y - 10.0);
+		const FAAHudPainter Up = Draw(Roof, Screen, Eye, FRotator(40.0, 0.0, 0.0));
+		const FBox2D Over = WordOnGap(Up);
+		const FVector2D Near = MiddleOf(Up, FVector(2.0, 0.5, 4.0));
+		TestTrue(FString::Printf(TEXT("%d x %d: a gap in the roof, its upper edge at %.0f, %.0f: %s"), Screen.X, Screen.Y, Near.X, Near.Y, *Over.ToString()),
+			Over.bIsValid && FMath::Abs(Over.GetCenter().X - Near.X) < 1.5 && Over.Max.Y < Near.Y && Over.Max.Y > Near.Y - 10.0);
+	}
+	const FIntPoint Usual(1920, 1080);
+	TestFalse(TEXT("A window is open: no word"), WordOnGap(Draw(Wall, Usual, Eye, FRotator::ZeroRotator, false)).bIsValid);
+	TestTrue(TEXT("8 m away"), WordOnGap(Draw(Wall, Usual, FVector(-5.0, 0.5, 1.6), FRotator::ZeroRotator)).bIsValid);
+	TestFalse(TEXT("40 m away the outline is too small for it"), WordOnGap(Draw(Wall, Usual, FVector(-37.0, 0.5, 1.6), FRotator::ZeroRotator)).bIsValid);
+	TestFalse(TEXT("and along the wall it is too narrow"), WordOnGap(Draw(Wall, Usual, FVector(2.9, -4.0, 1.6), FRotator(0.0, 90.0, 0.0))).bIsValid);
+	TestFalse(TEXT("Behind: none"), WordOnGap(Draw(Wall, Usual, Eye, FRotator(0.0, 180.0, 0.0))).bIsValid);
+
+	// From anywhere, looking anywhere: whole, on the outline, and never on the crosshair, the hint under it or a panel.
+	FRandomStream Random(188);
+	int32 Shown = 0;
+	int32 Free = 0;
+	for (int32 Turn = 0; Turn < 20000; ++Turn)
+	{
+		const FIntPoint Screen = Screens[Random.RandHelper(UE_ARRAY_COUNT(Screens))];
+		const bool bRoof = Random.FRand() < 0.3;
+		const FAARoomView& View = bRoof ? Roof : Wall;
+		const FVector From(Random.FRandRange(-6.0f, 6.0f), Random.FRandRange(-6.0f, 6.0f), 1.6);
+		const FRotator Looking = (View.Gap - From).Rotation() + FRotator(Random.FRandRange(-40.0f, 40.0f), Random.FRandRange(-55.0f, 55.0f), 0.0);
+		const FAAHudPainter Painter = Draw(View, Screen, From, FRotator(FMath::Clamp(Looking.Pitch, -89.0, 89.0), Looking.Yaw, 0.0));
+		const FBox2D Word = WordOnGap(Painter);
+		const double Wide = Painter.Width();
+		const FBox2D Others[] = {
+			FBox2D(FVector2D(Wide * 0.5 - 15.0, 525.0), FVector2D(Wide * 0.5 + 15.0, 555.0)),
+			FBox2D(FVector2D(Wide * 0.5 - 195.0, 574.0), FVector2D(Wide * 0.5 + 195.0, 610.0)),
+			FBox2D(FVector2D(Wide - CornerMargin - CornerWidth(Wide, 404.0), 0.0), FVector2D(Wide, 158.0)),
+			FBox2D(FVector2D(0.0, 0.0), FVector2D(Wide, 118.0)),
+			FBox2D(FVector2D(0.0, 0.0), FVector2D(CornerMargin + CornerWidth(Wide, 404.0), 420.0)),
+			FBox2D(FVector2D(0.0, 864.0), FVector2D(Wide, 1080.0)),
+		};
+		auto IsClear = [&Others](const FBox2D& Area) { return !Algo::AnyOf(Others, [&Area](const FBox2D& Other) { return Other.Intersect(Area); }); };
+		if (!Word.bIsValid)
+		{
+			continue;
+		}
+		++Shown;
+		FBox2D Outline(ForceInit);
+		for (const double Side : { -0.5, 0.5 })
+		{
+			for (const double Up : { -0.5, 0.5 })
+			{
+				Outline += MiddleOf(Painter, View.Gap + (bRoof ? FVector(Side, Up, 0.0) : FVector(0.0, Side, Up)));
+			}
+		}
+		const bool bWhole = Word.Min.X >= 0.0 && Word.Min.Y >= 0.0 && Word.Max.X <= Wide && Word.Max.Y <= 1080.0;
+		// Four units from the edge, and a little more where that is steep: the plate stands upright.
+		if (!bWhole || !IsClear(Word) || !Outline.ExpandBy(4.0 + 0.5 * Word.GetSize().X).Intersect(Word) || Outline.GetSize().X < Word.GetSize().X || Outline.GetSize().Y < Word.GetSize().Y - 0.5)
+		{
+			AddError(FString::Printf(TEXT("%d x %d, from %s looking %s: the word at %s, the outline at %s"), Screen.X, Screen.Y, *From.ToString(), *Painter.GetMarks().Last().Area.ToString(), *Word.ToString(), *Outline.ToString()));
+			break;
+		}
+		Free += FMath::Abs(Word.GetCenter().X - Outline.GetCenter().X) < Outline.GetSize().X * 0.5 ? 1 : 0;
+	}
+	TestTrue(FString::Printf(TEXT("%d times of 20000 it was there, %d times over or in the outline"), Shown, Free), Shown > 8000 && Free == Shown);
 	return true;
 }
 
@@ -2352,6 +2475,8 @@ bool FAAHudFitsTest::RunTest(const FString& Parameters)
 			const bool bCorners = *Window == 0 || Screen.X * 10 >= Screen.Y * 16;
 			TestEqual(What + TEXT(": the visor's scale"), Shows(Painter, TEXT("-30")), bCorners);
 			TestEqual(What + TEXT(": the room"), Shows(Painter, TEXT("Not closed in")), bCorners);
+			FVector2D Unused;
+			TestEqual(What + TEXT(": the word on the gap, and none under a window"), FindText(Painter, TEXT("gap"), Unused), *Window == 0);
 		}
 	}
 	return true;
