@@ -95,7 +95,7 @@ namespace
 			Y += VerdictTall + BoardGap;
 			if (Shown)
 			{
-				DrawStrips(Painter, *Shown, Strips, Left, Y, Inner, RowTall);
+				DrawStrips(Painter, *Shown, Strips, Left, Y, Inner, RowTall, /*bByDay*/ Source->GetTonight() == nullptr);
 				Y += StripsHead + RowTall * (1 + Strips.Num()) + StripsFoot + BoardGap;
 			}
 			else
@@ -329,8 +329,11 @@ namespace
 			}
 		}
 
-		/** Iron and every machine over the night, as wide as the night, with the hours and the air outside below. */
-		void DrawStrips(FAAHudPainter& Painter, const FAANightResult& Shown, const TArray<const FAANightStrip*>& Strips, double X, double Y, double Wide, double RowTall) const
+		/**
+		 * Iron and every machine over the night, as wide as the night, with the hours and the air outside below. By day that
+		 * row is looked at for the night to come, as on the arrival: then it says that this one will be the same.
+		 */
+		void DrawStrips(FAAHudPainter& Painter, const FAANightResult& Shown, const TArray<const FAANightStrip*>& Strips, double X, double Y, double Wide, double RowTall, bool bByDay) const
 		{
 			const double StripX = X + NameWide;
 			const double StripWide = Wide - NameWide - LowWide;
@@ -370,7 +373,11 @@ namespace
 			{
 				Painter.Box(XOf(Hour - AANight::FromHour), Rows, 1.0, Bottom - Rows + 4.0, BoardLine);
 			}
-			DrawHours(Painter, NSLOCTEXT("AboveAmbient", "Board_Outdoors", "Outdoors"), X, Bottom, Wide, FAAHudPainter::Dim());
+			DrawHours(Painter, NSLOCTEXT("AboveAmbient", "Board_Outdoors", "Outdoors"), X, Bottom, Wide, bByDay ? FAAHudPainter::Ink() : FAAHudPainter::Dim());
+			if (bByDay)
+			{
+				Painter.Text(X + Wide, Bottom + HoursCelsiusDown, NSLOCTEXT("AboveAmbient", "Board_TonightTheSame", "the same tonight"), BoardSmall, FAAHudPainter::Ink(), EAAAlign::Right);
+			}
 
 			DrawIron(Painter, Shown, X, Rows, Wide, RowTall, XOf);
 			for (int32 Index = 0; Index < Strips.Num(); ++Index)
@@ -385,16 +392,17 @@ namespace
 
 		static constexpr int32 FirstHour = 18;
 		static constexpr int32 LastHour = 30;  // 06:00
+		static constexpr double HoursCelsiusDown = 23.0;  // from the hours down to the air outside
 
 		/** The hours of a night, every second one, and the air outside at each: by the clock's curve, which every night follows. */
 		static void DrawHours(FAAHudPainter& Painter, const FText& Name, double X, double Y, double Wide, const FLinearColor& Color)
 		{
-			Painter.Text(X, Y + 23.0, Name, BoardSmall, Color);
+			Painter.Text(X, Y + HoursCelsiusDown, Name, BoardSmall, Color);
 			for (int32 Hour = FirstHour; Hour <= LastHour; Hour += 2)
 			{
 				const double HourX = X + NameWide + (Wide - NameWide - LowWide) * (Hour - AANight::FromHour) / AANight::LengthHours;
 				Painter.Text(HourX, Y + 3.0, AANight::ClockText(Hour), BoardSmall, FAAHudPainter::Ink(), EAAAlign::Center);
-				Painter.Text(HourX, Y + 23.0, AANight::CelsiusText(UAATimeOfDaySubsystem::AmbientCelsiusAt(Hour % 24)), BoardSmall, Color, EAAAlign::Center);
+				Painter.Text(HourX, Y + HoursCelsiusDown, AANight::CelsiusText(UAATimeOfDaySubsystem::AmbientCelsiusAt(Hour % 24)), BoardSmall, Color, EAAAlign::Center);
 			}
 		}
 

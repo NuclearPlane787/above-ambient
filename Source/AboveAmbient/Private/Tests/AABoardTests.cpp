@@ -131,6 +131,7 @@ namespace AABoardTests
 				TestEqual(TEXT("Board, ") + Where, FaultsOf(Drawn, Screen), FString());
 				TestTrue(TEXT("It has the order"), Says(Drawn, TEXT("The survey's order")));
 				TestTrue(TEXT("It says how to close it"), Says(Drawn, TEXT("Close")));
+				TestEqual(TEXT("By day it says of the night to come how cold it will be, ") + Where, Says(Drawn, TEXT("the same tonight")), Game.Night->GetNights().Num() > 0 && Game.Night->GetTonight() == nullptr);
 				TestTrue(TEXT("It says when the sledge comes, and with what"), Says(Drawn, TEXT("Every morning at 07:30 the sledge brings 900 kg timber, 300 kg ore,"))
 					&& Says(Drawn, UAAEconomySubsystem::SledgeGoods().ToText().ToString()));
 				Drawn = DrawBlind(Screen, [&Game](FAAHudPainter& Painter) { AAGameWindows::DrawStatusPanel(*Game.Player, Painter); });
@@ -249,7 +250,7 @@ namespace AABoardTests
 			return false;
 		}
 		const TSharedRef<FAAHudWindow> Board = AAGameWindows::MakeBoardWindow(*Game.Player);
-		auto Check = [&](const TCHAR* When, const TCHAR* Name)
+		auto Check = [&](const TCHAR* When, const TCHAR* Name, bool bSame)
 		{
 			for (const FIntPoint& Screen : Screens)
 			{
@@ -267,10 +268,16 @@ namespace AABoardTests
 						return One.Text == Degrees && FMath::Abs(One.Area.GetCenter().X - Time->Area.GetCenter().X) < 1.0 && One.Area.Min.Y > Time->Area.Min.Y && One.Area.Min.Y < Time->Area.Max.Y + 10.0;
 					}));
 				}
+				// By day, with the strips of last night above: at the end of the same row, behind the last degrees.
+				const FDrawn* Row = Drawn.FindByPredicate([Name](const FDrawn& One) { return One.Text == Name; });
+				const FDrawn* Same = Drawn.FindByPredicate([](const FDrawn& One) { return One.Text == TEXT("the same tonight"); });
+				const FDrawn* Last = Drawn.FindByPredicate([](const FDrawn& One) { return One.Text == TEXT("06:00"); });
+				TestEqual(Where + TEXT(": says that the night to come is the same"), Same != nullptr, bSame);
+				TestTrue(Where + TEXT(": in that row"), Same == nullptr || (Row && Last && FMath::Abs(Same->Area.Min.Y - Row->Area.Min.Y) < 1.0 && Same->Area.Min.X > Last->Area.Max.X + 10.0));
 			}
 		};
 		TestTrue(TEXT("The arrival: no night yet"), Game.Night->GetTonight() == nullptr && Game.Night->GetNights().Num() == 0);
-		Check(TEXT("On arrival"), TEXT("Outdoors tonight"));
+		Check(TEXT("On arrival"), TEXT("Outdoors tonight"), false);
 		TestEqual(TEXT("The coldest hour of the night is on it"), AANight::CelsiusText(UAATimeOfDaySubsystem::AmbientCelsiusAt(6.0)).ToString(), AANight::CelsiusText(UAAGameSettings::Get().AmbientLowCelsius).ToString());
 		for (const double Hours : { 17.499, 17.501, 17.56, 17.62 })
 		{
@@ -279,7 +286,26 @@ namespace AABoardTests
 			Game.Night->StepNight(Sample);
 		}
 		TestTrue(TEXT("The night has begun"), Game.Night->GetTonight() != nullptr);
-		Check(TEXT("Under way"), TEXT("Outdoors"));
+		Check(TEXT("Under way"), TEXT("Outdoors"), false);
+
+		// The next day, and the next night with the last one on the board. Nobody has to wait for the evening to know.
+		auto StepOn = [&Game](double From, double To)
+		{
+			for (double Hours = From; Hours < To; Hours += 0.05)
+			{
+				FAANightSample Sample;
+				Sample.Hours = Hours;
+				Game.Night->StepNight(Sample);
+			}
+		};
+		StepOn(17.65, 31.6);
+		TestTrue(TEXT("The morning"), Game.Night->GetTonight() == nullptr && Game.Night->GetNights().Num() == 1);
+		Check(TEXT("In the morning"), TEXT("Outdoors"), true);
+		StepOn(31.6, 41.49);
+		Check(TEXT("Just before the second night"), TEXT("Outdoors"), true);
+		StepOn(41.49, 41.7);
+		TestTrue(TEXT("The second night has begun"), Game.Night->GetTonight() != nullptr);
+		Check(TEXT("The second night under way"), TEXT("Outdoors"), false);
 		return true;
 	}
 
