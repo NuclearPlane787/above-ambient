@@ -6,7 +6,7 @@
 #include "AAHudPainter.h"
 #include "AAPanels.h"
 
-// How long the fuel lasts: worked out by hand, and against the sim, which is run on until the fuel is really gone.
+// How long the fuel and a bloomery's ore last: worked out by hand, and against the sim, which is run on until they are really gone.
 
 namespace AAFuelTests
 {
@@ -76,6 +76,21 @@ namespace AAFuelTests
 		return Fire;
 	}
 	FFire Bloomery(double Celsius, double Progress = -1.0) { return Hearth(EAAPieceType::Bloomery, TEXT("iron_bloom"), Celsius, Progress); }
+
+	/** A crusher with a batch in hand, or without one (below 0). */
+	FMaker Crusher(double Progress = -1.0, double Speed = 1.0)
+	{
+		static const TArray<FAARecipeView> Recipes = { { TEXT("crushed_ore"), FText::GetEmpty(), { { TEXT("hematite_ore"), 50.0 } }, { { TEXT("crushed_hematite"), 50.0 } }, 20.0 } };
+		FMaker Maker;
+		Maker.View.Type = EAAPieceType::Crusher;
+		Maker.View.Work = Progress < 0.0 ? EAAWork::WaitingForGoods : EAAWork::Working;
+		Maker.View.Recipes = { TEXT("crushed_ore") };
+		Maker.View.Recipe = Progress < 0.0 ? FName() : Maker.View.Recipes[0];
+		Maker.View.Progress = FMath::Max(0.0, Progress);
+		Maker.View.Speed = Speed;
+		Maker.Recipes = Recipes;
+		return Maker;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFuelForecastTest, "AboveAmbient.Panels.HowLongTheFuelLasts", AATests::Flags)
@@ -248,9 +263,110 @@ bool FAAFuelForecastTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAOreForecastTest, "AboveAmbient.Panels.HowLongTheOreLasts", AATests::Flags)
+bool FAAOreForecastTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	const FName Ore = TEXT("crushed_hematite");
+	auto Crushed = [Ore](double Kg, double Whole = 0.0) { return FAAGoods{ { Ore, Kg }, { TEXT("hematite_ore"), Whole } }; };
+
+	// Player 8 at 14:57: a batch at 99 % and 270 kg. Six batches more, and the last 30 kg are of no use.
+	TArray<FFire> Fires = { Bloomery(1300.0, 0.99) };
+	FForecast Lasts = ForecastGoods(Crushed(270.0), Fires, 0, {});
+	TestTrue(TEXT("a bloomery lives on crushed ore too, and it is no fuel"), Lasts.Fuel == Ore && Lasts.Fires == 1 && Lasts.bGoods && Lasts.Makers == 0 && !Lasts.bLonger);
+	TestEqual(TEXT("270 kg: the rest of this batch and six more"), Lasts.Seconds, 2.4 + 6.0 * 240.0, 0.01);
+	TestEqual(TEXT("279.9 kg: no more"), ForecastGoods(Crushed(279.9), Fires, 0, {}).Seconds, 2.4 + 6.0 * 240.0, 0.01);
+	TestEqual(TEXT("exactly 280 kg: seven"), ForecastGoods(Crushed(280.0), Fires, 0, {}).Seconds, 2.4 + 7.0 * 240.0, 0.01);
+	TestEqual(TEXT("nothing: this batch"), ForecastGoods(FAAGoods(), Fires, 0, {}).Seconds, 2.4, 0.01);
+	TestEqual(TEXT("the charcoal is another question"), Forecast({ { Ore, 270.0 }, { TEXT("charcoal"), 110.0 } }, Fires, 0).Seconds, 2.4 + 5.0 * 240.0, 0.5);
+
+	// A hearth that heats up: 72.9 s from -10 to 1,100 C, as above, and then the batches. A batch in hand waits for it as well.
+	TestEqual(TEXT("a cold bloomery with 80 kg"), ForecastGoods(Crushed(80.0), MakeArrayView({ Bloomery(-10.0) }), 0, {}).Seconds, 72.9 + 2.0 * 240.0, 0.1);
+	Fires = { Bloomery(640.0, 0.5) };
+	Fires[0].View.Work = EAAWork::HeatingUp;
+	TestEqual(TEXT("switched off in the middle of a batch, and on again"), ForecastGoods(Crushed(40.0), Fires, 0, {}).Seconds, SecondsToHeat(BloomeryFire(), 1100.0, 640.0, -10.0) + 120.0 + 240.0, 0.1);
+
+	// Two of them: the first that has to wait ends it for both, and one that heats up waits as soon as there is no batch left for it.
+	Fires = { Bloomery(1300.0, 0.5), Bloomery(1300.0, 0.25) };
+	Lasts = ForecastGoods(Crushed(130.0), Fires, 0, {});
+	TestTrue(TEXT("both windows say the same"), Lasts.Fires == 2 && Lasts.Seconds == ForecastGoods(Crushed(130.0), Fires, 1, {}).Seconds);
+	TestEqual(TEXT("130 kg: at 120, 180 and 360 s one takes 40, and at 420 s there are 10"), Lasts.Seconds, 420.0, 0.01);
+	Fires = { Bloomery(1300.0, 0.9), Bloomery(-10.0) };
+	TestEqual(TEXT("60 kg: the first takes the second one's"), ForecastGoods(Crushed(60.0), Fires, 1, {}).Seconds, 24.0, 0.01);
+
+	// The ore in the store counts as far as a crusher gets it there in time.
+	Fires = { Bloomery(1300.0, 0.5) };
+	Lasts = ForecastGoods(Crushed(30.0, 260.0), Fires, 0, MakeArrayView({ Crusher(0.0) }));
+	TestTrue(TEXT("with what the crusher makes"), Lasts.Makers == 1);
+	TestEqual(TEXT("30 kg, 50 in the crusher and five batches of ore: 330 kg, eight more"), Lasts.Seconds, 120.0 + 8.0 * 240.0, 0.01);
+	TestEqual(TEXT("too slow: 10 % of the batch in 2 s, the next one after 200"), ForecastGoods(Crushed(0.0, 260.0), Fires, 0, MakeArrayView({ Crusher(0.0, 0.1) })).Seconds, 120.0, 0.01);
+	Lasts = ForecastGoods(Crushed(85.0, 50.0), Fires, 0, MakeArrayView({ Crusher(0.0, 0.1) }));
+	TestEqual(TEXT("slow, but in time for the second: 100 kg come after 200 and 400 s"), Lasts.Seconds, 120.0 + 4.0 * 240.0, 0.01);
+	TestTrue(TEXT("a crusher that is not needed is not named"), ForecastGoods(Crushed(85.0, 10.0), Fires, 0, MakeArrayView({ Crusher() })).Makers == 0
+		&& ForecastGoods(Crushed(1.0e6, 500.0), Fires, 0, MakeArrayView({ Crusher(0.5) })).Makers == 0);
+	TestTrue(TEXT("two crushers"), ForecastGoods(Crushed(0.0, 500.0), Fires, 0, MakeArrayView({ Crusher(0.5), Crusher(0.2) })).Makers == 2);
+	for (const EAAWork Work : { EAAWork::Off, EAAWork::TooCold, EAAWork::TooHot })
+	{
+		FMaker Stopped = Crusher(0.5);
+		Stopped.View.Work = Work;
+		Lasts = ForecastGoods(Crushed(30.0, 260.0), Fires, 0, MakeArrayView({ Stopped }));
+		TestTrue(TEXT("one that stands still makes nothing"), Lasts.Makers == 0 && FMath::IsNearlyEqual(Lasts.Seconds, 120.0, 0.01));
+	}
+
+	// No word on it: out, off, a fire that takes nothing beside its fuel, no such fire. And a mountain.
+	FFire Off = Bloomery(1300.0, 0.5);
+	Off.View.Work = EAAWork::Off;
+	FFire Waits = Bloomery(600.0);
+	Waits.View.Work = EAAWork::WaitingForGoods;
+	Fires = { Off, Waits, Stove(), Hearth(EAAPieceType::Kiln, TEXT("charcoal"), 500.0, 0.5) };
+	for (int32 Which = 0; Which <= Fires.Num(); ++Which)
+	{
+		TestTrue(FString::Printf(TEXT("nothing to say of fire %d"), Which), ForecastGoods(Crushed(270.0), Fires, Which, {}).Fuel.IsNone() && AAPanels::LastsText(ForecastGoods(Crushed(270.0), Fires, Which, {}), 12.0).IsEmpty());
+	}
+	Lasts = ForecastGoods(Crushed(1.0e6), MakeArrayView({ Bloomery(1300.0, 0.5) }), 0, {});
+	TestTrue(TEXT("a mountain of ore"), Lasts.bLonger && Lasts.Seconds >= MostSeconds);
+
+	// What it costs with far more than a base has. Told, not judged: the PC may be busy.
+	{
+		TArray<FFire> Many;
+		TArray<FMaker> Crushers;
+		for (int32 Number = 0; Number < 10; ++Number)
+		{
+			Many.Add(Bloomery(1300.0, 0.1 * Number));
+			Crushers.Add(Crusher(0.09 * Number));
+		}
+		double Best = 1.0;
+		for (int32 Try = 0; Try < 20; ++Try)
+		{
+			const double Began = FPlatformTime::Seconds();
+			Lasts = ForecastGoods(Crushed(100.0, 1.0e6), Many, 0, Crushers);
+			Best = FMath::Min(Best, FPlatformTime::Seconds() - Began);
+		}
+		AddInfo(FString::Printf(TEXT("ten bloomeries and ten crushers for %.0f s of the sim: %.3f ms"), Lasts.Seconds, Best * 1000.0));
+	}
+
+	// The words are the charcoal's.
+	auto Text = [Ore](int32 Number, double Seconds, double Now, int32 Makers = 0, bool bLonger = false)
+	{
+		FForecast Made;
+		Made.Fuel = Ore;
+		Made.Fires = Number;
+		Made.Seconds = Seconds;
+		Made.bLonger = bLonger;
+		Made.Makers = Makers;
+		Made.bGoods = true;
+		return AAPanels::LastsText(Made, Now).ToString();
+	};
+	TestEqual(TEXT("player 8"), Text(1, 1442.4, 14.0 + 57.0 / 60.0), FString(TEXT("Crushed ore lasts 14 h, until 05:22.")));
+	TestEqual(TEXT("two"), Text(2, 520.0, 17.5), FString(TEXT("Crushed ore for both bloomeries lasts 5 h 12 min, until 22:42.")));
+	TestEqual(TEXT("more"), Text(3, 520.0, 17.5, 1), FString(TEXT("Crushed ore for all 3 bloomeries lasts 5 h 12 min, until 22:42, with what the crusher makes.")));
+	TestEqual(TEXT("days"), Text(1, 2900.0, 17.5, 2), FString(TEXT("Crushed ore lasts 1.2 days, with what the crushers make.")));
+	return true;
+}
+
 namespace AAFuelTests
 {
-	/** Asks a machine's window every minute of the clock how long its fuel lasts, and remembers what it was told. */
+	/** Asks a machine's window every minute of the clock how long its fuel lasts, or its ore, and remembers what it was told. */
 	struct FAsked
 	{
 		int32 PieceId = 0;
@@ -261,9 +377,11 @@ namespace AAFuelTests
 		void Ask(const UWorld& World, double Now)
 		{
 			AAPanels::FMachineScene Scene;
-			if (AAPanels::GatherMachine(World, PieceId, Scene) && Scene.Lasts.Fuel == Fuel)
+			const bool bThere = AAPanels::GatherMachine(World, PieceId, Scene);
+			const FForecast& Lasts = Scene.OreLasts.Fuel == Fuel ? Scene.OreLasts : Scene.Lasts;
+			if (bThere && Lasts.Fuel == Fuel)
 			{
-				Answers.Add({ Now, Now + AAPanels::ClockHours(Scene.Lasts.Seconds), Scene.Lasts.Fires });
+				Answers.Add({ Now, Now + AAPanels::ClockHours(Lasts.Seconds), Lasts.Fires });
 			}
 		}
 
@@ -448,6 +566,141 @@ bool FAAFuelMeetsSimTest::RunTest(const FString& /*Parameters*/)
 
 namespace AAFuelTests
 {
+	const auto WaitsForOre = [](const FAAMachineView& View) { return View.Work == EAAWork::WaitingForGoods && View.Missing.Count(TEXT("crushed_hematite")) > 0.0; };
+
+	/** The lines of a machine's window that say how long something lasts, from the top down. */
+	TArray<FString> LastsLines(const UWorld& World, int32 PieceId)
+	{
+		AAPanels::FMachineScene Scene;
+		AAPanels::GatherMachine(World, PieceId, Scene);
+		FAAHudPainter Painter(1920.0, 1080.0);
+		TArray<AAPanels::FButton> Buttons;
+		AAPanels::DrawMachine(Painter, Scene, FVector2D::ZeroVector, Buttons);
+		TArray<FString> Lines;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			if (Lines.Num() > 0 && !Lines.Last().EndsWith(TEXT(".")))
+			{
+				Lines.Last() += TEXT(" ") + Mark.Text;  // a long one goes on in the next line
+			}
+			else if (Mark.Text.Contains(TEXT(" lasts ")))
+			{
+				Lines.Add(Mark.Text);
+			}
+		}
+		return Lines;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAOreMeetsSimTest, "AboveAmbient.Panels.TheOreIsGoneWhenTheWindowSaidSo", AATests::Flags)
+bool FAAOreMeetsSimTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AAFuelTests;
+	const FName Ore = TEXT("crushed_hematite");
+
+	// Player 8 on the second day: 14:57, a batch at 99 %, 270 kg of ore in the store and 110 of charcoal, with a kiln that makes more. "Charcoal
+	// lasts 1.2 days" was all the window said, and by his own sum the iron would have ended at about 05:20.
+	{
+		FEvening Evening(12.0, { { TEXT("charcoal"), 150.0 }, { TEXT("timber"), 700.0 }, { Ore, 40.0 } });
+		if (!TestTrue(TEXT("The bridge is ready"), Evening.Rig.Heat->IsReady()))
+		{
+			return false;
+		}
+		UAAHeatBridgeSubsystem& Heat = *Evening.Rig.Heat;
+		const int32 Id = Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0);
+		const int32 Kiln = Evening.Rig.Place(EAAPieceType::Kiln, 6, 0);
+		Heat.SetRecipes(Kiln, { TEXT("charcoal") });
+		// His window said "99 %" and "1 min left".
+		for (int32 Step = 0; Step < 4000 && Evening.Rig.See(Id).Progress < 0.994; ++Step)
+		{
+			Heat.AdvanceSim(0.1, true);
+		}
+		Evening.Rig.SetHours(14.0 + 57.0 / 60.0);
+		Heat.PutGoods(Evening.Store, { { Ore, 270.0 }, { TEXT("hematite_ore"), 10.0 } });
+		TArray<FString> Lines = LastsLines(*Evening.Rig.World.Get(), Id);
+		TestEqual(TEXT("270 kg lie there"), Heat.CountGoods(Evening.Store, Ore), 270.0, 1.0e-6);
+		TestTrue(TEXT("The ore stands first: ") + FString::Join(Lines, TEXT(" | ")), Lines.Num() == 2 && Lines[0] == TEXT("Crushed ore lasts 14 h, until 05:21.") && Lines[1].StartsWith(TEXT("Charcoal lasts ")));
+		FAsked Asked[1] = { { Id, Ore } };
+		const double Gone = Evening.RunUntilItStops(Id, Asked, 15.0, WaitsForOre);
+		Asked[0].Check(*this, TEXT("player 8's second night"), Gone);
+		TestEqual(TEXT("It waits for ore from 05:21 on, give or take a minute"), Gone, 24.0 + 5.0 + 21.5 / 60.0, 1.5 / 60.0);
+	}
+
+	// The first evening: a cold bloomery, and a crusher beside it with the ore of the arrival. That is crushed long before it is needed.
+	{
+		FEvening Evening(16.68, { { TEXT("charcoal"), 400.0 }, { Ore, 40.0 }, { TEXT("hematite_ore"), 110.0 } });
+		FAsked Asked[1] = { { Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0), Ore } };
+		const int32 Crusher = Evening.Rig.Place(EAAPieceType::Crusher, 6, 0);
+		Evening.Rig.Heat->AdvanceSim(20.0, true);
+		TArray<FString> Lines = LastsLines(*Evening.Rig.World.Get(), Asked[0].PieceId);
+		TestTrue(TEXT("With the crusher's: ") + FString::Join(Lines, TEXT(" | ")), Lines.Num() > 0 && Lines[0].StartsWith(TEXT("Crushed ore lasts ")) && Lines[0].EndsWith(TEXT(", with what the crusher makes.")));
+		const double Gone = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 14.0, WaitsForOre);
+		Asked[0].Check(*this, TEXT("a bloomery and a crusher"), Gone);
+		TestEqual(TEXT("40 kg and two batches of 50: three blooms, and 20 kg are left"), Evening.Rig.See(Asked[0].PieceId).BatchesDone, static_cast<int64>(3));
+		TestTrue(TEXT("and the crusher has no more ore for a batch"), Evening.Rig.See(Crusher).Work == EAAWork::WaitingForGoods);
+	}
+
+	// A crusher that is switched off makes nothing, whatever lies there. Switched on, it counts at once.
+	{
+		FEvening Evening(12.0, { { TEXT("charcoal"), 400.0 }, { Ore, 100.0 }, { TEXT("hematite_ore"), 300.0 } });
+		FAsked Asked[1] = { { Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0), Ore } };
+		const int32 Crusher = Evening.Rig.Place(EAAPieceType::Crusher, 6, 0);
+		Evening.Rig.Heat->SetMachineOn(Crusher, false);
+		Evening.Rig.Heat->AdvanceSim(1.0, true);
+		const TArray<FString> Off = LastsLines(*Evening.Rig.World.Get(), Asked[0].PieceId);
+		Evening.Rig.Heat->SetMachineOn(Crusher, true);
+		const TArray<FString> On = LastsLines(*Evening.Rig.World.Get(), Asked[0].PieceId);
+		Evening.Rig.Heat->SetMachineOn(Crusher, false);
+		TestTrue(TEXT("Off: ") + FString::Join(Off, TEXT(" | ")), Off.Num() == 2 && !Off[0].Contains(TEXT("crusher")) && !Off[1].Contains(TEXT("crusher")));
+		TestTrue(TEXT("On: ") + FString::Join(On, TEXT(" | ")), On.Num() == 2 && (On[0] + On[1]).Contains(TEXT(", with what the crusher makes.")));
+		Asked[0].Check(*this, TEXT("a crusher that is off"), Evening.RunUntilItStops(Asked[0].PieceId, Asked, 14.0, WaitsForOre));
+	}
+
+	// Two bloomeries, the second lit when the first has worked for a while: without a crusher, and with one that has ore. The first
+	// that has to wait ends it for both.
+	for (const bool bCrusher : { false, true })
+	{
+		FEvening Evening(16.0, { { TEXT("charcoal"), 900.0 }, { Ore, bCrusher ? 90.0 : 330.0 }, { TEXT("hematite_ore"), bCrusher ? 260.0 : 0.0 } });
+		FAsked Asked[2];
+		Asked[0] = { Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0), Ore };
+		Evening.Rig.Heat->AdvanceSim(170.0, true);
+		Asked[1] = { Evening.Rig.Place(EAAPieceType::Bloomery, 6, 0), Ore };
+		if (bCrusher)
+		{
+			Evening.Rig.Place(EAAPieceType::Crusher, 12, 0);
+		}
+		Evening.Rig.Heat->AdvanceSim(0.1, true);
+		const double Lit = Evening.Now();
+		const FString Line = FString::Join(LastsLines(*Evening.Rig.World.Get(), Asked[1].PieceId), TEXT(" | "));
+		TestTrue(TEXT("For both: ") + Line, Line.Contains(TEXT("Crushed ore for both bloomeries lasts ")) && Line.Contains(TEXT("crusher")) == bCrusher);
+		const double Gone = Evening.RunUntilItStops(Asked[0].PieceId, Asked, 14.0, [&](const FAAMachineView&)
+		{
+			return WaitsForOre(Evening.Rig.See(Asked[0].PieceId)) || WaitsForOre(Evening.Rig.See(Asked[1].PieceId));
+		});
+		Asked[0].Check(*this, bCrusher ? TEXT("two bloomeries and a crusher, by the first") : TEXT("two bloomeries, by the first"), Gone, Lit);
+		Asked[1].Check(*this, TEXT("and by the second"), Gone, Lit);
+		TestTrue(TEXT("each counts both"), Asked[0].Answers.Num() > 0 && Asked[1].Answers.Num() > 0 && Asked[0].Answers.Last().Fires == 2 && Asked[1].Answers[0].Fires == 2);
+	}
+
+	// No line where it would be of no use: switched off, without a store, for a machine that takes no ore.
+	{
+		FEvening Evening(12.0, { { TEXT("charcoal"), 400.0 }, { Ore, 100.0 }, { TEXT("hematite_ore"), 300.0 }, { TEXT("timber"), 300.0 } });
+		const int32 Far = Evening.Rig.Place(EAAPieceType::Bloomery, 100, 0);
+		const int32 Id = Evening.Rig.Place(EAAPieceType::Bloomery, 0, 0);
+		const int32 Crusher = Evening.Rig.Place(EAAPieceType::Crusher, 6, 0);
+		const int32 Kiln = Evening.Rig.Place(EAAPieceType::Kiln, 10, 0);
+		Evening.Rig.Heat->SetRecipes(Kiln, { TEXT("charcoal") });
+		Evening.Rig.Heat->AdvanceSim(5.0, true);
+		TestTrue(TEXT("one that heats up has it"), LastsLines(*Evening.Rig.World.Get(), Id).Num() == 2);
+		Evening.Rig.Heat->SetMachineOn(Id, false);
+		TestTrue(TEXT("off, no store, a crusher"), LastsLines(*Evening.Rig.World.Get(), Id).Num() == 0 && LastsLines(*Evening.Rig.World.Get(), Far).Num() == 0 && LastsLines(*Evening.Rig.World.Get(), Crusher).Num() == 0);
+		TestTrue(TEXT("a kiln speaks of its timber only"), LastsLines(*Evening.Rig.World.Get(), Kiln).Num() == 1);
+	}
+	return true;
+}
+
+namespace AAFuelTests
+{
 	/** Every text in a machine's window, line by line. */
 	TArray<FString> Written(const AAPanels::FMachineScene& Scene)
 	{
@@ -614,6 +867,7 @@ bool FAAWindowWatchTest::RunTest(const FString& /*Parameters*/)
 	{
 		const bool bThere = Watch.Look(World, Id, Seconds, Shown) && AAPanels::GatherMachine(World, Id, Truth);
 		return bThere && Shown.View.Work == Truth.View.Work && Shown.Lasts.Fuel == Truth.Lasts.Fuel && Shown.Lasts.Fires == Truth.Lasts.Fires && Shown.Lasts.bLonger == Truth.Lasts.bLonger && Shown.Held.Celsius == Truth.Held.Celsius
+			&& Shown.OreLasts.Fuel == Truth.OreLasts.Fuel && Shown.OreLasts.Fires == Truth.OreLasts.Fires && Shown.OreLasts.bLonger == Truth.OreLasts.bLonger && FMath::Abs(Shown.OreLasts.Seconds - Truth.OreLasts.Seconds) < 5.0
 			&& (Shown.HotSeconds < 0.0) == (Truth.HotSeconds < 0.0) && FMath::Abs(Shown.HotSeconds - Truth.HotSeconds) < 0.5;
 	};
 	double Seconds = 100.0;

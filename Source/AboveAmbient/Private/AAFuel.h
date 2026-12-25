@@ -24,7 +24,14 @@ namespace AAFuel
 		TConstArrayView<FAARecipeView> Recipes;     // all this kind of machine can make
 	};
 
-	/** What the fires do to the fuel that one of them goes through. */
+	/** A machine without a fire that works from the same store: what it makes may be what the fires take. A crusher. */
+	struct FMaker
+	{
+		FAAMachineView View;
+		TConstArrayView<FAARecipeView> Recipes;     // all this kind of machine can make
+	};
+
+	/** What the fires do to the fuel that one of them goes through, or to the goods (bGoods). */
 	struct FForecast
 	{
 		FName Fuel;                // none: the fire that was asked about uses none now
@@ -32,6 +39,7 @@ namespace AAFuel
 		double Seconds = 0.0;      // at normal speed, until the first of them finds too little of it in the store
 		bool bLonger = false;      // it is more than that: nobody looks farther ahead than MostSeconds
 		int32 Makers = 0;          // the kilns that make some of it until then, if it lasts longer for that; else 0
+		bool bGoods = false;       // Fuel is no fuel, but what the fire's recipe takes beside it: a bloomery's ore. Then the makers are crushers
 	};
 	/** Ten days of the clock. */
 	constexpr double MostSeconds = 24000.0;
@@ -43,6 +51,13 @@ namespace AAFuel
 
 	/** For the fire at place Which of the list. Fires that are not lit count for nothing. */
 	FForecast Forecast(const FAAGoods& Store, TConstArrayView<FFire> Fires, int32 Which);
+
+	/**
+	 * The same for what the recipe of that fire takes beside its fuel, and the fuel is what it takes for granted: seconds until the
+	 * first of the fires that live off it has to wait for it, with the batch in hand played to its end. What the makers hand on
+	 * until then counts, if they can work now: one that is switched off, too cold or too hot makes nothing.
+	 */
+	FForecast ForecastGoods(const FAAGoods& Store, TConstArrayView<FFire> Fires, int32 Which, TConstArrayView<FMaker> Makers);
 
 	/** Where a hearth is held for a recipe, and what that takes. */
 	struct FHeld

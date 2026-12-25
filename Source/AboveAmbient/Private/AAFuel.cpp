@@ -17,10 +17,17 @@ namespace AAFuelParts
 	/** Far more changes than ten days of many fires have. */
 	constexpr int32 MostChanges = 20000;
 
-	const FAARecipeView* FindRecipe(const FFire& Fire, FName Id)
+	const FAARecipeView* FindRecipe(TConstArrayView<FAARecipeView> Recipes, FName Id)
 	{
-		const int32 Index = Id.IsNone() ? INDEX_NONE : Fire.Recipes.IndexOfByPredicate([Id](const FAARecipeView& Recipe) { return Recipe.Id == Id; });
-		return Fire.Recipes.IsValidIndex(Index) ? &Fire.Recipes[Index] : nullptr;
+		const int32 Index = Id.IsNone() ? INDEX_NONE : Recipes.IndexOfByPredicate([Id](const FAARecipeView& Recipe) { return Recipe.Id == Id; });
+		return Recipes.IsValidIndex(Index) ? &Recipes[Index] : nullptr;
+	}
+	const FAARecipeView* FindRecipe(const FFire& Fire, FName Id) { return FindRecipe(Fire.Recipes, Id); }
+
+	/** What a machine makes after the batch in hand. */
+	const FAARecipeView* NextRecipe(const FAAMachineView& View, TConstArrayView<FAARecipeView> Recipes)
+	{
+		return View.Recipes.Num() > 0 ? FindRecipe(Recipes, View.Recipes[0]) : nullptr;
 	}
 
 	/** The fuels that a recipe takes as goods, one after the other. */
@@ -93,7 +100,7 @@ namespace AAFuelParts
 		{
 			const FAAMachineView& View = InOf.View;
 			InHand = FindRecipe(InOf, View.Recipe);
-			Next = View.Recipes.Num() > 0 ? FindRecipe(InOf, View.Recipes[0]) : nullptr;
+			Next = NextRecipe(View, InOf.Recipes);
 			Left = InHand ? InHand->BatchSeconds * (1.0 - FMath::Clamp(View.Progress, 0.0, 1.0)) : 0.0;
 			Hearth = View.HearthCelsius;
 			for (const FAAFireView::FFuel& Fuel : Fire().Fuels)
@@ -351,6 +358,139 @@ AAFuel::FForecast AAFuel::Forecast(const FAAGoods& InStore, TConstArrayView<FFir
 	}
 	Result.bLonger = true;
 	return Told();
+}
+
+AAFuel::FForecast AAFuel::ForecastGoods(const FAAGoods& InStore, TConstArrayView<FFire> Fires, int32 Which, TConstArrayView<FMaker> Makers)
+{
+	using namespace AAFuelParts;
+	FForecast Result;
+	Result.bGoods = true;
+	const FAARecipeView* Asked = Fires.IsValidIndex(Which) && Fires[Which].Kind && IsLit(Fires[Which].View) ? NextRecipe(Fires[Which].View, Fires[Which].Recipes) : nullptr;
+	if (Asked == nullptr)
+	{
+		return Result;
+	}
+	for (const FAAGoodsLine& Line : Asked->In.Lines)
+	{
+		// Beside its fuel a recipe takes one thing only.
+		const bool bFuel = Fires[Which].Kind->Fuels.ContainsByPredicate([&Line](const FAAFireView::FFuel& Fuel) { return Fuel.Item == Line.Item; });
+		Result.Fuel = Result.Fuel.IsNone() && !bFuel ? Line.Item : Result.Fuel;
+	}
+	if (Result.Fuel.IsNone())
+	{
+		return Result;
+	}
+
+	// The fires that take it. Left: seconds until it needs the next batch's; a hearth that is not hot yet has to get so first.
+	struct FTaker
+	{
+		double Takes = 0.0;
+		double BatchSeconds = 0.0;
+		double Left = 0.0;
+		bool bInHand = false;
+	};
+	TArray<FTaker, TInlineAllocator<8>> Takers;
+	for (const FFire& Fire : Fires)
+	{
+		const FAARecipeView* Next = NextRecipe(Fire.View, Fire.Recipes);
+		if (Next && Fire.Kind && IsLit(Fire.View) && Next->In.Count(Result.Fuel) > 0.0)
+		{
+			const FAARecipeView* InHand = FindRecipe(Fire, Fire.View.Recipe);
+			FTaker& Taker = Takers.Add_GetRef({ Next->In.Count(Result.Fuel), Next->BatchSeconds });
+			Taker.bInHand = InHand != nullptr;
+			Taker.Left = FMath::Max(0.0, SecondsToHeat(*Fire.Kind, (InHand ? InHand : Next)->LowCelsius, Fire.View.HearthCelsius, Fire.View.BodyCelsius))
+				+ (InHand ? InHand->BatchSeconds * (1.0 - FMath::Clamp(Fire.View.Progress, 0.0, 1.0)) : 0.0);
+		}
+	}
+	Result.Fires = Takers.Num();
+
+	// The machines that make it, as fast as they are now.
+	struct FMaking
+	{
+		const FAARecipeView* Recipe = nullptr;
+		double Speed = 1.0;
+		double Left = 0.0;
+		bool bInHand = false;
+		double Made = 0.0;
+	};
+	TArray<FMaking, TInlineAllocator<4>> Making;
+	for (const FMaker& Maker : Makers)
+	{
+		const FAAMachineView& View = Maker.View;
+		const FAARecipeView* InHand = FindRecipe(Maker.Recipes, View.Recipe);
+		const FAARecipeView* Recipe = InHand ? InHand : NextRecipe(View, Maker.Recipes);
+		if (Recipe && Recipe->Out.Count(Result.Fuel) > 0.0 && View.Speed > 0.0 && (View.Work == EAAWork::Working || View.Work == EAAWork::WaitingForGoods))
+		{
+			Making.Add({ Recipe, View.Speed, InHand ? InHand->BatchSeconds * (1.0 - FMath::Clamp(View.Progress, 0.0, 1.0)) / View.Speed : 0.0, InHand != nullptr });
+		}
+	}
+
+	FAAGoods Store = InStore;
+	double MadeByAll = 0.0;
+	auto IsShort = [&](const FTaker& Taker) { return Store.Count(Result.Fuel) < Taker.Takes - AAGoods::Tolerance; };
+	bool bGone = false;
+	for (int32 Change = 0; Change < MostChanges && Result.Seconds < MostSeconds; ++Change)
+	{
+		// Whoever is done hands on what he has made and takes the goods for the next batch, if they are there.
+		double Step = MostSeconds - Result.Seconds;
+		for (FMaking& One : Making)
+		{
+			if (One.bInHand && One.Left <= 1.0e-6)
+			{
+				Store.Add(One.Recipe->Out);
+				One.Made += One.Recipe->Out.Count(Result.Fuel);
+				MadeByAll += One.Recipe->Out.Count(Result.Fuel);
+				One.bInHand = false;
+			}
+			if (!One.bInHand && Store.Lacks(One.Recipe->In).IsEmpty())
+			{
+				Store.Add(One.Recipe->In, -1.0);
+				One.bInHand = true;
+				One.Left = One.Recipe->BatchSeconds / One.Speed;
+			}
+			Step = One.bInHand ? FMath::Min(Step, One.Left) : Step;
+		}
+		for (FTaker& Taker : Takers)
+		{
+			if (Taker.Left <= 1.0e-6)
+			{
+				if (IsShort(Taker))
+				{
+					bGone = true;
+					break;
+				}
+				Store.Add(Result.Fuel, -Taker.Takes);
+				Taker.bInHand = true;
+				Taker.Left = Taker.BatchSeconds;
+			}
+			Step = FMath::Min(Step, Taker.Left);
+		}
+		// One that heats up goes out as soon as the goods for its first batch are no longer there.
+		if (bGone || Takers.ContainsByPredicate([&](const FTaker& Taker) { return !Taker.bInHand && IsShort(Taker); }))
+		{
+			bGone = true;
+			break;
+		}
+		for (FMaking& One : Making)
+		{
+			One.Left -= Step;
+		}
+		for (FTaker& Taker : Takers)
+		{
+			Taker.Left -= Step;
+		}
+		Result.Seconds += Step;
+	}
+	Result.bLonger = !bGone;
+	// If more of it was taken by now than lay there at the start, some of it was what the others have made.
+	if (Store.Count(Result.Fuel) < MadeByAll - AAGoods::Tolerance)
+	{
+		for (const FMaking& One : Making)
+		{
+			Result.Makers += One.Made > 0.0 ? 1 : 0;
+		}
+	}
+	return Result;
 }
 
 AAFuel::FHeld AAFuel::HeldFor(const FAAFireView& Fire, const FAAMachineView& View, const FAARecipeView& Recipe)

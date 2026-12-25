@@ -77,8 +77,8 @@ namespace AAShowViewParts
 		View.FireKilowatts = Room + Flue;
 	}
 
-	/** Fills the store, and works out how long the fuel in it lasts, for this fire and so many stoves, and a kiln that makes charcoal. */
-	void Stock(const UWorld& World, FMachineScene& Scene, const FAAGoods& Goods, int32 Stoves = 0, bool bKiln = false)
+	/** Fills the store, and works out how long the fuel and the ore in it last, for this fire and so many stoves, a kiln that makes charcoal, a second bloomery and a crusher. */
+	void Stock(const UWorld& World, FMachineScene& Scene, const FAAGoods& Goods, int32 Stoves = 0, bool bKiln = false, bool bBloomery = false, bool bCrusher = false)
 	{
 		Scene.Store = Goods;
 		for (const FName Fuel : FuelsOf(Scene.View.Type))
@@ -108,7 +108,27 @@ namespace AAShowViewParts
 			Fire.Kind = &FireOf(World, EAAPieceType::Kiln);
 			Fire.Recipes = RecipesOf(World, EAAPieceType::Kiln);
 		}
+		if (bBloomery)
+		{
+			AAFuel::FFire& Fire = Fires.Add_GetRef(AAFuel::FFire(Fires[0]));
+			Fire.View.Work = EAAWork::Working;
+			Fire.View.HearthCelsius = 1300.0;
+			Fire.View.Recipe = TEXT("iron_bloom");
+			Fire.View.Progress = 0.6;
+		}
+		TArray<AAFuel::FMaker> Crushers;
+		if (bCrusher)
+		{
+			AAFuel::FMaker& Crusher = Crushers.AddDefaulted_GetRef();
+			Crusher.View.Type = EAAPieceType::Crusher;
+			Crusher.View.Work = EAAWork::Working;
+			Crusher.View.Recipe = TEXT("crushed_ore");
+			Crusher.View.Recipes = { TEXT("crushed_ore") };
+			Crusher.View.Progress = 0.5;
+			Crusher.Recipes = RecipesOf(World, EAAPieceType::Crusher);
+		}
 		Scene.Lasts = AAFuel::Forecast(Goods, Fires, 0);
+		Scene.OreLasts = Scene.View.Type == EAAPieceType::Bloomery ? AAFuel::ForecastGoods(Goods, Fires, 0, Crushers) : AAFuel::FForecast();
 		Scene.HotSeconds = SecondsUntilHot(World, Scene);
 		Scene.Held = HeldIn(World, Scene);
 	}
@@ -211,6 +231,27 @@ namespace AAShowViewParts
 				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 21.0 } };
 				Scene.View.BatchesDone = 0;
 				Stock(World, Scene, Evening(), 0, /*bKiln*/ true);
+				return Scene;
+			} },
+			{ TEXT("BloomeryOre"), [](const UWorld& World)
+			{
+				// The second afternoon as a player had it at 14:57: the ore is gone before the night is over, and long before the charcoal.
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::Working, 35.0);
+				Fire(Scene, 1300.0, 1100.0, 1500.0, 0.0, 18.0, 35.0);
+				Take(Scene, TEXT("iron_bloom"), 0.99);
+				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
+				Scene.View.BatchesDone = 8;
+				Stock(World, Scene, { { TEXT("timber"), 581.0 }, { TEXT("charcoal"), 110.0 }, { TEXT("crushed_hematite"), 270.0 }, { TEXT("hematite_ore"), 10.0 } }, 0, /*bKiln*/ true, /*bBloomery*/ false, /*bCrusher*/ true);
+				return Scene;
+			} },
+			{ TEXT("BloomeryBoth"), [](const UWorld& World)
+			{
+				// Two of them, with a kiln and a crusher at work: the longest its two lines get.
+				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::Working, 24.0);
+				Fire(Scene, 1300.0, 1100.0, 1500.0, 0.0, 19.0, 34.0);
+				Take(Scene, TEXT("iron_bloom"), 0.41);
+				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
+				Stock(World, Scene, { { TEXT("timber"), 300.0 }, { TEXT("charcoal"), 85.0 }, { TEXT("hematite_ore"), 160.0 }, { TEXT("crushed_hematite"), 90.0 } }, 0, /*bKiln*/ true, /*bBloomery*/ true, /*bCrusher*/ true);
 				return Scene;
 			} },
 			{ TEXT("BloomeryWaits"), [](const UWorld& World)

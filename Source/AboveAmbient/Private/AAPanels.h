@@ -67,7 +67,10 @@ namespace AAPanels
 	/** What a machine is set to make when it is placed (CONTRACT, decision 8), first choice first. Empty for a kiln: that waits to be told. */
 	const TArray<FName>& OwnHabit(EAAPieceType Type);
 
-	/** "Charcoal lasts 17 h, until 10:12.", "Timber for both fires lasts 2.5 days.", "Charcoal lasts 1.2 days, with what the kiln makes." Empty if the fire uses none. */
+	/**
+	 * "Charcoal lasts 17 h, until 10:12.", "Timber for both fires lasts 2.5 days.", "Charcoal lasts 1.2 days, with what the kiln makes."
+	 * And of goods: "Crushed ore for both bloomeries lasts 14 h, until 05:21, with what the crusher makes." Empty if the fire uses none.
+	 */
 	FText LastsText(const AAFuel::FForecast& Forecast, double NowHours);
 
 	// ---- Windows (AAMachineWindow.cpp) ----
@@ -81,6 +84,7 @@ namespace AAPanels
 		FAAGoods Store;                   // what lies in its store
 		double StoreMetres = 0.0;
 		AAFuel::FForecast Lasts;          // how long its fuel lasts for all the fires that use it
+		AAFuel::FForecast OreLasts;       // a bloomery: how long its crushed ore lasts for all that take it
 		double HotSeconds = -1.0;         // while its hearth heats up: until it is hot, at normal speed; else -1
 		AAFuel::FHeld Held;               // where its hearth is held for what it makes
 		double ClockHours = 0.0;
@@ -132,7 +136,7 @@ namespace AAPanels
 
 	/** Asks the game for a scene. False if the piece is gone or is no machine (no store). */
 	bool GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& Out, bool bWithForecast = true);
-	/** What HotSeconds is for a scene of which the rest is known: -1 also when the fuel is gone before the hearth is hot. */
+	/** What HotSeconds is for a scene of which the rest is known: -1 also when the fuel or the ore is gone before the hearth is hot. */
 	double SecondsUntilHot(const UWorld& World, const FMachineScene& Scene);
 	/** What Held is for a scene of which the rest is known. */
 	AAFuel::FHeld HeldIn(const UWorld& World, const FMachineScene& Scene);

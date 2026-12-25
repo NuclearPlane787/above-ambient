@@ -320,8 +320,10 @@ FText AAPanels::LastsText(const AAFuel::FForecast& Forecast, double NowHours)
 		return FText::GetEmpty();
 	}
 	const FText Name = AAPanelWords::Capital(AAGoods::ItemName(Forecast.Fuel));
-	const FText Fuel = Forecast.Fires > 2 ? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForAll", "{0} for all {1} fires"), Name, FText::AsNumber(Forecast.Fires))
-		: Forecast.Fires == 2 ? FText::Format(NSLOCTEXT("AboveAmbient", "Fuel_ForBoth", "{0} for both fires"), Name) : Name;
+	const FText Fuel = Forecast.Fires > 2 ? FText::Format(Forecast.bGoods ? NSLOCTEXT("AboveAmbient", "Ore_ForAll", "{0} for all {1} bloomeries")
+			: NSLOCTEXT("AboveAmbient", "Fuel_ForAll", "{0} for all {1} fires"), Name, FText::AsNumber(Forecast.Fires))
+		: Forecast.Fires == 2 ? FText::Format(Forecast.bGoods ? NSLOCTEXT("AboveAmbient", "Ore_ForBoth", "{0} for both bloomeries")
+			: NSLOCTEXT("AboveAmbient", "Fuel_ForBoth", "{0} for both fires"), Name) : Name;
 	const double Hours = ClockHours(Forecast.Seconds);
 	if (Forecast.Makers > 0)
 	{
@@ -330,8 +332,10 @@ FText AAPanels::LastsText(const AAFuel::FForecast& Forecast, double NowHours)
 		Bare.Makers = 0;
 		FString Lasts = LastsText(Bare, NowHours).ToString();
 		Lasts.RemoveFromEnd(TEXT("."));
-		return FText::Format(Forecast.Makers == 1 ? NSLOCTEXT("AboveAmbient", "Fuel_WithKiln", "{0}, with what the kiln makes.")
-			: NSLOCTEXT("AboveAmbient", "Fuel_WithKilns", "{0}, with what the kilns make."), FText::FromString(Lasts));
+		const FText With = Forecast.bGoods
+			? (Forecast.Makers == 1 ? NSLOCTEXT("AboveAmbient", "Ore_WithCrusher", "{0}, with what the crusher makes.") : NSLOCTEXT("AboveAmbient", "Ore_WithCrushers", "{0}, with what the crushers make."))
+			: (Forecast.Makers == 1 ? NSLOCTEXT("AboveAmbient", "Fuel_WithKiln", "{0}, with what the kiln makes.") : NSLOCTEXT("AboveAmbient", "Fuel_WithKilns", "{0}, with what the kilns make."));
+		return FText::Format(With, FText::FromString(Lasts));
 	}
 	if (Forecast.bLonger)
 	{

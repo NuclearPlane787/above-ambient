@@ -257,10 +257,30 @@ namespace AAMachineWindowParts
 
 	constexpr double GoodsRowHeight = 28.0;
 
-	/** How high the line that says how long the fuel lasts is: two lines if it is much too long for its column. */
-	double LastsHeight(const FAAHudPainter& Painter, double Width, const FText& Lasts)
+	/**
+	 * How long its fuel lasts, and a bloomery's ore: what is gone first stands first. Two players had read "Charcoal lasts 1.2 days"
+	 * as if everything lasted that long; the ore would have ended two hours before the night.
+	 */
+	TArray<FText> LastsLines(const FMachineScene& Scene)
 	{
-		return Lasts.IsEmpty() ? 0.0 : Painter.Measure(Lasts, 18.0).X <= Width * 1.06 ? 34.0 : 34.0 + FAAHudPainter::LineHeight(18.0);
+		const bool bOreFirst = !Scene.OreLasts.Fuel.IsNone() && Scene.OreLasts.Seconds < Scene.Lasts.Seconds;
+		TArray<FText> Lines = { LastsText(bOreFirst ? Scene.OreLasts : Scene.Lasts, Scene.ClockHours), LastsText(bOreFirst ? Scene.Lasts : Scene.OreLasts, Scene.ClockHours) };
+		Lines.RemoveAll([](const FText& Line) { return Line.IsEmpty(); });
+		return Lines;
+	}
+
+	/** Whether such a line takes two: it is much too long for its column. */
+	bool IsLastsLong(const FAAHudPainter& Painter, double Width, const FText& Line) { return Painter.Measure(Line, 18.0).X > Width * 1.06; }
+
+	/** How high these lines are together. */
+	double LastsHeight(const FAAHudPainter& Painter, double Width, const TArray<FText>& Lines)
+	{
+		double Height = Lines.Num() > 0 ? 6.0 : 0.0;
+		for (const FText& Line : Lines)
+		{
+			Height += GoodsRowHeight + (IsLastsLong(Painter, Width, Line) ? FAAHudPainter::LineHeight(18.0) : 0.0);
+		}
+		return Height;
 	}
 
 	/** The store a machine works from: what a batch takes, and what is there. */
@@ -293,13 +313,20 @@ namespace AAMachineWindowParts
 			Painter.TextIn(X + Width, Top, Width * 0.24, Row.Has, 18.0, Color, EAAAlign::Right, Row.bLacks);
 			Top += GoodsRowHeight;
 		}
-		const FText Lasts = LastsText(Scene.Lasts, Scene.ClockHours);
-		if (LastsHeight(Painter, Width, Lasts) > 34.0)
+		Top += 6.0;
+		for (const FText& Line : LastsLines(Scene))
 		{
-			Painter.Paragraph(X, Top + 6.0, Width, Lasts, 18.0, FAAHudPainter::Ink());
-			return;
+			if (IsLastsLong(Painter, Width, Line))
+			{
+				Painter.Paragraph(X, Top, Width, Line, 18.0, FAAHudPainter::Ink());
+				Top += FAAHudPainter::LineHeight(18.0);
+			}
+			else
+			{
+				Painter.TextIn(X, Top, Width, Line, 18.0, FAAHudPainter::Ink());
+			}
+			Top += GoodsRowHeight;
 		}
-		Painter.TextIn(X, Top + 6.0, Width, Lasts, 18.0, FAAHudPainter::Ink());
 	}
 
 	/** The switch in the top right corner of the window. */
@@ -573,7 +600,7 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 	constexpr double Between = 44.0;  // the two columns in the middle
 	const double W = FMath::Min(WindowWidth, Painter.Width() - 40.0);
 	const double ColumnW = (W - 2.0 * Pad - Between) * 0.5;
-	const double RightHeight = 30.0 + GoodsRowHeight * Rows.Num() + LastsHeight(Painter, ColumnW, LastsText(Scene.Lasts, Scene.ClockHours));
+	const double RightHeight = 30.0 + GoodsRowHeight * Rows.Num() + LastsHeight(Painter, ColumnW, LastsLines(Scene));
 	const double MiddleHeight = FMath::Max(LeftHeight, RightHeight) + 24.0;
 	const double ChoicesHeight = Choices.Num() > 0 ? 36.0 + ChoiceStep * Choices.Num() + 12.0 : 0.0;
 	const double H = HeadHeight + StateHeight + MiddleHeight + ChoicesHeight + FootHeight;
@@ -877,10 +904,13 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 	auto Middle = [](const FAAPiece& Of) { const FAAGridBox Cells = AABuild::GetCells(Of); return FVector2D(Cells.Min.X + Cells.Max.X, Cells.Min.Y + Cells.Max.Y) * 0.5; };
 	Out.StoreMetres = FVector2D::Distance(Middle(*Piece), Middle(*Store));
 
-	// How long the fuel lasts depends on every fire that burns from the same store.
+	// How long the fuel lasts depends on every fire that burns from the same store, and a bloomery's ore on the crushers there too.
+	// The others need no such line: what a kiln fires is a choice of the day, and the rest is made next door, batch by batch.
 	if (bWithForecast && AAFuel::IsLit(Out.View))
 	{
+		const bool bOre = Piece->Type == EAAPieceType::Bloomery;
 		TArray<AAFuel::FFire, TInlineAllocator<8>> Fires;
+		TArray<AAFuel::FMaker, TInlineAllocator<4>> Crushers;
 		Fires.Add({ Out.View, &FireOf(World, Piece->Type), Out.Recipes });
 		for (const FAAPiece& Other : Build->GetPieces())
 		{
@@ -889,8 +919,13 @@ bool AAPanels::GatherMachine(const UWorld& World, int32 PieceId, FMachineScene& 
 			{
 				Fires.Add({ MoveTemp(View), &FireOf(World, Other.Type), RecipesOf(World, Other.Type) });
 			}
+			else if (bOre && Other.Type == EAAPieceType::Crusher && Heat->GetMachineView(Other.Id, View) && View.StorePieceId == Store->Id)
+			{
+				Crushers.Add({ MoveTemp(View), RecipesOf(World, Other.Type) });
+			}
 		}
 		Out.Lasts = AAFuel::Forecast(Out.Store, Fires, 0);
+		Out.OreLasts = bOre ? AAFuel::ForecastGoods(Out.Store, Fires, 0, Crushers) : AAFuel::FForecast();
 		Out.HotSeconds = SecondsUntilHot(World, Out);
 	}
 	return true;
@@ -912,8 +947,9 @@ bool AAPanels::FMachineWatch::Look(const UWorld& World, int32 PieceId, double No
 	if (bSame && NowSeconds >= ThenSeconds && NowSeconds - ThenSeconds < SecondsBetween)
 	{
 		const double Passed = Sim - ThenSim;
-		Out.Lasts = Then.Lasts;
-		Out.Lasts.Seconds = Then.Lasts.bLonger ? Then.Lasts.Seconds : FMath::Max(0.0, Then.Lasts.Seconds - Passed);
+		auto Later = [Passed](AAFuel::FForecast Of) { Of.Seconds = Of.bLonger ? Of.Seconds : FMath::Max(0.0, Of.Seconds - Passed); return Of; };
+		Out.Lasts = Later(Then.Lasts);
+		Out.OreLasts = Later(Then.OreLasts);
 		Out.HotSeconds = Then.HotSeconds < 0.0 ? -1.0 : FMath::Max(0.0, Then.HotSeconds - Passed);
 		return true;
 	}
@@ -934,7 +970,8 @@ double AAPanels::SecondsUntilHot(const UWorld& World, const FMachineScene& Scene
 		return -1.0;  // it is hot, or cools down to a recipe that wants less
 	}
 	const double Seconds = AAFuel::SecondsToHeat(FireOf(World, View.Type), View.WindowLowCelsius, View.HearthCelsius, View.BodyCelsius);
-	return !Scene.Lasts.Fuel.IsNone() && (Scene.Lasts.bLonger || Scene.Lasts.Seconds >= Seconds) ? Seconds : -1.0;
+	const bool bOre = Scene.OreLasts.Fuel.IsNone() || Scene.OreLasts.bLonger || Scene.OreLasts.Seconds >= Seconds;
+	return bOre && !Scene.Lasts.Fuel.IsNone() && (Scene.Lasts.bLonger || Scene.Lasts.Seconds >= Seconds) ? Seconds : -1.0;
 }
 
 AAFuel::FHeld AAPanels::HeldIn(const UWorld& World, const FMachineScene& Scene)
