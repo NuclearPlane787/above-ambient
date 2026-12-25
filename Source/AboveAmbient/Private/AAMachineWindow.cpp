@@ -272,13 +272,19 @@ namespace AAMachineWindowParts
 	/** Whether such a line takes two: it is much too long for its column. */
 	bool IsLastsLong(const FAAHudPainter& Painter, double Width, const FText& Line) { return Painter.Measure(Line, 18.0).X > Width * 1.06; }
 
+	/** Above the first of these lines, and between one that takes two and the next. */
+	constexpr double LastsGap = 6.0;
+
 	/** How high these lines are together. */
 	double LastsHeight(const FAAHudPainter& Painter, double Width, const TArray<FText>& Lines)
 	{
-		double Height = Lines.Num() > 0 ? 6.0 : 0.0;
+		double Height = 0.0;
+		bool bGap = true;
 		for (const FText& Line : Lines)
 		{
-			Height += GoodsRowHeight + (IsLastsLong(Painter, Width, Line) ? FAAHudPainter::LineHeight(18.0) : 0.0);
+			const bool bLong = IsLastsLong(Painter, Width, Line);
+			Height += (bGap ? LastsGap : 0.0) + GoodsRowHeight + (bLong ? FAAHudPainter::LineHeight(18.0) : 0.0);
+			bGap = bLong;
 		}
 		return Height;
 	}
@@ -313,13 +319,13 @@ namespace AAMachineWindowParts
 			Painter.TextIn(X + Width, Top, Width * 0.24, Row.Has, 18.0, Color, EAAAlign::Right, Row.bLacks);
 			Top += GoodsRowHeight;
 		}
-		Top += 6.0;
+		Top += LastsGap;
 		for (const FText& Line : LastsLines(Scene))
 		{
 			if (IsLastsLong(Painter, Width, Line))
 			{
 				Painter.Paragraph(X, Top, Width, Line, 18.0, FAAHudPainter::Ink());
-				Top += FAAHudPainter::LineHeight(18.0);
+				Top += FAAHudPainter::LineHeight(18.0) + LastsGap;
 			}
 			else
 			{

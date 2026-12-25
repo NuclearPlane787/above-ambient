@@ -119,12 +119,14 @@ namespace AAShowViewParts
 		TArray<AAFuel::FMaker> Crushers;
 		if (bCrusher)
 		{
+			// At work if there is ore for it.
 			AAFuel::FMaker& Crusher = Crushers.AddDefaulted_GetRef();
+			const bool bOre = Goods.Count(TEXT("hematite_ore")) >= 50.0;
 			Crusher.View.Type = EAAPieceType::Crusher;
-			Crusher.View.Work = EAAWork::Working;
-			Crusher.View.Recipe = TEXT("crushed_ore");
+			Crusher.View.Work = bOre ? EAAWork::Working : EAAWork::WaitingForGoods;
+			Crusher.View.Recipe = bOre ? FName(TEXT("crushed_ore")) : FName();
 			Crusher.View.Recipes = { TEXT("crushed_ore") };
-			Crusher.View.Progress = 0.5;
+			Crusher.View.Progress = bOre ? 0.5 : 0.0;
 			Crusher.Recipes = RecipesOf(World, EAAPieceType::Crusher);
 		}
 		Scene.Lasts = AAFuel::Forecast(Goods, Fires, 0);
@@ -238,7 +240,7 @@ namespace AAShowViewParts
 				// The second afternoon as a player had it at 14:57: the ore is gone before the night is over, and long before the charcoal.
 				FMachineScene Scene = Machine(World, EAAPieceType::Bloomery, EAAWork::Working, 35.0);
 				Fire(Scene, 1300.0, 1100.0, 1500.0, 0.0, 18.0, 35.0);
-				Take(Scene, TEXT("iron_bloom"), 0.99);
+				Take(Scene, TEXT("iron_bloom"), 0.995);
 				Scene.View.Inside = { { TEXT("crushed_hematite"), 40.0 }, { TEXT("charcoal"), 20.0 } };
 				Scene.View.BatchesDone = 8;
 				Stock(World, Scene, { { TEXT("timber"), 581.0 }, { TEXT("charcoal"), 110.0 }, { TEXT("crushed_hematite"), 270.0 }, { TEXT("hematite_ore"), 10.0 } }, 0, /*bKiln*/ true, /*bBloomery*/ false, /*bCrusher*/ true);
