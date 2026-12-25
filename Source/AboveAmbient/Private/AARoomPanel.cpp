@@ -98,9 +98,9 @@ namespace AARoomPanelParts
 	/**
 	 * Where a word of this size stands on the outline of the gap: on the middle of its upper edge, or as near to that as it can
 	 * without leaving the screen or lying on something else there. Not valid if the outline is too small to hold it, reaches
-	 * behind the eye, or has no free place.
+	 * behind the eye, or has no free place. bPointer: the pointer towards the gap stands beside the crosshair.
 	 */
-	FBox2D PlaceOnOutline(const FAAHudPainter& Painter, const FVector (&Corners)[4], const FVector2D& Size)
+	FBox2D PlaceOnOutline(const FAAHudPainter& Painter, const FVector (&Corners)[4], const FVector2D& Size, bool bPointer)
 	{
 		FVector2D On[4];
 		FBox2D Outline(ForceInit);
@@ -132,11 +132,12 @@ namespace AARoomPanelParts
 		const double Wide = Painter.Width();
 		const double Middle = Wide * 0.5;
 		const double Corner = CornerMargin + CornerWidth(Wide, 404.0) + 6.0;
+		const double Round = bPointer ? 162.0 : 24.0;
 		const FBox2D Taken[] = {
-			FBox2D(FVector2D(Middle - 24.0, 516.0), FVector2D(Middle + 24.0, 564.0)),     // the crosshair
+			FBox2D(FVector2D(Middle - Round, 540.0 - Round), FVector2D(Middle + Round, 540.0 + Round)),  // the crosshair, and the pointer
 			FBox2D(FVector2D(Middle - 200.0, 564.0), FVector2D(Middle + 200.0, 620.0)),   // what E does
 			FBox2D(FVector2D(0.0, 0.0), FVector2D(Wide, 124.0)),                          // messages, and how fast time runs
-			FBox2D(FVector2D(0.0, 0.0), FVector2D(Corner, 440.0)),                        // the clock, and what the survey says
+			FBox2D(FVector2D(0.0, 0.0), FVector2D(Corner, 560.0)),                        // the clock, and three messages of the survey
 			FBox2D(FVector2D(Wide - Corner, 0.0), FVector2D(Wide, 170.0)),                // the card of this place
 			FBox2D(FVector2D(Wide - 194.0, 364.0), FVector2D(Wide, 716.0)),               // the visor's scale
 			FBox2D(FVector2D(0.0, 858.0), FVector2D(Wide, Painter.Height())),             // the piece in the hand, and the tools
@@ -386,11 +387,14 @@ void AAPanels::DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const
 	{
 		DrawWorldLine(Painter, Corners[Corner], Corners[(Corner + 1) % 4], 3.0, Color);
 	}
+	FVector2D Seen;
+	const bool bAhead = Painter.Project(AABuild::GridToWorld(View.Gap), Seen);
+	const bool bOutOfSight = !bAhead || Seen.X < 0.0 || Seen.Y < 0.0 || Seen.X > Painter.Width() || Seen.Y > Painter.Height();
 	if (bWithWord)
 	{
 		const FText Word = NSLOCTEXT("AboveAmbient", "Room_Gap", "gap");
 		constexpr double WordSize = 18.0;
-		const FBox2D Plate = PlaceOnOutline(Painter, Corners, FVector2D(Painter.Measure(Word, WordSize, true).X + 14.0, 27.0));
+		const FBox2D Plate = PlaceOnOutline(Painter, Corners, FVector2D(Painter.Measure(Word, WordSize, true).X + 14.0, 27.0), bOutOfSight);
 		if (Plate.bIsValid)
 		{
 			Painter.Box(Plate.Min.X, Plate.Min.Y, Plate.GetSize().X, Plate.GetSize().Y, FAAHudPainter::Panel());
@@ -399,9 +403,7 @@ void AAPanels::DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const
 	}
 
 	// Out of sight: a pointer near the middle of the screen shows which way to turn.
-	FVector2D Seen;
-	const bool bAhead = Painter.Project(AABuild::GridToWorld(View.Gap), Seen);
-	if (!bAhead || Seen.X < 0.0 || Seen.Y < 0.0 || Seen.X > Painter.Width() || Seen.Y > Painter.Height())
+	if (bOutOfSight)
 	{
 		const FVector Local = Looking.UnrotateVector(View.Gap - Eye);  // forward, right, up
 		FVector2D Towards(Local.Y, -Local.Z);

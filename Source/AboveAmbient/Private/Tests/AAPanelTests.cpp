@@ -1434,6 +1434,7 @@ bool FAAPanelGapWordTest::RunTest(const FString& Parameters)
 	FRandomStream Random(188);
 	int32 Shown = 0;
 	int32 Free = 0;
+	int32 Pointed = 0;
 	for (int32 Turn = 0; Turn < 20000; ++Turn)
 	{
 		const FIntPoint Screen = Screens[Random.RandHelper(UE_ARRAY_COUNT(Screens))];
@@ -1449,7 +1450,7 @@ bool FAAPanelGapWordTest::RunTest(const FString& Parameters)
 			FBox2D(FVector2D(Wide * 0.5 - 195.0, 574.0), FVector2D(Wide * 0.5 + 195.0, 610.0)),
 			FBox2D(FVector2D(Wide - CornerMargin - CornerWidth(Wide, 404.0), 0.0), FVector2D(Wide, 158.0)),
 			FBox2D(FVector2D(0.0, 0.0), FVector2D(Wide, 118.0)),
-			FBox2D(FVector2D(0.0, 0.0), FVector2D(CornerMargin + CornerWidth(Wide, 404.0), 420.0)),
+			FBox2D(FVector2D(0.0, 0.0), FVector2D(CornerMargin + CornerWidth(Wide, 404.0), 550.0)),
 			FBox2D(FVector2D(0.0, 864.0), FVector2D(Wide, 1080.0)),
 		};
 		auto IsClear = [&Others](const FBox2D& Area) { return !Algo::AnyOf(Others, [&Area](const FBox2D& Other) { return Other.Intersect(Area); }); };
@@ -1458,6 +1459,14 @@ bool FAAPanelGapWordTest::RunTest(const FString& Parameters)
 			continue;
 		}
 		++Shown;
+		// With the middle of the gap out of sight there is a pointer, too, drawn after the word.
+		FBox2D Pointer(ForceInit);
+		const TArray<FAAHudPainter::FMark>& Marks = Painter.GetMarks();
+		for (int32 Index = Marks.IndexOfByPredicate([](const FAAHudPainter::FMark& Mark) { return Mark.Text == TEXT("gap"); }) + 1; Index < Marks.Num(); ++Index)
+		{
+			Pointer += Marks[Index].Area;
+		}
+		Pointed += Pointer.bIsValid ? 1 : 0;
 		FBox2D Outline(ForceInit);
 		for (const double Side : { -0.5, 0.5 })
 		{
@@ -1468,14 +1477,14 @@ bool FAAPanelGapWordTest::RunTest(const FString& Parameters)
 		}
 		const bool bWhole = Word.Min.X >= 0.0 && Word.Min.Y >= 0.0 && Word.Max.X <= Wide && Word.Max.Y <= 1080.0;
 		// Four units from the edge, and a little more where that is steep: the plate stands upright.
-		if (!bWhole || !IsClear(Word) || !Outline.ExpandBy(4.0 + 0.5 * Word.GetSize().X).Intersect(Word) || Outline.GetSize().X < Word.GetSize().X || Outline.GetSize().Y < Word.GetSize().Y - 0.5)
+		if (!bWhole || !IsClear(Word) || (Pointer.bIsValid && Pointer.Intersect(Word)) || !Outline.ExpandBy(4.0 + 0.5 * Word.GetSize().X).Intersect(Word) || Outline.GetSize().X < Word.GetSize().X || Outline.GetSize().Y < Word.GetSize().Y - 0.5)
 		{
 			AddError(FString::Printf(TEXT("%d x %d, from %s looking %s: the word at %s, the outline at %s"), Screen.X, Screen.Y, *From.ToString(), *Painter.GetMarks().Last().Area.ToString(), *Word.ToString(), *Outline.ToString()));
 			break;
 		}
 		Free += FMath::Abs(Word.GetCenter().X - Outline.GetCenter().X) < Outline.GetSize().X * 0.5 ? 1 : 0;
 	}
-	TestTrue(FString::Printf(TEXT("%d times of 20000 it was there, %d times over or in the outline"), Shown, Free), Shown > 8000 && Free == Shown);
+	TestTrue(FString::Printf(TEXT("%d times of 20000 it was there, %d times over or in the outline, %d times beside the pointer"), Shown, Free, Pointed), Shown > 8000 && Free == Shown && Pointed > 200);
 	return true;
 }
 
