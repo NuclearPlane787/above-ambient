@@ -1246,6 +1246,14 @@ namespace AAPanelTests
 			View.Recipes = OwnHabit(Type);
 			return View;
 		}
+		/** The air a machine feels, and how fast it works in it, as the sim has it. */
+		void Feel(int32 Machine, double Celsius)
+		{
+			FAAMachineView& View = Machines[Machine];
+			View.FeltCelsius = Celsius;
+			View.Speed = FMath::Clamp((Celsius - View.StopColdCelsius) / (View.SlowColdCelsius - View.StopColdCelsius), 0.0, 1.0)
+				* FMath::Clamp((View.StopHotCelsius - Celsius) / (View.StopHotCelsius - View.SlowHotCelsius), 0.0, 1.0);
+		}
 		void KeyDown() { Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Pressed, 1.0f)); World.Tick(1); }
 		void KeyUp() { Player->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::F, IE_Released, 0.0f)); World.Tick(1); }
 		double Speed() const { return Clock->GetGameSpeed(); }
@@ -1389,6 +1397,174 @@ bool FAAFastTimeStopsTest::RunTest(const FString& Parameters)
 	Stage.Machines.RemoveAt(2);
 	Stage.World.Tick(30);
 	TestEqual(TEXT("switched off, nothing chosen, taken away: goes on"), Stage.Speed(), 8.0);
+	Stage.KeyUp();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeSlowTest, "AboveAmbient.FastTime.LetsGoOnceAtEachOfTwoSpeeds", AATests::Flags)
+bool FAAFastTimeSlowTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FFastStage Stage;
+	if (!Stage.BeginFast(*this))
+	{
+		return false;
+	}
+	Stage.Clock->SetHours(9.0);  // far from the evening, when time lets go for the night's test
+	enum { Bloomery, Press, Crusher };
+	Stage.Add(1, EAAPieceType::Bloomery, EAAWork::Working).Recipe = TEXT("iron_bloom");
+	Stage.Add(2, EAAPieceType::Press, EAAWork::Working).Recipe = TEXT("wrought_iron");
+	auto GoesOn = [this, &Stage](const TCHAR* What)
+	{
+		Stage.World.Tick(1);
+		TestTrue(FString::Printf(TEXT("%s: goes on (%s)"), What, *Stage.Fast->GetStopText().ToString()), Stage.Fast->IsFast() && Stage.Speed() == 8.0);
+	};
+	auto LetsGo = [this, &Stage](const TCHAR* What, const TCHAR* Why)
+	{
+		Stage.World.Tick(1);
+		TestTrue(FString::Printf(TEXT("%s: normal at once"), What), !Stage.Fast->IsFast() && Stage.Speed() == 1.0);
+		TestEqual(FString::Printf(TEXT("%s: says why"), What), Stage.Fast->GetStopText().ToString(), FString(Why));
+		TestEqual(FString::Printf(TEXT("%s: also on the screen"), What), Stage.Player->GetNotice(), FString(Why));
+		Stage.Player->SetNotice(TEXT("something else"));
+		Stage.World.Tick(60);
+		TestTrue(FString::Printf(TEXT("%s: told once, and the key must come up first"), What), !Stage.Fast->IsFast() && Stage.Player->GetNotice() == TEXT("something else"));
+		Stage.KeyUp();
+		Stage.KeyDown();
+		Stage.World.Tick(70);
+		TestTrue(FString::Printf(TEXT("%s: pressed again it runs, with the slow machine as it is"), What), Stage.Fast->IsFast() && Stage.Speed() == 8.0);
+	};
+
+	// The press beside the bloomery, hotter by the hour: below 90 %, and below the 80 % of the night's test.
+	Stage.Feel(Press, 40.0);
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	Stage.Feel(Press, 71.9);
+	GoesOn(TEXT("90 %"));
+	Stage.Feel(Press, 72.1);
+	LetsGo(TEXT("89 %"), TEXT("Press: too hot at 72 °C, speed 89 %."));
+	for (int32 Time = 0; Time < 20; ++Time)
+	{
+		Stage.Feel(Press, Time % 2 ? 72.3 : 71.8);
+		Stage.World.Tick(2);
+	}
+	GoesOn(TEXT("it hovers about 90 %"));
+	Stage.Feel(Press, 70.7);
+	GoesOn(TEXT("96 %"));
+	Stage.Feel(Press, 73.0);
+	GoesOn(TEXT("85 %, and it has not been well in between"));
+	Stage.Feel(Press, 74.1);
+	LetsGo(TEXT("79 %"), TEXT("Press: too hot at 74 °C, speed 79 %."));
+	for (int32 Time = 0; Time < 20; ++Time)
+	{
+		Stage.Feel(Press, Time % 2 ? 74.2 : 73.9);
+		Stage.World.Tick(2);
+	}
+	Stage.Feel(Press, 86.0);
+	GoesOn(TEXT("hotter still: both are told"));
+
+	// Well again at 97 %: both speeds count anew. Past both at one go is one word.
+	Stage.Feel(Press, 70.6);
+	GoesOn(TEXT("97 %"));
+	Stage.Feel(Press, 72.1);
+	LetsGo(TEXT("89 % again"), TEXT("Press: too hot at 72 °C, speed 89 %."));
+	Stage.Feel(Press, 74.1);
+	LetsGo(TEXT("79 % again"), TEXT("Press: too hot at 74 °C, speed 79 %."));
+	Stage.Feel(Press, 20.0);
+	GoesOn(TEXT("well"));
+	Stage.Feel(Press, -11.0);
+	LetsGo(TEXT("the door stands open"), TEXT("Press: too cold at -11 °C, speed 60 %."));
+	Stage.Feel(Press, -7.4);
+	GoesOn(TEXT("84 %"));
+
+	// It stops, which is told, and runs again at a third of its speed, which is not.
+	Stage.Machines[Press].Work = EAAWork::TooCold;
+	Stage.Feel(Press, -20.4);
+	LetsGo(TEXT("stopped"), TEXT("Press: Stopped by the cold at -20.4 °C. Runs again at -15 °C."));
+	Stage.Machines[Press].Work = EAAWork::Working;
+	Stage.Feel(Press, -15.0);
+	GoesOn(TEXT("runs again, slowly"));
+
+	// Well again while F is up, and then a little slower: that counts, too.
+	Stage.KeyUp();
+	Stage.Feel(Press, 20.0);
+	Stage.World.Tick(60);
+	Stage.Feel(Press, 71.4);
+	Stage.World.Tick(60);
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	GoesOn(TEXT("93 %"));
+	Stage.Feel(Press, 72.1);
+	LetsGo(TEXT("well while F was up"), TEXT("Press: too hot at 72 °C, speed 89 %."));
+
+	// It gets slow while F is up: nobody is told then, but when F is pressed, once.
+	Stage.KeyUp();
+	Stage.Feel(Press, 20.0);
+	Stage.World.Tick(60);
+	Stage.Feel(Press, 73.0);
+	Stage.Player->SetNotice(FString());
+	Stage.World.Tick(60);
+	TestEqual(TEXT("no word without the key"), Stage.Player->GetNotice(), FString());
+	Stage.KeyDown();
+	LetsGo(TEXT("slow before F was pressed"), TEXT("Press: too hot at 73 °C, speed 85 %."));
+	Stage.KeyUp();
+	Stage.World.Tick(60);
+	Stage.KeyDown();
+	Stage.World.Tick(70);
+	GoesOn(TEXT("and pressed once more"));
+	Stage.Feel(Press, 74.1);
+	LetsGo(TEXT("but not below 80 %"), TEXT("Press: too hot at 74 °C, speed 79 %."));
+
+	// One that waits is slow only once it works. What the air does not slow, and a hearth that heats up, are never slow.
+	Stage.Feel(Press, 20.0);
+	Stage.World.Tick(1);
+	Stage.Machines[Press].Work = EAAWork::WaitingForGoods;
+	Stage.Machines[Press].Missing = { { TEXT("iron_bloom"), 1.0 } };
+	Stage.Feel(Press, 73.0);
+	Stage.Machines[Bloomery].Speed = 0.5;
+	GoesOn(TEXT("it waits for a bloom in air of 73 degrees"));
+	Stage.Add(4, EAAPieceType::Kiln, EAAWork::HeatingUp).Speed = 0.0;
+	Stage.Add(5, EAAPieceType::Stove, EAAWork::Working).Speed = 0.3;
+	GoesOn(TEXT("fires"));
+	Stage.Machines[Press].Work = EAAWork::Working;
+	LetsGo(TEXT("the bloom is there"), TEXT("Press: too hot at 73 °C, speed 85 %."));
+
+	// Several at once: the slowest is named, and before it one that has stopped.
+	auto Two = [&](double PressCelsius, EAAWork CrusherWork, double CrusherCelsius)
+	{
+		Stage.KeyUp();
+		Stage.Machines.Reset();
+		Stage.Add(1, EAAPieceType::Bloomery, EAAWork::Working);
+		Stage.Add(12, EAAPieceType::Press, EAAWork::Working);
+		Stage.Add(13, EAAPieceType::Crusher, EAAWork::Working);
+		Stage.World.Tick(60);
+		Stage.KeyDown();
+		Stage.World.Tick(70);
+		Stage.Feel(Press, PressCelsius);
+		Stage.Machines[Crusher].Work = CrusherWork;
+		Stage.Feel(Crusher, CrusherCelsius);
+	};
+	Two(72.5, EAAWork::Working, 75.0);
+	LetsGo(TEXT("two get slow"), TEXT("Crusher: too hot at 75 °C, speed 75 %. And 1 more."));
+	Two(72.5, EAAWork::TooHot, 91.0);
+	LetsGo(TEXT("one stops and one gets slow"), TEXT("Crusher: Stopped by the heat at 91 °C. Runs again at 50 °C. And 1 more."));
+
+	// What the night has to say goes before a machine that gets slow in the same moment, as when the sledge comes with the
+	// verdict and the crusher has ore again. That machine is told of at the next press.
+	const UAANightSubsystem* Night = Stage.World->GetSubsystem<UAANightSubsystem>();
+	Stage.Clock->SetHours(17.3);
+	Two(20.0, EAAWork::Working, 20.0);
+	const uint32 Before = Night ? Night->CountMoments() : 0;
+	for (int32 Frame = 0; Night && Frame < 2000 && Night->CountMoments() == Before; ++Frame)
+	{
+		Stage.World.Tick(1);
+	}
+	TestTrue(TEXT("it is 17:30, and F does not know yet"), Night && Night->CountMoments() == Before + 1 && Stage.Fast->IsFast());
+	Stage.Feel(Press, 73.0);
+	Stage.World.Tick(1);
+	TestEqual(TEXT("the night first"), Stage.Fast->GetStopText().ToString(), FString(TEXT("17:30: the night's test has begun.")));
+	Stage.KeyUp();
+	Stage.KeyDown();
+	LetsGo(TEXT("then the press"), TEXT("Press: too hot at 73 °C, speed 85 %."));
 	Stage.KeyUp();
 	return true;
 }
@@ -1661,6 +1837,47 @@ bool FAAFastTimeLoadTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("as fast as before"), Stage.Speed(), 8.0);
 	Stage.KeyUp();
 	TestEqual(TEXT("let go: normal"), Stage.Speed(), 1.0);
+
+	// Who was told of as slow in the game before is a machine like any other in this one, also if the key is up.
+	auto GetsSlow = [&Stage]
+	{
+		Stage.Feel(0, 72.1);
+		Stage.World.Tick(1);
+		return !Stage.Fast->IsFast() && Stage.Fast->GetStopText().ToString().StartsWith(TEXT("Press: too hot"));
+	};
+	Stage.Machines[0].Work = EAAWork::Working;
+	Stage.Feel(0, 71.4);
+	Stage.KeyDown();
+	Stage.World.Tick(2);
+	TestTrue(TEXT("a press gets slow, and that is told"), GetsSlow());
+	Stage.KeyUp();
+	Stage.Feel(0, 71.4);
+	Stage.KeyDown();
+	Stage.World.Tick(2);
+	TestFalse(TEXT("once"), GetsSlow());
+	Stage.KeyUp();
+	const FString SavedTold = Saves->SaveToString();
+	TestTrue(TEXT("loaded with the key up"), Saves->LoadFromString(Saved, Error));
+	TestEqual(TEXT("saved again it is the same"), Saves->SaveToString(), Saved);
+	Stage.Feel(0, 71.4);
+	Stage.KeyDown();
+	Stage.World.Tick(2);
+	TestTrue(TEXT("told in the loaded game"), GetsSlow());
+	Stage.KeyUp();
+
+	// A game that was saved after the word goes on as it would have: below 90 % no more, but below 80 %.
+	Stage.Feel(0, 20.0);
+	Stage.World.Tick(2);
+	Stage.Feel(0, 71.4);
+	TestTrue(TEXT("saved after the word"), Saves->LoadFromString(SavedTold, Error));
+	TestEqual(TEXT("saved again that is the same, too"), Saves->SaveToString(), SavedTold);
+	Stage.KeyDown();
+	Stage.World.Tick(2);
+	TestFalse(TEXT("not told again"), GetsSlow());
+	Stage.Feel(0, 74.1);
+	Stage.World.Tick(1);
+	TestEqual(TEXT("until it gets slower still"), Stage.Fast->GetStopText().ToString(), FString(TEXT("Press: too hot at 74 °C, speed 79 %.")));
+	Stage.KeyUp();
 	return true;
 }
 
@@ -1677,6 +1894,40 @@ namespace AAPanelTests
 		}
 		return Painter;
 	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAFastTimeSlowFitsTest, "AboveAmbient.FastTime.WhatIsToldOfASlowMachineFits", AATests::Flags)
+bool FAAFastTimeSlowFitsTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	AAAHUD* Hud = Stage.Begin(*this) ? Cast<AAAHUD>(Stage.Player->GetHUD()) : nullptr;
+	if (!TestNotNull(TEXT("the HUD"), Hud))
+	{
+		return false;
+	}
+	FAAMachineView Slow = View(EAAPieceType::Assembler, EAAWork::Working, -12.4, 0.507);
+	const FText Longest = FText::Format(NSLOCTEXT("AATests", "AndMore", "{0} And {1} more."), FAARunWatch::SlowText(FText::FromString(TEXT("Assembler 12")), Slow), FText::AsNumber(11));
+	TestEqual(TEXT("the longest"), Longest.ToString(), FString(TEXT("Assembler 12: too cold at -12 °C, speed 50 %. And 11 more.")));
+	for (const FIntPoint& Screen : Screens)
+	{
+		// All of it, on every screen, with a window and without one.
+		for (const TCHAR* Window : { TEXT(""), TEXT("Press") })
+		{
+			Stage.Player->GetWindows().Close();
+			TestTrue(TEXT("a window of that name"), *Window == 0 || AAShowView::Show(*Stage.Player, Window));
+			const FString What = FString::Printf(TEXT("%d x %d, window '%s'"), Screen.X, Screen.Y, Window);
+			TestTrue(TEXT("the made-up view"), AAShowView::Show(*Stage.Player, TEXT("FastHot")));
+			FAAHudPainter Painter = DrawHud(Stage, Screen);
+			CheckMarks(*this, Painter, What);
+			TestTrue(What + TEXT(": a hot press"), Shows(Painter, TEXT("Press: too hot at 72 °C, speed 89 %.")));
+			Hud->PretendFast(1.0, 1.0, Longest);
+			Painter = DrawHud(Stage, Screen);
+			CheckMarks(*this, Painter, What);
+			TestTrue(What + TEXT(": the longest"), Shows(Painter, Longest.ToString()));
+		}
+	}
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAHudNewestTest, "AboveAmbient.Hud.WhoeverSavesWithFHeldSeesHowItWent", AATests::Flags)

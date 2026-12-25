@@ -240,6 +240,33 @@ void AAAPlayerController::AddSaveSection()
 				&& AASaved::ReadNumber(Saved, TEXT("z"), -Far, Far, Out.At.Z) && AASaved::ReadNumber(Saved, TEXT("pitch"), -90.0, 90.0, Out.View.Pitch)
 				&& AASaved::ReadNumber(Saved, TEXT("yaw"), -360.0, 360.0, Out.View.Yaw)));
 	};
+	// The machines that fast time has told of as slow (UAAFastTimeComponent::GetToldSlow). Not in a save if there are none,
+	// nor in one from before they were in it.
+	auto ReadToldSlow = [](const FJsonObject& Saved, TMap<int32, int32>& Out)
+	{
+		const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
+		if (!Saved.HasField(TEXT("told_slow")))
+		{
+			return true;
+		}
+		if (!Saved.TryGetArrayField(TEXT("told_slow"), List))
+		{
+			return false;
+		}
+		for (const TSharedPtr<FJsonValue>& Value : *List)
+		{
+			const TSharedPtr<FJsonObject>* Machine = nullptr;
+			int32 Id = 0;
+			int32 Speeds = 0;
+			if (!Value.IsValid() || !Value->TryGetObject(Machine) || !AASaved::ReadWhole(**Machine, TEXT("id"), 1, MAX_int32, Id)
+				|| !AASaved::ReadWhole(**Machine, TEXT("speeds"), 1, 2, Speeds) || Out.Contains(Id))
+			{
+				return false;
+			}
+			Out.Add(Id, Speeds);
+		}
+		return true;
+	};
 	FAASaveSection Section;
 	Section.Name = PlayerSectionName;
 	Section.Order = PlayerSectionOrder;
@@ -258,20 +285,42 @@ void AAAPlayerController::AddSaveSection()
 			Out->SetNumberField(TEXT("pitch"), View.Pitch);
 			Out->SetNumberField(TEXT("yaw"), View.Yaw);
 		}
+		TMap<int32, int32> ToldSlow = FastTime->GetToldSlow();
+		if (ToldSlow.Num() > 0)
+		{
+			ToldSlow.KeySort(TLess<int32>());  // the same game is saved in the same words
+			TArray<TSharedPtr<FJsonValue>> List;
+			for (const TPair<int32, int32>& Told : ToldSlow)
+			{
+				const TSharedRef<FJsonObject> Machine = MakeShared<FJsonObject>();
+				Machine->SetNumberField(TEXT("id"), Told.Key);
+				Machine->SetNumberField(TEXT("speeds"), Told.Value);
+				List.Add(MakeShared<FJsonValueObject>(Machine));
+			}
+			Out->SetArrayField(TEXT("told_slow"), List);
+		}
 		return Out;
 	};
-	Section.Check = [Read](const FJsonObject& Saved, FString& OutError, FText&)
+	Section.Check = [Read, ReadToldSlow](const FJsonObject& Saved, FString& OutError, FText&)
 	{
 		FPlace NotUsed;
+		TMap<int32, int32> NotUsedEither;
 		OutError = TEXT("there is no usable place and view");
-		return Read(Saved, NotUsed);
+		if (!Read(Saved, NotUsed))
+		{
+			return false;
+		}
+		OutError = TEXT("the list of machines that were told of as slow is not usable");
+		return ReadToldSlow(Saved, NotUsedEither);
 	};
-	Section.Load = [this, Read](const FJsonObject& Saved)
+	Section.Load = [this, Read, ReadToldSlow](const FJsonObject& Saved)
 	{
 		// A window or a tool may speak of a piece that is gone, and fast time watches machines that are.
 		Windows.Close();
 		BuildTool->SelectSlot(0);
-		FastTime->StartOver();
+		TMap<int32, int32> ToldSlow;
+		ReadToldSlow(Saved, ToldSlow);
+		FastTime->StartOver(ToldSlow);
 		FPlace Place;
 		APawn* Body = GetPawn();
 		if (!Read(Saved, Place) || !Place.bHasBody || Body == nullptr)

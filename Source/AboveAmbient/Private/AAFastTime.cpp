@@ -2,6 +2,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AANightRules.h"
 #include "AANightSubsystem.h"
 #include "AAPanels.h"
 #include "AAPlayerController.h"
@@ -13,6 +14,12 @@ namespace AAFastTimeParts
 	bool IsBusy(const FAAMachineView& View)
 	{
 		return View.Work == EAAWork::Working || View.Work == EAAWork::HeatingUp;
+	}
+
+	/** Slower than this share of its full speed, by the whole percent that the player reads (AAPanels::Percent). */
+	bool IsBelow(double Speed, double Share)
+	{
+		return FMath::FloorToInt32(Speed * 100.0 + 1.0e-6) < FMath::RoundToInt32(Share * 100.0);
 	}
 
 	/** What comes into a store: what is being made by the machines that work from it, and what they can make from that. */
@@ -107,6 +114,52 @@ TArray<int32> FAARunWatch::Look(TConstArrayView<FAAMachineView> Machines, FRecip
 	return Stopped;
 }
 
+TArray<int32> FAARunWatch::LookForSlow(TConstArrayView<FAAMachineView> Machines)
+{
+	using namespace AAFastTimeParts;
+	SeeWhoIsWell(Machines);
+	TArray<int32> Fallen;
+	for (int32 Index = 0; Index < Machines.Num(); ++Index)
+	{
+		const FAAMachineView& View = Machines[Index];
+		const bool bStopped = View.Work == EAAWork::TooCold || View.Work == EAAWork::TooHot;
+		if (!View.bHasLimits || !(bStopped || View.Work == EAAWork::Working))
+		{
+			continue;  // what waits for goods is slow only once it has them
+		}
+		const int32 Below = bStopped || IsBelow(View.Speed, AANight::LeastSpeed) ? 2 : IsBelow(View.Speed, SlowSpeed) ? 1 : 0;
+		if (Below > Slow.FindRef(View.PieceId))
+		{
+			Slow.Add(View.PieceId, Below);
+			if (!bStopped)
+			{
+				Fallen.Add(Index);
+			}
+		}
+	}
+	Fallen.StableSort([&Machines](int32 A, int32 B) { return Machines[A].Speed < Machines[B].Speed; });
+	return Fallen;
+}
+
+void FAARunWatch::SeeWhoIsWell(TConstArrayView<FAAMachineView> Machines)
+{
+	for (auto Known = Slow.CreateIterator(); Known; ++Known)
+	{
+		const FAAMachineView* View = Machines.FindByPredicate([&Known](const FAAMachineView& One) { return One.PieceId == Known.Key(); });
+		if (View == nullptr || !AAFastTimeParts::IsBelow(View->Speed, WellSpeed))
+		{
+			Known.RemoveCurrent();
+		}
+	}
+}
+
+FText FAARunWatch::SlowText(const FText& Name, const FAAMachineView& View)
+{
+	return FText::Format(AAPanels::HeldBack(View) == AAPanels::EHeldBack::Cold
+		? NSLOCTEXT("AboveAmbient", "Fast_SlowCold", "{0}: too cold at {1}, speed {2}.")
+		: NSLOCTEXT("AboveAmbient", "Fast_SlowHot", "{0}: too hot at {1}, speed {2}."), Name, AAPanels::FeltText(View), AAPanels::Percent(View.Speed));
+}
+
 UAAFastTimeComponent::UAAFastTimeComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
@@ -139,8 +192,9 @@ void UAAFastTimeComponent::SetHeld(bool bInHeld)
 	}
 }
 
-void UAAFastTimeComponent::StartOver()
+void UAAFastTimeComponent::StartOver(const TMap<int32, int32>& ToldSlow)
 {
+	Watch.SetToldSlow(ToldSlow);
 	if (bHeld)
 	{
 		SetHeld(false);
@@ -201,6 +255,7 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	const UWorld* World = GetWorld();
 	if (!bHeld || World == nullptr)
 	{
+		SeeWhoIsWell();
 		return;
 	}
 
@@ -217,6 +272,7 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	UAATimeOfDaySubsystem* Clock = World->GetSubsystem<UAATimeOfDaySubsystem>();
 	if (!bFast || Clock == nullptr)
 	{
+		SeeWhoIsWell();
 		return;  // it has let go by itself: the key must come up first
 	}
 	if (!FMath::IsNearlyEqual(Clock->GetGameSpeed(), SetSpeed, 1.0e-6))
@@ -225,20 +281,26 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		return;
 	}
 
-	// Has a machine stopped since the last frame?
 	TArray<FAAMachineView> Machines;
 	GatherMachines(Machines);
-	const TArray<int32> Stopped = Watch.Look(Machines, [World](EAAPieceType Type) -> const TArray<FAARecipeView>& { return AAPanels::RecipesOf(*World, Type); });
-	if (Stopped.Num() > 0)
+	auto TellOf = [this, World, &Machines](const TArray<int32>& Told, bool bStopped)
 	{
-		const FAAMachineView& First = Machines[Stopped[0]];
+		const FAAMachineView& First = Machines[Told[0]];
 		FText Name = AAPanels::MachineName(*World, First.PieceId);
 		if (Name.IsEmpty())
 		{
 			Name = AABuild::DisplayName(First.Type);
 		}
-		const FText Why = FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Name, AAPanels::WorkLine(First));
-		LetGo(Stopped.Num() == 1 ? Why : FText::Format(NSLOCTEXT("AboveAmbient", "Fast_StoppedMore", "{0} And {1} more."), Why, FText::AsNumber(Stopped.Num() - 1)));
+		const FText Why = bStopped ? FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Name, AAPanels::WorkLine(First)) : FAARunWatch::SlowText(Name, First);
+		LetGo(Told.Num() == 1 ? Why : FText::Format(NSLOCTEXT("AboveAmbient", "Fast_StoppedMore", "{0} And {1} more."), Why, FText::AsNumber(Told.Num() - 1)));
+	};
+
+	// Has a machine stopped since the last frame? Those that got slow just then are counted with it.
+	TArray<int32> Stopped = Watch.Look(Machines, [World](EAAPieceType Type) -> const TArray<FAARecipeView>& { return AAPanels::RecipesOf(*World, Type); });
+	if (Stopped.Num() > 0)
+	{
+		Stopped.Append(Watch.LookForSlow(Machines));
+		TellOf(Stopped, /*bStopped*/ true);
 		return;
 	}
 
@@ -247,6 +309,15 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 	if (Night && Night->CountMoments() != SeenMoments)
 	{
 		LetGo(Night->GetLastMoment());
+		return;
+	}
+
+	// Is a machine slow of which nobody was told? After the night's verdict: the sledge that comes with it sets machines
+	// to work that waited in the heat. They are told of when the key is pressed again.
+	const TArray<int32> Slow = Watch.LookForSlow(Machines);
+	if (Slow.Num() > 0)
+	{
+		TellOf(Slow, /*bStopped*/ false);
 		return;
 	}
 
@@ -269,6 +340,17 @@ void UAAFastTimeComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		Real = FMath::Clamp((Now - SampleSim) / SampleSeconds / BaseSpeed, 0.0, FastSpeed);
 		SampleSeconds = 0.0;
 		SampleSim = Now;
+	}
+}
+
+void UAAFastTimeComponent::SeeWhoIsWell()
+{
+	// In every frame: a look now and then would come at other moments in a loaded game than in the one that was saved.
+	if (Watch.GetToldSlow().Num() > 0)
+	{
+		TArray<FAAMachineView> Machines;
+		GatherMachines(Machines);
+		Watch.SeeWhoIsWell(Machines);
 	}
 }
 

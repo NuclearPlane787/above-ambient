@@ -1,5 +1,6 @@
 #include "AAShowView.h"
 
+#include "AAFastTime.h"
 #include "AAHUD.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudWindow.h"
@@ -330,7 +331,7 @@ const TArray<FString>& AAShowView::Names()
 		}
 		Result.Append(AAShowViewParts::Stores());
 		Result.Append(AAShowViewParts::Rooms());
-		Result.Append({ TEXT("Fast"), TEXT("FastSlow"), TEXT("FastStopped"), TEXT("Keys") });
+		Result.Append({ TEXT("Fast"), TEXT("FastSlow"), TEXT("FastStopped"), TEXT("FastHot"), TEXT("Keys") });
 		return Result;
 	}();
 	return All;
@@ -505,6 +506,14 @@ bool AAShowView::Show(AAAPlayerController& Player, const FString& Name)
 	{
 		// As UAAFastTimeComponent says it.
 		Hud->PretendFast(1.0, 1.0, FText::Format(NSLOCTEXT("AboveAmbient", "Fast_Stopped", "{0}: {1}"), Machine.Name, AAPanels::WorkLine(Machine.View)));
+		return true;
+	}
+	if (Name == TEXT("FastHot") && MakeMachine(*World, TEXT("Press"), Machine))
+	{
+		// A press too near to the bloomery, and time has let go.
+		Machine.View.FeltCelsius = 72.2;
+		Machine.View.Speed = (Machine.View.StopHotCelsius - Machine.View.FeltCelsius) / (Machine.View.StopHotCelsius - Machine.View.SlowHotCelsius);
+		Hud->PretendFast(1.0, 1.0, FAARunWatch::SlowText(Machine.Name, Machine.View));
 		return true;
 	}
 	return false;

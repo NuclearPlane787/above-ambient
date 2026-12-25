@@ -4,6 +4,7 @@
 
 #include "AABuildSubsystem.h"
 #include "AABuildToolComponent.h"
+#include "AAFastTime.h"
 #include "AAGameWindows.h"
 #include "AAHeatBridgeSubsystem.h"
 #include "AAMachineRenderer.h"
@@ -770,6 +771,22 @@ bool FAASaveWholeGameTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("...and the exact reason"), World->GetSubsystem<UAASaveSubsystem>()->LoadFromFile(Path, Error));
 	TestEqual(TEXT("...is there for the log"), Error, FString(TEXT("player: there is no usable place and view")));
 	TestTrue(TEXT("...and touches nothing"), Build->GetRevision() == RevisionThen && Player->GetPawn()->GetActorLocation() == Then);
+
+	// The machines that fast time has told of as slow stand in it only if there are any. A list that is none is damage, too.
+	UAASaveSubsystem* Saves = World->GetSubsystem<UAASaveSubsystem>();
+	TestFalse(TEXT("No machine was told of"), Text.Contains(TEXT("told_slow")));
+	auto WithList = [&Text](const TCHAR* List) { return Text.Replace(TEXT("\"has_body\""), *FString::Printf(TEXT("\"told_slow\": %s, \"has_body\""), List)); };
+	for (const TCHAR* Bad : { TEXT("5"), TEXT("null"), TEXT("{}"), TEXT("[ 5 ]"), TEXT("[ {} ]"), TEXT("[ { \"id\": 1 } ]"), TEXT("[ { \"id\": 0, \"speeds\": 1 } ]"), TEXT("[ { \"id\": 1.5, \"speeds\": 1 } ]"),
+		TEXT("[ { \"id\": 1, \"speeds\": 0 } ]"), TEXT("[ { \"id\": 1, \"speeds\": 3 } ]"), TEXT("[ { \"id\": 1, \"speeds\": \"two\" } ]"), TEXT("[ { \"id\": 1, \"speeds\": 1 }, { \"id\": 1, \"speeds\": 2 } ]") })
+	{
+		TestFalse(FString::Printf(TEXT("Refused: %s"), Bad), Saves->LoadFromString(WithList(Bad), Error));
+		TestEqual(FString::Printf(TEXT("Why: %s"), Bad), Error, FString(TEXT("player: the list of machines that were told of as slow is not usable")));
+	}
+	TestTrue(TEXT("Still nothing is touched"), Build->GetRevision() == RevisionThen && Player->GetPawn()->GetActorLocation() == Then);
+	TestTrue(TEXT("A list that is one"), Saves->LoadFromString(WithList(TEXT("[ { \"id\": 3, \"speeds\": 2 }, { \"id\": 1, \"speeds\": 1 } ]")), Error));
+	const TMap<int32, int32>& Told = Player->GetFastTime()->GetToldSlow();
+	TestTrue(TEXT("...is what fast time knows then"), Told.Num() == 2 && Told.FindRef(3) == 2 && Told.FindRef(1) == 1);
+	TestTrue(TEXT("...until the next game is loaded"), Saves->LoadFromString(Text, Error) && Player->GetFastTime()->GetToldSlow().Num() == 0);
 	return true;
 }
 
