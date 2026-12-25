@@ -33,7 +33,7 @@ struct FAAOrderNews
  * orders, their words and their thanks are the mockup's:
  *  1. make iron: the first bloom, which stays here;
  *  2. ten frames, for a second bloomery, a second press and 600 kg timber;
- *  3. twenty more by the first 07:30 or 17:30 that is at least 30 hours away.
+ *  3. twenty more by the first 07:30 or 17:30 that is at least 72 hours away: so long the ore for them takes to come.
  *
  * What the survey takes with it counts if it was made since the order was given and lies in a store now:
  * frames that went into a machine can't be handed over. It is taken at once when all of it is there.

@@ -133,6 +133,155 @@ namespace AANightWorldTests
 		return true;
 	}
 
+	/** What a workshop with one bloomery makes of the ore that comes, by the game's own numbers: recipes, starting goods, sledge. */
+	struct FOreAndTime
+	{
+		double CrushedPerFrame = 0.0;   // kg for one frame, from its plates and rods back to the crushed ore
+		double CrushedAtStart = 0.0;    // what the arrival brings of it, with what its ore gives
+		double CrushedPerSledge = 0.0;
+		double CrushHours = 0.0;        // on the clock: until the first of a sledge's ore is crushed
+		double BloomHours = 0.0;        // what one frame keeps the bloomery busy
+		double PressHours = 0.0;        // the press
+		double AssemblerHours = 0.0;    // and the assembler
+		bool bWhole = true;             // every recipe was found
+
+		explicit FOreAndTime(const UAAHeatBridgeSubsystem& Heat)
+		{
+			TMap<FName, double> Needs = { { TEXT("frame"), 1.0 } };
+			auto Find = [&](EAAPieceType Machine, FName Id) -> FAARecipeView
+			{
+				const TArray<FAARecipeView> All = Heat.GetRecipesFor(Machine);
+				const FAARecipeView* Recipe = All.FindByPredicate([Id](const FAARecipeView& One) { return One.Id == Id; });
+				bWhole &= Recipe != nullptr;
+				return Recipe ? *Recipe : FAARecipeView();
+			};
+			// One step back: what the batches take for what is needed of their goods. Returns how long they last.
+			auto Step = [&](EAAPieceType Machine, FName Id)
+			{
+				const FAARecipeView Recipe = Find(Machine, Id);
+				double Batches = 0.0;
+				for (const FAAGoodsLine& Line : Recipe.Out.Lines)
+				{
+					Batches = FMath::Max(Batches, Needs.FindRef(Line.Item) / Line.Quantity);
+				}
+				for (const FAAGoodsLine& Line : Recipe.In.Lines)
+				{
+					Needs.FindOrAdd(Line.Item) += Batches * Line.Quantity;
+				}
+				return Batches * Recipe.BatchSeconds * UAATimeOfDaySubsystem::ClockSecondsPerSimSecond() / 3600.0;
+			};
+			AssemblerHours = Step(EAAPieceType::Assembler, TEXT("frame"));
+			PressHours = Step(EAAPieceType::Press, TEXT("iron_plate_and_rod"));
+			PressHours += Step(EAAPieceType::Press, TEXT("wrought_iron"));
+			BloomHours = Step(EAAPieceType::Bloomery, TEXT("iron_bloom"));
+			CrushedPerFrame = Needs.FindRef(TEXT("crushed_hematite"));
+			const FAARecipeView Crush = Find(EAAPieceType::Crusher, TEXT("crushed_ore"));
+			const double CrushedPerOre = Crush.Out.Count(TEXT("crushed_hematite")) / FMath::Max(1.0e-6, Crush.In.Count(TEXT("hematite_ore")));
+			CrushHours = Crush.BatchSeconds * UAATimeOfDaySubsystem::ClockSecondsPerSimSecond() / 3600.0;
+			const FAAGoods Start = UAAEconomySubsystem::StartingGoods();
+			CrushedAtStart = Start.Count(TEXT("crushed_hematite")) + Start.Count(TEXT("hematite_ore")) * CrushedPerOre;
+			CrushedPerSledge = UAAEconomySubsystem::SledgeGoods().Count(TEXT("hematite_ore")) * CrushedPerOre;
+		}
+
+		/** From the bloomery's first second to the frame. */
+		double WayHours() const { return BloomHours + PressHours + AssemblerHours; }
+		/** What has come by this time, hours since the midnight before day 1. */
+		double CrushedBy(double Hours) const
+		{
+			return CrushedAtStart + CrushedPerSledge * FMath::Max(0.0, FMath::FloorToDouble((Hours - CrushHours - UAAEconomySubsystem::SledgeHour) / 24.0 + 1.0e-9));
+		}
+		/** For how many frames there is ore, if so many were made before and each has to be done by then. */
+		int32 OreFor(int32 Before, double Due) const { return FMath::FloorToInt32(CrushedBy(Due - WayHours()) / CrushedPerFrame + 1.0e-9) - Before; }
+		/** How many one bloomery makes between two times; it stands still only while there is no ore. */
+		int32 MadeByOne(int32 Before, double From, double Due) const
+		{
+			int32 Made = 0;
+			for (double Hours = From; Hours + WayHours() <= Due + 1.0e-9 && Made < 10000;)
+			{
+				if (CrushedBy(Hours) >= (Before + Made + 1) * CrushedPerFrame - 1.0e-6)
+				{
+					++Made;
+					Hours += BloomHours;
+				}
+				else
+				{
+					Hours += CrushHours;
+				}
+			}
+			return Made;
+		}
+	};
+
+	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldOreTest, "AboveAmbient.Night.World.OreAndTimeForAllThatIsOrdered", AATests::Flags)
+	bool FAANightWorldOreTest::RunTest(const FString& /*Parameters*/)
+	{
+		// Twenty more frames were once asked for within thirty hours. In that time there is ore for thirteen, with one bloomery or with five.
+		FNightWorld Game;
+		const FOreAndTime Shop(*Game.Heat);
+		if (!TestTrue(TEXT("Every step from the ore to a frame"), Shop.bWhole && Shop.CrushedPerFrame > 0.0 && Shop.BloomHours > 0.0 && Shop.PressHours > 0.0 && Shop.AssemblerHours > 0.0 && Shop.CrushHours > 0.0))
+		{
+			return false;
+		}
+		AddInfo(FString::Printf(TEXT("A frame takes %.1f kg of crushed ore, and on the clock %.2f h of the bloomery, %.2f h of the press, %.2f h of the assembler. The arrival brings %.0f kg, a sledge %.0f kg."),
+			Shop.CrushedPerFrame, Shop.BloomHours, Shop.PressHours, Shop.AssemblerHours, Shop.CrushedAtStart, Shop.CrushedPerSledge));
+		TestTrue(TEXT("The bloomery is the slowest of them: it sets the pace"), Shop.BloomHours >= Shop.PressHours && Shop.BloomHours >= Shop.AssemblerHours);
+
+		// The book's own orders: the last one is given at the moment at which the frames of the one before are all there.
+		struct FAsked { int32 Before = 0; int32 Want = 0; double Due = 0.0; };
+		auto AskedAt = [this](double Done)
+		{
+			FAsked Asked;
+			FAAOrderBook Orders;
+			FAAOrderNews News;
+			double Blooms = 0.0;
+			double Frames = 0.0;
+			auto Step = [&](double Hours)
+			{
+				Orders.Step(Hours, [&](FName Item) { return Item == TEXT("iron_bloom") ? Blooms : Item == TEXT("frame") ? Frames : 0.0; }, [&](FName) { return Frames; }, [](const FAAGoods&) { return true; }, News);
+			};
+			Step(UAAGameSettings::Get().StartHour);
+			Blooms = 1.0;
+			Step(Done - 0.002);
+			Asked.Before = Orders.GetOrder() ? FMath::RoundToInt32(Orders.GetOrder()->Want.Count(TEXT("frame"))) : 0;
+			TestTrue(TEXT("The order before has no end"), Asked.Before > 0 && Orders.GetOrder()->DueHours < 0.0);
+			Frames = Asked.Before;
+			Step(Done);
+			const FAAOrder* Last = Orders.GetOrder();
+			Asked.Want = Last ? FMath::RoundToInt32(Last->Want.Count(TEXT("frame"))) : 0;
+			Asked.Due = Last ? Done + Last->DueHours : 0.0;
+			TestTrue(TEXT("The last order asks for frames and has an end"), Asked.Want > 0 && Asked.Due > Done);
+			return Asked;
+		};
+
+		// From the first evening at which one bloomery can have made the frames of the order before, and for ten days.
+		const FAsked First = AskedAt(40.0);
+		const double Soonest = UAAGameSettings::Get().StartHour + First.Before * Shop.BloomHours + Shop.PressHours + Shop.AssemblerHours;
+		TestTrue(FString::Printf(TEXT("At the soonest on the evening of day 2: hour %.1f"), Soonest), Soonest > 24.0 + 17.0 && Soonest < 48.0);
+		TestTrue(TEXT("There is ore for them, too"), Shop.OreFor(0, Soonest) >= First.Before);
+		int32 LeastOre = MAX_int32;
+		int32 LeastMade = MAX_int32;
+		int32 LeastBefore = MAX_int32;
+		double WorstAt = 0.0;
+		for (int32 Step = 0; Step <= 2400; ++Step)
+		{
+			const double Done = Soonest + Step * 0.1;
+			const FAsked Asked = AskedAt(Done);
+			const int32 Ore = Shop.OreFor(Asked.Before, Asked.Due);
+			const int32 Made = Shop.MadeByOne(Asked.Before, Done, Asked.Due);
+			WorstAt = FMath::Min(Ore, Made) < FMath::Min(LeastOre, LeastMade) ? Done : WorstAt;
+			LeastOre = FMath::Min(LeastOre, Ore);
+			LeastMade = FMath::Min(LeastMade, Made);
+			LeastBefore = FMath::Min(LeastBefore, Shop.OreFor(Asked.Before, FAAOrderBook::DueAfter(Done, 30.0)));
+		}
+		const FString Says = FString::Printf(TEXT("%d frames are asked for. Whenever the %d before are done, there is ore for %d by the end, and one bloomery makes %d (fewest at hour %.1f). In thirty hours there was ore for %d."),
+			First.Want, First.Before, LeastOre, LeastMade, WorstAt, LeastBefore);
+		AddInfo(Says);
+		TestTrue(TEXT("Ore for all of them and a fifth more: ") + Says, LeastOre * 5 >= First.Want * 6);
+		TestTrue(TEXT("Time for all of them and a fifth more, with one bloomery: ") + Says, LeastMade * 5 >= First.Want * 6);
+		TestTrue(TEXT("This sum finds the thirty hours of before: ") + Says, LeastBefore < First.Want);
+		return true;
+	}
+
 	IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAANightWorldArrivalTest, "AboveAmbient.Night.World.TheRulesAreSaidOnArrival", AATests::Flags)
 	bool FAANightWorldArrivalTest::RunTest(const FString& /*Parameters*/)
 	{

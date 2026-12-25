@@ -987,7 +987,7 @@ namespace AANightRuleTests
 		TestEqual(TEXT("Its words"), Trade.Said.Last(), TEXT("Ten frames received. Sent with thanks: a bloomery and a press, ready to place (B), and 600 kg timber in the station's store. The survey asks for twenty more frames before its party leaves."));
 		Trade.Step();
 		TestEqual(TEXT("The two left over were made before this order"), Trade.Have(), 0.0);
-		TestTrue(TEXT("At least 30 hours are left"), Trade.Orders.GetOrder()->DueHours >= 30.0 - 0.01 && Trade.Orders.GetOrder()->DueHours < 44.0);
+		TestTrue(TEXT("At least 72 hours are left"), Trade.Orders.GetOrder()->DueHours >= 72.0 - 0.01 && Trade.Orders.GetOrder()->DueHours < 86.0);
 		Trade.MakeFrames(25.0);
 		Trade.Step();
 		TestTrue(TEXT("That was the last"), Trade.Orders.IsDone() && Trade.Orders.GetOrder() == nullptr);
@@ -1009,12 +1009,14 @@ namespace AANightRuleTests
 	bool FAAOrdersMissedTest::RunTest(const FString& /*Parameters*/)
 	{
 		// The first 07:30 or 17:30 that is at least so many hours away.
-		TestEqual(TEXT("From 09:00: 17:30 the next day"), FAAOrderBook::DueAfter(33.0, 30.0), 65.5);
-		TestEqual(TEXT("From 17:30: 07:30 on the day after the next"), FAAOrderBook::DueAfter(17.5, 30.0), 55.5);
-		TestEqual(TEXT("30 hours to the step"), FAAOrderBook::DueAfter(1.5, 30.0), 31.5);
-		TestEqual(TEXT("A little less than 30 hours"), FAAOrderBook::DueAfter(1.6, 30.0), 41.5);
+		TestEqual(TEXT("From 09:00: 17:30 three days later"), FAAOrderBook::DueAfter(33.0, 72.0), 113.5);
+		TestEqual(TEXT("From 22:23: 07:30 on the fourth day after"), FAAOrderBook::DueAfter(46.4, 72.0), 127.5);
+		TestEqual(TEXT("72 hours to the step"), FAAOrderBook::DueAfter(17.5, 72.0), 89.5);
+		TestEqual(TEXT("A little less than 72 hours"), FAAOrderBook::DueAfter(17.6, 72.0), 103.5);
+		TestEqual(TEXT("From 17:30, 30 hours: 07:30 on the day after the next"), FAAOrderBook::DueAfter(17.5, 30.0), 55.5);
 		TestEqual(TEXT("Late in the evening"), FAAOrderBook::DueAfter(20.0, 2.0), 31.5);
 		TestEqual(TEXT("Hours left"), FAAOrderBook::TimeLeftText(26.9).ToString(), TEXT("26 h left"));
+		TestEqual(TEXT("More than three days, in hours too"), FAAOrderBook::TimeLeftText(81.1).ToString(), TEXT("81 h left"));
 		TestEqual(TEXT("Minutes left"), FAAOrderBook::TimeLeftText(0.5).ToString(), TEXT("30 min left"));
 		TestEqual(TEXT("None left"), FAAOrderBook::TimeLeftText(0.0).ToString(), TEXT("0 min left"));
 

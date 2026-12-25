@@ -252,6 +252,11 @@ bool FAATenDays::RunTest(const FString& /*Parameters*/)
 	TestTrue(FString::Printf(TEXT("the heat's book moved by %.2e of what there is in an hour, at the most"), WorstHeat), WorstHeat < 1.0e-9);
 	TestTrue(FString::Printf(TEXT("the goods' mass moved by %.2e kg in an hour, at the most"), WorstMass), WorstMass < 1.0e-6);
 	TestTrue(TEXT("iron was made, and frames"), Game.Heat->GetMadeSoFar(TEXT("iron_bloom")) > 5.0 * Days && Game.Heat->GetMadeSoFar(TEXT("frame")) > 3.0 * Days);
+	if (Days >= 6)
+	{
+		// One bloomery, and nobody who looks after it: the twenty frames are there in time all the same.
+		TestTrue(TEXT("every order is met: ") + Game.Night->GetOrders().LastOrderText().ToString(), Game.Night->GetOrders().IsDone() && Game.Night->GetOrders().GetLastAnswer().ToString().Contains(TEXT("received")));
+	}
 	UE_LOG(LogAboveAmbient, Display, TEXT("AATenDays: %d days in %.1f s, %d of %d nights passed, heat's book off by %.1e of itself an hour, goods by %.1e kg; the loaded game took %.1f s, F pressed %d times"),
 		Days, Seconds, Game.Night->GetNightBook().CountPassed(), Game.Night->GetNightBook().CountJudged(), WorstHeat, WorstMass, CopySeconds, Presses);
 	return true;

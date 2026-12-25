@@ -54,7 +54,9 @@ namespace
 			Twenty.Answer = NSLOCTEXT("AboveAmbient", "Order_TwentyMet", "Twenty more frames received.");
 			Twenty.Thanks = NSLOCTEXT("AboveAmbient", "Order_TwentyThanks", "Sent with thanks: 600 kg timber and 40 rods in the station's store.");
 			Twenty.Want = { { TEXT("frame"), 20.0 } };
-			Twenty.AtLeastHours = 30.0;
+			// The ore sets the pace, not the machines: a frame takes 40 kg, and the sledge brings 300 kg a day. In the 30 hours
+			// there were first it came for 13 frames, with one bloomery or with five. Three days bring it for 28.
+			Twenty.AtLeastHours = 72.0;
 			Twenty.Goods = { { TEXT("timber"), 600.0 }, { TEXT("iron_rod"), 40.0 } };
 			return Result;
 		}();
