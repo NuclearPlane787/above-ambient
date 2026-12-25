@@ -1074,7 +1074,7 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	DrawRoom(Under, View, 3.4);
 	TestTrue(TEXT("Not closed in"), Shows(Under, TEXT("Not closed in")) && Shows(Under, TEXT("gap 3 m away")));
 
-	// A room that stands open, seen from outside: one line, and a second one for the others.
+	// A room with an open door, seen from outside: one line, and a second one for the others.
 	auto Outdoors = [](const TCHAR* Name)
 	{
 		FAARoomView Open;
@@ -1084,17 +1084,17 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 		return Card;
 	};
 	const FAAHudPainter One = Outdoors(TEXT("OutdoorsOpen"));
-	TestTrue(TEXT("One room"), Shows(One, TEXT("Outdoors")) && Shows(One, TEXT("A room 12 m away stands open: 47 °C")) && !Shows(One, TEXT("other")));
+	TestTrue(TEXT("One room"), Shows(One, TEXT("Outdoors")) && Shows(One, TEXT("A room 12 m away, door open: 47 °C")) && !Shows(One, TEXT("other")));
 	const FAAHudPainter Many = Outdoors(TEXT("OutdoorsOpenFar"));
-	TestTrue(TEXT("Twelve"), Shows(Many, TEXT("A room 188 m away stands open: 144 °C")) && Shows(Many, TEXT("11 others stand open too")));
+	TestTrue(TEXT("Twelve"), Shows(Many, TEXT("A room 188 m away, door open: 144 °C")) && Shows(Many, TEXT("11 others stand open too")));
 	const FAAHudPainter Two = Outdoors(TEXT("UnderRoofOpen"));
-	TestTrue(TEXT("Two, from under a roof"), Shows(Two, TEXT("gap 3 m away")) && Shows(Two, TEXT("A room 6 m away stands open: 21 °C")) && Shows(Two, TEXT("1 other stands open too")));
+	TestTrue(TEXT("Two, from under a roof"), Shows(Two, TEXT("gap 3 m away")) && Shows(Two, TEXT("A room 6 m away, door open: 21 °C")) && Shows(Two, TEXT("1 other stands open too")));
 	TestFalse(TEXT("None: no word of it"), Shows(Outside, TEXT("open")) || Shows(Under, TEXT("open")));
 	AAShowView::MakeRoom(TEXT("OutdoorsOpen"), FIntVector::ZeroValue, View);
 	View.OpenRoom.Metres = 0.1;
 	FAAHudPainter Close(1920.0, 1080.0);
 	DrawRoom(Close, View, 0.0);
-	TestTrue(TEXT("At its wall: a metre, not none"), Shows(Close, TEXT("A room 1 m away stands open")));
+	TestTrue(TEXT("At its wall: a metre, not none"), Shows(Close, TEXT("A room 1 m away, door open")));
 
 	// Numbers a broken sim might give draw something, and nothing outside.
 	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
@@ -1292,7 +1292,7 @@ bool FAAPanelOpenRoomTest::RunTest(const FString& Parameters)
 	/** Whether it says that of the hut there, with its temperature as it is now. */
 	auto Names = [this, &Celsius](const TCHAR* What, const FString& Said, double HutX, int32 Metres, const TCHAR* Others = TEXT(""))
 	{
-		TestEqual(What, Said, FString::Printf(TEXT("A room %d m away stands open: %s%s"), Metres, *Degrees(Celsius(HutX + 1.0, 1.0)).ToString(), Others));
+		TestEqual(What, Said, FString::Printf(TEXT("A room %d m away, door open: %s%s"), Metres, *Degrees(Celsius(HutX + 1.0, 1.0)).ToString(), Others));
 	};
 	Stage.Avatar->SetActorLocation(FVector(0.0, 0.0, 95.0));
 	TestTrue(FString::Printf(TEXT("Two are warm, one is not: %.1f, %.1f, %.1f C, outdoors %.1f"), Celsius(9.0, 1.0), Celsius(-43.0, 1.0), Celsius(-1.0, 11.0), Stage.Heat->GetAmbientCelsius()),
@@ -1327,7 +1327,7 @@ bool FAAPanelOpenRoomTest::RunTest(const FString& Parameters)
 	Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(-4, -16, 0), 2));
 	Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(-4, -16, 0), 1));
 	Stage.Avatar->SetActorLocation(FVector(-200.0, -1400.0, 110.0));
-	TestTrue(TEXT("Under a mere roof: ") + Later(), Later().Contains(TEXT("stands open: ")));
+	TestTrue(TEXT("Under a mere roof: ") + Later(), Later().Contains(TEXT("door open: ")));
 	Stage.Avatar->SetActorLocation(FVector(0.0, 0.0, 95.0));
 
 	// Left open for the night, with the fire out: it goes when the room is hardly warmer than the outdoors, and does not come back.

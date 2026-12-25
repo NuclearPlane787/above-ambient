@@ -912,7 +912,7 @@ namespace AARandom
 				}
 			}
 		}
-		// Rooms as the panel shows them, and the numbers that go with them. Outdoors it tells of those that stand open.
+		// Rooms as the panel shows them, and the numbers that go with them. Outdoors it tells of those with a door that stands open.
 		TArray<FAAOpenRoomView> Open;
 		Game.Heat->GetOpenRooms(FVector::ZeroVector, Open);
 		if (const FAAOpenRoomView* None = Open.FindByPredicate([&Heat](const FAAOpenRoomView& One) { return !Heat.GetRoom(One.Room).bAlive || !(One.Metres >= 0.0); }))
@@ -934,12 +934,24 @@ namespace AARandom
 				return FString::Printf(TEXT("room %d at %s: %g C, %g m3, %d of %d openings open"), Index, *Text(Room.Cell - Offset), View.Celsius, View.AirCubicMetres, View.OpeningsOpen, View.Openings);
 			}
 			const int32 Told = Open.FilterByPredicate([Index](const FAAOpenRoomView& One) { return One.Room == Index; }).Num();
-			const bool bToRoom = Room.Openings.ContainsByPredicate([&Heat](int32 Opening) { const FAAOpening& One = Heat.GetOpening(Opening); return One.bOpen && One.RoomLow >= 0 && One.RoomHigh >= 0; });
-			const bool bAirPasses = View.OpeningsOpen > 0 && !View.bNoDraught;
-			if (Told > 1 || (Told == 1 && !bAirPasses) || (Told == 0 && bAirPasses && !bToRoom))
+			// By the pieces and by what lies on the two sides of each doorway, and not by the sim's openings.
+			const bool bDoorOpen = Game.Build->GetPieces().ContainsByPredicate([&Heat, Index](const FAAPiece& Piece)
 			{
-				return FString::Printf(TEXT("room %d at %s, %d of %d openings open%s, is said to stand open %d times"), Index, *Text(Room.Cell - Offset), View.OpeningsOpen, View.Openings,
-					View.bNoDraught ? TEXT(" without a draught") : TEXT(""), Told);
+				if (Piece.Type != EAAPieceType::DoorWall || !Piece.bDoorOpen)
+				{
+					return false;
+				}
+				const FAAFaceBox Doorway = AABuild::GetOpeningFaces(Piece);
+				FIntVector Before = Doorway.Cells.Min;
+				--Before[Doorway.Axis];
+				const int32 A = Heat.GetRoomAt(ToSimCell(Before));
+				const int32 B = Heat.GetRoomAt(ToSimCell(Doorway.Cells.Min));
+				return (A == Index && B < 0) || (B == Index && A < 0);
+			});
+			if (Told != (bDoorOpen ? 1 : 0))
+			{
+				return FString::Printf(TEXT("room %d at %s, %d of %d openings open, %s, is said to stand open %d times"), Index, *Text(Room.Cell - Offset), View.OpeningsOpen, View.Openings,
+					bDoorOpen ? TEXT("a door to the outdoors among them") : TEXT("no door to the outdoors among them"), Told);
 			}
 			for (const double Kilowatts : { View.FromMachines, View.ThroughWalls, View.ThroughFloor, View.ThroughOpenings, View.AirPerSecond })
 			{

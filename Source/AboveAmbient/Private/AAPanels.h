@@ -221,7 +221,7 @@ namespace AAPanels
 		 */
 		double GetFullBar() const { return FullBar; }
 		/**
-		 * Of the rooms that stand open the one that loses the most, and how many others do; none that is hardly warmer than
+		 * Of the rooms with an open door the one that loses the most, and how many others there are; none that is hardly warmer than
 		 * the outdoors. Whoever leaves a door open on purpose has this before him all night, so it keeps still: the one
 		 * named stays until another loses a quarter more, and a warm one counts as warm until it is a degree below that.
 		 */

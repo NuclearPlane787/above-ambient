@@ -1414,37 +1414,37 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 void UAAHeatBridgeSubsystem::GetOpenRooms(const FVector& WorldCm, TArray<FAAOpenRoomView>& Out) const
 {
 	Out.Reset();
-	if (!bReady)
+	const UAABuildSubsystem* Build = GetWorld() ? GetWorld()->GetSubsystem<UAABuildSubsystem>() : nullptr;
+	if (!bReady || Build == nullptr)
 	{
 		return;
 	}
 	const FAAHeatWorld& Heat = Sim->Heat;
-	// By the openings and not by the rooms: there are few of them, and asking for a room adds up all its air.
-	struct FRoomHeights { int32 Room; FOpenHeights Heights; };
-	TArray<FRoomHeights, TInlineAllocator<16>> Rooms;
-	for (int32 Index = 0; Index < Heat.NumOpenings(); ++Index)
+	// By the doors and not by the rooms: there are few of them, and asking for a room adds up all its air. Once through the
+	// pieces, because looking for one by its number goes through them as well.
+	TArray<int32, TInlineAllocator<16>> Rooms;
+	for (const FAAPiece& Piece : Build->GetPieces())
 	{
-		const FAAOpening& Opening = Heat.GetOpening(Index);
-		if (!Opening.bAlive || !Opening.bOpen || (Opening.RoomLow < 0) == (Opening.RoomHigh < 0))
+		const int32* Door = Piece.Type == EAAPieceType::DoorWall && Piece.bDoorOpen ? OpeningOfPiece.Find(Piece.Id) : nullptr;
+		if (Door == nullptr)
 		{
-			continue;  // shut, between two rooms, or with the outdoors on both sides
+			continue;
 		}
-		const int32 Number = FMath::Max(Opening.RoomLow, Opening.RoomHigh);
-		FRoomHeights* Room = Rooms.FindByPredicate([Number](const FRoomHeights& Known) { return Known.Room == Number; });
-		(Room ? *Room : Rooms.Add_GetRef({ Number, FOpenHeights() })).Heights.Add(Opening);
+		const FAAOpening& Opening = Heat.GetOpening(*Door);
+		if ((Opening.RoomLow < 0) != (Opening.RoomHigh < 0))  // not between two rooms, nor with the outdoors on both sides
+		{
+			Rooms.AddUnique(FMath::Max(Opening.RoomLow, Opening.RoomHigh));
+		}
 	}
 	const FVector Place = AABuild::WorldToGrid(WorldCm) + FVector(SimOffset);
-	for (const FRoomHeights& Open : Rooms)
+	for (const int32 Number : Rooms)
 	{
-		if (Open.Heights.LetAirPass())
-		{
-			const FAARoom& Room = Heat.GetRoom(Open.Room);
-			FAAOpenRoomView& View = Out.AddDefaulted_GetRef();
-			View.Room = Open.Room;
-			View.Celsius = Room.MeanKelvin - KelvinOffset;
-			View.AirPerSecond = Room.OutdoorAir;
-			View.Metres = FMath::Sqrt(FBox(FVector(Room.Bounds.Min), FVector(Room.Bounds.Max)).ComputeSquaredDistanceToPoint(Place));
-		}
+		const FAARoom& Room = Heat.GetRoom(Number);
+		FAAOpenRoomView& View = Out.AddDefaulted_GetRef();
+		View.Room = Number;
+		View.Celsius = Room.MeanKelvin - KelvinOffset;
+		View.AirPerSecond = Room.OutdoorAir;
+		View.Metres = FMath::Sqrt(FBox(FVector(Room.Bounds.Min), FVector(Room.Bounds.Max)).ComputeSquaredDistanceToPoint(Place));
 	}
 }
 

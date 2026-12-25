@@ -184,10 +184,10 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	}
 	if (bOpenRoom)
 	{
-		// Out here nothing else tells of it. Without any colour: it may be meant to stand open.
+		// Out here nothing else tells of the door. Without any colour: it may be meant to stand open. Vents always are, and bring no line.
 		const double Line = Y + 72.0;
 		Painter.Box(X + 18.0, Line, W - 36.0, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.16));
-		Painter.TextIn(Left, Line + 9.0, W - 36.0, FText::Format(NSLOCTEXT("AboveAmbient", "Room_StandsOpen", "A room {0} m away stands open: {1}"),
+		Painter.TextIn(Left, Line + 9.0, W - 36.0, FText::Format(NSLOCTEXT("AboveAmbient", "Room_DoorOpen", "A room {0} m away, door open: {1}"),
 			FText::AsNumber(FMath::Max(1, FMath::RoundToInt32(View.OpenRoom.Metres))), Degrees(View.OpenRoom.Celsius)), 17.0, FAAHudPainter::Ink());
 		if (View.OtherOpenRooms > 0)
 		{

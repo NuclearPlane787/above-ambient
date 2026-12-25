@@ -444,18 +444,37 @@ bool FAAViewOpenRoomsTest::RunTest(const FString& /*Parameters*/)
 	TestEqual(TEXT("Shut: gone at once, before the next step"), Ask(), 0);
 	TestTrue(TEXT("though the last one still let air in"), Game.Room(Inside).AirPerSecond > 0.2);
 
-	// A vent in the roof. Alone it lets no air pass; with the door it does; and again not, as soon as the door is shut.
+	// Vents are open on purpose, and for days: they bring no word, whether air passes them or not. First one in the roof alone.
 	Game.Build->RemovePiece(Game.Find(EAAPieceType::Roof));
 	const int32 Vent = Game.Place(EAAPieceType::RoofVent, 10, 0, 0, AABuild::WallHeight);
 	Game.Build->SetDoorOpen(Vent, true);
 	Game.Heat->AdvanceSim(1.0, true);
-	TestTrue(TEXT("A roof vent alone: open, but nothing passes"), Vent != 0 && Ask() == 0 && Game.Room(Inside).OpeningsOpen == 1);
+	TestTrue(TEXT("A roof vent alone: open, but nothing passes, and no word"), Vent != 0 && Ask() == 0 && Game.Room(Inside).OpeningsOpen == 1 && Game.Room(Inside).bNoDraught);
+	// Then one low in a wall as well: cold air comes in below, and warm air leaves above.
+	const FAAPiece Plain = *Game.Build->FindPiece(Game.Find(EAAPieceType::Wall));
+	Game.Build->RemovePiece(Plain.Id);
+	const int32 Low = Game.Build->PlacePiece(FAAPiece(EAAPieceType::WallVent, Plain.Origin, Plain.Rotation));
+	Game.Build->SetDoorOpen(Low, true);
+	TestTrue(TEXT("Two vents, a low one and a high one: no word before the next step"), Low != 0 && Ask() == 0);
+	Game.Heat->AdvanceSim(30.0, true);
+	const FAARoomView Aired = Game.Room(Inside);
+	TestTrue(FString::Printf(TEXT("%.2f m3/s of air pass them, and %.1f kW with it"), Aired.AirPerSecond, Aired.ThroughOpenings), Aired.OpeningsOpen == 2 && !Aired.bNoDraught && Aired.AirPerSecond > 0.2 && Aired.ThroughOpenings < -1.0);
+	TestEqual(TEXT("and still no word"), Ask(), 0);
 	Game.Build->SetDoorOpen(Door, true);
+	TestTrue(TEXT("The door with them: told at once, one room and not three"), Ask() == 1 && Rooms[0].Room == Aired.Room);
 	Game.Heat->AdvanceSim(1.0, true);
-	TestEqual(TEXT("With the door: one room, not two"), Ask(), 1);
-	Game.Build->SetDoorOpen(Door, false);
-	TestEqual(TEXT("The door shut, the vent open: nothing passes any more, and that at once"), Ask(), 0);
+	TestTrue(TEXT("with all the air that comes in"), Ask() == 1 && Rooms[0].AirPerSecond > Aired.AirPerSecond && Rooms[0].AirPerSecond == Game.Room(Inside).AirPerSecond);
 	Game.Build->SetDoorOpen(Vent, false);
+	Game.Build->SetDoorOpen(Low, false);
+	TestEqual(TEXT("The door alone: the same, whatever the vents do"), Ask(), 1);
+	Game.Build->SetDoorOpen(Vent, true);
+	Game.Build->SetDoorOpen(Low, true);
+	Game.Build->SetDoorOpen(Door, false);
+	TestEqual(TEXT("The door shut, both vents open: gone at once"), Ask(), 0);
+	Game.Heat->AdvanceSim(1.0, true);
+	TestTrue(TEXT("and it stays away, though air passes"), Ask() == 0 && Game.Room(Inside).AirPerSecond > 0.2);
+	Game.Build->SetDoorOpen(Vent, false);
+	Game.Build->SetDoorOpen(Low, false);
 
 	// Two rooms behind each other. The door between them opens neither to the outdoors.
 	for (const int32 X : { 30, 34 })
@@ -479,6 +498,13 @@ bool FAAViewOpenRoomsTest::RunTest(const FString& /*Parameters*/)
 	TestTrue(TEXT("The front one stands open, cold as it is: the bridge does not judge"), Ask() == 1 && Rooms[0].Room == Front && Rooms[0].Celsius < Game.Heat->GetAmbientCelsius() + 1.0);
 	Game.Build->SetDoorOpen(Door, true);
 	TestTrue(TEXT("Two at once"), Ask() == 2 && Rooms[0].Room != Rooms[1].Room);
+
+	// A porch: a roof before the outer door, with a wall beside it. It isn't closed in, so the door opens to the outdoors as before.
+	Game.Place(EAAPieceType::Foundation, 38, 0);
+	Game.Place(EAAPieceType::Wall, 38, 0, 1);
+	Game.Place(EAAPieceType::Roof, 38, 0, 0, AABuild::WallHeight);
+	TestTrue(TEXT("Under a mere roof"), Game.Room(FIntVector(40, 1, 1)).Kind == FAARoomView::EKind::UnderRoof);
+	TestTrue(TEXT("a door to it stands open to the outdoors"), Ask() == 2 && Rooms.ContainsByPredicate([&](const FAAOpenRoomView& Room) { return Room.Room == Game.Room(FIntVector(36, 1, 1)).Room; }));
 	Game.Build->RemovePiece(Outer);
 	TestTrue(TEXT("Without its wall the front one is no room, and the back one opens to where it was"), Ask() == 2 && !Rooms.ContainsByPredicate([&](const FAAOpenRoomView& Room) { return Room.Room != Game.Room(Inside).Room && Room.Room != Game.Room(FIntVector(31, 1, 1)).Room; }));
 	return true;

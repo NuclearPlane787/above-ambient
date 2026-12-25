@@ -164,8 +164,8 @@ public:
 	/** The room, or the open air, at a place (world centimetres). bWithWayOut: also give the way to the gap if it is under an open roof. */
 	bool GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut = false) const;
 	/**
-	 * Every room that stands open to the outdoors as its doors and vents are now, however warm it is, with its distance from
-	 * a place (world centimetres). Not one with nothing but a vent in its roof open: no air passes that. A door just
+	 * Every room with a door that stands open to the outdoors now, however warm it is, with its distance from a place (world
+	 * centimetres). Its vents don't count: a door is left open, a vent is open on purpose, and often for days. A door just
 	 * opened counts at once, though the air that comes in is only known after the next step.
 	 */
 	void GetOpenRooms(const FVector& WorldCm, TArray<FAAOpenRoomView>& Out) const;
