@@ -559,6 +559,243 @@ bool FAAPanelChoiceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelAsksTest, "AboveAmbient.Panels.OnePressThrowsNoBatchAway", AATests::Flags)
+bool FAAPanelAsksTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	const AATests::FSimBudget Budget(1000.0f);
+	const FName Charcoal(TEXT("charcoal"));
+	const FName Bricks(TEXT("bricks"));
+	const FName Copper(TEXT("annealed_copper"));
+	// By the keys and with the mouse: the same rows, the same questions but for a word, the same rules.
+	for (const bool bMouse : { false, true })
+	{
+		const FString By = bMouse ? TEXT("by a click, ") : TEXT("by a key, ");
+		FStage Stage;
+		if (!Stage.Begin(*this))
+		{
+			return false;
+		}
+		const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(3, -6, 0));
+		const int32 Kiln = Stage.Place(EAAPieceType::Kiln, FIntVector(3, -1, 0));
+		FAAWindows& Windows = Stage.Player->GetWindows();
+		Stage.Heat->PutGoods(Store, { { TEXT("timber"), 2000.0 }, { TEXT("clay"), 300.0 }, { TEXT("native_copper"), 200.0 } });
+		Stage.Heat->SetRecipes(Kiln, { Charcoal });
+		auto Seen = [&]() { FAAMachineView View; Stage.Heat->GetMachineView(Kiln, View); return View; };
+		auto Makes = [&]() { return Stage.RecipesOfMachine(Kiln); };
+		auto Timber = [&]() { return Stage.Heat->CountGoods(Store, TEXT("timber")); };
+		/** Goes on until the batch in hand has got so far. Then a frame, as the HUD draws it. */
+		auto RunTo = [&](FName Recipe, double Progress)
+		{
+			int32 Step = 0;
+			for (; Step < 6000 && !(Seen().Recipe == Recipe && Seen().Progress >= Progress); ++Step)
+			{
+				Stage.Heat->AdvanceSim(0.1, true);
+			}
+			Stage.Draw();
+			return TestTrue(FString::Printf(TEXT("%s%s got to %.0f %%"), *By, *Recipe.ToString(), Progress * 100.0), Step < 6000);
+		};
+		/** Frames in which the window is drawn, as in the game. */
+		auto Wait = [&](double Seconds)
+		{
+			for (int32 Frame = 0; Frame < FMath::CeilToInt32(Seconds * 60.0); ++Frame)
+			{
+				Stage.World.Tick(1);
+				Stage.Draw();
+			}
+		};
+		/** A row, by its number or by a click on its name. */
+		auto Pick = [&](int32 Row)
+		{
+			const FKey Digits[] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four };
+			const TCHAR* Names[] = { TEXT("Charcoal"), TEXT("Bricks"), TEXT("Quicklime"), TEXT("Soft copper") };
+			if (!bMouse)
+			{
+				Stage.Press(Digits[Row]);
+			}
+			else
+			{
+				// The name stands above as well, as the batch in hand: the row is the last that has it.
+				const FAAHudPainter Painter = Stage.Draw();
+				for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+				{
+					if (Mark.Text == Names[Row])
+					{
+						Windows.SetCursor(Mark.Area.GetCenter());
+					}
+				}
+				Stage.Press(EKeys::LeftMouseButton);
+			}
+			Stage.Draw();
+		};
+		/** The question that stands in the window, empty for none. */
+		auto Question = [&]()
+		{
+			const FAAHudPainter Painter = Stage.Draw();
+			const FAAHudPainter::FMark* Mark = Painter.GetMarks().FindByPredicate([](const FAAHudPainter::FMark& One) { return One.Text.Contains(TEXT(" and gives back ")); });
+			return Mark ? Mark->Text : FString();
+		};
+		auto Asks = [&](const TCHAR* Number, const TCHAR* Rest)
+		{
+			return (bMouse ? FString(TEXT("Another click")) : FString(Number) + TEXT(" again")) + Rest;
+		};
+
+		// Player 8: charcoal at 90 %, and 4 for soft copper. Nothing happens yet but that the row says what would.
+		RunTo(Charcoal, 0.9);
+		Stage.Press(EKeys::E);
+		if (!TestTrue(By + TEXT("E opens its window"), Windows.IsOpen(TEXT("Machine"))))
+		{
+			return false;
+		}
+		TestTrue(By + TEXT("no question before one chooses"), Question().IsEmpty());
+		double Before = Timber();
+		int64 Done = Seen().BatchesDone;
+		Pick(3);
+		TestTrue(By + TEXT("the batch goes on"), Makes() == TArray<FName>{ Charcoal } && Seen().Recipe == Charcoal && Seen().Progress >= 0.9 && Seen().BatchesDone == Done && Timber() <= Before);
+		TestEqual(By + TEXT("the row says it"), Question(), Asks(TEXT("4"), TEXT(" stops the charcoal at 90 % and gives back 100 kg timber.")));
+		TestTrue(By + TEXT("the window is still open, and no tool in the hand"), Windows.IsOpen(TEXT("Machine")) && Stage.Player->GetBuildTool()->GetSlot() == 0);
+		// The other half of a double click: nobody has read it yet.
+		Pick(3);
+		TestTrue(By + TEXT("twice in a tenth of a second is one press"), Makes() == TArray<FName>{ Charcoal } && Seen().Recipe == Charcoal && !Question().IsEmpty());
+		Wait(0.4);
+		Before = Timber();
+		Pick(3);
+		TestTrue(By + TEXT("the second one does it"), Makes() == TArray<FName>{ Copper } && Seen().Recipe != Charcoal && Seen().BatchesDone == Done && Question().IsEmpty());
+		TestEqual(By + TEXT("and the timber is back"), Timber(), Before + 100.0, 0.5);
+
+		// It waits for eight seconds, and then forgets.
+		RunTo(Copper, 0.5);
+		Pick(1);
+		TestEqual(By + TEXT("another batch, another row"), Question(), Asks(TEXT("2"), TEXT(" stops the soft copper at 50 % and gives back 20 kg copper.")));
+		Wait(6.5);
+		TestTrue(By + TEXT("after seven seconds it still stands there, with what is done by now"), Question().Contains(TEXT(" stops the soft copper at 5")) && Makes() == TArray<FName>{ Copper });
+		Wait(2.0);
+		TestTrue(By + TEXT("after nine it is gone, and nothing has happened"), Question().IsEmpty() && Makes() == TArray<FName>{ Copper } && Seen().Recipe == Copper);
+		Pick(1);
+		TestTrue(By + TEXT("a press after that is a first one again"), !Question().IsEmpty() && Makes() == TArray<FName>{ Copper });
+
+		// Another row takes it away: one that would lose the batch too asks for itself, the one that is chosen asks nothing.
+		Wait(0.4);
+		Pick(0);
+		TestTrue(By + TEXT("now it is the first row's: ") + Question(), Question().StartsWith(Asks(TEXT("1"), TEXT(" stops the soft copper at "))) && Makes() == TArray<FName>{ Copper });
+		Wait(0.4);
+		Pick(1);
+		TestTrue(By + TEXT("and back: a first press again"), Question().StartsWith(Asks(TEXT("2"), TEXT(" stops"))) && Makes() == TArray<FName>{ Copper });
+		Wait(0.4);
+		Pick(3);
+		TestTrue(By + TEXT("the row that is chosen: all stays as it is"), Question().IsEmpty() && Makes() == TArray<FName>{ Copper } && Seen().Recipe == Copper);
+
+		// So does the switch, and shutting the window.
+		Pick(1);
+		TestFalse(By + TEXT("asked"), Question().IsEmpty());
+		Stage.Press(EKeys::X);
+		TestTrue(By + TEXT("the switch takes it away, and the batch stays in it"), Question().IsEmpty() && !Seen().bOn && Seen().Recipe == Copper);
+		Stage.Press(EKeys::X);
+		Pick(1);
+		TestFalse(By + TEXT("asked again"), Question().IsEmpty());
+		Stage.Press(EKeys::E);
+		TestFalse(By + TEXT("shut"), Windows.IsOpen());
+		Stage.Press(EKeys::E);
+		TestTrue(By + TEXT("and opened: no question left"), Windows.IsOpen(TEXT("Machine")) && Question().IsEmpty());
+		Wait(0.4);
+		Pick(1);
+		TestTrue(By + TEXT("so one press is a first press"), !Question().IsEmpty() && Makes() == TArray<FName>{ Copper });
+		Stage.Press(EKeys::X);
+		Stage.Press(EKeys::X);
+
+		// Player 7: soft copper at 98 %. The batch is done while the question stands there: nothing is lost any more, and the bricks begin.
+		RunTo(Copper, 0.98);
+		Done = Seen().BatchesDone;
+		const double Bars = Stage.Heat->CountGoods(Store, TEXT("soft_copper"));
+		const double Ore = Stage.Heat->CountGoods(Store, TEXT("native_copper"));
+		Pick(1);
+		TestTrue(By + TEXT("at 98 %: ") + Question(), Question().Contains(TEXT(" stops the soft copper at 98 % and gives back 20 kg copper.")) && Makes() == TArray<FName>{ Copper });
+		Wait(2.5);
+		TestTrue(By + TEXT("one batch more, and then what was chosen"), Seen().BatchesDone == Done + 1 && Makes() == TArray<FName>{ Bricks } && Question().IsEmpty());
+		TestEqual(By + TEXT("its four bars are in the store"), Stage.Heat->CountGoods(Store, TEXT("soft_copper")), Bars + 4.0, 1.0e-3);
+		TestEqual(By + TEXT("and no copper was taken for another"), Stage.Heat->CountGoods(Store, TEXT("native_copper")), Ore, 1.0e-3);
+
+		// A batch that has hardly begun: at once, as ever.
+		RunTo(Bricks, 0.01);
+		TestTrue(By + TEXT("hardly begun"), Seen().Progress < 0.04);
+		Pick(3);
+		TestTrue(By + TEXT("nothing to ask"), Question().IsEmpty() && Makes() == TArray<FName>{ Copper });
+		// Without a batch in hand too: the hearth, still hot from the bricks, cools down first.
+		Pick(1);
+		RunTo(Bricks, 0.0);
+		Pick(3);
+		Wait(0.1);
+		TestTrue(By + TEXT("too hot for copper: no batch in hand"), Seen().Recipe.IsNone());
+		Pick(0);
+		TestTrue(By + TEXT("nothing in hand, nothing to ask"), Question().IsEmpty() && Makes() == TArray<FName>{ Charcoal });
+	}
+
+	// A press that makes bars and nothing else, told to do as it likes: bars are on that list, so its batch goes on.
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	const int32 Store = Stage.Place(EAAPieceType::Store, FIntVector(3, -6, 0));
+	const int32 Press = Stage.Place(EAAPieceType::Press, FIntVector(3, -1, 0));
+	Stage.Heat->PutGoods(Store, { { TEXT("iron_bloom"), 9.0 } });
+	Stage.Heat->SetRecipes(Press, { TEXT("wrought_iron") });
+	FAAMachineView View;
+	for (int32 Step = 0; Step < 3000 && !(Stage.Heat->GetMachineView(Press, View) && View.Progress >= 0.5); ++Step)
+	{
+		Stage.Heat->AdvanceSim(0.1, true);
+	}
+	Stage.Press(EKeys::E);
+	Stage.Draw();
+	Stage.Press(EKeys::One);
+	Stage.Heat->GetMachineView(Press, View);
+	TestTrue(TEXT("By itself: at once, and the bars go on"), View.Recipes == OwnHabit(EAAPieceType::Press) && View.Recipe == TEXT("wrought_iron") && View.Progress >= 0.5);
+	Stage.Press(EKeys::Three);
+	Stage.Heat->GetMachineView(Press, View);
+	TestTrue(TEXT("Plates and rods would lose them: asked"), View.Recipes == OwnHabit(EAAPieceType::Press) && Shows(Stage.Draw(), TEXT("3 again stops the iron bars at 5")) && Shows(Stage.Draw(), TEXT(" % and gives back 1 bloom.")));
+
+	// Whatever is in hand, and whichever way it was asked: the line stands there in full.
+	int32 Lines = 0;
+	for (const EAAPieceType Type : { EAAPieceType::Kiln, EAAPieceType::Press, EAAPieceType::Assembler })
+	{
+		FMachineScene Scene;
+		Scene.View.Type = Type;
+		Scene.View.bOn = true;
+		Scene.View.Work = EAAWork::Working;
+		Scene.View.Progress = 0.9;
+		Scene.Recipes = Stage.Heat->GetRecipesFor(Type);
+		for (const FAARecipeView& InHand : Scene.Recipes)
+		{
+			Scene.View.Recipe = InHand.Id;
+			Scene.View.Recipes = { InHand.Id };
+			const TArray<FChoice> Choices = ChoicesOf(Scene);
+			for (Scene.AskedRow = 0; Scene.AskedRow < Choices.Num(); ++Scene.AskedRow)
+			{
+				if (!GivesBatchBack(Scene, Choices[Scene.AskedRow]))
+				{
+					continue;
+				}
+				for (const bool bClick : { false, true })
+				{
+					Scene.bAskedByClick = bClick;
+					const FString Line = AskedText(Scene, Scene.AskedRow).ToString();
+					for (const FVector2D& Screen : { FVector2D(1920.0, 1080.0), FVector2D(1280.0, 720.0), FVector2D(1024.0, 768.0) })
+					{
+						FAAHudPainter Painter(Screen.X, Screen.Y);
+						TArray<FButton> Buttons;
+						DrawMachine(Painter, Scene, FVector2D(-1.0, -1.0), Buttons);
+						FVector2D Where;
+						TestTrue(FString::Printf(TEXT("in full at %.0f: %s"), Screen.X, *Line), FindText(Painter, Line, Where));
+					}
+					++Lines;
+				}
+			}
+		}
+	}
+	TestTrue(TEXT("lines looked at"), Lines >= 2 * (12 + 6 + 2));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelClosesTest, "AboveAmbient.Panels.WindowClosesWhenItsMachineIsGone", AATests::Flags)
 bool FAAPanelClosesTest::RunTest(const FString& Parameters)
 {

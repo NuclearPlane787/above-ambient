@@ -88,6 +88,8 @@ namespace AAPanels
 		double HotSeconds = -1.0;         // while its hearth heats up: until it is hot, at normal speed; else -1
 		AAFuel::FHeld Held;               // where its hearth is held for what it makes
 		double ClockHours = 0.0;
+		int32 AskedRow = INDEX_NONE;      // a choice that would give the batch in hand back: its row says so, and waits for a second press
+		bool bAskedByClick = false;
 	};
 
 	/** Everything the window of a store shows. */
@@ -121,6 +123,19 @@ namespace AAPanels
 		bool bChosen = false;
 	};
 	TArray<FChoice> ChoicesOf(const FMachineScene& Scene);
+
+	/** A batch that has got no farther than this may go back without a question: there is nothing to lose. */
+	constexpr double HardlyBegun = 0.05;
+	/** So long a choice waits for its second press: as long as one needs to read what it would do, and to make up one's mind. */
+	constexpr double AskedSeconds = 8.0;
+	/**
+	 * Whether a choice gives the batch in hand back, unfinished: the sim does so if its recipe is not in the new list
+	 * (FAAProcessSystem::SetRecipes). Two players lost a batch at 90 and at 98 % that way, with one key each: both had
+	 * thought that it would be finished first.
+	 */
+	bool GivesBatchBack(const FMachineScene& Scene, const FChoice& Choice);
+	/** What that row says then: "4 again stops the charcoal at 90 % and gives back 100 kg timber." */
+	FText AskedText(const FMachineScene& Scene, int32 Row);
 
 	/** Draw a window in the middle of the screen. They return the area it covers and add its buttons. */
 	FBox2D DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene, const FVector2D& Cursor, TArray<FButton>& OutButtons);

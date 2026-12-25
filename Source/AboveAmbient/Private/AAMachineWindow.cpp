@@ -366,17 +366,19 @@ namespace AAMachineWindowParts
 	constexpr double ChoiceHeight = 42.0;
 	constexpr double ChoiceStep = 46.0;
 
-	void DrawChoice(FAAHudPainter& Painter, double X, double Y, double Width, int32 Row, const FChoice& Choice, const FVector2D& Cursor, TArray<FButton>& OutButtons)
+	/** Question: what a second press on this row would do, in place of its goods; none for most. */
+	void DrawChoice(FAAHudPainter& Painter, double X, double Y, double Width, int32 Row, const FChoice& Choice, const FText& Question, const FVector2D& Cursor, TArray<FButton>& OutButtons)
 	{
 		FButton Button;
 		Button.Area = FBox2D(FVector2D(X, Y), FVector2D(X + Width, Y + ChoiceHeight));
 		Button.Action = Row;
 		OutButtons.Add(Button);
 		const bool bHover = Button.Area.IsInside(Cursor);
-		Painter.Box(X, Y, Width, ChoiceHeight, Choice.bChosen ? FAAHudPainter::Fade(FAAHudPainter::Accent(), 0.20) : Faint(bHover ? 0.12 : 0.05));
-		if (Choice.bChosen)
+		const bool bAsks = !Question.IsEmpty();
+		Painter.Box(X, Y, Width, ChoiceHeight, bAsks ? FAAHudPainter::Fade(FAAHudPainter::Hot(), 0.26) : Choice.bChosen ? FAAHudPainter::Fade(FAAHudPainter::Accent(), 0.20) : Faint(bHover ? 0.12 : 0.05));
+		if (bAsks || Choice.bChosen)
 		{
-			Painter.Box(X, Y, 5.0, ChoiceHeight, FAAHudPainter::Accent());
+			Painter.Box(X, Y, 5.0, ChoiceHeight, bAsks ? FAAHudPainter::Hot() : FAAHudPainter::Accent());
 		}
 		if (bHover)
 		{
@@ -389,18 +391,28 @@ namespace AAMachineWindowParts
 		const double Right = X + Width - 14.0;
 		if (Choice.BatchSeconds > 0.0)
 		{
-			Painter.TextIn(DetailX, TextY + 1.0, Right - 214.0 - DetailX, Choice.Detail, 18.0, FAAHudPainter::Ink());
-			if (Choice.GoodsFor >= 0)
+			const FText Time = ClockSpan(ClockHours(Choice.BatchSeconds));
+			const double TimeWidth = 94.0;
+			if (bAsks)
+			{
+				// It needs all the room there is: only how long a batch takes stays beside it.
+				Painter.TextIn(DetailX, TextY + 1.0, Right - FMath::Min(TimeWidth, Painter.Measure(Time, 18.0).X) - 14.0 - DetailX, Question, 18.0, FAAHudPainter::Ink());
+			}
+			else
+			{
+				Painter.TextIn(DetailX, TextY + 1.0, Right - 214.0 - DetailX, Choice.Detail, 18.0, FAAHudPainter::Ink());
+			}
+			if (Choice.GoodsFor >= 0 && !bAsks)
 			{
 				const FText Goods = Choice.GoodsFor > 99 ? NSLOCTEXT("AboveAmbient", "Choice_GoodsMany", "goods for 99+")
 					: FText::Format(NSLOCTEXT("AboveAmbient", "Choice_GoodsFor", "goods for {0}"), FText::AsNumber(Choice.GoodsFor));
 				Painter.TextIn(Right - 104.0, TextY + 2.0, 102.0, Goods, 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
 			}
-			Painter.TextIn(Right, TextY + 1.0, 94.0, ClockSpan(ClockHours(Choice.BatchSeconds)), 18.0, FAAHudPainter::Ink(), EAAAlign::Right);
+			Painter.TextIn(Right, TextY + 1.0, TimeWidth, Time, 18.0, FAAHudPainter::Ink(), EAAAlign::Right);
 		}
 		else
 		{
-			Painter.TextIn(DetailX, TextY + 1.0, Right - DetailX, Choice.Detail, 18.0, FAAHudPainter::Ink());
+			Painter.TextIn(DetailX, TextY + 1.0, Right - DetailX, bAsks ? Question : Choice.Detail, 18.0, FAAHudPainter::Ink());
 		}
 	}
 
@@ -588,6 +600,25 @@ TArray<AAPanels::FChoice> AAPanels::ChoicesOf(const FMachineScene& Scene)
 	return Choices;
 }
 
+bool AAPanels::GivesBatchBack(const FMachineScene& Scene, const FChoice& Choice)
+{
+	return !Scene.View.Recipe.IsNone() && Scene.View.Progress >= HardlyBegun && !Choice.Recipes.Contains(Scene.View.Recipe);
+}
+
+FText AAPanels::AskedText(const FMachineScene& Scene, int32 Row)
+{
+	const FAARecipeView* InHand = AAMachineWindowParts::FindRecipe(Scene.Recipes, Scene.View.Recipe);
+	if (InHand == nullptr)
+	{
+		return FText::GetEmpty();
+	}
+	const FText What = InHand->Name.ToLower();
+	const FText Done = Percent(Scene.View.Progress);
+	return Scene.bAskedByClick
+		? FText::Format(NSLOCTEXT("AboveAmbient", "Choice_AskedClick", "Another click stops the {0} at {1} and gives back {2}."), What, Done, InHand->In.ToText())
+		: FText::Format(NSLOCTEXT("AboveAmbient", "Choice_AskedKey", "{3} again stops the {0} at {1} and gives back {2}."), What, Done, InHand->In.ToText(), FText::AsNumber(Row + 1));
+}
+
 FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene, const FVector2D& Cursor, TArray<FButton>& OutButtons)
 {
 	using namespace AAMachineWindowParts;
@@ -695,7 +726,7 @@ FBox2D AAPanels::DrawMachine(FAAHudPainter& Painter, const FMachineScene& Scene,
 		Heading(Painter, Left, Y + 8.0, Inner, NSLOCTEXT("AboveAmbient", "Machine_Makes", "What it makes"));
 		for (int32 Row = 0; Row < Choices.Num(); ++Row)
 		{
-			DrawChoice(Painter, Left, Y + 36.0 + ChoiceStep * Row, Inner, Row, Choices[Row], Cursor, OutButtons);
+			DrawChoice(Painter, Left, Y + 36.0 + ChoiceStep * Row, Inner, Row, Choices[Row], Row == Scene.AskedRow ? AskedText(Scene, Row) : FText::GetEmpty(), Cursor, OutButtons);
 		}
 		Y += ChoicesHeight;
 	}
@@ -1095,7 +1126,7 @@ namespace AAMachineWindowParts
 	{
 	public:
 		FMachineWindow(AAAPlayerController& InPlayer, int32 InPieceId) : FPieceWindow(InPlayer, InPieceId) { Refresh(); }
-		explicit FMachineWindow(const FMachineScene& InScene) : Scene(InScene) {}
+		explicit FMachineWindow(const FMachineScene& InScene) : Scene(InScene) { Asked = { Scene.AskedRow, Scene.bAskedByClick }; }
 
 		virtual void Draw(FAAHudPainter& Painter, const FVector2D& Cursor) override
 		{
@@ -1112,13 +1143,13 @@ namespace AAMachineWindowParts
 			{
 				if (Key == Digits[Index] || Key == NumPad[Index])
 				{
-					Do(Index);
+					Do(Index, /*bByClick*/ false);
 					return true;  // also a number without a row: it must not pick a tool behind the window
 				}
 			}
 			if (Key == EKeys::X)
 			{
-				Do(SwitchAction);
+				Do(SwitchAction, /*bByClick*/ false);
 				return true;
 			}
 			return false;
@@ -1130,7 +1161,7 @@ namespace AAMachineWindowParts
 			{
 				if (Button.Area.IsInside(At))
 				{
-					Do(Button.Action);
+					Do(Button.Action, /*bByClick*/ true);
 					return true;
 				}
 			}
@@ -1138,39 +1169,100 @@ namespace AAMachineWindowParts
 		}
 
 	private:
+		/** A choice that waits for its second press. */
+		struct FAsked
+		{
+			int32 Row = INDEX_NONE;
+			bool bByClick = false;
+			double At = 0.0;        // real seconds, when it was made
+			int64 BatchesDone = 0;  // of the machine then: the batch in hand was the next
+		};
+
 		void Refresh()
 		{
-			if (const UWorld* World = GetWorld())
+			const UWorld* World = GetWorld();
+			if (World == nullptr)
 			{
-				Watch.Look(*World, PieceId, World->GetRealTimeSeconds(), Scene);
+				return;
 			}
+			const double Now = World->GetRealTimeSeconds();
+			Watch.Look(*World, PieceId, Now, Scene);
+			if (Asked.Row != INDEX_NONE)
+			{
+				const TArray<FChoice> Choices = ChoicesOf(Scene);
+				if (!Choices.IsValidIndex(Asked.Row) || Now - Asked.At > AskedSeconds)
+				{
+					Asked = FAsked();
+				}
+				else if (Scene.View.BatchesDone != Asked.BatchesDone || !GivesBatchBack(Scene, Choices[Asked.Row]))
+				{
+					// The batch is done meanwhile. Nothing is lost any more, and what was chosen begins.
+					Choose(Choices[Asked.Row]);
+					Watch.Look(*World, PieceId, Now, Scene);
+				}
+			}
+			ShowAsked();
 		}
 
-		void Do(int32 Action)
+		void Do(int32 Action, bool bByClick)
 		{
 			Refresh();
-			UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
+			const UWorld* World = GetWorld();
+			const TArray<FChoice> Choices = ChoicesOf(Scene);
 			if (Action == SwitchAction)
 			{
+				Asked = FAsked();
 				Scene.View.bOn = !Scene.View.bOn;
-				if (Heat)
+				if (UAAHeatBridgeSubsystem* Heat = World ? World->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr)
 				{
 					Heat->SetMachineOn(PieceId, Scene.View.bOn);
 				}
-				return;
 			}
-			const TArray<FChoice> Choices = ChoicesOf(Scene);
-			// The same choice again changes nothing: the batch in hand goes on.
-			if (Choices.IsValidIndex(Action) && Choices[Action].Recipes != Scene.View.Recipes)
+			else if (Choices.IsValidIndex(Action))
 			{
-				Scene.View.Recipes = Choices[Action].Recipes;
-				if (Heat)
+				// The same choice again changes nothing: the batch in hand goes on.
+				const bool bNew = Choices[Action].Recipes != Scene.View.Recipes;
+				const double Now = World ? World->GetRealTimeSeconds() : 0.0;
+				if (!bNew)
 				{
-					Heat->SetRecipes(PieceId, Scene.View.Recipes);
+					Asked = FAsked();
 				}
+				else if (!GivesBatchBack(Scene, Choices[Action]))
+				{
+					Choose(Choices[Action]);
+				}
+				else if (Asked.Row != Action)
+				{
+					Asked = { Action, bByClick, Now, Scene.View.BatchesDone };
+				}
+				else if (World == nullptr || Now - Asked.At >= SecondPressAfter)
+				{
+					Choose(Choices[Action]);
+				}
+			}
+			ShowAsked();
+		}
+
+		void Choose(const FChoice& Choice)
+		{
+			Asked = FAsked();
+			Scene.View.Recipes = Choice.Recipes;
+			if (UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr)
+			{
+				Heat->SetRecipes(PieceId, Choice.Recipes);
 			}
 		}
 
+		void ShowAsked()
+		{
+			Scene.AskedRow = Asked.Row;
+			Scene.bAskedByClick = Asked.bByClick;
+		}
+
+		/** Sooner than this a second press is the other half of a double click: nobody has read yet what it would do. */
+		static constexpr double SecondPressAfter = 1.0 / 3.0;
+
+		FAsked Asked;
 		FMachineScene Scene;
 		FMachineWatch Watch;
 		TArray<FButton> Buttons;

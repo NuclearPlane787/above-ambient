@@ -291,6 +291,31 @@ namespace AAShowViewParts
 				Stock(World, Scene, Evening(), 2);
 				return Scene;
 			} },
+			{ TEXT("KilnAsks"), [](const UWorld& World)
+			{
+				// Told to make soft copper with the charcoal nearly done: 4 was pressed once.
+				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::Working, 7.0);
+				Scene.View.Recipes = { TEXT("charcoal") };
+				Fire(Scene, 500.0, 300.0, 700.0, 0.0, 7.6, 4.0);
+				Take(Scene, TEXT("charcoal"), 0.9);
+				Scene.View.Inside = { { TEXT("timber"), 100.0 } };
+				Stock(World, Scene, Evening());
+				Scene.AskedRow = 3;
+				return Scene;
+			} },
+			{ TEXT("PressAsks"), [](const UWorld& World)
+			{
+				// The longest such a line gets, by a click.
+				FMachineScene Scene = Machine(World, EAAPieceType::Press, EAAWork::Working, 12.4);
+				Scene.View.Recipes = { TEXT("copper_wire") };
+				Take(Scene, TEXT("copper_wire"), 0.62);
+				Scene.View.Inside = { { TEXT("soft_copper"), 1.0 } };
+				Scene.View.RoomKilowatts = 0.5;
+				Stock(World, Scene, Evening());
+				Scene.AskedRow = 1;
+				Scene.bAskedByClick = true;
+				return Scene;
+			} },
 			{ TEXT("KilnHeats"), [](const UWorld& World)
 			{
 				FMachineScene Scene = Machine(World, EAAPieceType::Kiln, EAAWork::HeatingUp, -9.0);
