@@ -1,5 +1,6 @@
 # Makes the game into a program that runs without the editor, and checks it.
-#   package.ps1                the game is then Saved\Package\AboveAmbient.exe
+#   package.ps1                the game is then Saved\Package\AboveAmbient.exe, and beside it lies
+#                              AboveAmbient-at-14.cmd: the same game from 14:00 on, not 16:30
 #   package.ps1 -Machines      builds Content/Machines again first, not only if it is empty (6 to 10 minutes)
 #   package.ps1 -Fresh         cooks everything again, not only what changed (after an engine update, or if
 #                              something looks stale)
@@ -138,6 +139,10 @@ $mark = Join-Path $nextGame 'Engine\Build\InstalledProjectBuild.txt'
 if (-not (Test-Path (Split-Path $mark))) { New-Item -ItemType Directory -Path (Split-Path $mark) -Force | Out-Null }
 Set-Content -Path $mark -Value 'AboveAmbient/AboveAmbient.uproject' -Encoding ASCII
 
+# A second way in, for a double click: from 14:00 there are six minutes until the night's test, not 100 seconds.
+$early = 'AboveAmbient-at-14.cmd'
+Set-Content -Path (Join-Path $nextGame $early) -Value '@start "" "%~dp0AboveAmbient.exe" -AAHour=14 %*' -Encoding ASCII
+
 # ---- 4. Into its place ----
 Assert-AANoPackagedGame "The new game is in $nextGame; the one before is untouched."
 try {
@@ -193,4 +198,5 @@ Write-Host ('  {0,-24} {1,8:N0} MB' -f 'Size', ($size / 1MB))
 if ($newer.Count -gt 0) { Write-Host $old }
 Write-Host "PACKAGE OK in $([math]::Round($clock.Elapsed.TotalSeconds, 1)) s"
 Write-Host "The game: $exe"
+Write-Host "The game from 14:00 on: $(Join-Path $AAPackageDir $early)"
 exit 0
