@@ -120,6 +120,7 @@ enum class EAAPartLook : uint8
 	Frame,       // timber round a door or a vent, posts
 	Metal,
 	Paper,       // what is pinned to the notice board
+	Ink,         // what is written and drawn on that
 	Lamp,        // shines by itself
 	Count,
 };

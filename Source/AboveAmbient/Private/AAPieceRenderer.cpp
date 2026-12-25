@@ -53,6 +53,7 @@ FLinearColor AAAPieceRenderer::LookColor(EAAPartLook Look)
 	case EAAPartLook::Frame: return FLinearColor(0.09f, 0.062f, 0.043f);
 	case EAAPartLook::Metal: return FLinearColor(0.10f, 0.10f, 0.11f);
 	case EAAPartLook::Paper: return FLinearColor(0.75f, 0.71f, 0.60f);
+	case EAAPartLook::Ink: return FLinearColor(0.025f, 0.028f, 0.045f);
 	case EAAPartLook::Lamp: return FLinearColor(4.0f, 2.3f, 0.9f);
 	default: return FLinearColor::Gray;
 	}

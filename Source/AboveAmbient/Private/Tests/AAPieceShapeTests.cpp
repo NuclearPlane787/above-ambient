@@ -252,10 +252,10 @@ bool FAAPieceOpeningShapesTest::RunTest(const FString& Parameters)
 			{
 				for (const FAAPiecePart& Part : Trim)
 				{
-					if (Part.Look == EAAPartLook::Paper)
+					if (Part.Look == EAAPartLook::Paper || Part.Look == EAAPartLook::Ink)
 					{
-						// The papers are on the front of the panel (0.26 m from the back of its cell).
-						TestTrue(Name + TEXT(": the papers look to its front"), (((Part.Min + Part.Max) * 0.5 - Middle) | Fronts[Rotation]) > -0.24);
+						// The papers are on the front of the panel (0.26 m from the back of its cell), what is written on them before those.
+						TestTrue(Name + TEXT(": the papers look to its front"), (((Part.Min + Part.Max) * 0.5 - Middle) | Fronts[Rotation]) > (Part.Look == EAAPartLook::Ink ? -0.232 : -0.24));
 					}
 				}
 			}
@@ -611,6 +611,55 @@ bool FAAPieceSwingTest::RunTest(const FString& Parameters)
 	World.Tick(5);
 	TestEqual(TEXT("a removed vent is forgotten"), Renderer->GetDrawnOpening(Vent), -1.0);
 	TestFalse(TEXT("and nothing ticks for it"), Renderer->IsActorTickEnabled());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPieceBoardPapersTest, "AboveAmbient.Build.TheBoardsPapersAreWrittenOn", AATests::Flags)
+bool FAAPieceBoardPapersTest::RunTest(const FString& Parameters)
+{
+	TArray<FAAPiecePart> Trim;
+	AABuild::GetTrim(FAAPiece(EAAPieceType::Board, FIntVector::ZeroValue, 0), Trim);
+	TArray<FBox> Marks;
+	TArray<FBox> Sheets;
+	for (const FAAPiecePart& Part : Trim)
+	{
+		if (Part.Look == EAAPartLook::Paper || Part.Look == EAAPartLook::Ink)
+		{
+			(Part.Look == EAAPartLook::Paper ? Sheets : Marks).Add(FBox(Part.Min, Part.Max));
+		}
+	}
+	TestEqual(TEXT("papers"), Sheets.Num(), 4);
+	TArray<TArray<FBox>> OnSheet;
+	OnSheet.SetNum(Sheets.Num());
+	for (const FBox& Mark : Marks)
+	{
+		const FString Name = FString::Printf(TEXT("the mark at %.3f, %.3f"), Mark.Min.X, Mark.Min.Z);
+		const int32 Sheet = Sheets.IndexOfByPredicate([&](const FBox& Paper) { return Mark.Min.X > Paper.Min.X + 0.01 && Mark.Max.X < Paper.Max.X - 0.01 && Mark.Min.Z > Paper.Min.Z + 0.01 && Mark.Max.Z < Paper.Max.Z - 0.01; });
+		if (!TestTrue(Name + TEXT(" is on a paper, not over its edge"), Sheet != INDEX_NONE))
+		{
+			continue;
+		}
+		TestTrue(Name + TEXT(" lies on the paper"), FMath::IsNearlyEqual(Mark.Min.Y, Sheets[Sheet].Max.Y, 1.0e-9) && Mark.Max.Y > Mark.Min.Y + 0.001 && Mark.Max.Y < Mark.Min.Y + 0.003);
+		// On a screen of 1920 across, 2 m from it, a pixel is 2.1 mm.
+		TestTrue(Name + TEXT(" is seen from 2 m"), Mark.GetSize().X > 0.0045 && Mark.GetSize().Z > 0.0045);
+		OnSheet[Sheet].Add(Mark.ShiftBy(-Sheets[Sheet].Min));
+	}
+	for (int32 Sheet = 0; Sheet < Sheets.Num(); ++Sheet)
+	{
+		double Covered = 0.0;
+		for (const FBox& Mark : OnSheet[Sheet])
+		{
+			Covered += Mark.GetSize().X * Mark.GetSize().Z;
+		}
+		const FVector Size = Sheets[Sheet].GetSize();
+		Covered /= Size.X * Size.Z;
+		TestTrue(FString::Printf(TEXT("paper %d has something on it: %d marks, %.0f %% of it"), Sheet, OnSheet[Sheet].Num(), Covered * 100.0), OnSheet[Sheet].Num() >= 10 && Covered > 0.05 && Covered < 0.35);
+		for (int32 Other = 0; Other < Sheet; ++Other)
+		{
+			TestTrue(TEXT("no two papers are alike"), OnSheet[Sheet].Num() != OnSheet[Other].Num() || OnSheet[Sheet] != OnSheet[Other]);
+		}
+	}
+	TestTrue(TEXT("dark on light"), AAAPieceRenderer::LookColor(EAAPartLook::Ink).GetLuminance() < 0.1f * AAAPieceRenderer::LookColor(EAAPartLook::Paper).GetLuminance());
 	return true;
 }
 

@@ -88,6 +88,86 @@ namespace
 		Part.Max = Clean(A.ComponentMax(B));
 	}
 
+	/**
+	 * What is on the notice board's four papers. From a few steps away it looks written and drawn; there are no
+	 * letters in it, no model bears text. x to the right and z up, as one stands before the board.
+	 */
+	void AddBoardInk(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
+	{
+		auto Mark = [&](double X0, double X1, double Z0, double Z1)
+		{
+			OutParts.Add(TurnedPart(Piece, EAAPartLook::Ink, FVector(X0, 0.268, Z0), FVector(X1, 0.2695, Z1)));
+		};
+		auto Write = [&](double X, double Z, std::initializer_list<double> Words, double Height = 0.009)
+		{
+			for (const double Word : Words)
+			{
+				Mark(X, X + Word, Z, Z + Height);
+				X += Word + 0.012;
+			}
+		};
+
+		// A list: a heading, a rule, and lines with a little box before each.
+		Write(0.14, 1.735, { 0.09, 0.05, 0.07 }, 0.015);
+		Mark(0.13, 0.43, 1.713, 1.718);
+		const std::initializer_list<double> Lines[] = { { 0.05, 0.07, 0.04 }, { 0.08, 0.03, 0.06 }, { 0.04, 0.09 }, { 0.07, 0.04, 0.08 }, { 0.03, 0.06, 0.05 }, { 0.09, 0.05 } };
+		double Z = 1.672;
+		for (const std::initializer_list<double>& Words : Lines)
+		{
+			Mark(0.14, 0.154, Z - 0.0025, Z + 0.0115);
+			Write(0.175, Z, Words);
+			Z -= 0.046;
+		}
+
+		// A strip chart: two axes, a dashed line across, and a line that falls, stays low and rises again.
+		Mark(0.595, 0.60, 1.53, 1.735);
+		Mark(0.595, 0.87, 1.53, 1.535);
+		for (int32 Dash = 0; Dash < 6; ++Dash)
+		{
+			Mark(0.615 + Dash * 0.043, 0.637 + Dash * 0.043, 1.60, 1.605);
+		}
+		const double Heights[] = { 1.705, 1.69, 1.665, 1.635, 1.62, 1.615, 1.62, 1.65, 1.69 };
+		constexpr double Step = 0.028;
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Heights); ++Index)
+		{
+			const double X = 0.61 + Index * Step;
+			Mark(X, X + Step, Heights[Index], Heights[Index] + 0.009);
+			if (Index > 0)
+			{
+				Mark(X - 0.004, X + 0.004, FMath::Min(Heights[Index - 1], Heights[Index]), FMath::Max(Heights[Index - 1], Heights[Index]) + 0.009);
+			}
+		}
+
+		// The plan of a hut: four walls, the doorway, something square inside; its width; and a few words.
+		Mark(0.59, 0.60, 1.18, 1.38);
+		Mark(0.78, 0.79, 1.18, 1.38);
+		Mark(0.59, 0.79, 1.37, 1.38);
+		Mark(0.59, 0.64, 1.18, 1.19);
+		Mark(0.69, 0.79, 1.18, 1.19);
+		Mark(0.655, 0.725, 1.255, 1.325);
+		Mark(0.817, 0.822, 1.18, 1.38);
+		Mark(0.81, 0.829, 1.375, 1.38);
+		Mark(0.81, 0.829, 1.18, 1.185);
+		Write(0.59, 1.135, { 0.06, 0.04, 0.08 });
+		Write(0.59, 1.10, { 0.09, 0.07 });
+		Write(0.59, 1.065, { 0.04, 0.06, 0.03 });
+
+		// A table of three columns.
+		for (int32 Row = 0; Row < 5; ++Row)
+		{
+			Mark(0.17, 0.41, 1.03 + Row * 0.05, 1.035 + Row * 0.05);
+		}
+		Mark(0.262, 0.267, 1.03, 1.235);
+		Mark(0.335, 0.34, 1.03, 1.235);
+		const double Cells[][3] = { { 0.06, 0.03, 0.04 }, { 0.05, 0.04, 0.02 }, { 0.07, 0.02, 0.04 }, { 0.04, 0.04, 0.03 } };
+		for (int32 Row = 0; Row < UE_ARRAY_COUNT(Cells); ++Row)
+		{
+			Write(0.18, 1.052 + Row * 0.05, { Cells[Row][0] });
+			Write(0.28, 1.052 + Row * 0.05, { Cells[Row][1] });
+			Write(0.353, 1.052 + Row * 0.05, { Cells[Row][2] });
+		}
+	}
+
 	/** The five blades of a wall's vent, shut: they turn in place, so nothing swings into a cell. */
 	void AddVentBlades(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 	{
@@ -728,6 +808,7 @@ void AABuild::GetTrim(const FAAPiece& Piece, TArray<FAAPiecePart>& OutParts)
 		{
 			OutParts.Add(TurnedPart(Piece, EAAPartLook::Paper, FVector(Sheet[0], 0.26, Sheet[2]), FVector(Sheet[1], 0.268, Sheet[3])));
 		}
+		AddBoardInk(Piece, OutParts);
 		break;
 	}
 
