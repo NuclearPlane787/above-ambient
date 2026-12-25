@@ -85,8 +85,9 @@ double AAAEnvironment::MoonStrengthAt(double Hours)
 
 double AAAEnvironment::SkyStrengthAt(double Hours)
 {
-	// Up when the evening glow is gone, so that the picture only ever gets darker until then.
-	return FMath::Lerp(1.0, NightSky, FMath::SmoothStep(2.0, 8.0, -UAATimeOfDaySubsystem::SunElevationAt(Hours)));
+	// Up as the sun's share goes, from 2 degrees above the horizon to half a degree below it. When it came later, after
+	// the evening glow, a hut's side in the shade was black for 20 minutes after sunset and before sunrise.
+	return FMath::Lerp(1.0, NightSky, FMath::SmoothStep(-2.0, 0.5, -UAATimeOfDaySubsystem::SunElevationAt(Hours)));
 }
 
 double AAAEnvironment::RoomLightAt(double Hours)

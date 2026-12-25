@@ -53,7 +53,7 @@ FLinearColor AAAPieceRenderer::LookColor(EAAPartLook Look)
 	case EAAPartLook::Frame: return FLinearColor(0.09f, 0.062f, 0.043f);
 	case EAAPartLook::Metal: return FLinearColor(0.10f, 0.10f, 0.11f);
 	case EAAPartLook::Paper: return FLinearColor(0.75f, 0.71f, 0.60f);
-	case EAAPartLook::Lamp: return FLinearColor(9.0f, 5.2f, 2.0f);
+	case EAAPartLook::Lamp: return FLinearColor(4.0f, 2.3f, 0.9f);
 	default: return FLinearColor::Gray;
 	}
 }
@@ -255,6 +255,11 @@ void AAAPieceRenderer::Tick(float DeltaSeconds)
 void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSet<int32>& DrawnAsModels)
 {
 	// The glow of each fire, and the lantern beside each door. PLACEHOLDER strengths, in candelas.
+	// The lantern is the only light of a room by night, and its light doesn't fall off as a real one's does: that one
+	// burned a white blot into the boards behind it, bleached what stood beside it and left the corners black. This
+	// one is as strong at the wall as in the middle of the room, and spent at LanternReach.
+	constexpr float LanternStrength = 0.08f;  // the engine's own measure for such a light: chosen by eye
+	constexpr float LanternReach = 1200.0f;
 	int32 LightIndex = 0;
 	for (const FAAPiece& Piece : Pieces)
 	{
@@ -264,16 +269,17 @@ void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSe
 		}
 		FVector Place;
 		float Strength = 0.0f;
-		const FLinearColor Color = Piece.Type == EAAPieceType::DoorWall ? FLinearColor(1.0f, 0.74f, 0.46f) : FLinearColor(1.0f, 0.55f, 0.22f);
+		const bool bLantern = Piece.Type == EAAPieceType::DoorWall;
+		const FLinearColor Color = bLantern ? FLinearColor(1.0f, 0.74f, 0.46f) : FLinearColor(1.0f, 0.55f, 0.22f);
 		switch (Piece.Type)
 		{
 		case EAAPieceType::Stove: Place = AABuild::FromUnturned(Piece, FVector(0.25, 0.25, 1.05)); Strength = 8.0f; break;     // beside its flue
 		case EAAPieceType::Bloomery: Place = AABuild::FromUnturned(Piece, FVector(1.0, 1.0, 3.25)); Strength = 30.0f; break;   // over its throat
 		case EAAPieceType::Kiln: Place = AABuild::FromUnturned(Piece, FVector(1.5, 2.95, 1.0)); Strength = 12.0f; break;       // before its fire mouths
 		case EAAPieceType::DoorWall:
-			// Its light comes from a little before the lantern: where it hangs it would burn a white blot into the boards behind it.
-			Place = AABuild::GetLanternPlace(Piece) - FVector(AABuild::WallNormal(Piece.Rotation)) * 0.4;
-			Strength = 2.5f;
+			// Its light comes from a little before the lantern, so that it falls on the boards behind it too.
+			Place = AABuild::GetLanternPlace(Piece) - FVector(AABuild::WallNormal(Piece.Rotation)) * 0.6;
+			Strength = LanternStrength;
 			break;
 		default: continue;
 		}
@@ -282,8 +288,7 @@ void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSe
 			UPointLightComponent* Light = NewObject<UPointLightComponent>(this);
 			Light->SetMobility(EComponentMobility::Movable);
 			Light->SetupAttachment(RootComponent);
-			Light->IntensityUnits = ELightUnits::Candelas;
-			Light->SetAttenuationRadius(1500.0f);
+			Light->SetLightFalloffExponent(2.0f);  // of a lantern
 			Light->SetSourceRadius(12.0f);
 			Light->SetCastShadows(true);
 			// PLACEHOLDER: from so far away one sees the lantern, but not what it lights. There is one for every door.
@@ -294,6 +299,9 @@ void AAAPieceRenderer::PlaceGlowLights(const TArray<FAAPiece>& Pieces, const TSe
 		}
 		UPointLightComponent* Light = GlowLights[LightIndex++];
 		Light->SetWorldLocation(AABuild::GridToWorld(Place));
+		Light->SetIntensityUnits(bLantern ? ELightUnits::Unitless : ELightUnits::Candelas);
+		Light->SetUseInverseSquaredFalloff(!bLantern);
+		Light->SetAttenuationRadius(bLantern ? LanternReach : 1500.0f);
 		Light->SetLightColor(Color);
 		Light->SetIntensity(Strength);
 		Light->SetVisibility(true);

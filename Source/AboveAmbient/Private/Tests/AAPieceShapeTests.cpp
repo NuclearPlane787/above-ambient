@@ -7,6 +7,7 @@
 #include "AAMachineRenderer.h"
 #include "AAPieceRenderer.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/PointLightComponent.h"
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Math/RandomStream.h"
@@ -610,6 +611,48 @@ bool FAAPieceSwingTest::RunTest(const FString& Parameters)
 	World.Tick(5);
 	TestEqual(TEXT("a removed vent is forgotten"), Renderer->GetDrawnOpening(Vent), -1.0);
 	TestFalse(TEXT("and nothing ticks for it"), Renderer->IsActorTickEnabled());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPieceLanternTest, "AboveAmbient.Build.ALanternLightsItsRoomEvenly", AATests::Flags)
+bool FAAPieceLanternTest::RunTest(const FString& Parameters)
+{
+	AATests::FTestWorld World(/*bWithFloor*/ false);
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	for (uint8 Edge = 0; Edge < 4; ++Edge)
+	{
+		const FAAPiece Door(EAAPieceType::DoorWall, FIntVector(0, 0, 0), Edge);
+		const int32 Id = Build->PlacePiece(Door);
+		World.Tick(1);
+		TArray<UPointLightComponent*> Lights;
+		if (const AAAPieceRenderer* Renderer = FindRenderer(World.Get()))
+		{
+			Renderer->GetComponents(Lights);
+		}
+		Lights.RemoveAll([](const UPointLightComponent* Light) { return !Light->IsVisible(); });
+		if (!TestEqual(TEXT("one light"), Lights.Num(), 1))
+		{
+			return false;
+		}
+		// As the engine reckons it. 1 is what falls on something a metre away.
+		const UPointLightComponent* Light = Lights[0];
+		const FVector From = AABuild::WorldToGrid(Light->GetComponentLocation());
+		auto FallsOn = [&](const FVector& Place)
+		{
+			const double Metres = FVector::Dist(Place, From);
+			const double Share = Metres * 100.0 / Light->AttenuationRadius;
+			return Share >= 1.0 ? 0.0 : Light->bUseInverseSquaredFalloff ? FMath::Square(1.0 - FMath::Pow(Share, 4.0)) / FMath::Square(Metres) : FMath::Pow(1.0 - Share * Share, Light->LightFalloffExponent);
+		};
+		const FVector Out(AABuild::WallNormal(Edge));
+		const FVector Lantern = AABuild::GetLanternPlace(Door);
+		TestTrue(TEXT("It comes from the lantern, and from the room"), FVector::Dist(From, Lantern) < 1.01 && ((From - Lantern) | Out) < 0.0);
+		const double OnTheBoards = FallsOn(Lantern + Out * 0.14);
+		const double AcrossTheHut = FallsOn(Lantern - Out * 3.7);
+		const double AcrossAHall = FallsOn(Lantern - Out * 7.5);
+		TestTrue(FString::Printf(TEXT("edge %d: no white blot on the boards (%.2f), light on the far wall of a hut (%.2f) and of a hall (%.2f)"), Edge, OnTheBoards, AcrossTheHut, AcrossAHall),
+			OnTheBoards < 2.0 * AcrossTheHut && OnTheBoards < 6.0 * AcrossAHall);
+		Build->RemovePiece(Id);
+	}
 	return true;
 }
 

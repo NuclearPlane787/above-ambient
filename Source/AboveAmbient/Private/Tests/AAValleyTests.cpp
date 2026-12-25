@@ -177,6 +177,25 @@ bool FAAValleyDayAndNightLightsTest::RunTest(const FString& Parameters)
 		}
 	}
 	TestTrue(FString::Printf(TEXT("No moment is darker than midnight (%.3f lux at %.2f h, %.3f at midnight)"), Darkest, DarkestHour, Night), Darkest >= Night * 0.95f);
+
+	// A wall that neither sun nor moon reaches has the light of the sky alone: what it scatters of both, and more than
+	// that where the game adds to it. Of the low sun's light it scatters half as much as of the high moon's (pictures
+	// of the hut's side, 5 minutes apart). It was black for 20 minutes after sunset and before sunrise.
+	auto InTheShade = [&](double Hour)
+	{
+		return static_cast<float>(AAAEnvironment::SkyStrengthAt(Hour)) * (Night * static_cast<float>(AAAEnvironment::MoonStrengthAt(Hour)) + 0.5f * NoonSun * static_cast<float>(AAAEnvironment::SunStrengthAt(Hour)));
+	};
+	Darkest = 1.0e6f;
+	for (int32 Minute = 0; Minute < 24 * 60; ++Minute)
+	{
+		const float Light = InTheShade(Minute / 60.0);
+		if (Light < Darkest)
+		{
+			Darkest = Light;
+			DarkestHour = Minute / 60.0;
+		}
+	}
+	TestTrue(FString::Printf(TEXT("Nor is a wall in the shade (%.3f lux at %.2f h, %.3f at midnight)"), Darkest, DarkestHour, InTheShade(0.0)), Darkest >= InTheShade(0.0) * 0.95f);
 	return true;
 }
 
