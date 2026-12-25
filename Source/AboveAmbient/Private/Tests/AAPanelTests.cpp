@@ -12,6 +12,7 @@
 #include "AAHeatBridgeSubsystem.h"
 #include "AAHudPainter.h"
 #include "AAHudWindow.h"
+#include "AAMachineModels.h"
 #include "AANightPanel.h"
 #include "AANightRules.h"
 #include "AANightScenes.h"
@@ -2789,7 +2790,10 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 				break;
 			}
 		}
-		if (TestTrue(FString::Printf(TEXT("the wall in the crosshair, the press beside it (%.2f)"), Past), Past < 5.0))
+		// Where the models are not built, a gray box fills the press's whole place, and nobody sees past it but outside E's reach.
+		const bool bShape = FAAMachineModels::Get().IsAvailable();
+		TestTrue(FString::Printf(TEXT("the wall in the crosshair, the press beside it (%.2f)"), Past), Past < 5.0 || !bShape);
+		if (Past < 5.0)
 		{
 			TestEqual(TEXT("the remover: no name of the press"), Hint(), FString());
 			const FAAHudPainter Painter = DrawHud(Stage);
@@ -2819,7 +2823,7 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 				TestEqual(FString::Printf(TEXT("towards 3, %.1f, %.1f with piece %d to go"), Y, Z, Tool->GetRemoveTargetId()), Hint(), FString(bGoes ? TEXT("Press") : TEXT("")));
 			}
 		}
-		TestTrue(FString::Printf(TEXT("named %d times, and %d times E would open what doesn't go"), Named, Reached), Named > 10 && Reached > 3);
+		TestTrue(FString::Printf(TEXT("named %d times, and %d times E would open what doesn't go"), Named, Reached), Named > 10 && (Reached > 3 || !bShape));
 		Stage.LookAt(FVector(AABuild::GetCells(FAAPiece(EAAPieceType::Press, FIntVector(3, 0, 0))).Min + AABuild::GetCells(FAAPiece(EAAPieceType::Press, FIntVector(3, 0, 0))).Max) * 0.5);
 		TestEqual(TEXT("the press itself would go"), Tool->GetRemoveTargetId(), Press);
 		TestEqual(TEXT("so it is named"), Hint(), FString(TEXT("Press")));
