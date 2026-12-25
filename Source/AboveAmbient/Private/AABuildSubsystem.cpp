@@ -40,10 +40,10 @@ void UAABuildSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		Section.Name = PiecesSectionName;
 		Section.Order = PiecesSectionOrder;
 		Section.Save = [this]() { return Save(); };
-		Section.Check = [](const FJsonObject& Saved, FString& OutError)
+		Section.Check = [](const FJsonObject& Saved, FString& OutError, FText& OutToPlayer)
 		{
 			FSavedPieces NotUsed;
-			return ReadSaved(Saved, NotUsed, OutError);
+			return ReadSaved(Saved, NotUsed, OutError, &OutToPlayer);
 		};
 		Section.Load = [this](const FJsonObject& Saved)
 		{
@@ -782,7 +782,7 @@ TSharedRef<FJsonObject> UAABuildSubsystem::Save() const
 	return Out;
 }
 
-bool UAABuildSubsystem::ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError)
+bool UAABuildSubsystem::ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError, FText* OutToPlayer)
 {
 	Out = FSavedPieces();
 	const TArray<TSharedPtr<FJsonValue>>* List = nullptr;
@@ -818,6 +818,10 @@ bool UAABuildSubsystem::ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, F
 		if (!From.TryGetStringField(TEXT("type"), TypeName) || !AABuild::TypeFromId(TypeName, Piece.Type))
 		{
 			OutError = FString::Printf(TEXT("piece %d has an unknown type"), Index + 1);
+			if (OutToPlayer && !TypeName.IsEmpty())
+			{
+				*OutToPlayer = NSLOCTEXT("AboveAmbient", "Save_UnknownPiece", "the save has a piece that this game does not know");
+			}
 			return false;
 		}
 		bool bTwice = false;

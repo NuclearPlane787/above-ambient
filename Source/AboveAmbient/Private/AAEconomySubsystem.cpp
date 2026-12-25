@@ -99,7 +99,7 @@ void UAAEconomySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		Section.Name = EconomySectionName;
 		Section.Order = EconomySectionOrder;
 		Section.Save = [this]() { return Save(); };
-		Section.Check = [](const FJsonObject& Saved, FString& OutError) { return CheckSaved(Saved, OutError); };
+		Section.Check = [](const FJsonObject& Saved, FString& OutError, FText&) { return CheckSaved(Saved, OutError); };
 		Section.Load = [this](const FJsonObject& Saved) { Load(Saved); };
 		Saves->AddSection(Section);
 	}

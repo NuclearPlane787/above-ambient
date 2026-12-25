@@ -215,7 +215,7 @@ void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	if (UAASaveSubsystem* Saves = Collection.InitializeDependency<UAASaveSubsystem>())
 	{
 		// The section speaks of pieces: it reads those of the same save, not the ones in the world.
-		auto Read = [this](const FJsonObject& Saved, FSavedSim& Out, FString& OutError)
+		auto Read = [this](const FJsonObject& Saved, FSavedSim& Out, FString& OutError, FText& OutToPlayer)
 		{
 			const UAASaveSubsystem* InHand = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr;
 			const FJsonObject* SavedPieces = InHand ? InHand->FindSectionInHand(TEXT("pieces")) : nullptr;
@@ -225,22 +225,23 @@ void UAAHeatBridgeSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 				OutError = TEXT("the pieces it speaks of are missing");
 				return false;
 			}
-			return ReadSaved(Saved, Pieces.Pieces, Out, OutError);
+			return ReadSaved(Saved, Pieces.Pieces, Out, OutError, OutToPlayer);
 		};
 		FAASaveSection Section;
 		Section.Name = SimSectionName;
 		Section.Order = SimSectionOrder;
 		Section.Save = [this]() { return Save(); };
-		Section.Check = [Read](const FJsonObject& Saved, FString& OutError)
+		Section.Check = [Read](const FJsonObject& Saved, FString& OutError, FText& OutToPlayer)
 		{
 			FSavedSim NotUsed;
-			return Read(Saved, NotUsed, OutError);
+			return Read(Saved, NotUsed, OutError, OutToPlayer);
 		};
 		Section.Load = [this, Read](const FJsonObject& Saved)
 		{
 			FSavedSim Loaded;
 			FString Error;
-			if (Read(Saved, Loaded, Error))
+			FText NotUsed;
+			if (Read(Saved, Loaded, Error, NotUsed))
 			{
 				Load(Loaded);
 			}
@@ -1830,7 +1831,7 @@ namespace
 		return FBase64::Encode(Packed.GetData(), static_cast<uint32>(PackedBytes));
 	}
 
-	bool UnpackSim(const FString& Text, int32 Bytes, double Check, FAASimWorld& Out, FString& OutError)
+	bool UnpackSim(const FString& Text, int32 Bytes, double Check, FAASimWorld& Out, FString& OutError, FText& OutToPlayer)
 	{
 		TArray<uint8> Packed;
 		TArray<uint8> Raw;
@@ -1840,8 +1841,17 @@ namespace
 			return false;
 		}
 		Raw.SetNumUninitialized(Bytes);
-		return FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), static_cast<int64>(Bytes), Packed.GetData(), static_cast<int64>(Packed.Num()))
-			&& Out.Load(Raw, OutError);
+		if (!FCompression::UncompressMemory(NAME_Zlib, Raw.GetData(), static_cast<int64>(Bytes), Packed.GetData(), static_cast<int64>(Packed.Num())))
+		{
+			return false;
+		}
+		if (!Out.Load(Raw, OutError))
+		{
+			// The bytes are those that were saved: it was another sim that wrote them.
+			OutToPlayer = NSLOCTEXT("AboveAmbient", "Save_OtherVersion", "the save is from another version of the game");
+			return false;
+		}
+		return true;
 	}
 
 	/** Whether two tables name the same things in the same order (Count: only the first so many). */
@@ -1947,7 +1957,7 @@ TSharedRef<FJsonObject> UAAHeatBridgeSubsystem::Save() const
 	return Out;
 }
 
-bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError) const
+bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError, FText& OutToPlayer) const
 {
 	// The sim itself. Its bytes carry a checksum.
 	int32 Bytes = 0;
@@ -1960,7 +1970,7 @@ bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FA
 		return false;
 	}
 	Out.World = MakeUnique<FAASimWorld>();
-	if (!UnpackSim(Text, Bytes, Check, *Out.World, OutError))
+	if (!UnpackSim(Text, Bytes, Check, *Out.World, OutError, OutToPlayer))
 	{
 		return false;
 	}
@@ -1989,6 +1999,7 @@ bool UAAHeatBridgeSubsystem::ReadSaved(const FJsonObject& Saved, const TArray<FA
 		|| !HaveSameNames(MyProcesses.GetRecipes(), Processes.GetRecipes()))
 	{
 		OutError = TEXT("it was made with other materials, goods or recipes");
+		OutToPlayer = NSLOCTEXT("AboveAmbient", "Save_OtherTables", "the save was made with other materials, goods or recipes");
 		return false;
 	}
 

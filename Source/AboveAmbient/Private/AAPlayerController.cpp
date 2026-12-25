@@ -260,7 +260,7 @@ void AAAPlayerController::AddSaveSection()
 		}
 		return Out;
 	};
-	Section.Check = [Read](const FJsonObject& Saved, FString& OutError)
+	Section.Check = [Read](const FJsonObject& Saved, FString& OutError, FText&)
 	{
 		FPlace NotUsed;
 		OutError = TEXT("there is no usable place and view");
@@ -546,10 +546,12 @@ void AAAPlayerController::OnQuickLoad(const FInputActionValue& /*Value*/)
 bool AAAPlayerController::QuickSave()
 {
 	UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr;
-	FString Error(TEXT("there is no game here"));
-	if (Saves == nullptr || !Saves->SaveToFile(UAASaveSubsystem::GetQuickSavePath(), Error))
+	FString Error(TEXT("this world has no save subsystem"));
+	FText Why = NSLOCTEXT("AboveAmbient", "Save_NoGame", "there is no game here");
+	if (Saves == nullptr || !Saves->SaveToFile(UAASaveSubsystem::GetQuickSavePath(), Error, &Why))
 	{
-		SetNotice(FText::Format(NSLOCTEXT("AboveAmbient", "NotSaved", "Not saved: {0}"), FText::FromString(Error)).ToString());
+		UE_LOG(LogAboveAmbient, Display, TEXT("The game was not saved: %s"), *Error);
+		SetNotice(FText::Format(NSLOCTEXT("AboveAmbient", "NotSaved", "Not saved: {0}"), Why).ToString());
 		return false;
 	}
 	SetNotice(NSLOCTEXT("AboveAmbient", "GameSaved", "Game saved").ToString());
@@ -565,10 +567,12 @@ bool AAAPlayerController::QuickLoad()
 		SetNotice(NSLOCTEXT("AboveAmbient", "NoSavedGame", "There is no saved game yet").ToString());
 		return false;
 	}
-	FString Error(TEXT("there is no game here"));
-	if (Saves == nullptr || !Saves->LoadFromFile(Path, Error))
+	FString Error(TEXT("this world has no save subsystem"));
+	FText Why = NSLOCTEXT("AboveAmbient", "Save_NoGame", "there is no game here");
+	if (Saves == nullptr || !Saves->LoadFromFile(Path, Error, &Why))
 	{
-		SetNotice(FText::Format(NSLOCTEXT("AboveAmbient", "NotLoaded", "Not loaded: {0}"), FText::FromString(Error)).ToString());
+		UE_LOG(LogAboveAmbient, Display, TEXT("The saved game was not loaded: %s"), *Error);
+		SetNotice(FText::Format(NSLOCTEXT("AboveAmbient", "NotLoaded", "Not loaded: {0}"), Why).ToString());
 		return false;
 	}
 	SetNotice(NSLOCTEXT("AboveAmbient", "GameLoaded", "Game loaded").ToString());

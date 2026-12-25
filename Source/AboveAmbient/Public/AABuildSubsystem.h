@@ -145,8 +145,8 @@ public:
 		/** By piece id. A save from before they were in it has none. */
 		TMap<int32, FAASlowLook> SlowLooks;
 	};
-	/** Reads the section. False, with the reason, if anything in it is malformed or two pieces are in each other's way. */
-	static bool ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError);
+	/** Reads the section. False, with the reason (as in FAASaveSection::Check), if anything in it is malformed or two pieces are in each other's way. */
+	static bool ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError, FText* OutToPlayer = nullptr);
 
 	/**
 	 * True while a saved game's pieces take the place of the present ones. OnPieceChanged tells of each as

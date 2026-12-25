@@ -12,6 +12,17 @@
 namespace
 {
 	const TCHAR* SaveFormatName = TEXT("AboveAmbient game");
+
+	/** Gives both reasons, the exact one and the one for the screen. */
+	bool Refuse(FString& OutError, const FString& Error, FText* OutToPlayer, const FText& ToPlayer)
+	{
+		OutError = Error;
+		if (OutToPlayer)
+		{
+			*OutToPlayer = ToPlayer;
+		}
+		return false;
+	}
 }
 
 bool AASaved::ReadNumber(const FJsonObject& From, const TCHAR* Field, double Min, double Max, double& Out)
@@ -91,55 +102,56 @@ const FJsonObject* UAASaveSubsystem::FindSectionInHand(FName Name) const
 	return InHand.IsValid() && InHand->TryGetObjectField(Name.ToString(), Object) && Object ? Object->Get() : nullptr;
 }
 
-bool UAASaveSubsystem::ReadAndCheck(const FString& Text, FString& OutError)
+bool UAASaveSubsystem::ReadAndCheck(const FString& Text, FString& OutError, FText* OutToPlayer)
 {
 	InHand.Reset();
 	TSharedPtr<FJsonObject> Root;
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
 	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
 	{
-		OutError = TEXT("not a save file: the text is not JSON");
-		return false;
+		return Refuse(OutError, TEXT("not a save file: the text is not JSON"), OutToPlayer, NSLOCTEXT("AboveAmbient", "Save_FileDamaged", "the file is damaged"));
 	}
 	FString Format;
 	double Version = 0.0;
 	if (!Root->TryGetStringField(TEXT("format"), Format) || Format != SaveFormatName || !Root->TryGetNumberField(TEXT("version"), Version))
 	{
-		OutError = TEXT("not a saved game");
-		return false;
+		return Refuse(OutError, TEXT("not a saved game"), OutToPlayer, NSLOCTEXT("AboveAmbient", "Save_NoSavedGame", "the file is not a saved game"));
 	}
 	if (Version != SaveVersion)
 	{
-		OutError = FString::Printf(TEXT("the save is version %g; this build reads version %d"), Version, SaveVersion);
-		return false;
+		return Refuse(OutError, FString::Printf(TEXT("the save is version %g; this build reads version %d"), Version, SaveVersion), OutToPlayer,
+			Version > SaveVersion ? NSLOCTEXT("AboveAmbient", "Save_Newer", "the save is from a newer game") : NSLOCTEXT("AboveAmbient", "Save_Older", "the save is from an older game"));
 	}
 	InHand = Root;
 	for (const FAASaveSection& Section : Sections)
 	{
 		const FJsonObject* Saved = FindSectionInHand(Section.Name);
 		FString Why;
+		FText ToPlayer;
 		if (Saved == nullptr)
 		{
-			OutError = FString::Printf(TEXT("the save has no part named %s"), *Section.Name.ToString());
+			Why = FString::Printf(TEXT("the save has no part named %s"), *Section.Name.ToString());
+			ToPlayer = NSLOCTEXT("AboveAmbient", "Save_PartMissing", "a part of the save is missing");
 		}
-		else if (!Section.Check(*Saved, Why))
+		else if (!Section.Check(*Saved, Why, ToPlayer))
 		{
-			OutError = FString::Printf(TEXT("%s: %s"), *Section.Name.ToString(), *Why);
+			Why = FString::Printf(TEXT("%s: %s"), *Section.Name.ToString(), *Why);
+			ToPlayer = ToPlayer.IsEmpty() ? NSLOCTEXT("AboveAmbient", "Save_Damaged", "the save is damaged") : ToPlayer;
 		}
 		else
 		{
 			continue;
 		}
 		InHand.Reset();
-		return false;
+		return Refuse(OutError, Why, OutToPlayer, ToPlayer);
 	}
 	OutError.Reset();
 	return true;
 }
 
-bool UAASaveSubsystem::LoadFromString(const FString& Text, FString& OutError)
+bool UAASaveSubsystem::LoadFromString(const FString& Text, FString& OutError, FText* OutToPlayer)
 {
-	if (!ReadAndCheck(Text, OutError))
+	if (!ReadAndCheck(Text, OutError, OutToPlayer))
 	{
 		return false;
 	}
@@ -156,38 +168,35 @@ bool UAASaveSubsystem::LoadFromString(const FString& Text, FString& OutError)
 	return true;
 }
 
-bool UAASaveSubsystem::SaveToFile(const FString& Path, FString& OutError)
+bool UAASaveSubsystem::SaveToFile(const FString& Path, FString& OutError, FText* OutToPlayer)
 {
 	const FString Text = SaveToString();
 	FString Why;
-	const bool bSound = ReadAndCheck(Text, Why);
+	const bool bSound = ReadAndCheck(Text, Why, nullptr);
 	InHand.Reset();
 	if (!bSound)
 	{
-		OutError = FString::Printf(TEXT("it could not be loaded again (%s)"), *Why);
-		return false;
+		return Refuse(OutError, FString::Printf(TEXT("it could not be loaded again (%s)"), *Why), OutToPlayer, NSLOCTEXT("AboveAmbient", "Save_NotSound", "it could not be loaded again"));
 	}
 	// To a second file first, then in one move: a crash or a full disk never costs the older save.
 	const FString Temporary = Path + TEXT(".tmp");
 	if (!FFileHelper::SaveStringToFile(Text, *Temporary, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)
 		|| !IFileManager::Get().Move(*Path, *Temporary, /*bReplace*/ true))
 	{
-		OutError = FString::Printf(TEXT("could not write %s"), *Path);
-		return false;
+		return Refuse(OutError, FString::Printf(TEXT("could not write %s"), *Path), OutToPlayer, NSLOCTEXT("AboveAmbient", "Save_CannotWrite", "the file can't be written"));
 	}
 	OutError.Reset();
 	return true;
 }
 
-bool UAASaveSubsystem::LoadFromFile(const FString& Path, FString& OutError)
+bool UAASaveSubsystem::LoadFromFile(const FString& Path, FString& OutError, FText* OutToPlayer)
 {
 	FString Text;
 	if (!FFileHelper::LoadFileToString(Text, *Path))
 	{
-		OutError = FString::Printf(TEXT("could not read %s"), *Path);
-		return false;
+		return Refuse(OutError, FString::Printf(TEXT("could not read %s"), *Path), OutToPlayer, NSLOCTEXT("AboveAmbient", "Save_CannotRead", "the file can't be read"));
 	}
-	return LoadFromString(Text, OutError);
+	return LoadFromString(Text, OutError, OutToPlayer);
 }
 
 FString UAASaveSubsystem::GetQuickSavePath()

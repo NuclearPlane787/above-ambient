@@ -76,7 +76,7 @@ void UAANightSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 			}
 			return SaveState();
 		};
-		Section.Check = [](const FJsonObject& Saved, FString& OutError)
+		Section.Check = [](const FJsonObject& Saved, FString& OutError, FText&)
 		{
 			FState NotUsed;
 			return ReadState(Saved, NotUsed, OutError);

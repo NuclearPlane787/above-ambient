@@ -116,7 +116,7 @@ bool FAASaveSectionsTest::RunTest(const FString& Parameters)
 		Section.Name = Name;
 		Section.Order = Order;
 		Section.Save = [&Value]() { const TSharedRef<FJsonObject> Object = MakeShared<FJsonObject>(); Object->SetNumberField(TEXT("v"), Value); return Object; };
-		Section.Check = [](const FJsonObject& Saved, FString& OutError) { double V = 0.0; OutError = TEXT("too big"); return Saved.TryGetNumberField(TEXT("v"), V) && V < 100.0; };
+		Section.Check = [](const FJsonObject& Saved, FString& OutError, FText&) { double V = 0.0; OutError = TEXT("too big"); return Saved.TryGetNumberField(TEXT("v"), V) && V < 100.0; };
 		Section.Load = [&Value](const FJsonObject& Saved) { Value = static_cast<int32>(Saved.GetNumberField(TEXT("v"))); };
 		Saves->AddSection(Section);
 	};

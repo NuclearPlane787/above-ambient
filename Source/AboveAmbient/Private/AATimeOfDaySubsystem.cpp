@@ -67,7 +67,7 @@ void UAATimeOfDaySubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		{
 			return AASaved::ReadWhole(Saved, TEXT("day"), 0, 1000000, OutDay) && AASaved::ReadNumber(Saved, TEXT("hours"), 0.0, 24.0, OutHours) && OutHours < 24.0;
 		};
-		Section.Check = [Read](const FJsonObject& Saved, FString& OutError)
+		Section.Check = [Read](const FJsonObject& Saved, FString& OutError, FText&)
 		{
 			int32 SavedDay = 0;
 			double SavedHours = 0.0;

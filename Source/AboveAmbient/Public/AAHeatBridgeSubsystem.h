@@ -234,10 +234,10 @@ private:
 	/** The whole sim as bytes, compressed and as text, and which of its machines, stores and openings belongs to which piece. */
 	TSharedRef<FJsonObject> Save() const;
 	/**
-	 * Reads the section, which speaks of the pieces given. False, with the reason, if it is damaged, made
-	 * with other tables, or does not go with the pieces. Changes nothing here.
+	 * Reads the section, which speaks of the pieces given. False, with the reason (as in FAASaveSection::Check), if it
+	 * is damaged, made with other tables, or does not go with the pieces. Changes nothing here.
 	 */
-	bool ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError) const;
+	bool ReadSaved(const FJsonObject& Saved, const TArray<FAAPiece>& Pieces, FSavedSim& Out, FString& OutError, FText& OutToPlayer) const;
 	/** Puts a saved sim in place of this one. The pieces must be those of the same save. */
 	void Load(FSavedSim& Saved);
 

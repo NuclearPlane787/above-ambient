@@ -10,18 +10,26 @@
 #include "AAPieceYard.h"
 #include "AAPlayerController.h"
 #include "AASaveSubsystem.h"
+#include "AASimWorld.h"
 #include "AATimeOfDaySubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "GameFramework/Pawn.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformTime.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "Misc/Base64.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Compression.h"
+#include "Misc/Crc.h"
 #include "Misc/FileHelper.h"
+#include "Misc/OutputDevice.h"
+#include "Misc/OutputDeviceRedirector.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/ScopeLock.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -107,6 +115,35 @@ namespace AASaveTest
 		FJsonSerializer::Serialize(Root.ToSharedRef(), TJsonWriterFactory<>::Create(&Out));
 		return Out;
 	}
+	/** Keeps what the game writes into its log while this lives. */
+	class FLogKept : public FOutputDevice
+	{
+	public:
+		FLogKept() { GLog->AddOutputDevice(this); }
+		virtual ~FLogKept() override { GLog->RemoveOutputDevice(this); }
+		virtual void Serialize(const TCHAR* Line, ELogVerbosity::Type, const FName& Category) override
+		{
+			static const FName Ours(TEXT("LogAboveAmbient"));
+			if (Category == Ours)
+			{
+				FScopeLock Lock(&Section);
+				Text += FString(Line) + TEXT("\n");
+			}
+		}
+		virtual bool CanBeUsedOnAnyThread() const override { return true; }
+		virtual bool CanBeUsedOnMultipleThreads() const override { return true; }
+		FString Read() const
+		{
+			GLog->FlushThreadedLogs();
+			FScopeLock Lock(&Section);
+			return Text;
+		}
+
+	private:
+		mutable FCriticalSection Section;
+		FString Text;
+	};
+
 	/** A number in the entry of a piece in a save, or -1 if there is none. */
 	double NumberOfPiece(const FString& Saved, int32 Id, const TCHAR* Field)
 	{
@@ -612,7 +649,7 @@ bool FAASaveRefusesDamageTest::RunTest(const FString& Parameters)
 	FAASaveSection Bad;
 	Bad.Name = TEXT("bad");
 	Bad.Save = []() { return MakeShared<FJsonObject>(); };
-	Bad.Check = [](const FJsonObject&, FString& OutError) { OutError = TEXT("never right"); return false; };
+	Bad.Check = [](const FJsonObject&, FString& OutError, FText&) { OutError = TEXT("never right"); return false; };
 	Bad.Load = [](const FJsonObject&) {};
 	Game.Saves->AddSection(Bad);
 	TestFalse(TEXT("A bad one is not written"), Game.Saves->SaveToFile(Path, Error));
@@ -729,8 +766,121 @@ bool FAASaveWholeGameTest::RunTest(const FString& Parameters)
 	const FVector Then = Player->GetPawn()->GetActorLocation();
 	const uint32 RevisionThen = Build->GetRevision();
 	TestFalse(TEXT("F7 with a player ten thousand km up"), Player->QuickLoad());
-	TestEqual(TEXT("...says why"), Player->GetNotice(), FString(TEXT("Not loaded: player: there is no usable place and view")));
+	TestEqual(TEXT("...says why"), Player->GetNotice(), FString(TEXT("Not loaded: the save is damaged")));
+	TestFalse(TEXT("...and the exact reason"), World->GetSubsystem<UAASaveSubsystem>()->LoadFromFile(Path, Error));
+	TestEqual(TEXT("...is there for the log"), Error, FString(TEXT("player: there is no usable place and view")));
 	TestTrue(TEXT("...and touches nothing"), Build->GetRevision() == RevisionThen && Player->GetPawn()->GetActorLocation() == Then);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASavePlainWordsTest, "AboveAmbient.Save.WhyInPlainWords", AATests::Flags)
+/** Whatever is wrong with a saved game, the screen says it in a few plain words that can be translated; the exact reason goes to the log. */
+bool FAASavePlainWordsTest::RunTest(const FString& Parameters)
+{
+	using namespace AASaveTest;
+	const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectIntermediateDir(), TEXT("AATests")));
+	const FString Path = FPaths::Combine(Folder, TEXT("words.json"));
+	const FString CommandLine = FCommandLine::Get();
+	auto SaveThere = [&CommandLine](const FString& Where) { FCommandLine::Set(*(CommandLine + FString::Printf(TEXT(" -AAQuickSave=\"%s\""), *Where))); };
+	SaveThere(Path);
+	ON_SCOPE_EXIT
+	{
+		FCommandLine::Set(*CommandLine);
+		IFileManager::Get().Delete(*Path);
+	};
+
+	AATests::FTestWorld World(true);
+	FString Error;
+	AAAPlayerController* Player = Cast<AAAPlayerController>(World.LogInPlayer(Error, FVector(-1400.0, 150.0, 100.0)));
+	UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+	UAASaveSubsystem* Saves = World->GetSubsystem<UAASaveSubsystem>();
+	if (!TestTrue(TEXT("A player in a world"), Player && Build && Saves))
+	{
+		return false;
+	}
+	Build->PlaceFieldStation(FIntVector(-4, -4, 0));
+	World.Tick(10);
+	const FString Good = Saves->SaveToString();
+	const uint32 Revision = Build->GetRevision();
+
+	auto NotLoaded = [&](const TCHAR* What, const FString& Text, const TCHAR* Words, const TCHAR* Exactly)
+	{
+		FFileHelper::SaveStringToFile(Text, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+		{
+			const FLogKept Log;
+			TestFalse(FString::Printf(TEXT("%s: F7"), What), Player->QuickLoad());
+			TestTrue(FString::Printf(TEXT("%s: \"%s\" is in the log"), What, Exactly), Log.Read().Contains(Exactly));
+		}
+		TestEqual(FString::Printf(TEXT("%s: on the screen"), What), Player->GetNotice(), FString::Printf(TEXT("Not loaded: %s"), Words));
+		FText ToPlayer;
+		TestTrue(FString::Printf(TEXT("%s: refused"), What), !Saves->LoadFromFile(Path, Error, &ToPlayer));
+		TestTrue(FString::Printf(TEXT("%s: the exact reason, \"%s\", has \"%s\" in it"), What, *Error, Exactly), Error.Contains(Exactly));
+		TestTrue(FString::Printf(TEXT("%s: the words can be translated"), What), FTextInspector::GetNamespace(ToPlayer).Get(FString()) == TEXT("AboveAmbient") && !FTextInspector::GetKey(ToPlayer).Get(FString()).IsEmpty());
+		TestEqual(FString::Printf(TEXT("%s: nothing is touched"), What), Build->GetRevision(), Revision);
+	};
+	auto Change = [&Good](const TCHAR* Part, TFunctionRef<void(FJsonObject&)> How) { return Damage(Good, Part, How); };
+	NotLoaded(TEXT("cut off in the middle"), Good.Left(Good.Len() / 2), TEXT("the file is damaged"), TEXT("not JSON"));
+	NotLoaded(TEXT("empty"), FString(), TEXT("the file is damaged"), TEXT("not JSON"));
+	NotLoaded(TEXT("some other file"), TEXT("{ \"hello\": 1 }"), TEXT("the file is not a saved game"), TEXT("not a saved game"));
+	NotLoaded(TEXT("the next version"), Change(nullptr, [](FJsonObject& Root) { Root.SetNumberField(TEXT("version"), 3); }), TEXT("the save is from a newer game"), TEXT("version 3"));
+	NotLoaded(TEXT("the first version"), Change(nullptr, [](FJsonObject& Root) { Root.SetNumberField(TEXT("version"), 1); }), TEXT("the save is from an older game"), TEXT("version 1"));
+	NotLoaded(TEXT("without a clock"), Change(nullptr, [](FJsonObject& Root) { Root.RemoveField(TEXT("clock")); }), TEXT("a part of the save is missing"), TEXT("no part named clock"));
+	NotLoaded(TEXT("24 o'clock"), Change(TEXT("clock"), [](FJsonObject& Part) { Part.SetNumberField(TEXT("hours"), 24.0); }), TEXT("the save is damaged"), TEXT("clock: there is no usable day and hour"));
+	NotLoaded(TEXT("a machine that is not there"), Change(TEXT("sim"), [](FJsonObject& Part) { Part.GetObjectField(TEXT("machines"))->SetNumberField(TEXT("7"), 77); }), TEXT("the save is damaged"), TEXT("sim: its machines"));
+	NotLoaded(TEXT("one letter of the sim changed"), Change(TEXT("sim"), [](FJsonObject& Part) { Part.SetStringField(TEXT("world"), Part.GetStringField(TEXT("world")).Reverse()); }), TEXT("the save is damaged"), TEXT("sim: its data is damaged"));
+	NotLoaded(TEXT("a piece of a later game"), Change(TEXT("pieces"), [](FJsonObject& Part) { Part.GetArrayField(TEXT("list"))[1]->AsObject()->SetStringField(TEXT("type"), TEXT("Castle")); }),
+		TEXT("the save has a piece that this game does not know"), TEXT("piece 2 has an unknown type"));
+
+	// The sim's bytes are whole, but written by a game with another kind of sim, or with other tables.
+	auto WithSim = [&Change](TFunctionRef<void(TArray<uint8>&)> Alter)
+	{
+		FAASimWorld Empty;
+		TArray<uint8> Raw;
+		Empty.Save(Raw);
+		Alter(Raw);
+		int64 Bytes = 0;
+		FCompression::CompressMemoryBound(NAME_Zlib, Bytes, static_cast<int64>(Raw.Num()));
+		TArray<uint8> Packed;
+		Packed.SetNumZeroed(static_cast<int32>(Bytes));
+		FCompression::CompressMemory(NAME_Zlib, Packed.GetData(), Bytes, Raw.GetData(), static_cast<int64>(Raw.Num()));
+		return Change(TEXT("sim"), [&](FJsonObject& Part)
+		{
+			Part.SetStringField(TEXT("world"), FBase64::Encode(Packed.GetData(), static_cast<uint32>(Bytes)));
+			Part.SetNumberField(TEXT("world_bytes"), Raw.Num());
+			Part.SetNumberField(TEXT("world_check"), FCrc::MemCrc32(Packed.GetData(), static_cast<int32>(Bytes), static_cast<uint32>(Raw.Num())));
+			Part.SetNumberField(TEXT("steps"), 0);
+		});
+	};
+	NotLoaded(TEXT("other tables"), WithSim([](TArray<uint8>&) {}), TEXT("the save was made with other materials, goods or recipes"), TEXT("sim: it was made with other"));
+	NotLoaded(TEXT("another kind of sim"), WithSim([](TArray<uint8>& Raw) { ++Raw[4]; }), TEXT("the save is from another version of the game"), TEXT("is not supported"));
+
+	// A file that another program holds open, and a place where no file can be.
+	FFileHelper::SaveStringToFile(Good, *Path, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	{
+		const TUniquePtr<IFileHandle> Held(FPlatformFileManager::Get().GetPlatformFile().OpenWrite(*Path, /*bAppend*/ true, /*bAllowRead*/ false));
+		TestTrue(TEXT("held: F7"), Held.IsValid() && !Player->QuickLoad());
+		TestEqual(TEXT("held: on the screen"), Player->GetNotice(), FString(TEXT("Not loaded: the file can't be read")));
+	}
+	SaveThere(FPaths::Combine(Path, TEXT("quick.json")));
+	{
+		const FLogKept Log;
+		TestFalse(TEXT("in a file as if it were a folder: F6"), Player->QuickSave());
+		TestTrue(TEXT("in a file as if it were a folder: the log says which file"), Log.Read().Contains(TEXT("could not write ") + UAASaveSubsystem::GetQuickSavePath()));
+	}
+	TestEqual(TEXT("in a file as if it were a folder: on the screen"), Player->GetNotice(), FString(TEXT("Not saved: the file can't be written")));
+	SaveThere(Path);
+	TestTrue(TEXT("The good one still loads"), Player->QuickLoad());
+
+	// A part that spoils every save.
+	FAASaveSection Bad;
+	Bad.Name = TEXT("bad");
+	Bad.Save = []() { return MakeShared<FJsonObject>(); };
+	Bad.Check = [](const FJsonObject&, FString& OutError, FText&) { OutError = TEXT("never right"); return false; };
+	Bad.Load = [](const FJsonObject&) {};
+	Saves->AddSection(Bad);
+	TestFalse(TEXT("spoilt: F6"), Player->QuickSave());
+	TestEqual(TEXT("spoilt: on the screen"), Player->GetNotice(), FString(TEXT("Not saved: it could not be loaded again")));
+	Saves->RemoveSection(TEXT("bad"));
 	return true;
 }
 

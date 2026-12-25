@@ -29,8 +29,10 @@ struct FAASaveSection
 	/**
 	 * Looks a saved section over without changing anything: false, with the reason, if it can't be
 	 * loaded. Every section is checked before any is loaded, so a bad file changes nothing.
+	 * OutError is the exact reason, in English, for the log. OutToPlayer is what the screen says in its place: a few
+	 * plain words from NSLOCTEXT, to stand after "Not loaded:". Left empty, that is "the save is damaged".
 	 */
-	TFunction<bool(const FJsonObject& /*Saved*/, FString& /*OutError*/)> Check;
+	TFunction<bool(const FJsonObject& /*Saved*/, FString& /*OutError*/, FText& /*OutToPlayer*/)> Check;
 	/** Replaces the present state by the saved one, which has passed Check. */
 	TFunction<void(const FJsonObject& /*Saved*/)> Load;
 };
@@ -55,15 +57,18 @@ public:
 	void AddSection(const FAASaveSection& Section);
 	void RemoveSection(FName Name);
 
+	// What can go wrong is told twice: OutError is the exact reason, in English, for the log. OutToPlayer (optional) is the
+	// same for the screen, in a few plain words that can be translated. Neither is touched if all goes well, but that OutError is emptied.
+
 	FString SaveToString() const;
 	/** False, changing nothing, if the text is no save of this version, a section is missing or a check fails. */
-	bool LoadFromString(const FString& Text, FString& OutError);
+	bool LoadFromString(const FString& Text, FString& OutError, FText* OutToPlayer = nullptr);
 	/**
 	 * False if the file can't be written, or if what would be written could not be loaded again: then an
 	 * older file stays as it is.
 	 */
-	bool SaveToFile(const FString& Path, FString& OutError);
-	bool LoadFromFile(const FString& Path, FString& OutError);
+	bool SaveToFile(const FString& Path, FString& OutError, FText* OutToPlayer = nullptr);
+	bool LoadFromFile(const FString& Path, FString& OutError, FText* OutToPlayer = nullptr);
 
 	/**
 	 * While a saved game is looked over or loaded: its section of this name, else null. For a section that
@@ -76,7 +81,7 @@ public:
 
 private:
 	/** Reads the text and checks every section. Leaves the root in InHand if all is well. */
-	bool ReadAndCheck(const FString& Text, FString& OutError);
+	bool ReadAndCheck(const FString& Text, FString& OutError, FText* OutToPlayer);
 
 	TArray<FAASaveSection> Sections;
 	TSharedPtr<FJsonObject> InHand;
