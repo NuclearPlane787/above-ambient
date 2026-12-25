@@ -804,7 +804,7 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
 	FAAHudPainter Painter(1920.0, 1080.0);
 	DrawRoom(Painter, View, 0.0);
-	TestTrue(TEXT("the air"), Shows(Painter, TEXT("128 m³ of air")));
+	TestTrue(TEXT("the air"), Shows(Painter, TEXT("average of 128 m³ of air")));
 	TestTrue(TEXT("the numbers"), Shows(Painter, TEXT("+12 kW")) && Shows(Painter, TEXT("-6.1 kW")) && Shows(Painter, TEXT("-1.2 kW")) && Shows(Painter, TEXT("-3.0 kW")));
 	TestTrue(TEXT("the openings"), Shows(Painter, TEXT("1 of 2 open")) && !Shows(Painter, TEXT("draught")));
 	FAARoomView Vent;
@@ -1827,7 +1827,7 @@ bool FAAHudApartTest::RunTest(const FString& Parameters)
 				AAShowView::MakeRoom(TEXT("RoomVent"), FIntVector::ZeroValue, Vent);
 				const bool bStatus = Painter.GetMarks().ContainsByPredicate([&Clock](const FAAHudPainter::FMark& Mark) { return Mark.Text == Clock && Mark.TextSize > 30.0; });
 				Add(TEXT("the status and the survey's messages"), bStatus, [&](FAAHudPainter& Alone) { AAGameWindows::DrawStatusPanel(*Stage.Player, Alone); });
-				Add(TEXT("the room"), Shows(Painter, TEXT("of air")), [&](FAAHudPainter& Alone) { AAPanels::DrawRoom(Alone, Vent, 0.0); });
+				Add(TEXT("the room"), Shows(Painter, TEXT("average of")), [&](FAAHudPainter& Alone) { AAPanels::DrawRoom(Alone, Vent, 0.0); });
 				Add(TEXT("the visor's scale"), Shows(Painter, TEXT("-30")), [&](FAAHudPainter& Alone) { Alone.Box(Alone.Width() - 186.0, 372.0, 166.0, 336.0, FLinearColor::Black); });
 				Top.bWindow = Windows.IsOpen();
 				Top.bCorners = bStatus;
@@ -1954,7 +1954,7 @@ bool FAAHudOutsideTest::RunTest(const FString& Parameters)
 		Stage.Place(EAAPieceType::Roof, FIntVector(X, 0, AABuild::WallHeight));
 	}
 	Stage.World.Tick(1200);
-	Look(TEXT("in the hut"), TEXT("of air"), true);
+	Look(TEXT("in the hut"), TEXT("average of"), true);
 	return true;
 }
 

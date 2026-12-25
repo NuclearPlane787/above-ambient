@@ -164,7 +164,11 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 		Painter.TextIn(Right, Y + 12.0, Beside, NSLOCTEXT("AboveAmbient", "Room_Room", "Room"), 20.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
 		FNumberFormattingOptions Whole;
 		Whole.MaximumFractionalDigits = 0;
-		Painter.TextIn(Right, Y + 39.0, Beside, FText::Format(NSLOCTEXT("AboveAmbient", "Room_Volume", "{0} m³ of air"), FText::AsNumber(View.AirCubicMetres, &Whole)), 16.0, FAAHudPainter::Dim(), EAAAlign::Right);
+		const FText Air = FText::AsNumber(View.AirCubicMetres, &Whole);
+		// What the big number is: beside a fire it is hotter, and a machine there feels that.
+		const FText Average = FText::Format(NSLOCTEXT("AboveAmbient", "Room_Average", "average of {0} m³ of air"), Air);
+		Painter.TextIn(Right, Y + 39.0, Beside, Painter.Measure(Average, 16.0).X <= Beside ? Average : FText::Format(NSLOCTEXT("AboveAmbient", "Room_AverageShort", "average of {0} m³"), Air),
+			16.0, FAAHudPainter::Dim(), EAAAlign::Right);
 	}
 	else if (View.Kind == FAARoomView::EKind::UnderRoof)
 	{

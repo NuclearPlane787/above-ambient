@@ -182,11 +182,11 @@ bool FAAFoundBoardOverRoom::RunTest(const FString& /*Parameters*/)
 	{
 		const FString What = FString::Printf(TEXT("%d x %d"), Screen.X, Screen.Y);
 		Game.Player->GetWindows().Close();
-		TestTrue(What + TEXT(": the room is shown"), Says(DrawHud(Game, Screen), TEXT("of air")));
+		TestTrue(What + TEXT(": the room is shown"), Says(DrawHud(Game, Screen), TEXT("average of")));
 		Game.Player->GetWindows().Open(AAGameWindows::MakeBoardWindow(*Game.Player));
 		const FAAHudPainter Painter = DrawHud(Game, Screen);
 		TestTrue(What + TEXT(": the board"), Says(Painter, TEXT("Order")));
-		TestFalse(What + TEXT(": the room's panel is under it"), Says(Painter, TEXT("of air")));
+		TestFalse(What + TEXT(": the room's panel is under it"), Says(Painter, TEXT("average of")));
 		TestFalse(What + TEXT(": the visor's scale is under it"), Painter.GetMarks().ContainsByPredicate([](const FAAHudPainter::FMark& Mark) { return Mark.Text == TEXT("-30"); }));
 		TestEqual(What, AARandom::CheckScreen(Painter), FString());
 	}
