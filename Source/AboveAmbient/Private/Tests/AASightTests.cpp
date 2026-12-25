@@ -530,13 +530,13 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 		}
 	}
 	// From three metres before it, through the open door: the store is what he sees, not the hole it is seen through.
+	// Whether he sees it goes by its model, or by its box where the models are not built.
 	FVector Before = (HoleMin + HoleMax) * 0.5 + Out * 3.0;
 	Before.Z = 1.6;
 	const FVector Through = (HoleMin + HoleMax) * 0.5;
-	FAASight Sight;
 	const FVector From = AABuild::GridToWorld(Before);
 	const FVector Ray = Along(From, AABuild::GridToWorld(FVector(Through.X, Through.Y, 1.3)));
-	const bool bStoreSeen = Build->See(From, Ray, Reach, Sight) && Sight.MachineId == StoreId;
+	const bool bStoreSeen = Build->PickPiece(From, Ray, Reach) == StoreId;
 	TestEqual(TEXT("Through the open door"), Build->PickForUse(From, Ray, Reach), bStoreSeen ? StoreId : Door.Id);
 	return true;
 }

@@ -71,6 +71,22 @@ bool FAAJustPlacedTest::RunTest(const FString& Parameters)
 		return Rig.Build->PickPiece(Eye, Direction, UAAGameSettings::Get().ReachDistance) == Id;
 	};
 
+	// Whether the crosshair's ray stays off everything the piece is made of.
+	auto PassesBy = [&Rig](const FAAPiece& Piece)
+	{
+		FVector Eye;
+		FVector Direction;
+		Rig.Player->GetAim(Eye, Direction);
+		const FVector From = AABuild::WorldToGrid(Eye);
+		const FVector To = AABuild::WorldToGrid(Eye + Direction * UAAGameSettings::Get().ReachDistance);
+		TArray<FAAPiecePart> Parts;
+		AABuild::GetParts(Piece, Parts);
+		return !Parts.ContainsByPredicate([&](const FAAPiecePart& Part)
+		{
+			return FMath::LineBoxIntersection(FBox(Part.Min, Part.Max).ExpandBy(0.05), From, To, To - From);
+		});
+	};
+
 	// Everywhere in and around a half finished hut, with everything there is to build.
 	for (int32 X = 0; X < 8; X += 4)
 	{
@@ -138,9 +154,10 @@ bool FAAJustPlacedTest::RunTest(const FString& Parameters)
 			TestFalse(What + TEXT(": with the crosshair still on it, it says no: ") + Tool->GetBlockedReason(), SaysNo(Rig));
 		}
 
-		// Once he has looked elsewhere, it is news again.
+		// Once he has looked elsewhere, it is news again. Elsewhere is well away from it: where its edge touches another
+		// piece the crosshair is on both.
 		Look(FRotator(Random.FRandRange(-75.0, 75.0), View.Yaw + Random.FRandRange(90.0, 270.0), 0.0));
-		const bool bElsewhere = !OnIt(Id) && !(Tool->HasCandidate() && Tool->GetCandidate().Origin == Piece.Origin);
+		const bool bElsewhere = PassesBy(Piece) && !OnIt(Id) && !(Tool->HasCandidate() && Tool->GetCandidate().Origin == Piece.Origin);
 		Look(View);
 		if (bElsewhere && !Tool->IsAway() && !Tool->IsCandidateValid())
 		{

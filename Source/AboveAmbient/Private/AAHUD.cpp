@@ -40,7 +40,13 @@ namespace AAHudParts
 		FBox2D Area = FBox2D(ForceInit);
 	};
 
-	/** Bottom right, where nothing else is: how to build the models, if whoever runs the game from its source has not done it. */
+	/** Above this stands nothing that belongs to the thing in the hand. */
+	constexpr double HandTop = 864.0;
+
+	/**
+	 * How to build the models, if whoever runs the game from its source has not done it: bottom right, where nothing
+	 * else is, and on a narrow screen, where the line of the tools reaches that far, above that line.
+	 */
 	void DrawMissingModels(FAAHudPainter& Painter)
 	{
 		const FText Missing = FAAMachineModels::Get().GetMissingText();
@@ -51,7 +57,7 @@ namespace AAHudParts
 		constexpr double Wide = 380.0;
 		constexpr double Tall = 82.0;
 		const double X = Painter.Width() - 20.0 - Wide;
-		const double Y = Painter.Height() - 20.0 - Tall;
+		const double Y = (AAPanels::HasPlaceBesideWindow(Painter.Width()) ? Painter.Height() - 20.0 : HandTop - 8.0) - Tall;
 		Painter.Box(X, Y, Wide, Tall, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
 		Painter.Paragraph(X + 12.0, Y + 8.0, Wide - 24.0, Missing, 15.0, FAAHudPainter::Ink());
 	}
@@ -93,7 +99,6 @@ FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 	// Between the messages at the top and where the line of the hand is as soon as the list is closed.
 	constexpr double RowHeight = 29.0;
 	constexpr double HeadingHeight = 37.0;
-	constexpr double HandTop = 864.0;
 	double H = 84.0;
 	for (const FKeyLine& Line : Lines)
 	{
@@ -104,7 +109,7 @@ FBox2D AAPanels::DrawKeyList(FAAHudPainter& Painter)
 	const double X = (Painter.Width() - W) * 0.5;
 	const double Left = X + 28.0;
 	const double Right = X + W - 28.0;
-	double Y = FMath::Min((Painter.Height() - H) * 0.5, HandTop - H);
+	double Y = FMath::Min((Painter.Height() - H) * 0.5, AAHudParts::HandTop - H);
 	const FBox2D Area(FVector2D(X, Y), FVector2D(X + W, Y + H));
 	Painter.Box(X, Y, W, H, FAAHudPainter::Panel());
 	Painter.Frame(X, Y, W, H, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.22));
