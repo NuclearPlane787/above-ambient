@@ -1,5 +1,6 @@
 #include "AAMachineModels.h"
 
+#include "AAGameViews.h"
 #include "AboveAmbient.h"
 #include "Dom/JsonObject.h"
 #include "Misc/FileHelper.h"
@@ -162,6 +163,12 @@ double AAFrost::Flame(double Share)
 double AAFrost::StepFire(double Fire, double Target, double SimSeconds)
 {
 	return Fire + FMath::Clamp(Target - Fire, -SimSeconds / SecondsToDieDown, SimSeconds / SecondsToLight);
+}
+
+void AAFrost::StepLook(FAASlowLook& Slow, const FAAMachineLook& Look, double SimSeconds)
+{
+	Slow.Frost = Step(Slow.Frost, Look.BodyCelsius, SimSeconds);
+	Slow.Fire = StepFire(Slow.Fire, Flame(Look.Fire), SimSeconds);
 }
 
 double AAFrost::FireGlow(double Fire)

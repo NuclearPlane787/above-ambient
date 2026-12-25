@@ -117,6 +117,16 @@ struct FAAOpenRoomView
 	double Metres = 0.0;           // from the place that was asked about to its nearest side
 };
 
+/**
+ * What of a machine's looks takes its time in the sim (AAFrost::StepLook). It goes by what was there before, so a
+ * saved game holds it. Running up and filling take a few seconds of the frame's time, only for the eye: no save needs them.
+ */
+struct FAASlowLook
+{
+	double Frost = 0.0;          // how much of it lies on the machine, 0 to 1
+	double Fire = 0.0;           // how high its fire stands, 0 to 1: a while after it is lit, and when it goes out
+};
+
 /** The air around a place. */
 struct FAARoomView
 {

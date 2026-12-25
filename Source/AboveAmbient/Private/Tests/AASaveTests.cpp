@@ -6,6 +6,7 @@
 #include "AABuildToolComponent.h"
 #include "AAGameWindows.h"
 #include "AAHeatBridgeSubsystem.h"
+#include "AAMachineRenderer.h"
 #include "AAPieceYard.h"
 #include "AAPlayerController.h"
 #include "AASaveSubsystem.h"
@@ -23,6 +24,8 @@
 #include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+
+#include <limits>
 
 // Saving, version 2 (spec 004, B7): F6 and F7 bring back the whole game, or change nothing.
 
@@ -103,6 +106,23 @@ namespace AASaveTest
 		FString Out;
 		FJsonSerializer::Serialize(Root.ToSharedRef(), TJsonWriterFactory<>::Create(&Out));
 		return Out;
+	}
+	/** A number in the entry of a piece in a save, or -1 if there is none. */
+	double NumberOfPiece(const FString& Saved, int32 Id, const TCHAR* Field)
+	{
+		double Number = -1.0;
+		Damage(Saved, TEXT("pieces"), [&](FJsonObject& Part)
+		{
+			for (const TSharedPtr<FJsonValue>& Each : Part.GetArrayField(TEXT("list")))
+			{
+				const TSharedPtr<FJsonObject> Entry = Each->AsObject();
+				if (static_cast<int32>(Entry->GetNumberField(TEXT("id"))) == Id && !Entry->TryGetNumberField(Field, Number))
+				{
+					Number = -1.0;
+				}
+			}
+		});
+		return Number;
 	}
 }
 
@@ -302,6 +322,135 @@ bool FAASaveGoesOnTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveFrostTest, "AboveAmbient.Save.FrostAndGlowGoOnWhereTheyWere", AATests::Flags)
+/**
+ * Frost and the glow of a fire come and go in sim time (spec 004, B2), so a save holds how far they have come (B7): a
+ * stove that was lit a moment ago is still white after F7 and only begins to glow, and a press put up a moment ago is
+ * still clear. Once with the machines drawn, and once without a picture, where only the save tells.
+ */
+bool FAASaveFrostTest::RunTest(const FString& Parameters)
+{
+	using namespace AASaveTest;
+	for (const bool bDrawn : { true, false })
+	{
+		if (bDrawn && !AAAMachineRenderer::IsAvailable())
+		{
+			AddInfo(TEXT("Content/Machines is not built: no machine is drawn"));
+			continue;
+		}
+		FGame Game(bDrawn);
+		FGame Copy(bDrawn);
+		if (!TestTrue(TEXT("Subsystems"), Game.IsReady() && Copy.IsReady()))
+		{
+			return false;
+		}
+		const FString How = bDrawn ? TEXT("drawn: ") : TEXT("without a picture: ");
+		// The frost and the heat number that one sees, or else what is saved for them.
+		auto See = [bDrawn](const FGame& In, int32 Id)
+		{
+			FAAMachineNumbers Numbers;
+			Numbers.Frost = Numbers.Heat = -1.0;
+			if (bDrawn && In.Build->GetMachineRenderer())
+			{
+				In.Build->GetMachineRenderer()->GetNumbers(Id, Numbers);
+			}
+			else if (!bDrawn)
+			{
+				const FString Text = In.Saves->SaveToString();
+				Numbers.Frost = NumberOfPiece(Text, Id, TEXT("frost"));
+				Numbers.Heat = NumberOfPiece(Text, Id, TEXT("fire"));
+			}
+			return Numbers;
+		};
+		auto SameIn = [&](const TCHAR* When, const FGame& A, const FGame& B, std::initializer_list<int32> Ids)
+		{
+			for (const int32 Id : Ids)
+			{
+				const FAAMachineNumbers Mine = See(A, Id);
+				const FAAMachineNumbers Theirs = See(B, Id);
+				TestTrue(FString::Printf(TEXT("%s%s: piece %d has frost %.17g and %.17g, glow %.17g and %.17g"), *How, When, Id, Mine.Frost, Theirs.Frost, Mine.Heat, Theirs.Heat),
+					Mine.Frost >= 0.0 && Mine.Frost == Theirs.Frost && Mine.Heat == Theirs.Heat);
+			}
+		};
+
+		// The coldest hour. A stove has stood in it for two minutes, without a fire.
+		Game.Clock->SetHours(4.0);
+		Game.Heat->AdvanceSim(1.0, true);
+		const int32 Store = Game.Build->PlacePiece(Piece(EAAPieceType::Store, FIntVector(10, 10, 0)));
+		const int32 Stove = Game.Build->PlacePiece(Piece(EAAPieceType::Stove, FIntVector(14, 10, 0)));
+		Game.Heat->PutGoods(Store, { { TEXT("timber"), 300.0 } });
+		Game.Heat->SetMachineOn(Stove, false);
+		Game.Heat->AdvanceSim(120.0, true);
+		TestEqual(How + TEXT("the stove is white"), See(Game, Stove).Frost, 1.0);
+		TestEqual(How + TEXT("and dark"), See(Game, Stove).Heat, 0.0);
+
+		// It is lit, a press is put up beside it, and six seconds later the game is saved.
+		Game.Heat->SetMachineOn(Stove, true);
+		const int32 Press = Game.Build->PlacePiece(Piece(EAAPieceType::Press, FIntVector(18, 10, 0)));
+		Game.Heat->AdvanceSim(6.0, true);
+		FAAMachineLook Look;
+		TestTrue(How + TEXT("the stove burns, and its body is warm already"), Game.Heat->GetMachineLook(Stove, Look) && Look.Fire > 0.9 && Look.BodyCelsius > 5.0);
+		const FAAMachineNumbers StoveThen = See(Game, Stove);
+		const FAAMachineNumbers PressThen = See(Game, Press);
+		TestTrue(FString::Printf(TEXT("%sit is still white (%.3f) and begins to glow (%.3f)"), *How, StoveThen.Frost, StoveThen.Heat), StoveThen.Frost > 0.6 && StoveThen.Frost < 0.95 && StoveThen.Heat > 0.2 && StoveThen.Heat < 0.75);
+		TestTrue(FString::Printf(TEXT("%sthe press is still clear (%.3f)"), *How, PressThen.Frost), PressThen.Frost > 0.03 && PressThen.Frost < 0.1);
+		const FString Saved = Game.Saves->SaveToString();
+
+		// Loaded into another game, both go on alike, also for what is built before the next step.
+		FString Error;
+		if (!TestTrue(How + TEXT("loads"), Copy.Saves->LoadFromString(Saved, Error)))
+		{
+			AddError(Error);
+			return false;
+		}
+		TestTrue(How + TEXT("saved again it is the same"), Copy.Saves->SaveToString() == Saved);
+		int32 Crusher = 0;
+		for (FGame* Each : { &Game, &Copy })
+		{
+			Crusher = Each->Build->PlacePiece(Piece(EAAPieceType::Crusher, FIntVector(24, 10, 0)));
+			Each->Heat->AdvanceSim(0.1, true);
+		}
+		SameIn(TEXT("a step later"), Game, Copy, { Store, Stove, Press, Crusher });
+		TestTrue(How + TEXT("the stove is as white as it was"), FMath::Abs(See(Copy, Stove).Frost - StoveThen.Frost) < 0.005);
+		TestTrue(How + TEXT("and glows no more than it did"), FMath::Abs(See(Copy, Stove).Heat - StoveThen.Heat) < 0.015);
+		TestTrue(How + TEXT("the press is as clear as it was"), FMath::Abs(See(Copy, Press).Frost - PressThen.Frost) < 0.005);
+		for (FGame* Each : { &Game, &Copy })
+		{
+			Each->Heat->AdvanceSim(10.0, true);
+		}
+		SameIn(TEXT("ten seconds later"), Game, Copy, { Store, Stove, Press, Crusher });
+		TestTrue(How + TEXT("and all else"), Game.Saves->SaveToString() == Copy.Saves->SaveToString());
+
+		// F7 in the game itself, when all that is over.
+		Game.Heat->AdvanceSim(120.0, true);
+		TestTrue(How + TEXT("the stove is clear now, and the press white"), See(Game, Stove).Frost == 0.0 && See(Game, Press).Frost == 1.0);
+		TestTrue(How + TEXT("the older game loads"), Game.Saves->LoadFromString(Saved, Error));
+		Game.Heat->AdvanceSim(0.1, true);
+		TestTrue(How + TEXT("the stove is white again"), FMath::Abs(See(Game, Stove).Frost - StoveThen.Frost) < 0.005 && FMath::Abs(See(Game, Stove).Heat - StoveThen.Heat) < 0.015);
+		TestTrue(How + TEXT("and the press clear"), FMath::Abs(See(Game, Press).Frost - PressThen.Frost) < 0.005);
+
+		// A save from before these numbers: every machine looks at once as its temperature and its fire call for.
+		const FString Old = Damage(Saved, TEXT("pieces"), [](FJsonObject& Part)
+		{
+			for (const TSharedPtr<FJsonValue>& Each : Part.GetArrayField(TEXT("list")))
+			{
+				Each->AsObject()->RemoveField(TEXT("frost"));
+				Each->AsObject()->RemoveField(TEXT("fire"));
+			}
+		});
+		TestTrue(How + TEXT("an older save loads"), Copy.Saves->LoadFromString(Old, Error));
+		TestTrue(How + TEXT("and is saved as it came"), Copy.Saves->SaveToString() == Old);
+		Copy.Heat->AdvanceSim(0.1, true);
+		for (const int32 Id : { Store, Stove, Press })
+		{
+			TestTrue(TEXT("a look"), Copy.Heat->GetMachineLook(Id, Look));
+			TestEqual(FString::Printf(TEXT("%spiece %d has its frost at once"), *How, Id), See(Copy, Id).Frost, AAFrost::Target(Look.BodyCelsius), 1.0e-12);
+		}
+		TestTrue(How + TEXT("and the stove its glow"), See(Copy, Stove).Heat > 0.75);
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAASaveRefusesDamageTest, "AboveAmbient.Save.DamagedSavesAreRefused", AATests::Flags)
 bool FAASaveRefusesDamageTest::RunTest(const FString& Parameters)
 {
@@ -371,6 +520,14 @@ bool FAASaveRefusesDamageTest::RunTest(const FString& Parameters)
 	InPiece(TEXT("a coordinate far too large"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 1.0e30); }, TEXT("no usable position"));
 	InPiece(TEXT("turn 4"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("turn"), 4); }, TEXT("no usable turn"));
 	InPiece(TEXT("turn -1"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("turn"), -1); }, TEXT("no usable turn"));
+	InPiece(TEXT("frost as text"), StoveAt, [&](FJsonObject& P) { P.SetStringField(TEXT("frost"), TEXT("0.5")); }, *(StoveName + TEXT("has no usable frost")));
+	InPiece(TEXT("less than no frost"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("frost"), -0.01); }, TEXT("no usable frost"));
+	InPiece(TEXT("more than all of it"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("frost"), 1.01); }, TEXT("no usable frost"));
+	InPiece(TEXT("frost that is null"), StoveAt, [&](FJsonObject& P) { P.SetField(TEXT("frost"), MakeShared<FJsonValueNull>()); }, TEXT("no usable frost"));
+	InPiece(TEXT("a fire that burns backwards"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("fire"), -1.0); }, TEXT("no usable frost"));
+	InPiece(TEXT("a fire as high as the sky"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("fire"), 1.0e30); }, TEXT("no usable frost"));
+	InPiece(TEXT("frost, and nothing about the fire"), StoveAt, [&](FJsonObject& P) { P.RemoveField(TEXT("fire")); }, TEXT("no usable frost"));
+	InPiece(TEXT("frost that is not a number"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("frost"), std::numeric_limits<double>::quiet_NaN()); }, TEXT("no usable frost"));
 	InPiece(TEXT("a door that is neither open nor shut"), DoorAt, [&](FJsonObject& P) { P.RemoveField(TEXT("open")); }, TEXT("whether it is open"));
 	InPiece(TEXT("a stove outside the area"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("x"), 500); }, TEXT("does not fit"));
 	InPiece(TEXT("a stove in the air"), StoveAt, [&](FJsonObject& P) { P.SetNumberField(TEXT("z"), 7); }, TEXT("does not fit"));

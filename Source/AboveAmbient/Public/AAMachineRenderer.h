@@ -101,12 +101,11 @@ public:
 	int32 GetMachineCount() const { return Machines.Num(); }
 
 	/**
-	 * What the sim says about a machine now, and how much sim time has passed since the last call for it.
-	 * Call it whenever the sim has stepped. Below -2 C of its body it frosts over; from 450 C on its hearth
-	 * glows, and so does any fire that burns in it, over a cold hearth too. Frost and glow come and
-	 * go in sim time; running up and down, and the contents of a store, follow over the next frames.
+	 * What the sim says about a machine now, and how far its frost and its fire have come. Call it whenever the
+	 * sim has stepped. From 450 C on its hearth glows, and so does any fire that burns in it, over a cold hearth
+	 * too. Running up and down, and the contents of a store, follow over the next frames, or bAtOnce.
 	 */
-	bool StepMachine(int32 PieceId, const FAAMachineLook& Look, double SimSeconds);
+	bool ShowLook(int32 PieceId, const FAAMachineLook& Look, const FAASlowLook& Slow, bool bAtOnce);
 
 	/** Sets the four numbers at once, for pictures and tests. The machine goes on running at that speed. */
 	bool SetNumbers(int32 PieceId, const FAAMachineNumbers& Numbers);
@@ -145,6 +144,9 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 
 	// ---- For tests and measurements ------------------------------------------------------------------
+
+	/** ShowLook without a game that keeps frost and fire: they go on from what is drawn, by so much sim time. SettledSeconds: all of it at once. */
+	bool StepMachine(int32 PieceId, const FAAMachineLook& Look, double SimSeconds);
 
 	/** Other models than those of Content/Machines. Before the first machine; they must outlive the actor. */
 	void SetModels(const FAAMachineModels* InModels) { Models = InModels; }
@@ -236,7 +238,7 @@ private:
 		double RunTarget = 0.0;
 		double Level = 0.0;
 		double LevelTarget = 0.0;
-		double Fire = 0.0;                        // of a stove, on its way to what the sim says
+		double Fire = 0.0;                        // how high it stands, for StepMachine
 		TOptional<FRay> FireShines;               // where its light stands and shines to; not set: to be found out again
 		bool bIce = false;
 		bool bAwake = false;

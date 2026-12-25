@@ -18,6 +18,12 @@ namespace
 	/** Grid coordinates beyond this are taken as damage. The build area is far smaller. */
 	constexpr int32 MaxSavedCoordinate = 1000000;
 	constexpr int32 MaxSavedId = 1000000000;
+
+	/** Whether the sim says something about a piece that one sees on it (UAAHeatBridgeSubsystem::GetMachineLook). */
+	bool HasLook(EAAPieceType Type)
+	{
+		return AABuild::IsMachine(Type) || Type == EAAPieceType::Store;
+	}
 }
 
 bool UAABuildSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
@@ -52,14 +58,29 @@ void UAABuildSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	}
 }
 
+void UAABuildSubsystem::PostInitialize()
+{
+	Super::PostInitialize();
+	// Not in Initialize: the heat bridge wants this subsystem to be there first.
+	if (UAAHeatBridgeSubsystem* Heat = GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>())
+	{
+		Heat->OnSimStepped.AddUObject(this, &UAABuildSubsystem::StepMachineLooks);
+	}
+}
+
 void UAABuildSubsystem::Deinitialize()
 {
 	if (UAASaveSubsystem* Saves = GetWorld() ? GetWorld()->GetSubsystem<UAASaveSubsystem>() : nullptr)
 	{
 		Saves->RemoveSection(PiecesSectionName);
 	}
+	if (UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr)
+	{
+		Heat->OnSimStepped.RemoveAll(this);
+	}
 	OnPieceChanged.Clear();
 	Pieces.Reset();
+	SlowLooks.Reset();
 	Renderer = nullptr;
 	MachineRenderer = nullptr;
 	Super::Deinitialize();
@@ -215,6 +236,7 @@ int32 UAABuildSubsystem::PlacePiece(const FAAPiece& Piece, FString* OutReason)
 		RemovePiece(Old->Id);
 	}
 	Pieces.Add(Placed);
+	BeginLook(Placed);
 	++Revision;
 	OnPieceChanged.Broadcast(Placed, EAAPieceChange::Added);
 	RefreshVisuals();
@@ -231,6 +253,7 @@ bool UAABuildSubsystem::RemovePiece(int32 Id)
 	}
 	const FAAPiece Removed = Pieces[Index];
 	Pieces.RemoveAt(Index);
+	SlowLooks.Remove(Id);
 	++Revision;
 	OnPieceChanged.Broadcast(Removed, EAAPieceChange::Removed);
 	RefreshVisuals();
@@ -239,6 +262,7 @@ bool UAABuildSubsystem::RemovePiece(int32 Id)
 
 void UAABuildSubsystem::RemoveAllPieces()
 {
+	SlowLooks.Reset();
 	while (Pieces.Num() > 0)
 	{
 		const FAAPiece Removed = Pieces.Pop();
@@ -657,10 +681,6 @@ void UAABuildSubsystem::RefreshVisuals()
 		FActorSpawnParameters Params;
 		Params.ObjectFlags |= RF_Transient;
 		MachineRenderer = World->SpawnActor<AAAMachineRenderer>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
-		if (UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>())
-		{
-			Heat->OnSimStepped.AddUObject(this, &UAABuildSubsystem::StepMachineLooks);
-		}
 	}
 
 	// What has a model is drawn by the machine renderer, the rest as boxes.
@@ -690,23 +710,40 @@ void UAABuildSubsystem::RefreshVisuals()
 	}
 }
 
+void UAABuildSubsystem::BeginLook(const FAAPiece& Piece)
+{
+	// The count of steps goes on over saves: a loaded game answers as the one that was saved.
+	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
+	if (HasLook(Piece.Type) && Heat && Heat->GetStepCount() > 0)
+	{
+		SlowLooks.Add(Piece.Id);  // no frost yet, and its fire is out
+	}
+}
+
 void UAABuildSubsystem::StepMachineLooks(double SimSeconds)
 {
 	const UAAHeatBridgeSubsystem* Heat = GetWorld() ? GetWorld()->GetSubsystem<UAAHeatBridgeSubsystem>() : nullptr;
-	if (Heat == nullptr || MachineRenderer == nullptr)
+	if (Heat == nullptr)
 	{
 		return;
 	}
-	const double Seconds = bSettleMachineLooks ? AAAMachineRenderer::SettledSeconds : SimSeconds;
-	bSettleMachineLooks = false;
 	for (const FAAPiece& Piece : Pieces)
 	{
 		FAAMachineLook Look;
-		if (MachineRenderer->HasMachine(Piece.Id) && Heat->GetMachineLook(Piece.Id, Look))
+		if (!HasLook(Piece.Type) || !Heat->GetMachineLook(Piece.Id, Look))
 		{
-			MachineRenderer->StepMachine(Piece.Id, Look, Seconds);
+			continue;
+		}
+		FAASlowLook* Slow = SlowLooks.Find(Piece.Id);
+		const double Seconds = Slow ? SimSeconds : AAAMachineRenderer::SettledSeconds;
+		Slow = Slow ? Slow : &SlowLooks.Add(Piece.Id);
+		AAFrost::StepLook(*Slow, Look, Seconds);
+		if (MachineRenderer)
+		{
+			MachineRenderer->ShowLook(Piece.Id, Look, *Slow, bShowLooksAtOnce);
 		}
 	}
+	bShowLooksAtOnce = false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -733,6 +770,11 @@ TSharedRef<FJsonObject> UAABuildSubsystem::Save() const
 		if (AABuild::HasOpening(Piece.Type))
 		{
 			Entry->SetBoolField(TEXT("open"), Piece.bDoorOpen);
+		}
+		if (const FAASlowLook* Slow = SlowLooks.Find(Piece.Id))
+		{
+			Entry->SetNumberField(TEXT("frost"), Slow->Frost);
+			Entry->SetNumberField(TEXT("fire"), Slow->Fire);
 		}
 		List.Add(MakeShared<FJsonValueObject>(Entry));
 	}
@@ -802,6 +844,17 @@ bool UAABuildSubsystem::ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, F
 			OutError = FString::Printf(TEXT("piece %d does not say whether it is open"), Index + 1);
 			return false;
 		}
+		// Neither of the two: a save from before they were in it, or one from before the first step of the sim.
+		if (HasLook(Piece.Type) && (From.HasField(TEXT("frost")) || From.HasField(TEXT("fire"))))
+		{
+			FAASlowLook Slow;
+			if (!AASaved::ReadNumber(From, TEXT("frost"), 0.0, 1.0, Slow.Frost) || !AASaved::ReadNumber(From, TEXT("fire"), 0.0, 1.0, Slow.Fire))
+			{
+				OutError = FString::Printf(TEXT("piece %d has no usable frost and fire"), Index + 1);
+				return false;
+			}
+			Out.SlowLooks.Add(Piece.Id, Slow);
+		}
 		const FText Refusal = GetRefusalAmong(Piece, Out.Pieces, /*bGivesWay*/ false);
 		if (!Refusal.IsEmpty())
 		{
@@ -837,7 +890,8 @@ void UAABuildSubsystem::Load(const FSavedPieces& Saved)
 	NextId = Saved.NextId;
 	StationStoreId = Saved.StationStoreId;
 	StationBoardId = Saved.StationBoardId;
-	bSettleMachineLooks = true;
+	SlowLooks = Saved.SlowLooks;
+	bShowLooksAtOnce = true;
 	bLoading = false;
 	EndVisualsBatch();
 }

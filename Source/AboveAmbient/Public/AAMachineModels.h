@@ -4,6 +4,9 @@
 #include "AAMachineMotion.h"
 #include "UObject/SoftObjectPath.h"
 
+struct FAAMachineLook;
+struct FAASlowLook;
+
 /**
  * The machine models of Content/Machines, which Art/machines builds and git does not keep: each is a folder
  * of meshes and a description, Content/Machines/Json/<name>.json, a plain file.
@@ -178,6 +181,8 @@ namespace AAFrost
 	ABOVEAMBIENT_API double Flame(double Share);
 	/** Its height after SimSeconds on its way to Target. */
 	ABOVEAMBIENT_API double StepFire(double Fire, double Target, double SimSeconds);
+	/** Frost and fire of a machine after SimSeconds in which the sim says this about it. A very long time brings both to their end at once. */
+	ABOVEAMBIENT_API void StepLook(FAASlowLook& Slow, const FAAMachineLook& Look, double SimSeconds);
 	/** The heat number of a fire of this height. */
 	ABOVEAMBIENT_API double FireGlow(double Fire);
 	/** How much of its full light a machine with this heat number throws around it, 0 to 1: none while no glow is seen in it. */

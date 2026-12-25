@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "AABuildTypes.h"
+#include "AAGameViews.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "AABuildSubsystem.generated.h"
 
@@ -43,6 +44,7 @@ class ABOVEAMBIENT_API UAABuildSubsystem : public UWorldSubsystem
 public:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void PostInitialize() override;
 	virtual void Deinitialize() override;
 
 	/**
@@ -140,6 +142,8 @@ public:
 		int32 NextId = 1;
 		int32 StationStoreId = 0;
 		int32 StationBoardId = 0;
+		/** By piece id. A save from before they were in it has none. */
+		TMap<int32, FAASlowLook> SlowLooks;
 	};
 	/** Reads the section. False, with the reason, if anything in it is malformed or two pieces are in each other's way. */
 	static bool ReadSaved(const FJsonObject& Saved, FSavedPieces& Out, FString& OutError);
@@ -197,6 +201,8 @@ private:
 	void RefreshVisuals();
 	/** After each step of the sim: what it says about each machine becomes its frost, glow, speed and filling. */
 	void StepMachineLooks(double SimSeconds);
+	/** Frost and fire of a machine or store that is put up now. */
+	void BeginLook(const FAAPiece& Piece);
 	bool IsPieceOfType(int32 Id, EAAPieceType Type) const;
 	/** Without bGivesWay a wall is in the way of every other one, as in a saved game. */
 	static FText GetRefusalAmong(const FAAPiece& Piece, const TArray<FAAPiece>& Others, bool bGivesWay);
@@ -217,6 +223,11 @@ private:
 	TObjectPtr<AAAPieceRenderer> Renderer;
 	UPROPERTY(Transient)
 	TObjectPtr<AAAMachineRenderer> MachineRenderer;
-	/** What stands there at the first step of the sim, or comes from a save, has stood there for long: no frost has to grow on it first. */
-	bool bSettleMachineLooks = true;
+	/**
+	 * Frost and fire of the machines and stores, by piece id, whether they are drawn or not: a save holds them. One that
+	 * has no entry has stood there for long, and with the next step has at once all that its temperature calls for.
+	 */
+	TMap<int32, FAASlowLook> SlowLooks;
+	/** What stands there at the first step of the sim, or comes from a save, runs at its speed and is filled from the first moment. */
+	bool bShowLooksAtOnce = true;
 };
