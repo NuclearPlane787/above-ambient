@@ -1847,6 +1847,38 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		Stage.World.Tick(2);
 	}
 
+	// While the leaf swings the doorway is the door's: the hint names what stands behind it when one sees that, and
+	// a second E shuts the door again.
+	{
+		const int32 Door = Stage.Build->PlacePiece(FAAPiece(EAAPieceType::DoorWall, FIntVector(3, -1, 0), 2));
+		const int32 Behind = Stage.Place(EAAPieceType::Store, FIntVector(3, 0, 0));
+		Stage.World.Tick(2);
+		Stage.LookAt(FVector(4.0, 0.5, 1.2));
+		TestEqual(TEXT("shut, before the store"), Hint(), FString(TEXT("Open")));
+		TArray<FString> Said;
+		TestTrue(TEXT("E opens it"), Stage.Player->Interact());
+		for (int32 Frame = 0; Frame < 60; ++Frame)
+		{
+			Said.Add(Hint());
+			Stage.World.Tick(1);
+		}
+		const int32 First = Said.IndexOfByKey(FString(TEXT("Store")));
+		TestTrue(FString::Printf(TEXT("'Shut' while the leaf swings (half a second, %d frames), then the store"), First), First >= 28 && First <= 32);
+		for (int32 Frame = 0; Frame < Said.Num(); ++Frame)
+		{
+			TestEqual(FString::Printf(TEXT("frame %d"), Frame), Said[Frame], FString(Frame < First ? TEXT("Shut") : TEXT("Store")));
+		}
+		Stage.Build->SetDoorOpen(Door, false);
+		Stage.World.Tick(60);
+		TestTrue(TEXT("E"), Stage.Player->Interact());
+		Stage.World.Tick(6);
+		TestTrue(TEXT("and E again"), Stage.Player->Interact());
+		TestTrue(TEXT("opens and shuts the door, and no window"), !Stage.Build->FindPiece(Door)->bDoorOpen && !Stage.Player->GetWindows().IsOpen());
+		Stage.Build->RemovePiece(Behind);
+		Stage.Build->RemovePiece(Door);
+		Stage.World.Tick(2);
+	}
+
 	// In a doorway E does nothing: the leaf would go through him. It says so, once he stands still.
 	{
 		const FString Why = TEXT("The door can't shut: you stand in it");

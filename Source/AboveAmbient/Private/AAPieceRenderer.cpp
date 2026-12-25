@@ -319,6 +319,12 @@ double AAAPieceRenderer::GetDrawnOpening(int32 PieceId) const
 	return Swing ? Swing->Now : -1.0;
 }
 
+bool AAAPieceRenderer::IsSwinging(int32 PieceId) const
+{
+	const FSwing* Swing = Swings.Find(PieceId);
+	return Swing && Swing->Now != Swing->Goal;
+}
+
 int32 AAAPieceRenderer::GetGlowLightCount() const
 {
 	int32 Count = 0;

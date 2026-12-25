@@ -17,7 +17,8 @@ class UStaticMesh;
  * Rebuild after each change; only what differs from what is drawn is touched.
  *
  * It ticks only while a door or a vent is on its way. What one walks into is where the leaf will be
- * from the moment it starts to move, so an opened door lets one through at once.
+ * from the moment it starts to move, so an opened door lets one through at once. The leaf of an open door lies
+ * flat against the wall outside and is in nobody's way: it has no collision there.
  */
 UCLASS(NotPlaceable)
 class ABOVEAMBIENT_API AAAPieceRenderer : public AActor
@@ -41,6 +42,8 @@ public:
 	int32 GetGlowLightCount() const;
 	/** How far a piece's door or vent stands open in the picture, 0 to 1. -1 if the piece has none. */
 	double GetDrawnOpening(int32 PieceId) const;
+	/** While a piece's door or vent is on its way to where it belongs. */
+	bool IsSwinging(int32 PieceId) const;
 
 	/** The engine's basic shape for a part mesh, and the transform that fits it to a part's box. */
 	static UStaticMesh* LoadPartMesh(EAAPartMesh Mesh);

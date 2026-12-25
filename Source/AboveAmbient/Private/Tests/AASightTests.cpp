@@ -387,6 +387,7 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 				const FAAPiece Piece(Type, FIntVector(0, 0, Type == EAAPieceType::RoofVent ? 4 : 0), Turn);
 				const int32 Id = Build->PlacePiece(Piece);
 				Build->SetDoorOpen(Id, bOpen);
+				World.Tick(40);  // while it swings, the opening is the leaf's
 				FVector HoleMin;
 				FVector HoleMax;
 				AABuild::GetOpeningHole(Piece, HoleMin, HoleMax);
@@ -474,6 +475,7 @@ bool FAASightDoorTest::RunTest(const FString& Parameters)
 	}
 	const FAAPiece Door = *Found;
 	Build->SetDoorOpen(Door.Id, true);
+	World.Tick(40);
 	FVector HoleMin;
 	FVector HoleMax;
 	AABuild::GetOpeningHole(Door, HoleMin, HoleMax);

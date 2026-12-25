@@ -433,10 +433,20 @@ UAABuildSubsystem::FMeeting UAABuildSubsystem::Meet(const FVector& RayStart, con
 			if (FindRayInBox(Start, Direction, Min, Max, Far, T))
 			{
 				// Who stands in a doorway looks through it at everything.
-				if (T < Met.HoleT && !StandsInHole(Start, Min, Max))
+				if (!StandsInHole(Start, Min, Max))
 				{
-					Met.HoleT = T;
-					Met.HoleId = Piece.Id;
+					if (T < Met.HoleT)
+					{
+						Met.HoleT = T;
+						Met.HoleId = Piece.Id;
+					}
+					// While the leaf swings it is the leaf that one sees there, not what stands behind it.
+					if (T < Met.SeenT && Renderer && Renderer->IsSwinging(Piece.Id))
+					{
+						Met.SeenT = T;
+						Met.SeenId = Piece.Id;
+						Met.bThing = true;
+					}
 				}
 			}
 			else if (FindRayInBox(Start, Direction, Min - Around, Max + Around, Met.FrameT, T) && T > 0.0 && T < Met.FrameT)
