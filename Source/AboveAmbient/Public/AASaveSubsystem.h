@@ -57,8 +57,9 @@ public:
 	void AddSection(const FAASaveSection& Section);
 	void RemoveSection(FName Name);
 
-	// What can go wrong is told twice: OutError is the exact reason, in English, for the log. OutToPlayer (optional) is the
-	// same for the screen, in a few plain words that can be translated. Neither is touched if all goes well, but that OutError is emptied.
+	// Why something could not be done is told twice: OutError is the exact reason, in English, for the log. OutToPlayer
+	// (optional) is the same for the screen, in a few plain words that can be translated. If all goes well, OutError is
+	// emptied and OutToPlayer stays as it was.
 
 	FString SaveToString() const;
 	/** False, changing nothing, if the text is no save of this version, a section is missing or a check fails. */
