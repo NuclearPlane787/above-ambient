@@ -164,6 +164,12 @@ public:
 	/** The room, or the open air, at a place (world centimetres). bWithWayOut: also give the way to the gap if it is under an open roof. */
 	bool GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut = false) const;
 	/**
+	 * Every room that stands open to the outdoors as its doors and vents are now, however warm it is, with its distance from
+	 * a place (world centimetres). Not one with nothing but a vent in its roof open: no air passes that. A door just
+	 * opened counts at once, though the air that comes in is only known after the next step.
+	 */
+	void GetOpenRooms(const FVector& WorldCm, TArray<FAAOpenRoomView>& Out) const;
+	/**
 	 * The air that a wall or roof keeps apart: of all places along it those where the two sides differ most. A
 	 * foundation keeps what stands on it apart from the outdoors: a room without a floor is none. False if nothing is
 	 * kept apart, because both sides are one room, or all is open. What is no room counts as outdoors here. Only Kind,

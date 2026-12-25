@@ -314,7 +314,7 @@ namespace AAShowViewParts
 
 	const TArray<FString>& Rooms()
 	{
-		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("UnderRoof") };
+		static const TArray<FString> All = { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("OutdoorsOpen"), TEXT("OutdoorsOpenFar"), TEXT("UnderRoof"), TEXT("UnderRoofOpen") };
 		return All;
 	}
 }
@@ -427,7 +427,22 @@ bool AAShowView::MakeRoom(const FString& Name, const FIntVector& Cell, FAARoomVi
 	{
 		return Set(FAARoomView::EKind::Outdoors, -37.2);
 	}
-	if (Name == TEXT("UnderRoof"))
+	if (Name == TEXT("OutdoorsOpen"))
+	{
+		// The workshop's door was left open.
+		Set(FAARoomView::EKind::Outdoors, -15.4);
+		Out.OpenRoom = { 0, 47.1, 0.9, 12.2 };
+		return true;
+	}
+	if (Name == TEXT("OutdoorsOpenFar"))
+	{
+		// Several, and the longest the line can get.
+		Set(FAARoomView::EKind::Outdoors, -20.0);
+		Out.OpenRoom = { 0, 143.5, 1.7, 188.0 };
+		Out.OtherOpenRooms = 11;
+		return true;
+	}
+	if (Name == TEXT("UnderRoof") || Name == TEXT("UnderRoofOpen"))
 	{
 		// Three cells ahead, two to the right, and out between the last two.
 		Set(FAARoomView::EKind::UnderRoof, -11.0);
@@ -436,6 +451,11 @@ bool AAShowView::MakeRoom(const FString& Name, const FIntVector& Cell, FAARoomVi
 			Out.WayOut.Add(Cell + Step);
 		}
 		Out.Gap = FVector(Cell) + FVector(3.5, 3.0, 0.5);
+		if (Name == TEXT("UnderRoofOpen"))
+		{
+			Out.OpenRoom = { 0, 21.0, 0.6, 6.0 };
+			Out.OtherOpenRooms = 1;
+		}
 		return true;
 	}
 	return false;

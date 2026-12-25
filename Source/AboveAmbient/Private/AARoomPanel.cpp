@@ -9,7 +9,7 @@
 #include "GameFramework/Pawn.h"
 
 // The room round the player, top right: how warm it is and what brings and takes the heat. Under a roof
-// that is not closed in, the gap is marked in the world.
+// that is not closed in, the gap is marked in the world. Outside of any room the card also says if a warm one stands open.
 
 namespace AARoomPanelParts
 {
@@ -147,7 +147,9 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	const TArray<FFlow> Flows = FlowsOf(View);
 	constexpr double SmallHeight = 24.0;
 	const int32 SmallPrint = bRoom && View.Openings > 0 ? (View.bNoDraught ? 2 : 1) : 0;
-	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + SmallHeight * SmallPrint + 8.0 : 0.0);
+	const bool bOpenRoom = !bRoom && View.OpenRoom.Room >= 0;
+	const double H = 72.0 + (bRoom ? 10.0 + RowHeight * Flows.Num() + SmallHeight * SmallPrint + 8.0 : 0.0)
+		+ (bOpenRoom ? 10.0 + SmallHeight * (View.OtherOpenRooms > 0 ? 2 : 1) + 8.0 : 0.0);
 	const double X = Painter.Width() - CornerMargin - W;
 	constexpr double Y = CornerMargin;
 	Painter.Box(X, Y, W, H, FAAHudPainter::Fade(FAAHudPainter::Panel(), 0.72));
@@ -175,6 +177,20 @@ FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, doubl
 	else
 	{
 		Painter.TextIn(Right, Y + 24.0, Beside, NSLOCTEXT("AboveAmbient", "Room_Outdoors", "Outdoors"), 20.0, FAAHudPainter::Ink(), EAAAlign::Right, true);
+	}
+	if (bOpenRoom)
+	{
+		// Out here nothing else tells of it. Without any colour: it may be meant to stand open.
+		const double Line = Y + 72.0;
+		Painter.Box(X + 18.0, Line, W - 36.0, 1.0, FAAHudPainter::Fade(FAAHudPainter::Ink(), 0.16));
+		Painter.TextIn(Left, Line + 9.0, W - 36.0, FText::Format(NSLOCTEXT("AboveAmbient", "Room_StandsOpen", "A room {0} m away stands open: {1}"),
+			FText::AsNumber(FMath::Max(1, FMath::RoundToInt32(View.OpenRoom.Metres))), Degrees(View.OpenRoom.Celsius)), 17.0, FAAHudPainter::Ink());
+		if (View.OtherOpenRooms > 0)
+		{
+			// Two texts, and not one with |plural(): that goes by the locale of the PC, which need not be the text's.
+			Painter.TextIn(Left, Line + 9.0 + SmallHeight, W - 36.0, View.OtherOpenRooms == 1 ? NSLOCTEXT("AboveAmbient", "Room_OneMoreOpen", "1 other stands open too")
+				: FText::Format(NSLOCTEXT("AboveAmbient", "Room_MoreOpen", "{0} others stand open too"), FText::AsNumber(View.OtherOpenRooms)), 16.0, FAAHudPainter::Dim());
+		}
 	}
 	if (!bRoom)
 	{
@@ -294,6 +310,31 @@ void AAPanels::DrawWayOut(FAAHudPainter& Painter, const FAARoomView& View, const
 	}
 }
 
+void AAPanels::FRoomWatch::PickOpenRoom(TConstArrayView<FAAOpenRoomView> Open, double OutdoorCelsius, FAARoomView& Out)
+{
+	TArray<int32> Warm;
+	double Most = 0.0;
+	for (const FAAOpenRoomView& Room : Open)
+	{
+		const double Warmer = Room.Celsius - OutdoorCelsius;
+		if (!(Warmer >= WarmerByDegrees - (WarmRooms.Contains(Room.Room) ? 1.0 : 0.0)))
+		{
+			continue;
+		}
+		// What it loses goes with the air that comes in and by how much that is colder.
+		const double Loses = Room.AirPerSecond * Warmer * (Room.Room == NamedRoom ? 1.25 : 1.0);
+		if (Warm.Num() == 0 || Loses > Most)
+		{
+			Most = Loses;
+			Out.OpenRoom = Room;
+		}
+		Warm.Add(Room.Room);
+	}
+	Out.OtherOpenRooms = FMath::Max(0, Warm.Num() - 1);
+	WarmRooms = MoveTemp(Warm);
+	NamedRoom = Out.OpenRoom.Room;
+}
+
 const FAARoomView* AAPanels::FRoomWatch::Look(const UWorld& World, const FVector& WorldCm, double NowSeconds)
 {
 	if (bPretend)
@@ -316,6 +357,12 @@ const FAARoomView* AAPanels::FRoomWatch::Look(const UWorld& World, const FVector
 		{
 			FullBar = FMath::Max(bStays || Seen.Room == BarRoom ? FullBar : 0.0, FullBarFor(Seen));
 			BarRoom = Seen.Room;
+		}
+		else if (bKnown)
+		{
+			TArray<FAAOpenRoomView> Open;
+			Heat->GetOpenRooms(WorldCm, Open);
+			PickOpenRoom(Open, Seen.Celsius, Seen);
 		}
 	}
 	return Heat && bKnown ? &Seen : nullptr;

@@ -1310,6 +1310,22 @@ namespace
 		}
 		return Watts;
 	}
+
+	/**
+	 * How far some open doors and vents reach from bottom to top. Warm air leaves high up and cold air comes in for it
+	 * lower down: those that all lie at one height, as a vent in a roof does alone, let none pass.
+	 */
+	struct FOpenHeights
+	{
+		double Lowest = TNumericLimits<double>::Max();
+		double Highest = TNumericLimits<double>::Lowest();
+		void Add(const FAAOpening& Opening)
+		{
+			Lowest = FMath::Min(Lowest, Opening.Middle - 0.5 * Opening.Height);
+			Highest = FMath::Max(Highest, Opening.Middle + 0.5 * Opening.Height);
+		}
+		bool LetAirPass() const { return Highest - Lowest >= 1.0e-6; }
+	};
 }
 
 bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Out, bool bWithWayOut) const
@@ -1339,10 +1355,8 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 		Out.ThroughOpenings = Room.WattsThroughOpenings / 1000.0;
 		Out.AirPerSecond = Room.OutdoorAir;
 		Out.Openings = Room.Openings.Num();
-		// Warm air leaves high up and cold air comes in for it lower down: openings that all lie at one height let none
-		// pass. A door to another room does without: it takes as much back as it gives.
-		double Lowest = TNumericLimits<double>::Max();
-		double Highest = TNumericLimits<double>::Lowest();
+		// A door to another room needs no second opening: it takes as much back as it gives.
+		FOpenHeights Heights;
 		bool bToRoom = false;
 		for (const int32 Index : Room.Openings)
 		{
@@ -1351,11 +1365,10 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 			{
 				++Out.OpeningsOpen;
 				bToRoom |= Opening.RoomLow >= 0 && Opening.RoomHigh >= 0;
-				Lowest = FMath::Min(Lowest, Opening.Middle - 0.5 * Opening.Height);
-				Highest = FMath::Max(Highest, Opening.Middle + 0.5 * Opening.Height);
+				Heights.Add(Opening);
 			}
 		}
-		Out.bNoDraught = Out.OpeningsOpen > 0 && !bToRoom && Highest - Lowest < 1.0e-6;
+		Out.bNoDraught = Out.OpeningsOpen > 0 && !bToRoom && !Heights.LetAirPass();
 		return true;
 	}
 
@@ -1395,6 +1408,43 @@ bool UAAHeatBridgeSubsystem::GetRoomView(const FVector& WorldCm, FAARoomView& Ou
 		}
 	}
 	return true;
+}
+
+void UAAHeatBridgeSubsystem::GetOpenRooms(const FVector& WorldCm, TArray<FAAOpenRoomView>& Out) const
+{
+	Out.Reset();
+	if (!bReady)
+	{
+		return;
+	}
+	const FAAHeatWorld& Heat = Sim->Heat;
+	// By the openings and not by the rooms: there are few of them, and asking for a room adds up all its air.
+	struct FRoomHeights { int32 Room; FOpenHeights Heights; };
+	TArray<FRoomHeights, TInlineAllocator<16>> Rooms;
+	for (int32 Index = 0; Index < Heat.NumOpenings(); ++Index)
+	{
+		const FAAOpening& Opening = Heat.GetOpening(Index);
+		if (!Opening.bAlive || !Opening.bOpen || (Opening.RoomLow < 0) == (Opening.RoomHigh < 0))
+		{
+			continue;  // shut, between two rooms, or with the outdoors on both sides
+		}
+		const int32 Number = FMath::Max(Opening.RoomLow, Opening.RoomHigh);
+		FRoomHeights* Room = Rooms.FindByPredicate([Number](const FRoomHeights& Known) { return Known.Room == Number; });
+		(Room ? *Room : Rooms.Add_GetRef({ Number, FOpenHeights() })).Heights.Add(Opening);
+	}
+	const FVector Place = AABuild::WorldToGrid(WorldCm) + FVector(SimOffset);
+	for (const FRoomHeights& Open : Rooms)
+	{
+		if (Open.Heights.LetAirPass())
+		{
+			const FAARoom& Room = Heat.GetRoom(Open.Room);
+			FAAOpenRoomView& View = Out.AddDefaulted_GetRef();
+			View.Room = Open.Room;
+			View.Celsius = Room.MeanKelvin - KelvinOffset;
+			View.AirPerSecond = Room.OutdoorAir;
+			View.Metres = FMath::Sqrt(FBox(FVector(Room.Bounds.Min), FVector(Room.Bounds.Max)).ComputeSquaredDistanceToPoint(Place));
+		}
+	}
 }
 
 bool UAAHeatBridgeSubsystem::GetAirsBeside(const FAAPiece& Piece, FAARoomView& OutWarm, FAARoomView& OutCold) const

@@ -402,6 +402,135 @@ bool FAAViewWayOutTest::RunTest(const FString& /*Parameters*/)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAViewOpenRoomsTest, "AboveAmbient.Views.RoomsThatStandOpen", AATests::Flags)
+bool FAAViewOpenRoomsTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AABridgeViews;
+	FGame Game(20.0);
+	if (!TestTrue(TEXT("The bridge is ready"), Game.Heat->IsReady()))
+	{
+		return false;
+	}
+	const FVector Here = AABuild::GridToWorld(FVector(0.0, 2.0, 1.0));
+	TArray<FAAOpenRoomView> Rooms;
+	auto Ask = [&]() { Game.Heat->GetOpenRooms(Here, Rooms); return Rooms.Num(); };
+	TestEqual(TEXT("Nothing is built"), Ask(), 0);
+
+	// A hut of 4 x 4 m with a stove in it, its door towards the one who asks, 10 m away.
+	int32 Door = 0;
+	Game.Build->PlaceSmallHut(FIntVector(10, 0, 0), &Door);
+	const int32 Stove = Game.Place(EAAPieceType::Stove, 12, 1);
+	Game.Heat->SetMachineOn(Stove, true);
+	Game.Heat->SetSteadyHeat(Stove, 10000.0);
+	Game.Heat->AdvanceSim(60.0, true);
+	const FIntVector Inside(11, 3, 2);
+	const FAARoomView Warm = Game.Room(Inside);
+	TestTrue(FString::Printf(TEXT("It is warm: %.1f C"), Warm.Celsius), Warm.Celsius > 15.0);
+	TestEqual(TEXT("Its door is shut"), Ask(), 0);
+	Game.Build->SetDoorOpen(Door, true);
+	if (TestEqual(TEXT("Open: told at once, before the next step"), Ask(), 1))
+	{
+		TestTrue(TEXT("this room, as warm as its own card says"), Rooms[0].Room == Warm.Room && FMath::IsNearlyEqual(Rooms[0].Celsius, Warm.Celsius, 1.0e-6));
+		TestEqual(TEXT("from here to its wall"), Rooms[0].Metres, 10.0, 1.0e-6);
+	}
+	Game.Heat->AdvanceSim(1.0, true);
+	TestTrue(TEXT("Then with the air that comes in"), Ask() == 1 && Rooms[0].AirPerSecond > 0.2 && Rooms[0].AirPerSecond == Game.Room(Inside).AirPerSecond);
+	TArray<FAAOpenRoomView> Other;
+	Game.Heat->GetOpenRooms(AABuild::GridToWorld(FVector(17.0, 8.0, 1.0)), Other);
+	TestTrue(TEXT("Past its corner: 3 m and 4 m are 5 m"), Other.Num() == 1 && FMath::IsNearlyEqual(Other[0].Metres, 5.0, 1.0e-6));
+	Game.Heat->GetOpenRooms(AABuild::GridToWorld(FVector(Inside)), Other);
+	TestTrue(TEXT("In it: none"), Other.Num() == 1 && Other[0].Metres == 0.0);
+	Game.Build->SetDoorOpen(Door, false);
+	TestEqual(TEXT("Shut: gone at once, before the next step"), Ask(), 0);
+	TestTrue(TEXT("though the last one still let air in"), Game.Room(Inside).AirPerSecond > 0.2);
+
+	// A vent in the roof. Alone it lets no air pass; with the door it does; and again not, as soon as the door is shut.
+	Game.Build->RemovePiece(Game.Find(EAAPieceType::Roof));
+	const int32 Vent = Game.Place(EAAPieceType::RoofVent, 10, 0, 0, AABuild::WallHeight);
+	Game.Build->SetDoorOpen(Vent, true);
+	Game.Heat->AdvanceSim(1.0, true);
+	TestTrue(TEXT("A roof vent alone: open, but nothing passes"), Vent != 0 && Ask() == 0 && Game.Room(Inside).OpeningsOpen == 1);
+	Game.Build->SetDoorOpen(Door, true);
+	Game.Heat->AdvanceSim(1.0, true);
+	TestEqual(TEXT("With the door: one room, not two"), Ask(), 1);
+	Game.Build->SetDoorOpen(Door, false);
+	TestEqual(TEXT("The door shut, the vent open: nothing passes any more, and that at once"), Ask(), 0);
+	Game.Build->SetDoorOpen(Vent, false);
+
+	// Two rooms behind each other. The door between them opens neither to the outdoors.
+	for (const int32 X : { 30, 34 })
+	{
+		Game.Place(EAAPieceType::Foundation, X, 0);
+		Game.Place(EAAPieceType::Wall, X, 0, 1);
+		Game.Place(EAAPieceType::Wall, X, 4, 1);
+		Game.Place(EAAPieceType::Roof, X, 0, 0, AABuild::WallHeight);
+	}
+	Game.Place(EAAPieceType::Wall, 30, 0, 2);
+	const int32 Between = Game.Place(EAAPieceType::DoorWall, 34, 0, 2);
+	const int32 Outer = Game.Place(EAAPieceType::DoorWall, 38, 0, 0);
+	const int32 Back = Game.Room(FIntVector(31, 1, 1)).Room;
+	const int32 Front = Game.Room(FIntVector(36, 1, 1)).Room;
+	TestTrue(TEXT("Two rooms"), Between != 0 && Outer != 0 && Back >= 0 && Front >= 0 && Back != Front);
+	Game.Build->SetDoorOpen(Between, true);
+	Game.Heat->AdvanceSim(1.0, true);
+	TestEqual(TEXT("Open to each other: both are closed in"), Ask(), 0);
+	Game.Build->SetDoorOpen(Outer, true);
+	Game.Heat->AdvanceSim(1.0, true);
+	TestTrue(TEXT("The front one stands open, cold as it is: the bridge does not judge"), Ask() == 1 && Rooms[0].Room == Front && Rooms[0].Celsius < Game.Heat->GetAmbientCelsius() + 1.0);
+	Game.Build->SetDoorOpen(Door, true);
+	TestTrue(TEXT("Two at once"), Ask() == 2 && Rooms[0].Room != Rooms[1].Room);
+	Game.Build->RemovePiece(Outer);
+	TestTrue(TEXT("Without its wall the front one is no room, and the back one opens to where it was"), Ask() == 2 && !Rooms.ContainsByPredicate([&](const FAAOpenRoomView& Room) { return Room.Room != Game.Room(Inside).Room && Room.Room != Game.Room(FIntVector(31, 1, 1)).Room; }));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAViewOpenRoomsCostTest, "AboveAmbient.Views.AskingWhatStandsOpenCostsNothing", AATests::Flags)
+bool FAAViewOpenRoomsCostTest::RunTest(const FString& /*Parameters*/)
+{
+	using namespace AABridgeViews;
+	FGame Game(20.0);
+	if (!TestTrue(TEXT("The bridge is ready"), Game.Heat->IsReady()))
+	{
+		return false;
+	}
+	TArray<FAAOpenRoomView> Rooms;
+	auto Microseconds = [&]()
+	{
+		// The best of several: other things run on this PC as well.
+		double Best = 1.0e9;
+		for (int32 Turn = 0; Turn < 20; ++Turn)
+		{
+			const double Start = FPlatformTime::Seconds();
+			for (int32 Time = 0; Time < 100; ++Time)
+			{
+				Game.Heat->GetOpenRooms(FVector(Time, 0.0, 90.0), Rooms);
+			}
+			Best = FMath::Min(Best, (FPlatformTime::Seconds() - Start) * 1.0e6 / 100.0);
+		}
+		return Best;
+	};
+	const double Nothing = Microseconds();
+	TArray<int32> Doors;
+	for (int32 Hut = 0; Hut < 48; ++Hut)
+	{
+		int32 Door = 0;
+		Game.Build->PlaceSmallHut(FIntVector(-60 + 8 * (Hut % 12), -20 + 8 * (Hut / 12), 0), &Door);
+		Doors.Add(Door);
+	}
+	Game.Heat->AdvanceSim(1.0, true);
+	const double Shut = Microseconds();
+	TestEqual(TEXT("All shut"), Rooms.Num(), 0);
+	for (const int32 Door : Doors)
+	{
+		Game.Build->SetDoorOpen(Door, true);
+	}
+	const double Open = Microseconds();
+	TestEqual(TEXT("All 48 stand open"), Rooms.Num(), 48);
+	AddInfo(FString::Printf(TEXT("One question, asked four times a second: %.2f us with nothing built, %.2f us with 48 huts shut, %.2f us with all of them open"), Nothing, Shut, Open));
+	TestTrue(TEXT("Far less than a frame has"), Open < 500.0);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAViewLookTest, "AboveAmbient.Views.WhatThePictureGoesBy", AATests::Flags)
 bool FAAViewLookTest::RunTest(const FString& /*Parameters*/)
 {

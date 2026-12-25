@@ -170,6 +170,9 @@ namespace AAPanels
 
 	// ---- The room (AARoomPanel.cpp) ----
 
+	/** A room that is no more than this many degrees warmer than what lies beside it loses nothing worth a word. */
+	constexpr double WarmerByDegrees = 5.0;
+
 	/** What a whole bar of the room's panel stands for, kW, so that the largest flow has room: one of a few round numbers far apart. */
 	double FullBarFor(const FAARoomView& View);
 	/** The panel in the top right corner. FullBar: what a whole bar stands for, kW; by itself as much as this view needs. Returns the area it covers. */
@@ -181,7 +184,8 @@ namespace AAPanels
 
 	/**
 	 * The room round the player, asked for four times a second and at once when a piece has changed: looking
-	 * for the way out takes the bridge longer than the rest.
+	 * for the way out takes the bridge longer than the rest. For a place outside of any room it also picks the one that
+	 * stands open of which the card speaks.
 	 */
 	class FRoomWatch
 	{
@@ -197,8 +201,16 @@ namespace AAPanels
 		 * bar is more heat: with a scale of its own for every moment, 14 kW were once drawn as long as 26 kW a little later.
 		 */
 		double GetFullBar() const { return FullBar; }
+		/**
+		 * Of the rooms that stand open the one that loses the most, and how many others do; none that is hardly warmer than
+		 * the outdoors. Whoever leaves a door open on purpose has this before him all night, so it keeps still: the one
+		 * named stays until another loses a quarter more, and a warm one counts as warm until it is a degree below that.
+		 */
+		void PickOpenRoom(TConstArrayView<FAAOpenRoomView> Open, double OutdoorCelsius, FAARoomView& Out);
 
 	private:
+		TArray<int32> WarmRooms;          // that stood open when it was last asked, by the sim's numbers
+		int32 NamedRoom = -1;             // the one the card spoke of
 		FAARoomView Seen;
 		double FullBar = 0.0;
 		int32 BarRoom = -1;               // the room that is for: the one that one is in, or was in last

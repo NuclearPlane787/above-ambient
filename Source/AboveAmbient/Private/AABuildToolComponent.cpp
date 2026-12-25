@@ -499,15 +499,12 @@ namespace AAPlacing
 			: NSLOCTEXT("AboveAmbient", "Tool_JoinedAtCorner", "joined only at a corner");
 	}
 
-	/** A room that is no more than this many degrees warmer than what lies beside it loses nothing worth a word. */
-	constexpr double WarmerByDegrees = 5.0;
-
 	/** What happens to a warm room when a wall, a roof or its floor is taken away. Empty if there is none beside the piece. */
 	FText OpensText(const UAAHeatBridgeSubsystem& Heat, const FAAPiece& Piece)
 	{
 		FAARoomView Warm;
 		FAARoomView Cold;
-		if (!Heat.GetAirsBeside(Piece, Warm, Cold) || Warm.Kind != FAARoomView::EKind::Room || Warm.Celsius - Cold.Celsius < WarmerByDegrees)
+		if (!Heat.GetAirsBeside(Piece, Warm, Cold) || Warm.Kind != FAARoomView::EKind::Room || Warm.Celsius - Cold.Celsius < AAPanels::WarmerByDegrees)
 		{
 			return FText::GetEmpty();
 		}

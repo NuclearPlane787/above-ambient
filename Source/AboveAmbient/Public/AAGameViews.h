@@ -108,6 +108,15 @@ struct FAAMachineLook
 	double Fill = 0.0;           // a store: how full it looks, 0 to 1
 };
 
+/** A room with a door or a vent to the outdoors that stands open and lets air through. */
+struct FAAOpenRoomView
+{
+	int32 Room = -1;               // the sim's number of the room, -1 for none; changes when pieces change
+	double Celsius = 0.0;          // its mean
+	double AirPerSecond = 0.0;     // m3/s of outdoor air that comes in, and of its own that goes out for it
+	double Metres = 0.0;           // from the place that was asked about to its nearest side
+};
+
 /** The air around a place. */
 struct FAARoomView
 {
@@ -135,4 +144,11 @@ struct FAARoomView
 	/** UnderRoof: grid cells from here to the open air, and the middle of the gap they leave through (grid metres). */
 	TArray<FIntVector> WayOut;
 	FVector Gap = FVector::ZeroVector;
+
+	/**
+	 * Outdoors and UnderRoof: the warm room that loses the most because it stands open, and how many others do. The
+	 * bridge leaves this empty; AAPanels::FRoomWatch, which remembers what it said before, fills it in.
+	 */
+	FAAOpenRoomView OpenRoom;
+	int32 OtherOpenRooms = 0;
 };

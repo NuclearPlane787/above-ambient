@@ -781,7 +781,7 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	using namespace AAPanelTests;
 	for (const FIntPoint& Screen : Screens)
 	{
-		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("UnderRoof") })
+		for (const TCHAR* Name : { TEXT("Room"), TEXT("RoomCold"), TEXT("RoomHall"), TEXT("RoomVent"), TEXT("Outdoors"), TEXT("OutdoorsOpen"), TEXT("OutdoorsOpenFar"), TEXT("UnderRoof"), TEXT("UnderRoofOpen") })
 		{
 			FAARoomView View;
 			TestTrue(TEXT("a view of that name"), AAShowView::MakeRoom(Name, FIntVector(0, 0, 0), View));
@@ -796,6 +796,7 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 			// 440 on either side is what the messages in the top middle leave free.
 			TestTrue(What + TEXT(": at the right edge and clear of the visor's scale"), Area.Max.X <= Painter.Width() && Area.Min.X >= Painter.Width() - 440.0 && Area.Max.Y <= 320.0);
 			TestTrue(What + TEXT(": the temperature"), Shows(Painter, Degrees(View.Celsius).ToString()));
+			TestFalse(What + TEXT(": the line about an open room is whole"), View.OpenRoom.Room >= 0 && Shows(Painter, TEXT("...")));
 		}
 	}
 
@@ -835,6 +836,28 @@ bool FAAPanelRoomTest::RunTest(const FString& Parameters)
 	FAAHudPainter Under(1920.0, 1080.0);
 	DrawRoom(Under, View, 3.4);
 	TestTrue(TEXT("Not closed in"), Shows(Under, TEXT("Not closed in")) && Shows(Under, TEXT("gap 3 m away")));
+
+	// A room that stands open, seen from outside: one line, and a second one for the others.
+	auto Outdoors = [](const TCHAR* Name)
+	{
+		FAARoomView Open;
+		AAShowView::MakeRoom(Name, FIntVector::ZeroValue, Open);
+		FAAHudPainter Card(1920.0, 1080.0);
+		DrawRoom(Card, Open, 3.4);
+		return Card;
+	};
+	const FAAHudPainter One = Outdoors(TEXT("OutdoorsOpen"));
+	TestTrue(TEXT("One room"), Shows(One, TEXT("Outdoors")) && Shows(One, TEXT("A room 12 m away stands open: 47 °C")) && !Shows(One, TEXT("other")));
+	const FAAHudPainter Many = Outdoors(TEXT("OutdoorsOpenFar"));
+	TestTrue(TEXT("Twelve"), Shows(Many, TEXT("A room 188 m away stands open: 144 °C")) && Shows(Many, TEXT("11 others stand open too")));
+	const FAAHudPainter Two = Outdoors(TEXT("UnderRoofOpen"));
+	TestTrue(TEXT("Two, from under a roof"), Shows(Two, TEXT("gap 3 m away")) && Shows(Two, TEXT("A room 6 m away stands open: 21 °C")) && Shows(Two, TEXT("1 other stands open too")));
+	TestFalse(TEXT("None: no word of it"), Shows(Outside, TEXT("open")) || Shows(Under, TEXT("open")));
+	AAShowView::MakeRoom(TEXT("OutdoorsOpen"), FIntVector::ZeroValue, View);
+	View.OpenRoom.Metres = 0.1;
+	FAAHudPainter Close(1920.0, 1080.0);
+	DrawRoom(Close, View, 0.0);
+	TestTrue(TEXT("At its wall: a metre, not none"), Shows(Close, TEXT("A room 1 m away stands open")));
 
 	// Numbers a broken sim might give draw something, and nothing outside.
 	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
@@ -975,6 +998,191 @@ bool FAAPanelGapTest::RunTest(const FString& Parameters)
 	AAShowView::MakeRoom(TEXT("Room"), FIntVector::ZeroValue, View);
 	DrawWayOut(Nothing, View, AABuild::GridToWorld(Eye), FRotator::ZeroRotator);
 	TestEqual(TEXT("nothing to mark"), Nothing.GetMarks().Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelOpenRoomTest, "AboveAmbient.Panels.OutdoorsTellsOfAWarmRoomThatStandsOpen", AATests::Flags)
+bool FAAPanelOpenRoomTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanelTests;
+	FStage Stage;
+	if (!Stage.Begin(*this))
+	{
+		return false;
+	}
+	Stage.Heat->SetPaused(true);
+	Stage.World->GetSubsystem<UAATimeOfDaySubsystem>()->SetHours(20.0);
+	Stage.Heat->AdvanceSim(0.1, false);
+	// Huts of 4 x 4 m round the player, each with a stove that gives so much. All doors are shut.
+	auto Hut = [&Stage](int32 X, int32 Y, double Watts)
+	{
+		int32 Door = 0;
+		Stage.Build->PlaceSmallHut(FIntVector(X, Y, 0), &Door);
+		const int32 Stove = Stage.Place(EAAPieceType::Stove, FIntVector(X + 2, Y + 1, 0));
+		Stage.Heat->SetMachineOn(Stove, true);
+		Stage.Heat->SetSteadyHeat(Stove, Watts);
+		return Door;
+	};
+	const int32 Near = Hut(8, -2, 5000.0);
+	const int32 Far = Hut(-44, -2, 15000.0);
+	const int32 Cold = Hut(-2, 8, 0.0);
+	Stage.Heat->AdvanceSim(120.0, true);
+	auto Celsius = [&Stage](double X, double Y)
+	{
+		FAARoomView Room;
+		Stage.Heat->GetRoomView(AABuild::GridToWorld(FVector(X, Y, 2.0)), Room);
+		return Room.Celsius;
+	};
+	/** What the card says about open rooms, in one: "" if nothing. */
+	auto Line = [&Stage]()
+	{
+		FAAHudPainter Painter(1920.0, 1080.0);
+		AAGameWindows::DrawRoomPanel(*Stage.Player, Painter);
+		FString Said;
+		for (const FAAHudPainter::FMark& Mark : Painter.GetMarks())
+		{
+			Said += Mark.Text.Contains(TEXT(" open")) ? (Said.IsEmpty() ? TEXT("") : TEXT(" / ")) + Mark.Text : FString();
+		}
+		return Said;
+	};
+	/** The same after a third of a second of the game: the card has asked again. */
+	auto Later = [&Stage, &Line]()
+	{
+		Stage.Heat->AdvanceSim(0.3, true);
+		Stage.World.Tick(20);
+		return Line();
+	};
+	/** Whether it says that of the hut there, with its temperature as it is now. */
+	auto Names = [this, &Celsius](const TCHAR* What, const FString& Said, double HutX, int32 Metres, const TCHAR* Others = TEXT(""))
+	{
+		TestEqual(What, Said, FString::Printf(TEXT("A room %d m away stands open: %s%s"), Metres, *Degrees(Celsius(HutX + 1.0, 1.0)).ToString(), Others));
+	};
+	Stage.Avatar->SetActorLocation(FVector(0.0, 0.0, 95.0));
+	TestTrue(FString::Printf(TEXT("Two are warm, one is not: %.1f, %.1f, %.1f C, outdoors %.1f"), Celsius(9.0, 1.0), Celsius(-43.0, 1.0), Celsius(-1.0, 11.0), Stage.Heat->GetAmbientCelsius()),
+		Celsius(9.0, 1.0) > 5.0 && Celsius(-43.0, 1.0) > 40.0 && Celsius(-1.0, 11.0) < Stage.Heat->GetAmbientCelsius() + 3.0);
+	TestEqual(TEXT("All shut"), Later(), FString());
+	Stage.Build->SetDoorOpen(Cold, true);
+	TestEqual(TEXT("A cold one stands open: no word"), Later(), FString());
+	Stage.Build->SetDoorOpen(Near, true);
+	Names(TEXT("A warm one: said at once"), Line(), 8.0, 8);
+	Names(TEXT("and it stays"), Later(), 8.0, 8);
+	Stage.Build->SetDoorOpen(Near, false);
+	TestEqual(TEXT("Shut: gone at once, in the same picture"), Line(), FString());
+	TestEqual(TEXT("and it stays away"), Later(), FString());
+
+	// Two at once: the one that loses more, however far away, and that there is another.
+	Stage.Build->SetDoorOpen(Near, true);
+	Stage.Build->SetDoorOpen(Far, true);
+	Stage.Heat->AdvanceSim(1.0, true);
+	Names(TEXT("Two"), Later(), -44.0, 40, TEXT(" / 1 other stands open too"));
+	Stage.Avatar->SetActorLocation(FVector(-3000.0, 0.0, 95.0));
+	Names(TEXT("From nearer by"), Later(), -44.0, 10, TEXT(" / 1 other stands open too"));
+	Stage.Build->SetDoorOpen(Far, false);
+	Names(TEXT("That one shut: at once the other"), Line(), 8.0, 38);
+	Stage.Build->SetDoorOpen(Far, true);
+
+	// Whoever is in a room is told of that one.
+	Stage.Avatar->SetActorLocation(FVector(100.0, 1050.0, 95.0));
+	TestEqual(TEXT("In the cold hut"), Later(), FString(TEXT("1 of 1 open")));
+	// Under a roof that is not closed in one is outdoors, and there it is said.
+	Stage.Place(EAAPieceType::Foundation, FIntVector(-4, -16, 0));
+	Stage.Place(EAAPieceType::Roof, FIntVector(-4, -16, AABuild::WallHeight));
+	Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(-4, -16, 0), 2));
+	Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(-4, -16, 0), 1));
+	Stage.Avatar->SetActorLocation(FVector(-200.0, -1400.0, 110.0));
+	TestTrue(TEXT("Under a mere roof: ") + Later(), Later().Contains(TEXT("stands open: ")));
+	Stage.Avatar->SetActorLocation(FVector(0.0, 0.0, 95.0));
+
+	// Left open for the night, with the fire out: it goes when the room is hardly warmer than the outdoors, and does not come back.
+	Stage.Build->SetDoorOpen(Far, false);
+	Stage.Heat->SetSteadyHeat(Stage.Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::Stove; })->Id, 0.0);
+	int32 Changes = 0;
+	FString Before = Later();
+	TestFalse(TEXT("Still warm"), Before.IsEmpty());
+	for (int32 Turn = 0; Turn < 200; ++Turn)
+	{
+		Stage.Heat->AdvanceSim(2.0, true);
+		const FString Now = Later();
+		Changes += Now.IsEmpty() != Before.IsEmpty() ? 1 : 0;
+		Before = Now;
+	}
+	TestTrue(FString::Printf(TEXT("Once cold it is no longer named: %.1f C, outdoors %.1f"), Celsius(9.0, 1.0), Stage.Heat->GetAmbientCelsius()), Before.IsEmpty() && Changes == 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelOpenRoomCalmTest, "AboveAmbient.Panels.TheOpenRoomThatIsNamedStaysTheSame", AATests::Flags)
+bool FAAPanelOpenRoomCalmTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanels;
+	FRoomWatch Watch;
+	// Number, degrees, air, metres. Outdoors it is -10 C.
+	auto Pick = [&Watch](std::initializer_list<FAAOpenRoomView> Rooms)
+	{
+		FAARoomView View;
+		Watch.PickOpenRoom(TArray<FAAOpenRoomView>(Rooms), -10.0, View);
+		return View;
+	};
+	TestTrue(TEXT("None"), Pick({}).OpenRoom.Room == -1);
+	FAARoomView View = Pick({ { 1, 20.0, 0.5, 5.0 }, { 2, 30.0, 0.5, 9.0 }, { 3, -8.0, 3.0, 2.0 } });
+	TestTrue(TEXT("The one that loses the most, and one more; the third is too cold to count"), View.OpenRoom.Room == 2 && View.OtherOpenRooms == 1);
+	View = Pick({ { 1, 34.0, 0.5, 5.0 }, { 2, 30.0, 0.5, 9.0 } });
+	TestTrue(TEXT("Another loses a little more: still the same"), View.OpenRoom.Room == 2 && View.OpenRoom.Metres == 9.0 && View.OtherOpenRooms == 1);
+	View = Pick({ { 1, 45.0, 0.5, 5.0 }, { 2, 30.0, 0.5, 9.0 } });
+	TestTrue(TEXT("Clearly more: that one"), View.OpenRoom.Room == 1);
+	View = Pick({ { 1, 35.0, 0.5, 5.0 }, { 2, 37.0, 0.5, 9.0 } });
+	TestTrue(TEXT("and it stays in its turn"), View.OpenRoom.Room == 1);
+	View = Pick({ { 2, 37.0, 0.5, 9.0 } });
+	TestTrue(TEXT("Shut: the other one, alone"), View.OpenRoom.Room == 2 && View.OtherOpenRooms == 0);
+	// At the edge of what counts as warm: 5 degrees to get in, 4 to stay.
+	TestTrue(TEXT("4.5 degrees warmer are too little"), Pick({ { 5, -5.5, 0.5, 9.0 } }).OpenRoom.Room == -1);
+	TestTrue(TEXT("5 are not"), Pick({ { 5, -5.0, 0.5, 9.0 } }).OpenRoom.Room == 5);
+	TestTrue(TEXT("Then 4.5 are still enough"), Pick({ { 5, -5.5, 0.5, 9.0 } }).OpenRoom.Room == 5);
+	TestTrue(TEXT("and 3.9 not"), Pick({ { 5, -6.1, 0.5, 9.0 } }).OpenRoom.Room == -1);
+	TestTrue(TEXT("A door just opened: no air is known yet"), Pick({ { 6, 20.0, 0.0, 9.0 } }).OpenRoom.Room == 6);
+	TestTrue(TEXT("No number"), Pick({ { 7, std::numeric_limits<double>::quiet_NaN(), 0.5, 9.0 } }).OpenRoom.Room == -1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelColdStationTest, "AboveAmbient.Panels.TheColdStationIsNoWarmRoom", AATests::Flags)
+bool FAAPanelColdStationTest::RunTest(const FString& Parameters)
+{
+	// Nothing heats the station's hut. At night the outdoors cool faster than its walls and its floor: opened at whatever hour,
+	// it is no room that one would have to hear of.
+	double Warmest = -1.0e9;
+	double WarmestShut = -1.0e9;
+	for (const int32 HoursShut : { 0, 3, 6, 9, 12 })
+	{
+		AATests::FTestWorld World(false);
+		UAABuildSubsystem* Build = World->GetSubsystem<UAABuildSubsystem>();
+		UAAHeatBridgeSubsystem* Heat = World->GetSubsystem<UAAHeatBridgeSubsystem>();
+		if (!TestTrue(TEXT("the bridge"), Build && Heat && Heat->IsReady()))
+		{
+			return false;
+		}
+		Heat->SetPaused(true);
+		Build->SetVisualsEnabled(false);
+		Build->PlaceFieldStation(FIntVector(-4, -4, 0));
+		const int32 Door = Build->GetPieces().FindByPredicate([](const FAAPiece& Piece) { return Piece.Type == EAAPieceType::DoorWall; })->Id;
+		Build->SetDoorOpen(Door, false);
+		Heat->AdvanceSim(HoursShut * 100.0, true);
+		FAARoomView Room;
+		Heat->GetRoomView(AABuild::GridToWorld(FVector(-0.5, -3.5, 1.0)), Room);
+		WarmestShut = FMath::Max(WarmestShut, Room.Celsius - Heat->GetAmbientCelsius());
+		Build->SetDoorOpen(Door, true);
+		AAPanels::FRoomWatch Watch;
+		int32 Named = 0;
+		for (int32 Turn = 0; Turn < 300; ++Turn)
+		{
+			const FAARoomView* View = Watch.Look(*World.Get(), FVector(1000.0, 0.0, 90.0), Turn);
+			Named += View == nullptr || View->OpenRoom.Room >= 0 ? 1 : 0;
+			TArray<FAAOpenRoomView> Open;
+			Heat->GetOpenRooms(FVector::ZeroVector, Open);
+			Warmest = FMath::Max(Warmest, Open.Num() == 1 ? Open[0].Celsius - Heat->GetAmbientCelsius() : 1.0e9);
+			Heat->AdvanceSim(Turn < 100 ? 0.3 : 5.0, true);
+		}
+		TestEqual(FString::Printf(TEXT("shut for %d hours, then open: looks at which it was named"), HoursShut), Named, 0);
+	}
+	AddInfo(FString::Printf(TEXT("The station's hut without any heat is at most %.1f K warmer than the outdoors while it is shut, %.1f K once it is open"), WarmestShut, Warmest));
 	return true;
 }
 
@@ -1649,7 +1857,7 @@ bool FAAHudApartTest::RunTest(const FString& Parameters)
 	TArray<FString> AllWindows = { FString(), TEXT("Board"), TEXT("Keys"), TEXT("Build") };
 	AllWindows.Append(AAShowView::Names().FilterByPredicate([](const FString& Name)
 	{
-		return !Name.StartsWith(TEXT("Room")) && !Name.StartsWith(TEXT("Fast")) && Name != TEXT("Outdoors") && Name != TEXT("UnderRoof") && Name != TEXT("Keys");
+		return !Name.StartsWith(TEXT("Room")) && !Name.StartsWith(TEXT("Fast")) && !Name.StartsWith(TEXT("Outdoors")) && !Name.StartsWith(TEXT("UnderRoof")) && Name != TEXT("Keys");
 	}));
 	for (const FString& Scene : AANightScenes::Names())
 	{
