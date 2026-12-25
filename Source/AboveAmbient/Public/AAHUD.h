@@ -33,7 +33,10 @@ public:
 	/** What that box says, line by line. Public so tests can read it without a canvas. */
 	void BuildReadout(TArray<FString>& OutLines);
 
-	/** What E does with the thing under the crosshair: "Bloomery", "Open". Empty if nothing is within reach. */
+	/**
+	 * What E does with the thing under the crosshair: "Bloomery", "Open". Empty if nothing is within reach. With the remover
+	 * in the hand a machine is named only if it is the piece that would be removed.
+	 */
 	FText GetUseHint() const;
 	/** Why E does nothing for somebody who stands still in a doorway. Empty anywhere else, and for one who walks through. */
 	FText GetDoorwayHint() const;

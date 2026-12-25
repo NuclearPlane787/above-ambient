@@ -352,6 +352,13 @@ FText AAAHUD::GetUseHint() const
 	{
 		return Piece->bDoorOpen ? NSLOCTEXT("AboveAmbient", "Hint_Shut", "Shut") : NSLOCTEXT("AboveAmbient", "Hint_Open", "Open");
 	}
+	// E reaches for a machine beside the crosshair, too. With the remover in the hand the line below names the piece in the
+	// crosshair, or says that there is none: "E Press" would be a second name for what a click takes away.
+	const UAABuildToolComponent* Tool = Controller->GetBuildTool();
+	if (Tool && Tool->IsRemoving() && Tool->GetRemoveTargetId() != Piece->Id)
+	{
+		return FText::GetEmpty();
+	}
 	if (!AABuild::IsMachine(Piece->Type))
 	{
 		return AABuild::DisplayName(Piece->Type);
@@ -369,7 +376,7 @@ FText AAAHUD::GetDoorwayHint() const
 	const AAAPlayerController* Controller = Cast<AAAPlayerController>(GetOwningPlayerController());
 	const APawn* Body = Controller ? Controller->GetPawn() : nullptr;
 	constexpr double Slow = 50.0;  // cm/s: whoever walks through a door doesn't want to read
-	return Body && Body->GetVelocity().SizeSquared2D() < FMath::Square(Slow) && Controller->GetDoorwayStoodIn()
+	return Body && Body->GetVelocity().SizeSquared2D() < FMath::Square(Slow) && Controller->GetDoorwayStoodIn() && Controller->PickForUse() == nullptr
 		? NSLOCTEXT("AboveAmbient", "Hint_InDoorway", "The door can't shut: you stand in it") : FText::GetEmpty();
 }
 

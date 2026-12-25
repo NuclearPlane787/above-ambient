@@ -2762,6 +2762,72 @@ bool FAAHudHintTest::RunTest(const FString& Parameters)
 		Stage.World.Tick(2);
 	}
 
+	// A wall seen past a press: E reaches for the press beside the crosshair. With the remover in the hand the wall is red and
+	// named below, and no other name stands at the crosshair. E does what it did.
+	{
+		UAABuildToolComponent* Tool = Stage.Player->GetBuildTool();
+		const int32 Press = Stage.Place(EAAPieceType::Press, FIntVector(3, 0, 0));
+		const int32 Wall = Stage.Build->PlacePiece(FAAPiece(EAAPieceType::Wall, FIntVector(6, 1, 0), 0));
+		TestTrue(TEXT("a press and a wall behind it"), Press != 0 && Wall != 0);
+		Tool->SelectRemove();
+		double Past = 0.5;
+		for (; Past < 5.0; Past += 0.05)
+		{
+			Stage.LookAt(FVector(6.0, Past, 1.6));
+			const FAAPiece* Used = Stage.Player->PickForUse();
+			if (Tool->GetRemoveTargetId() == Wall && Used && Used->Id == Press)
+			{
+				break;
+			}
+		}
+		if (TestTrue(FString::Printf(TEXT("the wall in the crosshair, the press beside it (%.2f)"), Past), Past < 5.0))
+		{
+			TestEqual(TEXT("the remover: no name of the press"), Hint(), FString());
+			const FAAHudPainter Painter = DrawHud(Stage);
+			TestTrue(TEXT("but that of the wall below"), Shows(Painter, TEXT("Timber wall")) && !Shows(Painter, TEXT("Press")));
+			TestTrue(TEXT("E still opens its window"), Stage.Player->Interact() && Stage.Player->GetWindows().IsOpen(TEXT("Machine")));
+			TestTrue(TEXT("and closes it"), Stage.Player->Interact() && !Stage.Player->GetWindows().IsOpen());
+			Tool->SelectSlot(0);
+			Stage.World.Tick(3);
+			TestEqual(TEXT("the remover put away: the press again"), Hint(), FString(TEXT("Press")));
+			Tool->SelectPiece(EAAPieceType::Stove);
+			Stage.World.Tick(3);
+			TestEqual(TEXT("and with a piece in the hand"), Hint(), FString(TEXT("Press")));
+		}
+		// Wherever one looks about the press: it is named where it is what would go, and nowhere else, though E reaches for it.
+		Tool->SelectRemove();
+		int32 Named = 0;
+		int32 Reached = 0;
+		for (double Y = -1.0; Y < 4.0; Y += 0.2)
+		{
+			for (double Z = 0.2; Z < 3.4; Z += 0.4)
+			{
+				Stage.LookAt(FVector(3.0, Y, Z));
+				const FAAPiece* Used = Stage.Player->PickForUse();
+				const bool bGoes = Used && Used->Id == Tool->GetRemoveTargetId();
+				Named += bGoes ? 1 : 0;
+				Reached += Used && !bGoes ? 1 : 0;
+				TestEqual(FString::Printf(TEXT("towards 3, %.1f, %.1f with piece %d to go"), Y, Z, Tool->GetRemoveTargetId()), Hint(), FString(bGoes ? TEXT("Press") : TEXT("")));
+			}
+		}
+		TestTrue(FString::Printf(TEXT("named %d times, and %d times E would open what doesn't go"), Named, Reached), Named > 10 && Reached > 3);
+		Stage.LookAt(FVector(AABuild::GetCells(FAAPiece(EAAPieceType::Press, FIntVector(3, 0, 0))).Min + AABuild::GetCells(FAAPiece(EAAPieceType::Press, FIntVector(3, 0, 0))).Max) * 0.5);
+		TestEqual(TEXT("the press itself would go"), Tool->GetRemoveTargetId(), Press);
+		TestEqual(TEXT("so it is named"), Hint(), FString(TEXT("Press")));
+		Stage.Build->RemovePiece(Press);
+		Stage.Build->RemovePiece(Wall);
+		const int32 Door = Stage.Build->PlacePiece(FAAPiece(EAAPieceType::DoorWall, FIntVector(3, -2, 0), 2));
+		FVector Low = FVector::ZeroVector;
+		FVector High = FVector::ZeroVector;
+		TestTrue(TEXT("a doorway"), AABuild::GetOpeningHole(*Stage.Build->FindPiece(Door), Low, High));
+		Stage.LookAt((Low + High) * 0.5);
+		TestEqual(TEXT("a door in the crosshair would go"), Tool->GetRemoveTargetId(), Door);
+		TestEqual(TEXT("and E opens it"), Hint(), FString(TEXT("Open")));
+		Tool->SelectSlot(0);
+		Stage.Build->RemovePiece(Door);
+		Stage.World.Tick(3);
+	}
+
 	// Doors and vents: what E would do now.
 	for (const EAAPieceType Type : { EAAPieceType::DoorWall, EAAPieceType::WallVent })
 	{
