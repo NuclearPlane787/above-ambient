@@ -34,6 +34,17 @@ namespace AARoomPanelParts
 		return Flows;
 	}
 
+	/** The largest of them, whichever way it goes, kW. */
+	double LargestOf(const FAARoomView& View)
+	{
+		double Largest = 0.0;
+		for (const FFlow& Flow : FlowsOf(View))
+		{
+			Largest = FMath::Max(Largest, FMath::IsFinite(Flow.Kilowatts) ? FMath::Abs(Flow.Kilowatts) : 0.0);
+		}
+		return Largest;
+	}
+
 	/** The part of a line that lies on the screen. False if none of it does. */
 	bool ClipToScreen(const FAAHudPainter& Painter, FVector2D& A, FVector2D& B)
 	{
@@ -117,11 +128,11 @@ void AAPanels::DrawWorldLine(FAAHudPainter& Painter, const FVector& From, const 
 
 double AAPanels::FullBarFor(const FAARoomView& View)
 {
-	double Largest = 0.0;
-	for (const AARoomPanelParts::FFlow& Flow : AARoomPanelParts::FlowsOf(View))
-	{
-		Largest = FMath::Max(Largest, FMath::IsFinite(Flow.Kilowatts) ? FMath::Abs(Flow.Kilowatts) : 0.0);
-	}
+	return FullBarFor(AARoomPanelParts::LargestOf(View));
+}
+
+double AAPanels::FullBarFor(double Largest)
+{
 	// 30 kW is a hut with a bloomery or a few stoves. From there on each is twice the one before, or a little more.
 	for (double Decade = 10.0; Decade < 1.0e9; Decade *= 10.0)
 	{
@@ -134,6 +145,15 @@ double AAPanels::FullBarFor(const FAARoomView& View)
 		}
 	}
 	return Largest;
+}
+
+double AAPanels::FBarScale::Look(double Kilowatts, double NowSeconds)
+{
+	// A smaller scale is enough once the largest flow leaves a tenth of it free: one that hovers about a step stays on one side.
+	const double Full = FMath::Max(FullBarFor(Kilowatts), FMath::Min(FullBarFor(Kilowatts * 1.1), Get()));
+	Needed.RemoveAll([Full, NowSeconds](const FNeed& Before) { return Before.Full <= Full || !(FMath::Abs(NowSeconds - Before.Seconds) < SecondsKept); });
+	Needed.Add({ Full, NowSeconds });
+	return Get();
 }
 
 FBox2D AAPanels::DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres, double FullBar)
@@ -359,7 +379,11 @@ const FAARoomView* AAPanels::FRoomWatch::Look(const UWorld& World, const FVector
 		bKnown = Heat->GetRoomView(WorldCm, Seen, /*bWithWayOut*/ true);
 		if (bKnown && Seen.Kind == FAARoomView::EKind::Room)
 		{
-			FullBar = FMath::Max(bStays || Seen.Room == BarRoom ? FullBar : 0.0, FullBarFor(Seen));
+			if (!bStays && Seen.Room != BarRoom)
+			{
+				Bars.Reset();
+			}
+			Bars.Look(AARoomPanelParts::LargestOf(Seen), NowSeconds);
 			BarRoom = Seen.Room;
 		}
 		else if (bKnown)

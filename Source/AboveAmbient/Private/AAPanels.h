@@ -194,6 +194,29 @@ namespace AAPanels
 
 	/** What a whole bar of the room's panel stands for, kW, so that the largest flow has room: one of a few round numbers far apart. */
 	double FullBarFor(const FAARoomView& View);
+	/** The same for a largest flow of so many kW. */
+	double FullBarFor(double Kilowatts);
+
+	/**
+	 * The scale of the bars while one looks at a room: the largest that was needed in the last SecondsKept. So it grows at once,
+	 * and comes down only when a smaller one has been enough for that long without a break, to the one that was. With a scale
+	 * of its own for every moment, 14 kW were once drawn as long as 26 kW a little later; with one that only grew, a door
+	 * that had stood open for a moment made a stub of 42 kW for the rest of the night.
+	 */
+	class FBarScale
+	{
+	public:
+		static constexpr double SecondsKept = 8.0;
+		/** The largest flow at this moment, kW. NowSeconds is real time, so that fast time doesn't hurry it. Returns what a whole bar stands for. */
+		double Look(double Kilowatts, double NowSeconds);
+		/** Another room: nothing that was needed before counts. */
+		void Reset() { Needed.Reset(); }
+		double Get() const { return Needed.Num() > 0 ? Needed[0].Full : 0.0; }
+
+	private:
+		struct FNeed { double Full; double Seconds; };
+		TArray<FNeed> Needed;             // and when last. Each is smaller than the one before it, which was needed earlier
+	};
 	/** The panel in the top right corner. FullBar: what a whole bar stands for, kW; by itself as much as this view needs. Returns the area it covers. */
 	FBox2D DrawRoom(FAAHudPainter& Painter, const FAARoomView& View, double GapMetres, double FullBar = 0.0);
 	/** A line between two places in the world (grid metres), light with a dark edge, over whatever stands before it. */
@@ -215,11 +238,8 @@ namespace AAPanels
 		/** Shows this from now on, whatever the bridge says: for pictures. */
 		void Pretend(const FAARoomView& View) { Seen = View; bPretend = true; bKnown = true; }
 		int32 GetTimesAsked() const { return TimesAsked; }
-		/**
-		 * What a whole bar stands for, kW. For one room it only grows, also when one goes out and comes in again, so that a longer
-		 * bar is more heat: with a scale of its own for every moment, 14 kW were once drawn as long as 26 kW a little later.
-		 */
-		double GetFullBar() const { return FullBar; }
+		/** What a whole bar stands for, kW. It goes on where it was when one goes out for a moment and comes in again. */
+		double GetFullBar() const { return Bars.Get(); }
 		/**
 		 * Of the rooms with an open door the one that loses the most, and how many others there are; none that is hardly warmer than
 		 * the outdoors. Whoever leaves a door open on purpose has this before him all night, so it keeps still: the one
@@ -231,7 +251,7 @@ namespace AAPanels
 		TArray<int32> WarmRooms;          // that stood open when it was last asked, by the sim's numbers
 		int32 NamedRoom = -1;             // the one the card spoke of
 		FAARoomView Seen;
-		double FullBar = 0.0;
+		FBarScale Bars;
 		int32 BarRoom = -1;               // the room that is for: the one that one is in, or was in last
 		bool bKnown = false;
 		bool bPretend = false;

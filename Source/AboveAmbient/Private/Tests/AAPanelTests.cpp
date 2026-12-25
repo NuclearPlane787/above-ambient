@@ -1170,6 +1170,19 @@ bool FAAPanelRoomScaleTest::RunTest(const FString& Parameters)
 	Stage.Avatar->SetActorLocation(Inside);
 	const FSeen Again = Look();
 	TestTrue(TEXT("Who comes in again finds the scale as it was: ") + Says(Again), Same(Seen[3], Again));
+	// Eight seconds after the last time it was needed it comes down, once, to what this heat needs.
+	FSeen Later = Again;
+	int32 Looks = 0;
+	for (; Looks < 60 && Same(Seen[3], Later); ++Looks)
+	{
+		Later = Look();
+	}
+	TestTrue(FString::Printf(TEXT("After %.1f s with less a smaller scale: "), Looks / 3.0) + Says(Later), Looks >= 19 && Looks <= 25 && Later.Kilowatts < 25.0 && Same(Seen[0], Later));
+	for (int32 More = 0; More < 40; ++More)
+	{
+		Later = Look();
+	}
+	TestTrue(TEXT("And there it stays: ") + Says(Later), Same(Seen[0], Later));
 	Stage.Avatar->SetActorLocation(Inside + FVector(0.0, 1600.0, 0.0));
 	const FSeen Other = Look();
 	TestTrue(TEXT("Another room has a scale of its own: ") + Says(Other), Other.Kilowatts < 15.0 && Same(Seen[0], Other));
@@ -1189,6 +1202,111 @@ bool FAAPanelRoomScaleTest::RunTest(const FString& Parameters)
 	{
 		TestTrue(FString::Printf(TEXT("%g kW after %g"), Steps[Index], Steps[Index - 1]), Steps[Index] >= 2.0 * Steps[Index - 1]);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAAPanelBarScaleTest, "AboveAmbient.Panels.AnOpenDoorLeavesNoStubsBehind", AATests::Flags)
+bool FAAPanelBarScaleTest::RunTest(const FString& Parameters)
+{
+	using namespace AAPanels;
+	/** A card that is looked at: asked four times a second, by made-up flows. */
+	struct FCard
+	{
+		FBarScale Bars;
+		double Now = 1000.0;
+		double Full = 0.0;
+		double ChangedAt = 0.0;
+		int32 Changes = 0;
+		TArray<TPair<double, double>> Flows;  // when, and how much
+		int32 Wrong = 0;
+
+		void Watch(double Seconds, TFunctionRef<double(double)> KilowattsAt)
+		{
+			for (const double Begin = Now; Now < Begin + Seconds - 1.0e-6; Now += 0.25)
+			{
+				const double Before = Full;
+				const double Kilowatts = KilowattsAt(Now - Begin);
+				Full = Bars.Look(Kilowatts, Now);
+				Changes += Before != 0.0 && Before != Full ? 1 : 0;
+				ChangedAt = Before != Full ? Now : ChangedAt;
+				Flows.Add({ Now, Kilowatts });
+				// Whatever was before: room for every flow of the last eight seconds, and for no more than those with a tenth to spare.
+				double Least = 0.0;
+				double Most = 0.0;
+				for (int32 Index = Flows.Num() - 1; Index >= 0 && Now - Flows[Index].Key < FBarScale::SecondsKept; --Index)
+				{
+					Least = FMath::Max(Least, FullBarFor(FMath::Abs(Flows[Index].Value)));
+					Most = FMath::Max(Most, FullBarFor(FMath::Abs(Flows[Index].Value) * 1.1));
+				}
+				Wrong += Full >= Least && Full <= Most ? 0 : 1;
+			}
+		}
+		void Watch(double Seconds, double Kilowatts) { Watch(Seconds, [Kilowatts](double) { return Kilowatts; }); }
+	};
+
+	// The second night of a player: 42 kW from the machines, and the door open for two seconds.
+	FCard Night;
+	Night.Watch(60.0, 42.0);
+	TestTrue(TEXT("42 kW: a whole bar is 60 kW"), Night.Full == 60.0 && Night.Changes == 0);
+	Night.Watch(0.25, 260.0);
+	TestEqual(TEXT("The door opens: at once there is room for its 260 kW"), Night.Full, 300.0);
+	Night.Watch(1.75, 260.0);
+	const double Shut = Night.Now - 0.25;
+	Night.Watch(7.5, 42.0);
+	TestEqual(TEXT("Shut: for a while nothing moves"), Night.Full, 300.0);
+	Night.Watch(600.0, 42.0);
+	TestTrue(FString::Printf(TEXT("%.2f s after it shut 42 kW are no stub any more, and nothing else happens: %d changes"), Night.ChangedAt - Shut, Night.Changes),
+		Night.Full == 60.0 && Night.Changes == 2 && FMath::IsNearlyEqual(Night.ChangedAt - Shut, 8.0, 0.26));
+
+	// In and out through the door every six seconds: no break of eight, so nothing moves but once at the end.
+	FCard Busy;
+	Busy.Watch(10.0, 42.0);
+	Busy.Watch(120.0, [](double Seconds) { return FMath::Fmod(Seconds, 6.0) < 1.0 ? 260.0 : 42.0; });
+	TestTrue(FString::Printf(TEXT("In and out: %d changes"), Busy.Changes), Busy.Full == 300.0 && Busy.Changes == 1);
+	Busy.Watch(20.0, 42.0);
+	TestTrue(TEXT("and then it comes down"), Busy.Full == 60.0 && Busy.Changes == 2);
+
+	// It goes to what was needed in the meantime, not to what is needed at the end of it.
+	FCard Fades;
+	Fades.Watch(1.0, 900.0);
+	Fades.Watch(4.0, 100.0);
+	Fades.Watch(4.0, 10.0);
+	TestEqual(TEXT("900 kW, then 100, then 10: room for the 100"), Fades.Full, 120.0);
+	Fades.Watch(4.0, 10.0);
+	TestEqual(TEXT("and eight seconds after those for the 10"), Fades.Full, 30.0);
+
+	// Flows that hover about a step, fast and slowly: no flicker.
+	for (const double Step : { 30.0, 60.0, 120.0, 300.0 })
+	{
+		for (const double Period : { 0.5, 3.0, 15.0, 16.0, 20.0, 40.0, 300.0 })
+		{
+			FCard Hovers;
+			Hovers.Watch(900.0, [Step, Period](double Seconds) { return Step * (1.0 + 0.04 * FMath::Sin(Seconds * 2.0 * UE_DOUBLE_PI / Period)); });
+			TestTrue(FString::Printf(TEXT("About %.0f kW, up and down in %.1f s: %d changes in a quarter of an hour"), Step, Period, Hovers.Changes), Hovers.Changes <= 1 && Hovers.Wrong == 0);
+		}
+	}
+
+	// Anything at all.
+	FRandomStream Random(4004);
+	FCard Any;
+	double Kilowatts = 40.0;
+	for (int32 Turn = 0; Turn < 4000; ++Turn)
+	{
+		Kilowatts = Random.FRand() < 0.02 ? FMath::Pow(10.0, Random.FRandRange(0.0f, 3.3f)) : Kilowatts * Random.FRandRange(0.97f, 1.03f);
+		Any.Watch(0.25, Kilowatts);
+	}
+	TestTrue(FString::Printf(TEXT("A thousand seconds of anything: %d changes, %d scales too small or too large"), Any.Changes, Any.Wrong), Any.Changes > 5 && Any.Wrong == 0 && Night.Wrong + Busy.Wrong + Fades.Wrong == 0);
+
+	// After a while in which nobody looked, as behind a window, it is as large as now needed. No number and a clock set back do no harm.
+	FCard Away;
+	Away.Watch(5.0, 260.0);
+	Away.Now += 30.0;
+	Away.Flows.Reset();
+	Away.Watch(0.25, 42.0);
+	TestEqual(TEXT("Looked at again after half a minute"), Away.Full, 60.0);
+	TestEqual(TEXT("An hour earlier"), Away.Bars.Look(20.0, Away.Now - 3600.0), 30.0);
+	Away.Bars.Reset();
+	TestEqual(TEXT("Another room: nothing is left"), Away.Bars.Get(), 0.0);
 	return true;
 }
 
